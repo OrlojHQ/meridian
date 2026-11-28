@@ -27,6 +27,7 @@ import { DeleteProjectDialog } from "../components/DeleteProjectDialog";
 import { openSubagentIds, useLinkedSubagents } from "../components/subagentTabs";
 import { safeInline } from "../components/threadText";
 import { GitHubReconnectBanner } from "../components/GitHubConnect";
+import { UsageIndicator } from "./UsageIndicator";
 import { GatewayIndicator, useDesktopGateway } from "./GatewayIndicator";
 import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
@@ -320,7 +321,7 @@ const statusGroups: { group: ActivityGroup; label: string }[] = [
 // The status bar reports daemon reachability from the capabilities query,
 // which records no Capsule activity, and counts only the working set the
 // sidebar already derives. The API exposes no resource metrics to show.
-function StatusBar({ items }: { items: WorkingSetItem[] }) {
+function StatusBar({ items, onOpenSettings }: { items: WorkingSetItem[]; onOpenSettings: (section: SettingsSectionId) => void }) {
   const online = useOnline();
   const capabilities = useQuery({ ...queries.capabilities(), refetchInterval: 15_000 });
   const provider = capabilities.data?.providerVersion ?? "";
@@ -359,6 +360,7 @@ function StatusBar({ items }: { items: WorkingSetItem[] }) {
         </span>
       )}
       <GatewayIndicator />
+      <UsageIndicator onOpenSettings={() => onOpenSettings("models")} />
       <div className="status-trailing">
         <NotificationOptIn />
         <nav className="status-counts" aria-label="Capsule activity summary">
@@ -1150,7 +1152,7 @@ export function AppShell() {
         </>
       )}
 
-      <StatusBar items={items} />
+      <StatusBar items={items} onOpenSettings={openSettings} />
 
       <NewProjectDialog
         open={newProjectOpen}

@@ -7,6 +7,16 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Claude plan usage (ADR 0067). For a Claude login, the provider gateway
+  reads the 5-hour and weekly usage Claude reports on each response and
+  keeps the latest numbers in memory. A **Usage** button in the status bar
+  shows them, and turns amber and names the connection once a window passes
+  80%. The Harness settings connection card shows the same windows, and a
+  Claude Thread shows a warning next to its context meter near a limit. The
+  numbers say when they were read and are never presented as live.
+
 ## [0.20.0] - 2026-11-27
 
 ### Added

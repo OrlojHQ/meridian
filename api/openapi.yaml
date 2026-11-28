@@ -8162,6 +8162,8 @@ components:
             not confirm revocation; disconnect Meridian in ChatGPT's settings.
         credentialKind:
           $ref: '#/components/schemas/AnthropicCredentialKind'
+        planUsage:
+          $ref: '#/components/schemas/PlanUsage'
         createdAt:
           type: string
           format: date-time
@@ -8170,6 +8172,54 @@ components:
           format: int64
         revoked:
           type: boolean
+    PlanUsage:
+      type: object
+      required: [observedAt, windows]
+      description: >-
+        How much of a subscription plan's rolling usage windows this
+        connection has used, as the provider last reported it to the gateway
+        (ADR 0067). Only official anthropic connections signed in with
+        Claude report it. Held in daemon memory: it is absent until a request
+        goes through the gateway, after a restart, and after the connection's
+        credential changes. It is not live; observedAt says when it was read.
+      properties:
+        observedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          maxLength: 32
+          description: The provider's overall state, for example allowed.
+        representativeWindow:
+          type: string
+          maxLength: 32
+          description: The kind of the window that currently binds, when the provider says.
+        windows:
+          type: array
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/PlanUsageWindow'
+    PlanUsageWindow:
+      type: object
+      required: [kind, utilization]
+      properties:
+        kind:
+          type: string
+          enum: [five_hour, seven_day]
+          description: five_hour is the rolling session window; seven_day is the rolling weekly window.
+        utilization:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 10
+          description: Fraction of the window used. 1 is the whole window; usage past the limit can exceed it.
+        resetsAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          maxLength: 32
+          description: The provider's state for this window, for example allowed.
     ChatGPTSignInRequest:
       type: object
       properties:

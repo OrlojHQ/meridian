@@ -4992,6 +4992,213 @@ button.tool-line:hover {
   background: var(--warning);
 }
 
+/* Plan usage (ADR 0067): the status bar button and popover, the Harness
+   settings card section, and the Thread toolbar warning share one bar. */
+.usage-bar {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 100%;
+  height: 0.3rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+
+.usage-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.usage-bar-compact {
+  width: 3.2rem;
+}
+
+.usage-warn .usage-bar > span,
+.usage-bar.usage-warn > span {
+  background: var(--warning);
+}
+
+.usage-full .usage-bar > span,
+.usage-bar.usage-full > span {
+  background: var(--danger);
+}
+
+.usage-windows {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.usage-window {
+  display: grid;
+  grid-template-columns: 4.2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.usage-window dt {
+  color: var(--muted);
+}
+
+.usage-window dd {
+  display: grid;
+  grid-template-columns: minmax(4rem, 1fr) 2.6rem minmax(0, auto);
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-percent {
+  text-align: right;
+}
+
+.usage-window.usage-warn .usage-percent {
+  color: var(--warning);
+}
+
+.usage-window.usage-full .usage-percent {
+  color: var(--danger);
+}
+
+.usage-reset,
+.usage-observed {
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.status-usage {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.05rem 0.45rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-usage svg {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.status-usage:hover,
+.status-usage:focus-visible,
+.status-usage[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.status-usage.usage-warn {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-weight: 650;
+}
+
+.status-usage.usage-full {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.usage-popover {
+  position: fixed;
+  z-index: 24;
+  display: grid;
+  gap: 0.75rem;
+  width: min(22rem, calc(100vw - 1rem));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 0.95rem;
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-xs);
+}
+
+.usage-popover-header,
+.usage-popover-connection,
+.connection-usage header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.usage-popover-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.usage-popover-link:hover,
+.usage-popover-link:focus-visible {
+  text-decoration: underline;
+}
+
+.usage-popover-section {
+  display: grid;
+  gap: 0.55rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.7rem;
+}
+
+.usage-popover-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.usage-popover-note {
+  margin: 0;
+  color: var(--faint);
+}
+
+.connection-usage {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 34rem;
+  margin-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+  font-size: var(--text-xs);
+}
+
+.connection-usage header > span:first-child {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.thread-plan-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.thread-plan-usage.usage-warn {
+  color: var(--warning);
+}
+
+.thread-plan-usage.usage-full {
+  color: var(--danger);
+}
+
 .chat-compaction {
   display: flex;
   align-items: center;

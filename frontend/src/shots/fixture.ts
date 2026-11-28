@@ -508,6 +508,19 @@ function board() {
   });
 }
 
+function planUsageShot(shot: string) {
+  const five = shot === "usage-full" ? 1 : shot === "usage-warn" ? 0.86 : 0.62;
+  return {
+    observedAt: ago(2 * minute),
+    status: shot === "usage-full" ? "rejected" : "allowed",
+    representativeWindow: "five_hour",
+    windows: [
+      { kind: "five_hour", utilization: five, resetsAt: ago(-(shot === "usage" ? 108 : 22) * minute), status: "allowed" },
+      { kind: "seven_day", utilization: 0.31, resetsAt: ago(-3 * day), status: "allowed" },
+    ],
+  };
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -677,6 +690,8 @@ function route(pathname: string): unknown {
           createdAt: stamp,
           resourceVersion: 1,
           revoked: false,
+          // ?shot=usage shows plan usage; usage-warn and usage-full a limit.
+          ...(shot.startsWith("usage") ? { credentialKind: "oauth", planUsage: planUsageShot(shot) } : {}),
         },
         ...(google
           ? [{
@@ -1107,6 +1122,9 @@ export function installShotFixture() {
       }, 422);
     }
     const shot = new URLSearchParams(window.location.search).get("shot");
+    if (shot?.startsWith("usage") && /^\/projects\/[^/]+\/harnesses\/claude\/connection$/.test(url.pathname)) {
+      return json({ connectionId: "conn-claude" });
+    }
     if (shot === "models" && url.pathname === "/provider-connections/models" && method === "POST") {
       return json({
         models: [

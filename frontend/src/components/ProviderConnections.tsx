@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
+import { ConnectionPlanUsage } from "./PlanUsageMeters";
 import type { AntigravitySignIn, ChatGptSignIn, ProviderConnection, ProviderConnectionRequestWritable, ProviderConnectionType } from "../api/generated/types.gen";
 // Official Claude mark, unchanged, from https://claude.com/icon.svg.
 // It only identifies the sign-in. Anthropic's mark stays its own.
@@ -294,6 +295,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
     <div className="connection-title"><strong>{item.name}</strong><span className={`connection-status ${status.tone}`}>{status.label}</span></div>
     <p className="connection-meta">{connectionKind(item)}</p>
     {details && <p className="connection-meta">{details}</p>}
+    <ConnectionPlanUsage connection={item}/>
     {item.provider==="chatgpt" && item.revoked && item.revocationUnconfirmed && <p role="note" className="connection-note">OpenAI did not confirm the sign-out. Disconnect Meridian in ChatGPT's settings to be sure.</p>}
     {item.provider==="antigravity" && !item.revoked && <p role="note" className="connection-note"><code>agy</code> Capsules in authorized Projects receive this sign-in, and running ones keep it after you sign out. <a href={googleAccountAccess} target="_blank" rel="noopener noreferrer">Remove Antigravity's access in your Google Account</a> to end it everywhere.</p>}
     {item.revoked && (removing===item.id ? <div className="connection-actions" role="group" aria-label={`Remove ${item.name}`}>

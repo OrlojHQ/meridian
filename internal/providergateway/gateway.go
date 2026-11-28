@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/OrlojHQ/meridian/internal/domain"
 )
 
 const (
@@ -147,6 +149,11 @@ type Gateway struct {
 	// effort, keyed by connection and model id. It is process memory: a
 	// restart tries again.
 	blockedReasoning map[string]bool
+	// planUsage is the latest Claude plan usage per connection (ADR 0067).
+	// planEpoch counts how often each connection's snapshot was forgotten,
+	// so a request that started before a credential change cannot record.
+	planUsage map[string]domain.PlanUsage
+	planEpoch map[string]uint64
 }
 
 var errBlockedAddress = errors.New("upstream address is not permitted")
@@ -298,6 +305,9 @@ func (g *Gateway) Revoke(connection, project, harness string) {
 			delete(g.leases, hash)
 		}
 	}
+	if connection != "" && project == "" && harness == "" {
+		g.forgetPlanUsageLocked(connection)
+	}
 }
 func (g *Gateway) Close() { g.Revoke("", "", "") }
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +364,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		gatewayError(w, "provider connection unavailable", http.StatusForbidden)
 		return
+	}
+	planUsage := provider == Anthropic && resolved.CredentialKind == CredentialOAuth
+	var planEpoch uint64
+	if planUsage {
+		planEpoch = g.planUsageEpoch(item.lease.Connection)
 	}
 	target, client := g.upstream[provider], g.client
 	if Custom(provider) {
@@ -472,6 +487,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
+	if planUsage {
+		// Recorded for a 429 too: that is when the numbers matter most.
+		if usage, ok := claudePlanUsage(response.Header, time.Now()); ok {
+			g.recordPlanUsage(item.lease.Connection, planEpoch, usage)
+		}
+	}
 	failed := response.StatusCode < 200 || response.StatusCode >= 300
 	var reason string
 	if failed && response.StatusCode >= 400 && Custom(provider) && sentReasoning {

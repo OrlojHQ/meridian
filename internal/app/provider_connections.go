@@ -130,6 +130,15 @@ func (s *Service) ListProviderConnections(ctx context.Context) ([]domain.Provide
 	}
 	var items []domain.ProviderConnection
 	err := s.store.View(ctx, func(r ports.Reader) error { var err error; items, err = r.ListProviderConnections(ctx); return err })
+	// Plan usage is gateway memory, never stored (ADR 0067).
+	for index := range items {
+		if items[index].Revoked {
+			continue
+		}
+		if usage, ok := s.gateway.PlanUsage(items[index].ID); ok {
+			items[index].PlanUsage = &usage
+		}
+	}
 	return items, err
 }
 func (s *Service) PutProviderConnection(ctx context.Context, id string, input ConnectionInput) (domain.ProviderConnection, error) {
@@ -226,6 +235,10 @@ func (s *Service) PutProviderConnection(ctx context.Context, id string, input Co
 	s.auditFailure(ctx, input.auditAction(), "provider_connection", id, err)
 	if err == nil && result.Revoked {
 		s.gateway.Revoke(result.ID, "", "")
+	}
+	if err == nil {
+		// Every write seals a new credential, which may be another account.
+		s.gateway.ForgetPlanUsage(result.ID)
 	}
 	return result, err
 }

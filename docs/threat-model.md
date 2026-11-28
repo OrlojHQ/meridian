@@ -1186,6 +1186,12 @@ they are not a statement that every planned path is already implemented.
 - Run prompts, raw PTY bytes, full diffs, setup output, and secret values are
   omitted from normal durable records and logs. Only explicit structured
   Threads persist prompt/tool content, always as authenticated ciphertext.
+- Claude plan usage (`planUsage`, ADR 0067) is read by the gateway from a
+  fixed allowlist of Anthropic response headers on `oauth` connections,
+  parsed into bounded numbers, timestamps, and short tokens, held in memory
+  per connection, and returned only on the caller's own connection list.
+  Capsules cannot write it, and saving, revoking, or deleting the connection
+  forgets it.
 - Thread attention (`awaiting`, `turn`) and context fill (`contextUsage`) are
   held in memory, content-free, and never persisted; background runtime refresh never sends, resumes, or wakes work.
   When it finds a stopped runtime it fails the lost Run and queues the
@@ -1368,7 +1374,10 @@ memory. A harness's request retries reach the Thread as fixed-category
 notices without provider response text.
 The gateway fixes upstream hosts and operation paths, strips caller credentials
 and cookies, rejects redirects and query strings, bounds requests/responses,
-and imposes request deadlines. It does not log inference payloads. With
+and imposes request deadlines. It does not log inference payloads. On
+official Anthropic `oauth` connections it keeps the plan-usage headers from
+upstream responses in memory (ADR 0067); it relays none of them and keeps no
+other response header. With
 `--provider-gateway-url`, TLS and Capsule-to-gateway routing are explicit
 deployment prerequisites. On Docker without that flag (ADR 0037), `meridiand`
 serves the gateway on a dedicated TLS listener that answers only
