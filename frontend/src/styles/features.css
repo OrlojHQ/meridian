@@ -5238,9 +5238,3 @@ button.tool-line:hover {
   padding-left: 0.7rem;
   overflow-wrap: anywhere;
 }
-
-.chat-assistant.after-report {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}

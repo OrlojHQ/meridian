@@ -267,7 +267,7 @@ describe("Thread chat view", () => {
     expect(screen.getByText("README.md", { selector: "pre" })).toBeInTheDocument();
   });
 
-  it("shows a subagent's report as text and labels the reply after it", async () => {
+  it("shows a subagent's report as text", async () => {
     const t = transcript();
     t.user("Tell a joke.");
     t.status("running");
@@ -284,7 +284,7 @@ describe("Thread chat view", () => {
     const row = await screen.findByRole("button", { name: /Reported to lead\s*done/ });
     expect(screen.queryByText(/mcp_meridian-coord_meridian_report/)).not.toBeInTheDocument();
     expect(view.container.querySelector(".lead-report-summary")).toHaveTextContent("Five beers, please.");
-    expect(screen.getByText("After the report · not sent to the lead")).toBeInTheDocument();
+    expect(screen.queryByText(/not sent to the lead/)).not.toBeInTheDocument();
     await user.click(row);
     expect(screen.getByText('{"ok": true}', { selector: "pre" })).toBeInTheDocument();
   });
