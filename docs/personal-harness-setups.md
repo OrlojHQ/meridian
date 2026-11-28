@@ -228,6 +228,15 @@ meridian harness connect anthropic --stdin
 printf %s "$CLAUDE_SETUP_TOKEN" | meridian harness connect anthropic --oauth --stdin
 ```
 
+With a Claude login (not an API key), Meridian shows how much of your plan's
+5-hour and weekly windows you have used (ADR 0067). The gateway reads the
+numbers from Claude's own responses, so they update only when a request goes
+through it and are empty after a daemon restart until the next one. A
+**Usage** button in the status bar opens them for every connection that
+reports usage, and turns amber with the connection's name once a window
+passes 80%. The connection card in Harness settings shows the same windows,
+and a Claude Thread shows a warning beside its context meter near a limit.
+
 The key must come from stdin, never a plaintext command-line argument. On first
 launch, choose the connection to authorize it for the Project and harness.
 That grant is reused on future launches. Revoke a connection in Settings to stop

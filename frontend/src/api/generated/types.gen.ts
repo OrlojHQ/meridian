@@ -2409,9 +2409,42 @@ export type ProviderConnection = {
      */
     revocationUnconfirmed?: boolean;
     credentialKind?: AnthropicCredentialKind;
+    planUsage?: PlanUsage;
     createdAt: string;
     resourceVersion: number;
     revoked: boolean;
+};
+
+/**
+ * How much of a subscription plan's rolling usage windows this connection has used, as the provider last reported it to the gateway (ADR 0067). Only official anthropic connections signed in with Claude report it. Held in daemon memory: it is absent until a request goes through the gateway, after a restart, and after the connection's credential changes. It is not live; observedAt says when it was read.
+ */
+export type PlanUsage = {
+    observedAt: string;
+    /**
+     * The provider's overall state, for example allowed.
+     */
+    status?: string;
+    /**
+     * The kind of the window that currently binds, when the provider says.
+     */
+    representativeWindow?: string;
+    windows: Array<PlanUsageWindow>;
+};
+
+export type PlanUsageWindow = {
+    /**
+     * five_hour is the rolling session window; seven_day is the rolling weekly window.
+     */
+    kind: 'five_hour' | 'seven_day';
+    /**
+     * Fraction of the window used. 1 is the whole window; usage past the limit can exceed it.
+     */
+    utilization: number;
+    resetsAt?: string;
+    /**
+     * The provider's state for this window, for example allowed.
+     */
+    status?: string;
 };
 
 export type ChatGptSignInRequest = {

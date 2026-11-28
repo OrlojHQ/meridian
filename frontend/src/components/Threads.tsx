@@ -37,6 +37,7 @@ import { ThreadConversation } from "./ThreadConversation";
 import { ThreadSubagents } from "./ThreadSubagents";
 import { ThreadError } from "./ThreadError";
 import { pinnableThread, setThreadPinned } from "../shell/pins";
+import { ThreadPlanUsageWarning } from "./PlanUsageMeters";
 import { ContextMeter } from "./ContextMeter";
 import { MakeLeadDialog } from "./MakeLeadDialog";
 import { contextDetail, contextMeterUsage, contextUsage } from "./contextUsage";
@@ -677,6 +678,7 @@ export function ThreadDetail({
         >
           Thread details
         </button>
+        <ThreadPlanUsageWarning projectId={owner.data?.projectId} harness={thread.harness} />
         {contextMeter && <ContextMeter usage={contextMeter} harness={thread.harness} />}
         {ended ? (
           <span className="connection closed ended" role="status">

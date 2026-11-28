@@ -41,4 +41,28 @@ type ProviderConnection struct {
 	// login. Empty means an API key (X-Api-Key). "oauth" is a Claude Code
 	// setup token or in-UI sign-in (Authorization: Bearer). It is not the secret.
 	CredentialKind string `json:"credentialKind,omitempty"`
+	// PlanUsage is never stored. The API fills it from the gateway's memory
+	// for connections that report plan usage (ADR 0067).
+	PlanUsage *PlanUsage `json:"planUsage,omitempty"`
+}
+
+// PlanUsage is how much of a subscription plan's rolling usage windows a
+// connection has used, as the provider last reported it (ADR 0067). It is
+// held in memory and never persisted.
+type PlanUsage struct {
+	ObservedAt time.Time `json:"observedAt"`
+	// Status is the provider's overall state, for example "allowed".
+	Status string `json:"status,omitempty"`
+	// RepresentativeWindow is the window that currently binds.
+	RepresentativeWindow string            `json:"representativeWindow,omitempty"`
+	Windows              []PlanUsageWindow `json:"windows"`
+}
+
+// PlanUsageWindow is one rolling window. Utilization is a fraction: 1 is
+// the whole window.
+type PlanUsageWindow struct {
+	Kind        string     `json:"kind"`
+	Utilization float64    `json:"utilization"`
+	ResetsAt    *time.Time `json:"resetsAt,omitempty"`
+	Status      string     `json:"status,omitempty"`
 }

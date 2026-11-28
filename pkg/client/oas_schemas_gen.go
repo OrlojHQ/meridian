@@ -13423,6 +13423,52 @@ func (o OptNoteSource) Or(d NoteSource) NoteSource {
 	return d
 }
 
+// NewOptPlanUsage returns new OptPlanUsage with value set to v.
+func NewOptPlanUsage(v PlanUsage) OptPlanUsage {
+	return OptPlanUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPlanUsage is optional PlanUsage.
+type OptPlanUsage struct {
+	Value PlanUsage
+	Set   bool
+}
+
+// IsSet returns true if OptPlanUsage was set.
+func (o OptPlanUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPlanUsage) Reset() {
+	var v PlanUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPlanUsage) SetTo(v PlanUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPlanUsage) Get() (v PlanUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPlanUsage) Or(d PlanUsage) PlanUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPreparationProgress returns new OptPreparationProgress with value set to v.
 func NewOptPreparationProgress(v PreparationProgress) OptPreparationProgress {
 	return OptPreparationProgress{
@@ -15168,6 +15214,154 @@ func (s *PinnedHarnessSetup) SetRevisedAt(val time.Time) {
 	s.RevisedAt = val
 }
 
+// How much of a subscription plan's rolling usage windows this connection has used, as the provider
+// last reported it to the gateway (ADR 0067). Only official anthropic connections signed in with
+// Claude report it. Held in daemon memory: it is absent until a request goes through the gateway,
+// after a restart, and after the connection's credential changes. It is not live; observedAt says when
+// it was read.
+// Ref: #/components/schemas/PlanUsage
+type PlanUsage struct {
+	ObservedAt time.Time `json:"observedAt"`
+	// The provider's overall state, for example allowed.
+	Status OptString `json:"status"`
+	// The kind of the window that currently binds, when the provider says.
+	RepresentativeWindow OptString         `json:"representativeWindow"`
+	Windows              []PlanUsageWindow `json:"windows"`
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *PlanUsage) GetObservedAt() time.Time {
+	return s.ObservedAt
+}
+
+// GetStatus returns the value of Status.
+func (s *PlanUsage) GetStatus() OptString {
+	return s.Status
+}
+
+// GetRepresentativeWindow returns the value of RepresentativeWindow.
+func (s *PlanUsage) GetRepresentativeWindow() OptString {
+	return s.RepresentativeWindow
+}
+
+// GetWindows returns the value of Windows.
+func (s *PlanUsage) GetWindows() []PlanUsageWindow {
+	return s.Windows
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *PlanUsage) SetObservedAt(val time.Time) {
+	s.ObservedAt = val
+}
+
+// SetStatus sets the value of Status.
+func (s *PlanUsage) SetStatus(val OptString) {
+	s.Status = val
+}
+
+// SetRepresentativeWindow sets the value of RepresentativeWindow.
+func (s *PlanUsage) SetRepresentativeWindow(val OptString) {
+	s.RepresentativeWindow = val
+}
+
+// SetWindows sets the value of Windows.
+func (s *PlanUsage) SetWindows(val []PlanUsageWindow) {
+	s.Windows = val
+}
+
+// Ref: #/components/schemas/PlanUsageWindow
+type PlanUsageWindow struct {
+	// Five_hour is the rolling session window; seven_day is the rolling weekly window.
+	Kind PlanUsageWindowKind `json:"kind"`
+	// Fraction of the window used. 1 is the whole window; usage past the limit can exceed it.
+	Utilization float64     `json:"utilization"`
+	ResetsAt    OptDateTime `json:"resetsAt"`
+	// The provider's state for this window, for example allowed.
+	Status OptString `json:"status"`
+}
+
+// GetKind returns the value of Kind.
+func (s *PlanUsageWindow) GetKind() PlanUsageWindowKind {
+	return s.Kind
+}
+
+// GetUtilization returns the value of Utilization.
+func (s *PlanUsageWindow) GetUtilization() float64 {
+	return s.Utilization
+}
+
+// GetResetsAt returns the value of ResetsAt.
+func (s *PlanUsageWindow) GetResetsAt() OptDateTime {
+	return s.ResetsAt
+}
+
+// GetStatus returns the value of Status.
+func (s *PlanUsageWindow) GetStatus() OptString {
+	return s.Status
+}
+
+// SetKind sets the value of Kind.
+func (s *PlanUsageWindow) SetKind(val PlanUsageWindowKind) {
+	s.Kind = val
+}
+
+// SetUtilization sets the value of Utilization.
+func (s *PlanUsageWindow) SetUtilization(val float64) {
+	s.Utilization = val
+}
+
+// SetResetsAt sets the value of ResetsAt.
+func (s *PlanUsageWindow) SetResetsAt(val OptDateTime) {
+	s.ResetsAt = val
+}
+
+// SetStatus sets the value of Status.
+func (s *PlanUsageWindow) SetStatus(val OptString) {
+	s.Status = val
+}
+
+// Five_hour is the rolling session window; seven_day is the rolling weekly window.
+type PlanUsageWindowKind string
+
+const (
+	PlanUsageWindowKindFiveHour PlanUsageWindowKind = "five_hour"
+	PlanUsageWindowKindSevenDay PlanUsageWindowKind = "seven_day"
+)
+
+// AllValues returns all PlanUsageWindowKind values.
+func (PlanUsageWindowKind) AllValues() []PlanUsageWindowKind {
+	return []PlanUsageWindowKind{
+		PlanUsageWindowKindFiveHour,
+		PlanUsageWindowKindSevenDay,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s PlanUsageWindowKind) MarshalText() ([]byte, error) {
+	switch s {
+	case PlanUsageWindowKindFiveHour:
+		return []byte(s), nil
+	case PlanUsageWindowKindSevenDay:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *PlanUsageWindowKind) UnmarshalText(data []byte) error {
+	switch PlanUsageWindowKind(data) {
+	case PlanUsageWindowKindFiveHour:
+		*s = PlanUsageWindowKindFiveHour
+		return nil
+	case PlanUsageWindowKindSevenDay:
+		*s = PlanUsageWindowKindSevenDay
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 type PollDeviceLoginAccepted struct {
 	Status          PollDeviceLoginAcceptedStatus `json:"status"`
 	IntervalSeconds int                           `json:"intervalSeconds"`
@@ -16687,6 +16881,7 @@ type ProviderConnection struct {
 	// disconnect Meridian in ChatGPT's settings.
 	RevocationUnconfirmed OptBool                    `json:"revocationUnconfirmed"`
 	CredentialKind        OptAnthropicCredentialKind `json:"credentialKind"`
+	PlanUsage             OptPlanUsage               `json:"planUsage"`
 	CreatedAt             time.Time                  `json:"createdAt"`
 	ResourceVersion       int64                      `json:"resourceVersion"`
 	Revoked               bool                       `json:"revoked"`
@@ -16745,6 +16940,11 @@ func (s *ProviderConnection) GetRevocationUnconfirmed() OptBool {
 // GetCredentialKind returns the value of CredentialKind.
 func (s *ProviderConnection) GetCredentialKind() OptAnthropicCredentialKind {
 	return s.CredentialKind
+}
+
+// GetPlanUsage returns the value of PlanUsage.
+func (s *ProviderConnection) GetPlanUsage() OptPlanUsage {
+	return s.PlanUsage
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -16815,6 +17015,11 @@ func (s *ProviderConnection) SetRevocationUnconfirmed(val OptBool) {
 // SetCredentialKind sets the value of CredentialKind.
 func (s *ProviderConnection) SetCredentialKind(val OptAnthropicCredentialKind) {
 	s.CredentialKind = val
+}
+
+// SetPlanUsage sets the value of PlanUsage.
+func (s *ProviderConnection) SetPlanUsage(val OptPlanUsage) {
+	s.PlanUsage = val
 }
 
 // SetCreatedAt sets the value of CreatedAt.
