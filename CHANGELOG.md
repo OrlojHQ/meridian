@@ -7,43 +7,51 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-11-28
+
 ### Added
 
 - Claude plan usage (ADR 0067). For a Claude login, the provider gateway
   reads the 5-hour and weekly usage Claude reports on each response and
   keeps the latest numbers in memory. A **Usage** button in the status bar
-  shows them, and turns amber and names the connection once a window passes
-  80%. The Harness settings connection card shows the same windows, and a
-  Claude Thread shows a warning next to its context meter near a limit. The
-  numbers say when they were read and are never presented as live.
+  shows them. Past 80% it turns amber and names the connection, and at the
+  limit it turns red. The Harness settings connection card shows the same
+  windows, and a Claude Thread shows a warning next to its context meter
+  near a limit. The numbers say when they were read and are never presented
+  as live
+  ([#307](https://github.com/OrlojHQ/meridian/pull/307)).
 
 ### Fixed
 
 - A subagent's report no longer shows "Report not sent" when the lead got
-  it. Antigravity does not pass back the coordination response, so the row
-  waited for an `"ok": true` it never saw. A finished report now counts as
-  sent unless its output shows a refusal, and the reply after it is
-  labelled as not sent to the lead again.
+  it. A harness that does not pass back the coordination response left the
+  row waiting for an `"ok": true` it never saw. A finished report now counts
+  as sent unless its output shows a refusal, and the reply after it is
+  labelled as not sent to the lead again
+  ([#306](https://github.com/OrlojHQ/meridian/pull/306)).
 - A subagent started with the Worker Model set to Match now runs at the
   lead's reasoning effort, not the harness default (ADR 0033 amendment).
   Meridian applies the effort after the model and before the first prompt,
   and starts the subagent on the default when its model does not offer that
   level or the harness does not take it in time. Spawns with an explicit
-  model or a Custom Worker Model are unchanged.
+  model or a Custom Worker Model are unchanged
+  ([#306](https://github.com/OrlojHQ/meridian/pull/306)).
 - The Kata validation script finds Agent Sandbox pods again. It computes
   `meridian.orloj.io/capsule-hash` as lowercase hex of the first 16 bytes of
   SHA-256(Capsule ID), matching `(*Provider).labels`. It still used
   base64url, so its label selectors missed every pod after 0.20.0
   ([#305](https://github.com/OrlojHQ/meridian/pull/305)).
-- The Helm chart `appVersion` is 0.20.0, the current release. It had stayed
-  at 0.18.1
+- The Helm chart `appVersion` follows the release. It had stayed at 0.18.1
   ([#305](https://github.com/OrlojHQ/meridian/pull/305)).
 
 ### Changed
 
-- The subagent brief, the `meridian_report` description, and the Pi skill
-  also ask a subagent not to write its result out as a message before the
-  report.
+- The subagent brief, the `meridian_report` description, and the
+  coordination skill also ask a subagent not to write its result out as a
+  message before the report
+  ([#306](https://github.com/OrlojHQ/meridian/pull/306)).
+- Worker Model → Match reads "Use the same model and effort as the lead"
+  ([#306](https://github.com/OrlojHQ/meridian/pull/306)).
 
 ## [0.20.0] - 2026-11-27
 
@@ -2218,7 +2226,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/OrlojHQ/meridian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/OrlojHQ/meridian/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/OrlojHQ/meridian/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/OrlojHQ/meridian/compare/v0.18.0...v0.18.1

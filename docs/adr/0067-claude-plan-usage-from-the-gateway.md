@@ -1,6 +1,6 @@
 # ADR 0067: Show Claude plan usage observed at the provider gateway
 
-- Status: Proposed
+- Status: Accepted; implemented in v0.21.0
 - Date: 2026-11-27
 - Extends: ADRs 0027, 0036, 0037, and 0059
 
