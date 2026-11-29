@@ -1,6 +1,6 @@
 # ADR 0070: Closed-loop subagent pull requests
 
-- Status: Accepted
+- Status: Accepted; implemented in v0.23.0
 - Date: 2026-11-28
 - Extends: ADR 0029 (delegated coordination), ADR 0053 (remote CI on pull requests), ADR 0059 (standing leads), ADR 0061 (GitHub App installation tokens), ADR 0069 (autonomous subagent pull requests)
 - Tracks: #313
