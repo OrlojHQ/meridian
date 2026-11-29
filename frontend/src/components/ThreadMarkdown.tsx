@@ -12,6 +12,7 @@ import {
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { useCapsuleTools } from "../shell/capsuleToolsContext";
 import {
   type HighlightToken,
   languageForFence,
@@ -37,14 +38,79 @@ export function safeLinkTarget(url: unknown): string | undefined {
   }
 }
 
+export type WorkspaceFileTarget = {
+  path: string;
+  line?: number;
+};
+
+// Accepts only safe workspace-relative paths or file:///workspace/<path> links
+// with an optional #L42 or :42 line anchor; rejects traversal, control chars,
+// and non-workspace URLs so agent output can never target origin routes.
+export function safeWorkspaceFileTarget(href: unknown): WorkspaceFileTarget | undefined {
+  if (typeof href !== "string") return undefined;
+  let value = href.trim();
+  if (!value || value.length > 512 || /[\x00-\x1f\x7f\\]/.test(value)) return undefined;
+  if (/^file:\/\//i.test(value)) {
+    const rest = value.replace(/^file:\/\//i, "");
+    if (!rest.startsWith("/workspace/")) return undefined;
+    value = rest.slice("/workspace/".length);
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("/") || value.startsWith("#")) {
+    return undefined;
+  }
+  let line: number | undefined;
+  const hashMatch = /^([^#]+)#L?(\d+)(?:-L?\d+)?$/i.exec(value);
+  if (hashMatch) {
+    value = hashMatch[1];
+    line = Number.parseInt(hashMatch[2], 10);
+  } else if (value.includes("#")) {
+    return undefined;
+  } else {
+    const colonMatch = /^(.+):(\d+)(?:-\d+)?$/.exec(value);
+    if (colonMatch) {
+      value = colonMatch[1];
+      line = Number.parseInt(colonMatch[2], 10);
+    }
+  }
+  value = value.replace(/^\.\//, "").replace(/\/+$/, "");
+  if (!value) return undefined;
+  const segments = value.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) return undefined;
+  // Require either a path separator or a file extension so bare words aren't treated as paths.
+  const last = segments[segments.length - 1];
+  if (segments.length === 1 && !last.includes(".")) return undefined;
+  return {
+    path: value,
+    ...(line && Number.isFinite(line) && line > 0 && line < 1_000_000 ? { line } : {}),
+  };
+}
+
 function SafeLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const capsuleTools = useCapsuleTools();
   const target = safeLinkTarget(href);
-  if (!target) return <span className="markdown-unsafe-link">{children}</span>;
-  return (
-    <a href={target} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer">
-      {children}
-    </a>
-  );
+  if (target) {
+    return (
+      <a href={target} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer">
+        {children}
+      </a>
+    );
+  }
+  const workspaceFile = safeWorkspaceFileTarget(href);
+  if (workspaceFile && capsuleTools) {
+    const title = workspaceFile.line
+      ? `Open ${workspaceFile.path} at line ${workspaceFile.line}`
+      : `Open ${workspaceFile.path}`;
+    return (
+      <button
+        type="button"
+        className="markdown-file-link"
+        title={title}
+        onClick={() => capsuleTools.openFile(workspaceFile.path, workspaceFile.line)}
+      >
+        {children}
+      </button>
+    );
+  }
+  return <span className="markdown-unsafe-link">{children}</span>;
 }
 
 function codeText(value: ReactNode): string {
@@ -192,7 +258,7 @@ export const ThreadMarkdown = memo(function ThreadMarkdown({ text }: { text: str
       <Markdown
         remarkPlugins={remarkPlugins}
         components={components}
-        urlTransform={(url) => safeLinkTarget(url)}
+        urlTransform={(url) => safeLinkTarget(url) ?? (safeWorkspaceFileTarget(url) ? url.trim() : "")}
       >
         {text}
       </Markdown>

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -9,6 +9,7 @@ import { NoteEditor, type NoteDraft } from "./NoteEditor";
 import { ActionsMenu } from "./ui/ActionsMenu";
 import { Dialog } from "./ui/Dialog";
 import { Select } from "./ui/Field";
+import { CheckIcon, CopyIcon } from "./ui/Icons";
 
 // selectionWithin returns the text selected inside one element, or "" when
 // the selection is empty or reaches outside it.
@@ -152,16 +153,55 @@ export function AddToProjectNotesDialog({
   );
 }
 
-// MessageNoteActions is a transcript message's menu. "Add to Project notes"
-// takes the text selected inside the message, or the whole message.
-export function MessageNoteActions({ thread, text }: { thread: Thread; text: string }) {
+function formatMessageTime(iso?: string): { short: string; full: string } | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return {
+    short: date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    full: date.toLocaleString(),
+  };
+}
+
+// MessageNoteActions is a transcript message's hover toolbar: subtle timestamp,
+// one-click copy, and (when inside a Project) "Add to Project notes".
+export function MessageNoteActions({
+  thread,
+  text,
+  createdAt,
+}: {
+  thread: Thread;
+  text: string;
+  createdAt?: string;
+}) {
   const root = useRef<HTMLSpanElement>(null);
   const selected = useRef("");
   const [excerpt, setExcerpt] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | undefined>(undefined);
   const capsule = useQuery(queries.capsule(thread.capsuleId));
   const projectId = capsule.data?.projectId;
-  if (!projectId) return null;
+  const time = formatMessageTime(createdAt);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current);
+    };
+  }, []);
+
+  if (!text && !projectId && !time) return null;
   const message = () => root.current?.closest("li") ?? null;
+  const copy = () => {
+    if (!text || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(true);
+        if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current);
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      },
+      () => undefined,
+    );
+  };
   return (
     <span
       className="chat-message-actions"
@@ -170,20 +210,39 @@ export function MessageNoteActions({ thread, text }: { thread: Thread; text: str
         selected.current = selectionWithin(message());
       }}
     >
-      <ActionsMenu
-        label="Message actions"
-        items={[
-          {
-            label: "Add to Project notes",
-            onSelect: () => {
-              const chosen = selected.current || selectionWithin(message());
-              selected.current = "";
-              setExcerpt(chosen.trim() ? chosen : text);
+      {time && (
+        <time className="chat-message-time" dateTime={createdAt} title={time.full}>
+          {time.short}
+        </time>
+      )}
+      {text && (
+        <button
+          type="button"
+          className="chat-copy-button"
+          aria-label={copied ? "Copied message" : "Copy message"}
+          title={copied ? "Copied" : "Copy message"}
+          onClick={copy}
+        >
+          {copied ? <CheckIcon /> : <CopyIcon />}
+        </button>
+      )}
+      {projectId && (
+        <ActionsMenu
+          label="Message actions"
+          items={[
+            {
+              label: "Add to Project notes",
+              onSelect: () => {
+                const chosen = selected.current || selectionWithin(message());
+                selected.current = "";
+                setExcerpt(chosen.trim() ? chosen : text);
+              },
             },
-          },
-        ]}
-      />
-      {excerpt !== undefined &&
+          ]}
+        />
+      )}
+      {projectId &&
+        excerpt !== undefined &&
         // Outside the scrolling transcript, so the dialog covers the page.
         createPortal(
           <AddToProjectNotesDialog

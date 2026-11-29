@@ -47,6 +47,7 @@ import {
   type WorkStep,
 } from "./threadChat";
 import { harnessName } from "../shell/capsuleActivity";
+import { useCapsuleTools } from "../shell/capsuleToolsContext";
 import { ActivityDot, ProgressBar } from "./ui/loading";
 import {
   filterSlashEntries,
@@ -69,6 +70,13 @@ import {
   thoughtPreview,
 } from "./threadPlan";
 import {
+  formatToolRowSummary,
+  parseToolDetails,
+  summarizeTurnFileChanges,
+} from "./toolPresentation";
+import {
+  ArrowDownIcon,
+  ChangesIcon,
   CheckIcon,
   ChevronIcon,
   CloseIcon,
@@ -99,11 +107,21 @@ function toolIcon(name: string) {
 function ToolRow({ call }: { call: ToolCall }) {
   const [open, setOpen] = useState(false);
   const outputId = useId();
+  const displaySummary = useMemo(
+    () => formatToolRowSummary(call.name, call.summary),
+    [call.name, call.summary],
+  );
+  const details = useMemo(
+    () => parseToolDetails(call.name, call.summary),
+    [call.name, call.summary],
+  );
+  const expandable = Boolean(call.output || details.diff || details.input);
+  const showOutputLabel = Boolean((details.diff || details.input) && call.output);
   const label = (
     <>
       <span className="tool-icon">{toolIcon(call.name)}</span>
       <span className="tool-name">{call.name}</span>
-      {call.summary && <span className="tool-summary">{call.summary}</span>}
+      {displaySummary && <span className="tool-summary">{displaySummary}</span>}
       <span className={`tool-state ${call.state}`}>
         {call.state === "running" && <span className="spinner" aria-hidden="true" />}
         {call.state === "done" && <CheckIcon />}
@@ -116,7 +134,7 @@ function ToolRow({ call }: { call: ToolCall }) {
   );
   return (
     <li className="tool-row">
-      {call.output ? (
+      {expandable ? (
         <>
           <button
             type="button"
@@ -129,9 +147,43 @@ function ToolRow({ call }: { call: ToolCall }) {
             <ChevronIcon className="tool-chevron" />
           </button>
           {open && (
-            <pre id={outputId} className="tool-output">
-              {call.output}
-            </pre>
+            <div id={outputId} className="tool-detail-drawer">
+              {details.diff && (
+                <div className="tool-mini-diff" aria-label={details.diff.path ? `Diff for ${details.diff.path}` : "Tool edit diff"}>
+                  {details.diff.path && (
+                    <div className="tool-mini-diff-path">{details.diff.path}</div>
+                  )}
+                  <pre className="tool-mini-diff-lines">
+                    {details.diff.lines.map((line, index) => (
+                      <span key={index} className={`tool-diff-line is-${line.kind}`}>
+                        {line.kind === "add" ? "+ " : line.kind === "del" ? "- " : ""}
+                        {line.text}
+                        {"\n"}
+                      </span>
+                    ))}
+                    {details.diff.truncated && (
+                      <span className="tool-diff-line is-ctx">… diff truncated …</span>
+                    )}
+                  </pre>
+                </div>
+              )}
+              {!details.diff && details.input && (
+                <div className="tool-detail-section">
+                  <span className="tool-detail-label">Input</span>
+                  <pre className="tool-output tool-input">{details.input}</pre>
+                </div>
+              )}
+              {call.output && (
+                showOutputLabel ? (
+                  <div className="tool-detail-section">
+                    <span className="tool-detail-label">Output</span>
+                    <pre className="tool-output">{call.output}</pre>
+                  </div>
+                ) : (
+                  <pre className="tool-output">{call.output}</pre>
+                )
+              )}
+            </div>
           )}
         </>
       ) : (
@@ -263,7 +315,9 @@ function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
       </button>
       {open && (
         <div id={bodyId} className="thought-body">
-          {entry.text}
+          <Suspense fallback={<div className="markdown plain">{entry.text}</div>}>
+            <ThreadMarkdown text={entry.text} />
+          </Suspense>
         </div>
       )}
     </li>
@@ -288,7 +342,12 @@ function ToolGroup({
 }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
+  const capsuleTools = useCapsuleTools();
   const duration = active ? "" : workGroupDuration(steps);
+  const fileChanges = useMemo(
+    () => (active ? undefined : summarizeTurnFileChanges(calls)),
+    [active, calls],
+  );
   const thoughtOnly = calls.length === 0;
   const label = thoughtOnly
     ? active
@@ -352,7 +411,9 @@ function ToolGroup({
       {expanded &&
         (singleThought ? (
           <div id={panelId} className="thought-body thought-body-root">
-            {singleThought.text}
+            <Suspense fallback={<div className="markdown plain">{singleThought.text}</div>}>
+              <ThreadMarkdown text={singleThought.text} />
+            </Suspense>
           </div>
         ) : (
           <ul id={panelId} className="tool-rows">
@@ -365,6 +426,45 @@ function ToolGroup({
             )}
           </ul>
         ))}
+      {fileChanges && (
+        capsuleTools ? (
+          <button
+            type="button"
+            className="turn-changes-chip"
+            title={fileChanges.files.join(", ")}
+            onClick={capsuleTools.openChanges}
+          >
+            <ChangesIcon />
+            <span>
+              {fileChanges.files.length === 1
+                ? "1 file changed"
+                : `${fileChanges.files.length} files changed`}
+            </span>
+            {(fileChanges.additions > 0 || fileChanges.deletions > 0) && (
+              <span className="diff-file-stats">
+                {fileChanges.additions > 0 && <i className="additions">+{fileChanges.additions}</i>}
+                {fileChanges.deletions > 0 && <i className="deletions">−{fileChanges.deletions}</i>}
+              </span>
+            )}
+            <ChevronIcon className="tool-chevron" />
+          </button>
+        ) : (
+          <div className="turn-changes-chip" title={fileChanges.files.join(", ")}>
+            <ChangesIcon />
+            <span>
+              {fileChanges.files.length === 1
+                ? "1 file changed"
+                : `${fileChanges.files.length} files changed`}
+            </span>
+            {(fileChanges.additions > 0 || fileChanges.deletions > 0) && (
+              <span className="diff-file-stats">
+                {fileChanges.additions > 0 && <i className="additions">+{fileChanges.additions}</i>}
+                {fileChanges.deletions > 0 && <i className="deletions">−{fileChanges.deletions}</i>}
+              </span>
+            )}
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -561,7 +661,7 @@ export function ChatEntry({
             )}
             {item.text}
           </div>
-          <MessageNoteActions thread={thread} text={item.text} />
+          <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
         </li>
       );
     case "subagent_reports":
@@ -576,7 +676,9 @@ export function ChatEntry({
           <Suspense fallback={<div className="markdown plain">{item.text}</div>}>
             <ThreadMarkdown text={item.text} />
           </Suspense>
-          {!item.streaming && <MessageNoteActions thread={thread} text={item.text} />}
+          {!item.streaming && (
+            <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
+          )}
         </li>
       );
     case "tools":
@@ -1420,8 +1522,14 @@ export function ThreadConversation({
           </div>
         </div>
         {scroll.away && (
-          <button type="button" className="chat-jump" onClick={scroll.jump}>
-            Jump to latest
+          <button
+            type="button"
+            className="chat-jump"
+            aria-label="Jump to latest"
+            title="Jump to latest"
+            onClick={scroll.jump}
+          >
+            <ArrowDownIcon />
           </button>
         )}
       </div>

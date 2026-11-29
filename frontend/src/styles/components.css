@@ -114,6 +114,9 @@ button.sidebar-scrim,
 .tool-line,
 .subagent-wake-toggle,
 .markdown-code-action,
+.markdown-file-link,
+.turn-changes-chip,
+.chat-copy-button,
 .agent-add,
 .agent-catalog-list button {
   box-shadow: none;

@@ -86,6 +86,7 @@ export type ChatItem =
       text: string;
       origin?: "from_lead" | "from_subagents" | "from_routine" | "from_pr_review" | "from_pr_event" | "from_queue";
       attachments?: ChatAttachment[];
+      createdAt?: string;
     }
   | {
       kind: "subagent_reports";
@@ -100,6 +101,7 @@ export type ChatItem =
       key: string;
       text: string;
       streaming: boolean;
+      createdAt?: string;
     }
   | { kind: "tools"; key: string; calls: ToolCall[]; steps: WorkStep[]; active: boolean }
   // A harness's native step checklist (ACP/Codex plan, Claude TodoWrite, etc.),
@@ -350,6 +352,7 @@ export function buildThreadChat(
       if (final) {
         existing.text = boundedThreadText(text);
         existing.streaming = false;
+        if (at) existing.createdAt = at;
       } else if (existing.streaming) {
         existing.text = boundedThreadText(existing.text + text);
       }
@@ -361,6 +364,7 @@ export function buildThreadChat(
       key: `assistant-${key}`,
       text: boundedThreadText(known ?? text),
       streaming: known === undefined,
+      ...(at ? { createdAt: at } : {}),
     };
     assistants.set(key, item);
     items.push(item);
@@ -386,6 +390,7 @@ export function buildThreadChat(
             text: block.content ? boundedThreadText(block.content) : "",
             ...(block.origin ? { origin: block.origin.kind } : {}),
             attachments: chatAttachments(block.attachments),
+            ...(block.createdAt ? { createdAt: block.createdAt } : {}),
           });
         }
       } else if (block.kind === "error") {

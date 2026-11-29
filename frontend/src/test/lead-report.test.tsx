@@ -72,7 +72,13 @@ describe("Lead report in the subagent thread", () => {
     const items = buildThreadChat(t.blocks, "Running").items;
     expect(items.map((item) => item.kind)).toEqual(["user", "assistant", "lead_report", "assistant"]);
     expect(items[2]).toMatchObject({ status: "done", summary: "A Roman walks into a bar.", sent: true });
-    expect(items[3]).toEqual({ kind: "assistant", key: "assistant-a2", text: "A Roman walks into a bar.", streaming: false });
+    expect(items[3]).toEqual({
+      kind: "assistant",
+      key: "assistant-a2",
+      text: "A Roman walks into a bar.",
+      streaming: false,
+      createdAt: "2026-11-07T00:00:00Z",
+    });
   });
 
   it("marks refused or unfinished reports as not sent", () => {

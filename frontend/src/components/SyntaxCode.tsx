@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useDarkTheme } from "./ui/theme";
 
@@ -173,10 +173,12 @@ export function SyntaxTokenLine({
 export function CodeViewer({
   content,
   path,
+  highlightLine,
   maxHighlightedLines = 2_000,
 }: {
   content: string;
   path: string;
+  highlightLine?: number;
   maxHighlightedLines?: number;
 }) {
   const lines = useMemo(
@@ -186,6 +188,13 @@ export function CodeViewer({
   const language = languageForPath(path);
   const dark = useDarkTheme();
   const [tokens, setTokens] = useState<HighlightToken[][]>();
+  const highlightedRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (highlightLine && highlightedRef.current) {
+      highlightedRef.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [highlightLine, path]);
 
   useEffect(() => {
     let active = true;
@@ -219,16 +228,25 @@ export function CodeViewer({
         </small>
       </header>
       <div className="code-rows" role="table" aria-label={`Source of ${path}`}>
-        {lines.map((line, index) => (
-          <div className="code-row" role="row" key={index}>
-            <span className="code-gutter" aria-hidden="true">
-              {index + 1}
-            </span>
-            <code>
-              <SyntaxTokenLine tokens={tokens?.[index]} fallback={line} />
-            </code>
-          </div>
-        ))}
+        {lines.map((line, index) => {
+          const lineNumber = index + 1;
+          const isHighlighted = highlightLine === lineNumber;
+          return (
+            <div
+              className={`code-row${isHighlighted ? " is-highlighted" : ""}`}
+              role="row"
+              key={index}
+              ref={isHighlighted ? highlightedRef : undefined}
+            >
+              <span className="code-gutter" aria-hidden="true">
+                {lineNumber}
+              </span>
+              <code>
+                <SyntaxTokenLine tokens={tokens?.[index]} fallback={line} />
+              </code>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

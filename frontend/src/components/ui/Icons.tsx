@@ -320,3 +320,11 @@ export function WrapIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function ArrowDownIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 4.5v11M5.5 11.25 10 15.75l4.5-4.5" />
+    </Icon>
+  );
+}
