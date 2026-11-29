@@ -54,11 +54,14 @@ type claudeSession struct {
 
 	// streamMessage and streamTexts name partial text blocks so that deltas
 	// share an ID with the authoritative assistant message for that block.
-	streamMessage string
-	streamTexts   int
-	streamBlocks  map[int]string
-	messageTexts  map[string]int
-	lastAssistant bool
+	streamMessage       string
+	streamTexts         int
+	streamBlocks        map[int]string
+	messageTexts        map[string]int
+	streamThoughts      int
+	streamThoughtBlocks map[int]string
+	messageThoughts     map[string]int
+	lastAssistant       bool
 
 	prompts  map[string]*claudePrompt
 	byFrame  map[string]string
@@ -131,7 +134,7 @@ func RunClaudeStream(
 		Resume: true, ToolEvents: true, Permissions: config.Permissions,
 		InputRequests: config.Permissions, Heartbeat: false, OpaqueMetadata: true,
 		Commands: true, Models: true, Effort: true, ResolvedModel: true, Images: true,
-		ContextUsage: true, Notes: true,
+		ContextUsage: true, Thoughts: true, Notes: true,
 	}); err != nil {
 		return err
 	}
@@ -164,6 +167,7 @@ func RunClaudeStream(
 	session := &claudeSession{
 		stream: stream, rpc: NewJSONLinesLimit(child.stdout, child.stdin, claudeRecordLimit),
 		sessionID: resumeID, resuming: resumeID != "", streamBlocks: map[int]string{}, messageTexts: map[string]int{},
+		streamThoughtBlocks: map[int]string{}, messageThoughts: map[string]int{},
 		prompts: map[string]*claudePrompt{}, byFrame: map[string]string{}, retired: retiredPrompts{},
 		controls: map[string]string{}, modelRequests: map[string]string{},
 		trusted: config.MCPServers,
@@ -907,8 +911,9 @@ func (s *claudeSession) streamEvent(record map[string]json.RawMessage) error {
 			Type string `json:"type"`
 		} `json:"content_block"`
 		Delta struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
 		} `json:"delta"`
 	}
 	if field(record, "event", &event) != nil {
@@ -922,12 +927,24 @@ func (s *claudeSession) streamEvent(record map[string]json.RawMessage) error {
 		s.streamMessage = safeID(event.Message.ID, "")
 		s.streamTexts = 0
 		s.streamBlocks = map[int]string{}
+		s.streamThoughts = 0
+		s.streamThoughtBlocks = map[int]string{}
 	case "content_block_start":
 		if event.ContentBlock.Type == "text" && s.streamMessage != "" {
 			s.streamTexts++
 			s.streamBlocks[event.Index] = claudeBlockID(s.streamMessage, s.streamTexts)
+		} else if event.ContentBlock.Type == "thinking" && s.streamMessage != "" && s.stream.ThoughtsNegotiated() {
+			s.streamThoughts++
+			s.streamThoughtBlocks[event.Index] = claudeThoughtBlockID(s.streamMessage, s.streamThoughts)
 		}
 	case "content_block_delta":
+		if event.Delta.Type == "thinking_delta" {
+			id := s.streamThoughtBlocks[event.Index]
+			if event.Delta.Thinking == "" || id == "" {
+				return nil
+			}
+			return s.stream.WriteThoughtDelta(id, event.Delta.Thinking)
+		}
 		id := s.streamBlocks[event.Index]
 		if event.Delta.Type != "text_delta" || event.Delta.Text == "" || id == "" {
 			return nil
@@ -944,15 +961,20 @@ func claudeBlockID(message string, ordinal int) string {
 	return bounded(message, adapterproto.MaxIDBytes-12) + "-" + strconv.Itoa(ordinal)
 }
 
+func claudeThoughtBlockID(message string, ordinal int) string {
+	return bounded(message, adapterproto.MaxIDBytes-16) + "-t" + strconv.Itoa(ordinal)
+}
+
 func (s *claudeSession) assistant(record map[string]json.RawMessage) error {
 	var message struct {
 		ID      string `json:"id"`
 		Content []struct {
-			Type  string          `json:"type"`
-			Text  string          `json:"text"`
-			ID    string          `json:"id"`
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
+			Type     string          `json:"type"`
+			Text     string          `json:"text"`
+			Thinking string          `json:"thinking"`
+			ID       string          `json:"id"`
+			Name     string          `json:"name"`
+			Input    json.RawMessage `json:"input"`
 		} `json:"content"`
 		Usage *claudeUsage `json:"usage"`
 	}
@@ -973,6 +995,17 @@ func (s *claudeSession) assistant(record map[string]json.RawMessage) error {
 	base := safeID(message.ID, "claude-message-"+strconv.Itoa(s.turn))
 	for _, block := range message.Content {
 		switch block.Type {
+		case "thinking":
+			if block.Thinking == "" || !s.stream.ThoughtsNegotiated() {
+				continue
+			}
+			s.messageThoughts[base]++
+			if err := s.stream.WriteThoughtMessage(
+				claudeThoughtBlockID(base, s.messageThoughts[base]),
+				block.Thinking,
+			); err != nil {
+				return err
+			}
 		case "text":
 			if block.Text == "" {
 				continue

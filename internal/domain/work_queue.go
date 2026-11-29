@@ -80,7 +80,7 @@ const (
 )
 
 // WorkQueue is a standing lead's bounded, merge-driven coding task queue
-// (ADR 0070).
+// (ADR 0071).
 type WorkQueue struct {
 	GrantID               CoordinationGrantID
 	ProjectID             ProjectID

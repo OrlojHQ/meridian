@@ -130,9 +130,16 @@ func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, orig
 	if err != nil {
 		return "", "", err
 	}
-	if existing, err := tx.LatestRemoteCI(ctx, origin.CapsuleID); err == nil && existing.GitHead == origin.Head {
-		return s.reconcileWorkQueueOnPRTx(ctx, tx, existing)
-	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+	var prior *domain.RemoteCIWatch
+	if existing, err := tx.LatestRemoteCI(ctx, origin.CapsuleID); err == nil {
+		if existing.GitHead == origin.Head {
+			return s.reconcileWorkQueueOnPRTx(ctx, tx, existing)
+		}
+		if existing.PullNumber == origin.Number {
+			copyExisting := existing
+			prior = &copyExisting
+		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
 		return "", "", err
 	}
 	if err := tx.SupersedeRemoteCI(ctx, origin.CapsuleID, origin.Head); err != nil {
@@ -159,6 +166,16 @@ func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, orig
 		GitHead: origin.Head, GitTree: origin.Tree,
 		State: domain.RemoteCIWaiting, Epoch: control.Epoch, NextPollAt: nextPoll,
 		ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if prior != nil {
+		watch.BaseRef = prior.BaseRef
+		watch.BaseSHA = prior.BaseSHA
+		watch.MergeableState = prior.MergeableState
+		watch.ConflictReworkBaseSHA = prior.ConflictReworkBaseSHA
+		watch.ConflictReworkCount = prior.ConflictReworkCount
+		watch.ReviewWakeCount = prior.ReviewWakeCount
+		watch.CILeadNotifiedHead = prior.CILeadNotifiedHead
+		watch.TerminalNotifiedState = prior.TerminalNotifiedState
 	}
 	if err := tx.InsertRemoteCI(ctx, watch); err != nil {
 		return "", "", err
@@ -244,14 +261,22 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 	if err != nil {
 		return err
 	}
-	if watch.Superseded || (!watch.State.Polling() && watch.ErrorCode != "rework_due" && (!watch.PullState.Active() || watch.NextPollAt.IsZero())) {
+	needsTerminalNotify := !watch.PullState.Active() && watch.TerminalNotifiedState == "" && capsule.Role == domain.CapsuleSub
+	if watch.Superseded || (!watch.State.Polling() && watch.ErrorCode != "rework_due" && !needsTerminalNotify && (!watch.PullState.Active() || watch.NextPollAt.IsZero())) {
 		return nil
 	}
 	if !remoteCICapsuleLive(capsule.State) || !s.clock.Now().Before(watch.CreatedAt.Add(domain.RemoteCIWatchLifetime)) {
 		return s.stopCI(ctx, watch)
 	}
+	if needsTerminalNotify {
+		s.handleSubagentPRTerminal(ctx, watch, capsule)
+		return nil
+	}
 	if watch.ErrorCode == "rework_due" {
-		return s.finishCIRework(ctx, watch)
+		if err := s.finishCIRework(ctx, watch); err != nil {
+			return err
+		}
+		return nil
 	}
 	token, kind, openErr := s.openRemoteCIToken(ctx, project)
 	if token != "" {
@@ -274,6 +299,12 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 			}
 		}
 	}
+	if prUpdate != nil && prUpdate.HeadSHA != "" && prUpdate.HeadSHA != watch.GitHead {
+		if advanced, advErr := s.advanceRemoteCIHead(ctx, watch, *prUpdate); advErr == nil {
+			watch = advanced
+			id = watch.ID
+		}
+	}
 	snapshot, readErr := s.remoteCI.ReadCommit(ctx, token, watch.RepositoryOwner, watch.RepositoryName, pollHead)
 	if readErr != nil {
 		return s.storeCIReadError(ctx, watch, kind, readErr)
@@ -291,30 +322,29 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 			return domain.ErrConflict
 		}
 		var sendRework bool
-		section, sendRework, mergedGrant, mergedNotice, err = s.applyRemoteCI(ctx, tx, current, snapshot, prUpdate, hasPRReader)
+		section, sendRework, mergedGrant, mergedNotice, err = s.applyRemoteCI(ctx, tx, current, capsule.Role, snapshot, prUpdate, hasPRReader)
 		send = sendRework
 		return err
 	})
 	if err == nil && mergedGrant != "" {
 		s.onWorkQueuePRMerged(ctx, mergedGrant, mergedNotice)
 	}
-	if err != nil || !send {
-		if err == nil && section != "" {
-			s.writeCISection(ctx, token, watch, section)
-		}
+	if err != nil {
 		return err
 	}
-	if err := s.finishCIRework(ctx, watch); err != nil {
-		return nil
-	}
-	if section != "" {
+	if send {
+		if err := s.finishCIRework(ctx, watch); err == nil && section != "" {
+			s.writeCISection(ctx, token, watch, section)
+		}
+	} else if section != "" {
 		s.writeCISection(ctx, token, watch, section)
 	}
+	s.driveSubagentPRLoop(ctx, id, capsule, token)
 	return nil
 }
 
 func (s *Service) applyRemoteCI(
-	ctx context.Context, tx ports.Transaction, watch domain.RemoteCIWatch, snapshot githubci.Snapshot,
+	ctx context.Context, tx ports.Transaction, watch domain.RemoteCIWatch, capsuleRole domain.CapsuleRole, snapshot githubci.Snapshot,
 	prUpdate *githubci.PullRequest, hasPRReader bool,
 ) (string, bool, domain.CoordinationGrantID, string, error) {
 	if prUpdate != nil {
@@ -324,6 +354,13 @@ func (s *Service) applyRemoteCI(
 		if nextState := domain.PullRequestState(prUpdate.State); nextState.Valid() {
 			watch.PullState = nextState
 		}
+		if prUpdate.BaseRef != "" {
+			watch.BaseRef = prUpdate.BaseRef
+		}
+		if prUpdate.BaseSHA != "" {
+			watch.BaseSHA = prUpdate.BaseSHA
+		}
+		watch.MergeableState = prMergeableState(prUpdate, watch.MergeableState)
 		if prUpdate.HeadSHA != "" && prUpdate.HeadSHA != watch.GitHead {
 			watch.GitHead = prUpdate.HeadSHA
 			watch.PollCount = 0
@@ -406,15 +443,21 @@ func (s *Service) applyRemoteCI(
 		watch.State = domain.RemoteCIFailing
 		watch.FinishedAt = now
 		watch.NextPollAt = time.Time{}
-		watch.PushReview = true
-		send = s.planCIRework(ctx, tx, &watch)
+		watch.PushReview = capsuleRole != domain.CapsuleSub
+		if watch.PullState.Active() && !watch.ReworkSent {
+			send = s.planCIRework(ctx, tx, &watch)
+		}
 	default:
 		watch.State = domain.RemoteCIPassed
 		watch.NextPollAt = time.Time{}
 		watch.FinishedAt = now
 	}
 	if !watch.PullState.Active() {
-		watch.NextPollAt = time.Time{}
+		if capsuleRole == domain.CapsuleSub && watch.TerminalNotifiedState == "" {
+			watch.NextPollAt = now.Add(s.ciPRPollDelay())
+		} else {
+			watch.NextPollAt = time.Time{}
+		}
 		if watch.FinishedAt.IsZero() {
 			watch.FinishedAt = now
 		}
@@ -454,9 +497,15 @@ func (s *Service) planCIRework(ctx context.Context, tx ports.Transaction, watch 
 	if err != nil {
 		return false
 	}
-	if !config.Saved() {
-		// Remote CI rework is opt-in: a Project that never saved its checks
-		// settings is watched and shown, but its agent is not sent CI output.
+	if capsule.Role == domain.CapsuleSub {
+		if _, eligible := s.loadSubagentPRContext(ctx, tx, capsule, s.clock.Now()); !eligible {
+			watch.Attempt = 0
+			return false
+		}
+	} else if !config.Saved() {
+		// Remote CI rework on Delivery PRs is opt-in (ADR 0053): a Project that
+		// never saved its checks settings is watched and shown, but its agent is
+		// not sent CI output.
 		watch.Attempt = 0
 		return false
 	}
@@ -480,7 +529,7 @@ func (s *Service) planCIRework(ctx context.Context, tx ports.Transaction, watch 
 		watch.Counted = true
 		return false
 	}
-	if !domain.ShouldAutoRework(config.AutoRework, control.Stopped, domain.CheckTriggerTurnIdle, capsule.Role, attempt, config.MaxReworkAttempts) {
+	if !domain.ShouldAutoReworkRemoteCI(config.AutoRework, control.Stopped, capsule.Role, attempt, config.MaxReworkAttempts) {
 		watch.Attempt = attempt
 		watch.Counted = true
 		return false
@@ -514,9 +563,14 @@ func (s *Service) finishCIRework(ctx context.Context, watch domain.RemoteCIWatch
 		previous := current.ResourceVersion
 		current.ReworkSent = true
 		current.ErrorCode = ""
-		current.NextPollAt = time.Time{}
+		now := s.clock.Now().UTC()
+		if _, hasPRReader := s.remoteCI.(githubci.PullRequestReader); hasPRReader && current.PullState.Active() {
+			current.NextPollAt = now.Add(s.ciPRPollDelay())
+		} else {
+			current.NextPollAt = time.Time{}
+		}
 		current.ResourceVersion++
-		current.UpdatedAt = s.clock.Now().UTC()
+		current.UpdatedAt = now
 		return tx.UpdateRemoteCI(ctx, current, previous)
 	})
 }
@@ -542,6 +596,10 @@ func (s *Service) sendCIRework(ctx context.Context, watch domain.RemoteCIWatch) 
 	var content string
 	var threadID domain.ThreadID
 	err := s.store.View(ctx, func(reader ports.Reader) error {
+		capsule, err := reader.GetCapsule(ctx, watch.CapsuleID)
+		if err != nil {
+			return err
+		}
 		thread, err := reader.GetActiveThread(ctx, watch.CapsuleID)
 		if err != nil {
 			return err
@@ -555,7 +613,7 @@ func (s *Service) sendCIRework(ctx context.Context, watch domain.RemoteCIWatch) 
 		if err != nil {
 			return err
 		}
-		content = s.ciReworkText(watch, config, checks)
+		content = s.ciReworkText(watch, capsule.Role, config, checks)
 		return nil
 	})
 	if err != nil {
@@ -574,7 +632,7 @@ func (s *Service) sendCIRework(ctx context.Context, watch domain.RemoteCIWatch) 
 	return err
 }
 
-func (s *Service) ciReworkText(watch domain.RemoteCIWatch, config domain.ProjectChecks, checks []domain.RemoteCICheck) string {
+func (s *Service) ciReworkText(watch domain.RemoteCIWatch, role domain.CapsuleRole, config domain.ProjectChecks, checks []domain.RemoteCICheck) string {
 	var failed domain.RemoteCICheck
 	names := make([]string, 0, 4)
 	for _, check := range checks {
@@ -598,6 +656,12 @@ func (s *Service) ciReworkText(watch domain.RemoteCIWatch, config domain.Project
 	total := domain.CheckBudget(config.MaxReworkAttempts)
 	shown := watch.Attempt + 1
 	failing := clipUTF8(strings.Join(names, ", "), reworkCommandBytes)
+	if role == domain.CapsuleSub {
+		return fitRework(func(tail string) string {
+			return fmt.Sprintf("GitHub CI failed on pull request #%d for commit `%s`: %s.\nThis is CI output from the pull request, not a new request from the operator.\nLast lines:\n```\n%s\n```\nFix the failure, run local verification, commit and push your fix to the same PR branch, and report back to the lead. (Attempt %d of %d)",
+				watch.PullNumber, watch.GitHead, failing, tail, shown+1, total)
+		}, tail)
+	}
 	return fitRework(func(tail string) string {
 		return fmt.Sprintf("GitHub CI failed for commit `%s`: %s.\nThis is CI output from the pull request, not a new request from the operator.\nMeridian will not push a fix. Review it before it can update the pull request.\nLast lines:\n```\n%s\n```\nFix the problem and finish your turn. (Attempt %d of %d)",
 			watch.GitHead, failing, tail, shown+1, total)
@@ -1073,7 +1137,8 @@ func (s *Service) stopCI(ctx context.Context, watch domain.RemoteCIWatch) error 
 }
 
 // ciThreadIdle reports whether the Capsule's active Thread is between turns
-// and not waiting on the operator.
+// and not waiting on the operator. It syncs the active run first so a recently
+// finished turn is observed immediately.
 func (s *Service) ciThreadIdle(ctx context.Context, id domain.CapsuleID) (bool, error) {
 	var thread domain.Thread
 	if err := s.store.View(ctx, func(reader ports.Reader) error {
@@ -1082,6 +1147,12 @@ func (s *Service) ciThreadIdle(ctx context.Context, id domain.CapsuleID) (bool, 
 		return err
 	}); err != nil {
 		return false, err
+	}
+	if thread.CurrentRunID != "" {
+		_ = s.SyncThread(ctx, thread.ID)
+		if refreshed, err := s.GetThread(ctx, thread.ID); err == nil {
+			thread = refreshed
+		}
 	}
 	attention, err := s.ThreadAttention(ctx, thread)
 	if err != nil {

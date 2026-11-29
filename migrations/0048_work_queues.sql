@@ -1,4 +1,4 @@
--- Standing lead merge-driven work queues (ADR 0070).
+-- Standing lead merge-driven work queues (ADR 0071).
 --
 -- A standing lead's CoordinationGrant may hold at most one bounded work queue
 -- of ordered coding tasks. Item prompts, optional GitHub issue references, and

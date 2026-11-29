@@ -157,6 +157,7 @@ type Reader interface {
 	ListRemoteCIChecks(context.Context, domain.RemoteCIWatchID) ([]domain.RemoteCICheck, error)
 	ListDueRemoteCI(context.Context, time.Time, int) ([]domain.RemoteCIWatch, error)
 	CountRemoteCIFailures(context.Context, domain.CapsuleID, int64) (int, error)
+	ListProcessedPRFeedback(context.Context, domain.CapsuleID, int64) (map[string]domain.PRFeedbackOutcome, error)
 	// Routines (ADR 0057).
 	GetRoutine(context.Context, domain.RoutineID) (domain.Routine, error)
 	ListRoutines(context.Context, domain.ProjectID) ([]domain.Routine, error)
@@ -189,7 +190,7 @@ type Reader interface {
 	ListThreadNoteProposals(context.Context, domain.ThreadID, int) ([]domain.NoteProposal, error)
 	ListExpiredNoteProposals(context.Context, time.Time, int) ([]domain.NoteProposal, error)
 	GetThreadNotes(context.Context, domain.ThreadID) (domain.ThreadNotes, error)
-	// Standing lead work queues (ADR 0070).
+	// Standing lead work queues (ADR 0071).
 	GetWorkQueue(context.Context, domain.CoordinationGrantID) (domain.WorkQueue, error)
 	GetWorkQueueItem(context.Context, domain.WorkQueueItemID) (domain.WorkQueueItem, error)
 	ListWorkQueueItems(context.Context, domain.CoordinationGrantID) ([]domain.WorkQueueItem, error)
@@ -328,6 +329,7 @@ type Transaction interface {
 	UpdateRemoteCI(context.Context, domain.RemoteCIWatch, domain.ResourceVersion) error
 	ReplaceRemoteCIChecks(context.Context, domain.RemoteCIWatchID, []domain.RemoteCICheck) error
 	SupersedeRemoteCI(context.Context, domain.CapsuleID, string) error
+	RecordPRFeedback(context.Context, domain.CapsuleID, int64, string, domain.PRFeedbackOutcome, time.Time) error
 	InsertRoutine(context.Context, domain.Routine) error
 	UpdateRoutine(context.Context, domain.Routine, domain.ResourceVersion) error
 	DeleteRoutine(context.Context, domain.RoutineID) error
@@ -344,7 +346,7 @@ type Transaction interface {
 	InsertNoteProposal(context.Context, domain.NoteProposal) error
 	UpdateNoteProposal(context.Context, domain.NoteProposal, domain.ResourceVersion) error
 	PutThreadNotes(context.Context, domain.ThreadNotes) error
-	// Standing lead work queues (ADR 0070). expected == 0 inserts.
+	// Standing lead work queues (ADR 0071). expected == 0 inserts.
 	PutWorkQueue(context.Context, domain.WorkQueue, domain.ResourceVersion) error
 	InsertWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem, domain.ResourceVersion) error

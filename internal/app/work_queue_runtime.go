@@ -15,7 +15,7 @@ import (
 )
 
 // Work queue runtime: PR merge reconciliation, subagent binding, lead
-// advancement wakes, and coordination mailbox handlers (ADR 0070).
+// advancement wakes, and coordination mailbox handlers (ADR 0071).
 
 // reconcileWorkQueueOnPRTx updates any work queue item bound to watch.CapsuleID
 // when a pull request is discovered, merged, or closed. Returns the item's

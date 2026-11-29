@@ -1197,6 +1197,13 @@ func (r *scopedReader) CountRemoteCIFailures(ctx context.Context, id domain.Caps
 	return r.inner.CountRemoteCIFailures(ctx, id, epoch)
 }
 
+func (r *scopedReader) ListProcessedPRFeedback(ctx context.Context, id domain.CapsuleID, pullNumber int64) (map[string]domain.PRFeedbackOutcome, error) {
+	if err := r.capsule(ctx, id); err != nil {
+		return nil, err
+	}
+	return r.inner.ListProcessedPRFeedback(ctx, id, pullNumber)
+}
+
 func (r *scopedReader) filterCheckRuns(ctx context.Context, items []domain.CheckRun) ([]domain.CheckRun, error) {
 	var allowed []domain.CheckRun
 	for _, item := range items {
@@ -1866,6 +1873,15 @@ func (t *scopedTx) SupersedeRemoteCI(ctx context.Context, id domain.CapsuleID, k
 		return err
 	}
 	return t.tx.SupersedeRemoteCI(ctx, id, keepHead)
+}
+
+func (t *scopedTx) RecordPRFeedback(
+	ctx context.Context, id domain.CapsuleID, pullNumber int64, feedbackID string, outcome domain.PRFeedbackOutcome, at time.Time,
+) error {
+	if err := t.capsule(ctx, id); err != nil {
+		return err
+	}
+	return t.tx.RecordPRFeedback(ctx, id, pullNumber, feedbackID, outcome, at)
 }
 
 func (t *scopedTx) DeleteDeliveryCheckGates(ctx context.Context, id domain.CapsuleID) error {

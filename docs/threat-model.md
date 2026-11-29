@@ -2284,10 +2284,52 @@ Residual risks:
   turn off **Auto-approve in-Capsule tool permissions** and/or
   **Give Capsules a GitHub App token** under **Settings → General**.
 
-### Standing lead work queues (ADR 0070)
+### Closed-loop subagent pull requests (ADR 0070)
+
+`meridiand` wakes idle subagent Capsules and their standing leads from GitHub
+PR signals on open subagent PRs: CI failures, PR review comments, merge
+conflicts, and terminal merge/close transitions. Controls and boundaries:
+
+- **No auto-merge.** Meridian never merges a PR or pushes directly to a default
+  branch; merging remains human-initiated on GitHub.
+- **Collaborator authorization before untrusted review text enters a Capsule.**
+  Before any PR review or comment is delivered to a subagent, `meridiand`
+  queries the author's GitHub repository permission and accepts only `admin`,
+  `maintain`, or `write`. Bot accounts (including the Station's own GitHub App)
+  and permission lookup errors fail closed, are recorded as ignored by ID only,
+  and write a denied `subagent_pr.review_wake` audit record without exposing
+  comment text to any agent.
+- **Prompt framing and encrypted-only storage.** CI tails and PR review bodies
+  are sanitized, secret-redacted, size-capped, and wrapped as external GitHub
+  input inside encrypted Thread transcripts (`from_pr_review` / `from_pr_event`
+  provenance). Plaintext SQLite tables (`remote_ci_pr_feedback`), events, audit
+  records, and notifications store IDs and outcomes only—never comment text or
+  usernames.
+- **Bounded unattended spend and immediate stop.** CI rework uses the Project's
+  `maxReworkAttempts` budget; PR review wakes are capped at 5 per PR and
+  conflict rebases at 3 per PR (at most once per base SHA). All closed-loop
+  wakes require an active link, a usable `CoordinationGrant` (respecting ADR
+  0059's `unattendedLimit` and revocation), and halt immediately when **Stop
+  auto-fix** is set.
+- **Safe post-merge cleanup.** Only unpromoted, idle subagents whose PR reached
+  `merged` are eligible for automatic archival and Capsule deletion; encrypted
+  Thread history is preserved.
+
+Residual risks:
+
+- A compromised or malicious repository collaborator with write+ permission can
+  inject prompt instructions via a PR review comment into a subagent Capsule.
+  The Capsule isolation boundary, one-repository short-lived GitHub App token,
+  wake caps, and lack of merge authority bound the blast radius.
+- CI check summaries and annotations are untrusted output from the repository's
+  CI workflows; a compromised workflow could steer a subagent during CI rework
+  within its single-repository Capsule boundary. Operators can disable Project
+  auto-rework or click **Stop auto-fix** on any Capsule.
+
+### Standing lead work queues (ADR 0071)
 
 A standing lead may hold one bounded work queue driven by pull request merges
-(ADR 0070). Controls and boundaries:
+(ADR 0071). Controls and boundaries:
 
 - **No bypass of grant or unattended budgets.** Queue advancement never
   updates `coordination_grants.last_operator_at`. When a grant lapses past

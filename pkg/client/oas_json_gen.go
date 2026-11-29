@@ -47755,6 +47755,10 @@ func (s *ThreadAdapterEventType) Decode(d *jx.Decoder) error {
 		*s = ThreadAdapterEventTypeAssistantDelta
 	case ThreadAdapterEventTypeAssistantMessage:
 		*s = ThreadAdapterEventTypeAssistantMessage
+	case ThreadAdapterEventTypeThoughtDelta:
+		*s = ThreadAdapterEventTypeThoughtDelta
+	case ThreadAdapterEventTypeThoughtMessage:
+		*s = ThreadAdapterEventTypeThoughtMessage
 	case ThreadAdapterEventTypeToolStart:
 		*s = ThreadAdapterEventTypeToolStart
 	case ThreadAdapterEventTypeToolResult:
@@ -51719,6 +51723,10 @@ func (s *ThreadOriginKind) Decode(d *jx.Decoder) error {
 		*s = ThreadOriginKindFromSubagents
 	case ThreadOriginKindFromRoutine:
 		*s = ThreadOriginKindFromRoutine
+	case ThreadOriginKindFromPrReview:
+		*s = ThreadOriginKindFromPrReview
+	case ThreadOriginKindFromPrEvent:
+		*s = ThreadOriginKindFromPrEvent
 	case ThreadOriginKindFromQueue:
 		*s = ThreadOriginKindFromQueue
 	default:
@@ -51761,6 +51769,8 @@ func (s *ThreadOriginSource) Decode(d *jx.Decoder) error {
 		*s = ThreadOriginSourceCoordination
 	case ThreadOriginSourceRoutine:
 		*s = ThreadOriginSourceRoutine
+	case ThreadOriginSourceRemoteCi:
+		*s = ThreadOriginSourceRemoteCi
 	case ThreadOriginSourceWorkQueue:
 		*s = ThreadOriginSourceWorkQueue
 	default:

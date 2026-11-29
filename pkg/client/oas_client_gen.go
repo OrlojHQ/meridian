@@ -31,7 +31,7 @@ func trimTrailingSlashes(u *url.URL) {
 type Invoker interface {
 	// AddWorkQueueItem invokes addWorkQueueItem operation.
 	//
-	// Appends a bounded coding task to a standing lead's work queue (ADR 0070). Prompt text and optional
+	// Appends a bounded coding task to a standing lead's work queue (ADR 0071). Prompt text and optional
 	// issue reference are stored encrypted at rest.
 	//
 	// POST /threads/{threadId}/work-queue/items
@@ -658,7 +658,7 @@ type Invoker interface {
 	// GetThreadWorkQueue invokes getThreadWorkQueue operation.
 	//
 	// Returns the standing lead's bounded coding work queue and its ordered items, decrypting stored item
-	// prompts for the authenticated owner (ADR 0070). Returns 404 when the Thread is not a lead.
+	// prompts for the authenticated owner (ADR 0071). Returns 404 when the Thread is not a lead.
 	//
 	// GET /threads/{threadId}/work-queue
 	GetThreadWorkQueue(ctx context.Context, params GetThreadWorkQueueParams) (GetThreadWorkQueueRes, error)
@@ -1079,7 +1079,7 @@ type Invoker interface {
 	RenameCapsule(ctx context.Context, request *RenameCapsuleRequest, params RenameCapsuleParams) (RenameCapsuleRes, error)
 	// ReorderWorkQueue invokes reorderWorkQueue operation.
 	//
-	// Replaces the position order of every item in a standing lead's work queue (ADR 0070).
+	// Replaces the position order of every item in a standing lead's work queue (ADR 0071).
 	//
 	// POST /threads/{threadId}/work-queue/reorder
 	ReorderWorkQueue(ctx context.Context, request *ReorderWorkQueueRequest, params ReorderWorkQueueParams) (ReorderWorkQueueRes, error)
@@ -1376,14 +1376,14 @@ type Invoker interface {
 	// UpdateThreadWorkQueue invokes updateThreadWorkQueue operation.
 	//
 	// Updates maxConcurrent, failurePauseThreshold, or paused state on a standing lead's work queue (ADR
-	// 0070). Resuming clears the pause reason and resets consecutive failures.
+	// 0071). Resuming clears the pause reason and resets consecutive failures.
 	//
 	// PATCH /threads/{threadId}/work-queue
 	UpdateThreadWorkQueue(ctx context.Context, request *UpdateWorkQueueRequest, params UpdateThreadWorkQueueParams) (UpdateThreadWorkQueueRes, error)
 	// UpdateWorkQueueItem invokes updateWorkQueueItem operation.
 	//
 	// Edits a queued item's title, prompt, issue reference, harness/model, or after dependency, or
-	// transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0070).
+	// transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0071).
 	//
 	// PATCH /threads/{threadId}/work-queue/items/{itemId}
 	UpdateWorkQueueItem(ctx context.Context, request *UpdateWorkQueueItemRequest, params UpdateWorkQueueItemParams) (UpdateWorkQueueItemRes, error)
@@ -1447,7 +1447,7 @@ func (c *Client) requestURL(ctx context.Context) *url.URL {
 
 // AddWorkQueueItem invokes addWorkQueueItem operation.
 //
-// Appends a bounded coding task to a standing lead's work queue (ADR 0070). Prompt text and optional
+// Appends a bounded coding task to a standing lead's work queue (ADR 0071). Prompt text and optional
 // issue reference are stored encrypted at rest.
 //
 // POST /threads/{threadId}/work-queue/items
@@ -13626,7 +13626,7 @@ func (c *Client) sendGetThreadNotes(ctx context.Context, params GetThreadNotesPa
 // GetThreadWorkQueue invokes getThreadWorkQueue operation.
 //
 // Returns the standing lead's bounded coding work queue and its ordered items, decrypting stored item
-// prompts for the authenticated owner (ADR 0070). Returns 404 when the Thread is not a lead.
+// prompts for the authenticated owner (ADR 0071). Returns 404 when the Thread is not a lead.
 //
 // GET /threads/{threadId}/work-queue
 func (c *Client) GetThreadWorkQueue(ctx context.Context, params GetThreadWorkQueueParams) (GetThreadWorkQueueRes, error) {
@@ -22204,7 +22204,7 @@ func (c *Client) sendRenameCapsule(ctx context.Context, request *RenameCapsuleRe
 
 // ReorderWorkQueue invokes reorderWorkQueue operation.
 //
-// Replaces the position order of every item in a standing lead's work queue (ADR 0070).
+// Replaces the position order of every item in a standing lead's work queue (ADR 0071).
 //
 // POST /threads/{threadId}/work-queue/reorder
 func (c *Client) ReorderWorkQueue(ctx context.Context, request *ReorderWorkQueueRequest, params ReorderWorkQueueParams) (ReorderWorkQueueRes, error) {
@@ -28560,7 +28560,7 @@ func (c *Client) sendUpdateRoutine(ctx context.Context, request *UpdateRoutineRe
 // UpdateThreadWorkQueue invokes updateThreadWorkQueue operation.
 //
 // Updates maxConcurrent, failurePauseThreshold, or paused state on a standing lead's work queue (ADR
-// 0070). Resuming clears the pause reason and resets consecutive failures.
+// 0071). Resuming clears the pause reason and resets consecutive failures.
 //
 // PATCH /threads/{threadId}/work-queue
 func (c *Client) UpdateThreadWorkQueue(ctx context.Context, request *UpdateWorkQueueRequest, params UpdateThreadWorkQueueParams) (UpdateThreadWorkQueueRes, error) {
@@ -28710,7 +28710,7 @@ func (c *Client) sendUpdateThreadWorkQueue(ctx context.Context, request *UpdateW
 // UpdateWorkQueueItem invokes updateWorkQueueItem operation.
 //
 // Edits a queued item's title, prompt, issue reference, harness/model, or after dependency, or
-// transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0070).
+// transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0071).
 //
 // PATCH /threads/{threadId}/work-queue/items/{itemId}
 func (c *Client) UpdateWorkQueueItem(ctx context.Context, request *UpdateWorkQueueItemRequest, params UpdateWorkQueueItemParams) (UpdateWorkQueueItemRes, error) {

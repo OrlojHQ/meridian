@@ -185,13 +185,87 @@ export function activePlanFocus(plan: ThreadPlan | undefined): string | undefine
   return active.activeTitle || active.title;
 }
 
+// extractThoughtHeading finds the most recent markdown heading or standalone
+// bold title inside a model's thought text (e.g. "**Checking tool CSS**").
+export function extractThoughtHeading(text: string): string | undefined {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let latest: string | undefined;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const bold = /^\*\*([^*]{2,120})\*\*:?$/.exec(line);
+    if (bold) {
+      latest = safeInline(bold[1]).trim();
+      continue;
+    }
+    const heading = /^#{1,4}\s+(.{2,120})$/.exec(line);
+    if (heading) {
+      latest = safeInline(heading[1].replace(/\*\*/g, "")).trim();
+    }
+  }
+  if (!latest) return undefined;
+  return latest.length > 80 ? `${latest.slice(0, 79)}…` : latest;
+}
+
+// thoughtPreview returns a concise one-line preview for a collapsed thought row.
+export function thoughtPreview(text: string): string {
+  const heading = extractThoughtHeading(text);
+  if (heading) return heading;
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const line = safeInline(raw.replace(/^[-*#>\s]+/, "").replace(/\*\*/g, "")).trim();
+    if (line) return line.length > 88 ? `${line.slice(0, 87)}…` : line;
+  }
+  return "";
+}
+
+function basenameOf(value: string): string {
+  const trimmed = value.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 && slash < trimmed.length - 1 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+function summarizeToolJSON(name: string, payload: Record<string, unknown>): string | undefined {
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = payload[key];
+      if (typeof value === "string" && value.trim()) return safeInline(value).trim();
+    }
+    return undefined;
+  };
+  const explicit = pick("toolSummary", "description", "title");
+  if (explicit) return explicit;
+  const lower = name.toLowerCase();
+  const file = pick("file_path", "filePath", "path", "target_file", "filename");
+  const pattern = pick("pattern", "query", "q", "regex", "glob");
+  const command = pick("command", "cmd", "commandLine", "CommandLine");
+  const url = pick("url", "uri");
+  if (/read|view|cat|open/.test(lower) && file) return `Reading ${basenameOf(file)}`;
+  if (/edit|write|patch|replace|create/.test(lower) && file) return `Editing ${basenameOf(file)}`;
+  if (/grep|search|find|glob|rg/.test(lower) && (pattern || file)) {
+    return `Searching ${pattern ?? basenameOf(file!)}`;
+  }
+  if (/bash|shell|exec|command|terminal|run/.test(lower) && command) return `Running ${command}`;
+  if (/fetch|web|browse/.test(lower) && (url || pattern)) return `Fetching ${url ?? pattern}`;
+  const detail = command ?? (file ? basenameOf(file) : undefined) ?? pattern ?? url;
+  return detail ? `${name}: ${detail}` : undefined;
+}
+
 // formatToolFocus produces a concise live focus line for a currently running
 // tool when no in-progress plan step is active.
 export function formatToolFocus(name: string, summary: string): string | undefined {
   const cleanName = safeInline(name).trim();
   if (!cleanName) return undefined;
   const cleanSummary = safeInline(summary).trim();
-  if (!cleanSummary || cleanSummary.startsWith("{") || cleanSummary.startsWith("[")) {
+  if (!cleanSummary) return `Running ${cleanName}`;
+  if (cleanSummary.startsWith("{")) {
+    const parsed = extractJSONObject(summary);
+    if (parsed) {
+      const human = summarizeToolJSON(cleanName, parsed);
+      if (human) return human.length > 88 ? `${human.slice(0, 87)}…` : human;
+    }
+    return `Running ${cleanName}`;
+  }
+  if (cleanSummary.startsWith("[")) {
     return `Running ${cleanName}`;
   }
   const combined = cleanSummary.toLowerCase().startsWith(cleanName.toLowerCase())

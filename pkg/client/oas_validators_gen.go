@@ -13508,6 +13508,10 @@ func (s ThreadAdapterEventType) Validate() error {
 		return nil
 	case "assistant_message":
 		return nil
+	case "thought_delta":
+		return nil
+	case "thought_message":
+		return nil
 	case "tool_start":
 		return nil
 	case "tool_result":
@@ -15714,6 +15718,10 @@ func (s ThreadOriginKind) Validate() error {
 		return nil
 	case "from_routine":
 		return nil
+	case "from_pr_review":
+		return nil
+	case "from_pr_event":
+		return nil
 	case "from_queue":
 		return nil
 	default:
@@ -15726,6 +15734,8 @@ func (s ThreadOriginSource) Validate() error {
 	case "coordination":
 		return nil
 	case "routine":
+		return nil
+	case "remote_ci":
 		return nil
 	case "work_queue":
 		return nil

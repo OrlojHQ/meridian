@@ -1010,7 +1010,7 @@ export const makeThreadLead = <ThrowOnError extends boolean = false>(options: Op
 /**
  * Get a standing lead's merge-driven work queue
  *
- * Returns the standing lead's bounded coding work queue and its ordered items, decrypting stored item prompts for the authenticated owner (ADR 0070). Returns 404 when the Thread is not a lead.
+ * Returns the standing lead's bounded coding work queue and its ordered items, decrypting stored item prompts for the authenticated owner (ADR 0071). Returns 404 when the Thread is not a lead.
  */
 export const getThreadWorkQueue = <ThrowOnError extends boolean = false>(options: Options<GetThreadWorkQueueData, ThrowOnError>): RequestResult<GetThreadWorkQueueResponses, GetThreadWorkQueueErrors, ThrowOnError> => (options.client ?? client).get<GetThreadWorkQueueResponses, GetThreadWorkQueueErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1021,7 +1021,7 @@ export const getThreadWorkQueue = <ThrowOnError extends boolean = false>(options
 /**
  * Update work queue settings or pause/resume the queue
  *
- * Updates maxConcurrent, failurePauseThreshold, or paused state on a standing lead's work queue (ADR 0070). Resuming clears the pause reason and resets consecutive failures.
+ * Updates maxConcurrent, failurePauseThreshold, or paused state on a standing lead's work queue (ADR 0071). Resuming clears the pause reason and resets consecutive failures.
  */
 export const updateThreadWorkQueue = <ThrowOnError extends boolean = false>(options: Options<UpdateThreadWorkQueueData, ThrowOnError>): RequestResult<UpdateThreadWorkQueueResponses, UpdateThreadWorkQueueErrors, ThrowOnError> => (options.client ?? client).patch<UpdateThreadWorkQueueResponses, UpdateThreadWorkQueueErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1036,7 +1036,7 @@ export const updateThreadWorkQueue = <ThrowOnError extends boolean = false>(opti
 /**
  * Add a coding task to a standing lead's work queue
  *
- * Appends a bounded coding task to a standing lead's work queue (ADR 0070). Prompt text and optional issue reference are stored encrypted at rest.
+ * Appends a bounded coding task to a standing lead's work queue (ADR 0071). Prompt text and optional issue reference are stored encrypted at rest.
  */
 export const addWorkQueueItem = <ThrowOnError extends boolean = false>(options: Options<AddWorkQueueItemData, ThrowOnError>): RequestResult<AddWorkQueueItemResponses, AddWorkQueueItemErrors, ThrowOnError> => (options.client ?? client).post<AddWorkQueueItemResponses, AddWorkQueueItemErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1051,7 +1051,7 @@ export const addWorkQueueItem = <ThrowOnError extends boolean = false>(options: 
 /**
  * Edit a queued task or change its state
  *
- * Edits a queued item's title, prompt, issue reference, harness/model, or after dependency, or transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0070).
+ * Edits a queued item's title, prompt, issue reference, harness/model, or after dependency, or transitions its state (skip/cancel, manual done, or retry back to queued) (ADR 0071).
  */
 export const updateWorkQueueItem = <ThrowOnError extends boolean = false>(options: Options<UpdateWorkQueueItemData, ThrowOnError>): RequestResult<UpdateWorkQueueItemResponses, UpdateWorkQueueItemErrors, ThrowOnError> => (options.client ?? client).patch<UpdateWorkQueueItemResponses, UpdateWorkQueueItemErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1066,7 +1066,7 @@ export const updateWorkQueueItem = <ThrowOnError extends boolean = false>(option
 /**
  * Reorder items in a standing lead's work queue
  *
- * Replaces the position order of every item in a standing lead's work queue (ADR 0070).
+ * Replaces the position order of every item in a standing lead's work queue (ADR 0071).
  */
 export const reorderWorkQueue = <ThrowOnError extends boolean = false>(options: Options<ReorderWorkQueueData, ThrowOnError>): RequestResult<ReorderWorkQueueResponses, ReorderWorkQueueErrors, ThrowOnError> => (options.client ?? client).post<ReorderWorkQueueResponses, ReorderWorkQueueErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

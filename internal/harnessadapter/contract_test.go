@@ -212,6 +212,47 @@ func TestPiRPCReportsContextUsage(t *testing.T) {
 	}
 }
 
+func TestPiRPCReportsThoughtsWhenNegotiated(t *testing.T) {
+	t.Setenv("MERIDIAN_PI_HELPER", "1")
+	controller, adapter := net.Pipe()
+	defer controller.Close()
+	go func() {
+		_ = RunPiRPC(context.Background(), adapter, adapter, PiConfig{
+			Command: []string{os.Args[0], "-test.run=TestPiRPCContractHelper", "--"},
+		})
+	}()
+	caps := testCapabilities(false, false)
+	caps.Thoughts = true
+	decoder, encoder := negotiateTestAdapterCaps(t, controller, adapterproto.KindStart, "", caps)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+	writeTestFrame(t, encoder, adapterproto.Frame{
+		Protocol: adapterproto.Version, Type: adapterproto.KindUserMessage,
+		ID: "message-1", SessionID: "session-1", Role: adapterproto.RoleUser, Content: "think",
+	})
+	var deltaID, finalID string
+	var deltas, finals []string
+	for {
+		frame := readFrame(t, decoder)
+		switch frame.Type {
+		case adapterproto.KindThoughtDelta:
+			deltaID = frame.MessageID
+			deltas = append(deltas, frame.Content)
+		case adapterproto.KindThoughtMessage:
+			finalID = frame.MessageID
+			finals = append(finals, frame.Content)
+		case adapterproto.KindStatus:
+			if frame.Status == adapterproto.StatusIdle {
+				if deltaID == "" || deltaID != finalID ||
+					strings.Join(deltas, "") != "checking files" ||
+					len(finals) != 1 || finals[0] != "checking files" {
+					t.Fatalf("pi thoughts = id:%q/%q deltas:%#v finals:%#v", deltaID, finalID, deltas, finals)
+				}
+				return
+			}
+		}
+	}
+}
+
 func TestPiRPCReportsAndSwitchesModels(t *testing.T) {
 	t.Setenv("MERIDIAN_PI_HELPER", "1")
 	controller, adapter := net.Pipe()
@@ -415,6 +456,23 @@ func TestPiRPCContractHelper(t *testing.T) {
 				_ = writer.Encode(map[string]any{"type": "agent_settled"})
 				continue
 			}
+			if command["message"] == "think" {
+				_ = writer.Encode(map[string]any{"type": "response", "id": id, "command": "prompt", "success": true})
+				_ = writer.Encode(map[string]any{"type": "agent_start"})
+				_ = writer.Encode(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant", "content": []any{}}})
+				_ = writer.Encode(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "thinking_delta", "delta": "checking "}})
+				_ = writer.Encode(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "thinking_delta", "delta": "files"}})
+				_ = writer.Encode(map[string]any{"type": "message_end", "message": map[string]any{
+					"role": "assistant",
+					"content": []any{
+						map[string]any{"type": "thinking", "thinking": "checking files"},
+						map[string]any{"type": "text", "text": "done"},
+					},
+				}})
+				_ = writer.Encode(map[string]any{"type": "agent_end", "messages": []any{}})
+				_ = writer.Encode(map[string]any{"type": "agent_settled"})
+				continue
+			}
 			if command["message"] == "fail" {
 				_ = writer.Encode(map[string]any{
 					"type": "response", "id": id, "command": commandType, "success": false,
@@ -576,6 +634,15 @@ func writeTestFrame(t *testing.T, encoder *adapterproto.Encoder, frame adapterpr
 	if err := encoder.Encode(frame); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func readFrame(t *testing.T, decoder *adapterproto.Decoder) adapterproto.Frame {
+	t.Helper()
+	frame, err := decoder.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frame
 }
 
 func readUntil(

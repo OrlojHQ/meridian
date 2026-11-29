@@ -13,7 +13,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/ports"
 )
 
-// Standing lead work queues (ADR 0070). A standing lead's CoordinationGrant
+// Standing lead work queues (ADR 0071). A standing lead's CoordinationGrant
 // may hold one flat, ordered queue of coding tasks driven by PR merges.
 
 const (

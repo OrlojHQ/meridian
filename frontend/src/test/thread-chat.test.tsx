@@ -267,6 +267,99 @@ describe("Thread chat view", () => {
     expect(screen.getByText("README.md", { selector: "pre" })).toBeInTheDocument();
   });
 
+  it("keeps tool bursts collapsed from the first call across live tool and thinking transitions", async () => {
+    const t = transcript();
+    t.user("investigate issue");
+    t.status("running");
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    await screen.findByText("investigate issue");
+
+    act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "frontend/src/App.tsx" }))));
+    const toggle = await screen.findByRole("button", { name: /Running 1 tool/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Reading App.tsx");
+    expect(screen.getByRole("status")).toHaveTextContent("Reading App.tsx");
+
+    // When a tool finishes while the turn is still working, the group stays
+    // stably active and collapsed rather than flapping between Ran/Running or
+    // popping open on the next tool_start.
+    act(() => pushBlock(t.result("t1", "export function App() {}")));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Thinking…"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Running 1 tool");
+
+    act(() => pushBlock(t.tool("t2", "grep", JSON.stringify({ pattern: "tool-group" }))));
+    await waitFor(() => expect(toggle).toHaveTextContent("Running 2 tools"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Searching tool-group");
+    expect(screen.getByRole("status")).toHaveTextContent("Searching tool-group");
+
+    act(() => pushBlock(t.result("t2", "features.css:833")));
+    act(() => pushBlock(t.final("a1", "Found the root cause.")));
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(toggle).toHaveTextContent("Ran 2 tools"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    expect(screen.getByText("grep")).toBeInTheDocument();
+  });
+
+  it("unifies interleaved thoughts and tool calls into one collapsible group", async () => {
+    const t = transcript();
+    t.user("check css");
+    t.status("running");
+    const user = userEvent.setup();
+    const view = renderThread([...t.blocks]);
+    await screen.findByText("check css");
+
+    act(() => pushBlock(t.thoughtDelta("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
+    const toggle = await screen.findByRole("button", { name: /Thinking/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Inspecting tool CSS");
+    expect(screen.getByRole("status")).toHaveTextContent("Inspecting tool CSS");
+
+    act(() => pushBlock(t.thought("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
+    act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "styles/features.css" }))));
+    act(() => pushBlock(t.result("t1", ".tool-line {}")));
+    act(() => pushBlock(t.thought("th-2", "**Comparing components.css**\nFound box-shadow.")));
+    act(() => pushBlock(t.tool("t2", "read_file", JSON.stringify({ file_path: "styles/components.css" }))));
+    act(() => pushBlock(t.result("t2", "button {}")));
+    act(() => pushBlock(t.final("a1", "Fixed the button reset.")));
+    act(() => pushBlock(t.status("idle")));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Ran 2 tools/ })).toBeInTheDocument());
+    // Thoughts and tools stayed inside one unified group rather than splitting.
+    expect(view.container.querySelectorAll(".chat-tools")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: /Ran 2 tools/ }));
+    const firstThought = screen.getByRole("button", { name: /Thought\s*Inspecting tool CSS/ });
+    expect(firstThought).toHaveAttribute("aria-expanded", "false");
+    await user.click(firstThought);
+    expect(firstThought).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/Checking specificity\./)).toBeInTheDocument();
+  });
+
+  it("expands a single thought-only group directly to its body in one click", async () => {
+    const t = transcript();
+    t.user("explain");
+    t.status("running");
+    t.thought("th-1", "Considering the simplest answer.");
+    t.final("a1", "Here it is.");
+    t.status("idle");
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+
+    const toggle = await screen.findByRole("button", { name: /^Thought/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Considering the simplest answer.")).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Considering the simplest answer.")).toHaveClass("thought-body");
+  });
+
   it("shows a subagent's report as text without an after-report warning label", async () => {
     const t = transcript();
     t.user("Tell a joke.");
@@ -444,9 +537,13 @@ describe("Thread transcript scroll", () => {
     t.tool("call-1", "execute", summary);
     t.result("call-1", "ok");
     t.status("idle");
+    const user = userEvent.setup();
     renderThread(t.blocks);
     installComposerCss();
 
+    const group = await screen.findByRole("button", { name: /Ran 1 tool/ });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    await user.click(group);
     const line = await screen.findByText(summary);
     expect(line).toHaveClass("tool-summary");
     const summaryStyle = getComputedStyle(line);
@@ -494,6 +591,8 @@ describe("Thread transcript scroll", () => {
     expect(declarations(composerCss, ".session-panel")).not.toMatch(/overflow:\s*auto/);
     expect(declarations(composerCss, ".tool-line")).toMatch(/min-width:\s*0/);
     expect(declarations(composerCss, ".tool-line")).toMatch(/overflow:\s*hidden/);
+    expect(declarations(composerCss, ".tool-line")).toMatch(/justify-content:\s*flex-start/);
+    expect(declarations(composerCss, ".tool-line")).toMatch(/box-shadow:\s*none/);
     expect(declarations(composerCss, ".markdown pre")).toMatch(/overflow-x:\s*auto/);
     expect(declarations(composerCss, ".markdown pre")).toMatch(/max-width:\s*100%/);
 

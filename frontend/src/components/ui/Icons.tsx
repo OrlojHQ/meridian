@@ -295,3 +295,11 @@ export function PinIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function ThoughtIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 3.5 11.5 8.5 16.5 10l-5 1.5L10 16.5l-1.5-5L3.5 10l5-1.5z" />
+    </Icon>
+  );
+}

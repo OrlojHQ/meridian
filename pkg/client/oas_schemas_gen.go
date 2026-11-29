@@ -21565,6 +21565,8 @@ type ThreadAdapterEventType string
 const (
 	ThreadAdapterEventTypeAssistantDelta     ThreadAdapterEventType = "assistant_delta"
 	ThreadAdapterEventTypeAssistantMessage   ThreadAdapterEventType = "assistant_message"
+	ThreadAdapterEventTypeThoughtDelta       ThreadAdapterEventType = "thought_delta"
+	ThreadAdapterEventTypeThoughtMessage     ThreadAdapterEventType = "thought_message"
 	ThreadAdapterEventTypeToolStart          ThreadAdapterEventType = "tool_start"
 	ThreadAdapterEventTypeToolResult         ThreadAdapterEventType = "tool_result"
 	ThreadAdapterEventTypeStatus             ThreadAdapterEventType = "status"
@@ -21588,6 +21590,8 @@ func (ThreadAdapterEventType) AllValues() []ThreadAdapterEventType {
 	return []ThreadAdapterEventType{
 		ThreadAdapterEventTypeAssistantDelta,
 		ThreadAdapterEventTypeAssistantMessage,
+		ThreadAdapterEventTypeThoughtDelta,
+		ThreadAdapterEventTypeThoughtMessage,
 		ThreadAdapterEventTypeToolStart,
 		ThreadAdapterEventTypeToolResult,
 		ThreadAdapterEventTypeStatus,
@@ -21613,6 +21617,10 @@ func (s ThreadAdapterEventType) MarshalText() ([]byte, error) {
 	case ThreadAdapterEventTypeAssistantDelta:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeAssistantMessage:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtMessage:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeToolStart:
 		return []byte(s), nil
@@ -21659,6 +21667,12 @@ func (s *ThreadAdapterEventType) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadAdapterEventTypeAssistantMessage:
 		*s = ThreadAdapterEventTypeAssistantMessage
+		return nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		*s = ThreadAdapterEventTypeThoughtDelta
+		return nil
+	case ThreadAdapterEventTypeThoughtMessage:
+		*s = ThreadAdapterEventTypeThoughtMessage
 		return nil
 	case ThreadAdapterEventTypeToolStart:
 		*s = ThreadAdapterEventTypeToolStart
@@ -23839,8 +23853,9 @@ func (s *ThreadNotesChoice) UnmarshalText(data []byte) error {
 }
 
 // Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a
-// subagent, from_subagents on a lead, and from_routine for the prompt a routine saved (ADR 0057), and
-// from_queue for a task dispatched from a standing lead's work queue (ADR 0070).
+// subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057),
+// from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070), and from_queue for a
+// task dispatched from a standing lead's work queue (ADR 0071).
 // Ref: #/components/schemas/ThreadOrigin
 type ThreadOrigin struct {
 	Source  ThreadOriginSource `json:"source"`
@@ -23884,6 +23899,8 @@ const (
 	ThreadOriginKindFromLead      ThreadOriginKind = "from_lead"
 	ThreadOriginKindFromSubagents ThreadOriginKind = "from_subagents"
 	ThreadOriginKindFromRoutine   ThreadOriginKind = "from_routine"
+	ThreadOriginKindFromPrReview  ThreadOriginKind = "from_pr_review"
+	ThreadOriginKindFromPrEvent   ThreadOriginKind = "from_pr_event"
 	ThreadOriginKindFromQueue     ThreadOriginKind = "from_queue"
 )
 
@@ -23893,6 +23910,8 @@ func (ThreadOriginKind) AllValues() []ThreadOriginKind {
 		ThreadOriginKindFromLead,
 		ThreadOriginKindFromSubagents,
 		ThreadOriginKindFromRoutine,
+		ThreadOriginKindFromPrReview,
+		ThreadOriginKindFromPrEvent,
 		ThreadOriginKindFromQueue,
 	}
 }
@@ -23905,6 +23924,10 @@ func (s ThreadOriginKind) MarshalText() ([]byte, error) {
 	case ThreadOriginKindFromSubagents:
 		return []byte(s), nil
 	case ThreadOriginKindFromRoutine:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrReview:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrEvent:
 		return []byte(s), nil
 	case ThreadOriginKindFromQueue:
 		return []byte(s), nil
@@ -23925,6 +23948,12 @@ func (s *ThreadOriginKind) UnmarshalText(data []byte) error {
 	case ThreadOriginKindFromRoutine:
 		*s = ThreadOriginKindFromRoutine
 		return nil
+	case ThreadOriginKindFromPrReview:
+		*s = ThreadOriginKindFromPrReview
+		return nil
+	case ThreadOriginKindFromPrEvent:
+		*s = ThreadOriginKindFromPrEvent
+		return nil
 	case ThreadOriginKindFromQueue:
 		*s = ThreadOriginKindFromQueue
 		return nil
@@ -23938,6 +23967,7 @@ type ThreadOriginSource string
 const (
 	ThreadOriginSourceCoordination ThreadOriginSource = "coordination"
 	ThreadOriginSourceRoutine      ThreadOriginSource = "routine"
+	ThreadOriginSourceRemoteCi     ThreadOriginSource = "remote_ci"
 	ThreadOriginSourceWorkQueue    ThreadOriginSource = "work_queue"
 )
 
@@ -23946,6 +23976,7 @@ func (ThreadOriginSource) AllValues() []ThreadOriginSource {
 	return []ThreadOriginSource{
 		ThreadOriginSourceCoordination,
 		ThreadOriginSourceRoutine,
+		ThreadOriginSourceRemoteCi,
 		ThreadOriginSourceWorkQueue,
 	}
 }
@@ -23956,6 +23987,8 @@ func (s ThreadOriginSource) MarshalText() ([]byte, error) {
 	case ThreadOriginSourceCoordination:
 		return []byte(s), nil
 	case ThreadOriginSourceRoutine:
+		return []byte(s), nil
+	case ThreadOriginSourceRemoteCi:
 		return []byte(s), nil
 	case ThreadOriginSourceWorkQueue:
 		return []byte(s), nil
@@ -23972,6 +24005,9 @@ func (s *ThreadOriginSource) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadOriginSourceRoutine:
 		*s = ThreadOriginSourceRoutine
+		return nil
+	case ThreadOriginSourceRemoteCi:
+		*s = ThreadOriginSourceRemoteCi
 		return nil
 	case ThreadOriginSourceWorkQueue:
 		*s = ThreadOriginSourceWorkQueue

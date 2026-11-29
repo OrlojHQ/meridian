@@ -127,6 +127,10 @@ const (
 	// originFromHelpers is stored in transcripts encrypted while subagents
 	// were still called helpers. It reads as OriginFromSubagents.
 	originFromHelpers = "from_helpers"
+	// Closed-loop subagent PR wakes (ADR 0070).
+	OriginRemoteCI     = "remote_ci"
+	OriginFromPRReview = "from_pr_review"
+	OriginFromPREvent  = "from_pr_event"
 )
 
 func (o *ThreadOrigin) UnmarshalJSON(data []byte) error {
@@ -2106,6 +2110,12 @@ func mapStructuredEvent(event ports.RuntimeStructuredEvent) (
 	case adapterproto.KindAssistantMessage:
 		payload.Content = frame.Content
 		return domain.ThreadRoleAssistant, domain.ThreadMessageResponse, domain.ThreadBlockText, payload, true
+	case adapterproto.KindThoughtDelta:
+		public.Summary = frame.Content
+		return domain.ThreadRoleAssistant, domain.ThreadMessageStatus, domain.ThreadBlockText, payload, true
+	case adapterproto.KindThoughtMessage:
+		payload.Content = frame.Content
+		return domain.ThreadRoleAssistant, domain.ThreadMessageStatus, domain.ThreadBlockText, payload, true
 	case adapterproto.KindToolStart:
 		return domain.ThreadRoleAssistant, domain.ThreadMessageToolCall, domain.ThreadBlockToolCall, payload, true
 	case adapterproto.KindToolResult:

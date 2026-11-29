@@ -1756,12 +1756,12 @@ export type CoordinationCapability = {
 };
 
 /**
- * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, and from_routine for the prompt a routine saved (ADR 0057), and from_queue for a task dispatched from a standing lead's work queue (ADR 0070).
+ * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057), from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070), and from_queue for a task dispatched from a standing lead's work queue (ADR 0071).
  *
  */
 export type ThreadOrigin = {
-    source: 'coordination' | 'routine' | 'work_queue';
-    kind: 'from_lead' | 'from_subagents' | 'from_routine' | 'from_queue';
+    source: 'coordination' | 'routine' | 'remote_ci' | 'work_queue';
+    kind: 'from_lead' | 'from_subagents' | 'from_routine' | 'from_pr_review' | 'from_pr_event' | 'from_queue';
     linkIds?: Array<string>;
 };
 
@@ -1971,7 +1971,7 @@ export type ThreadInput = {
 };
 
 export type ThreadAdapterEvent = {
-    type: 'assistant_delta' | 'assistant_message' | 'tool_start' | 'tool_result' | 'status' | 'error' | 'permission_request' | 'permission_response' | 'input_request' | 'input_response' | 'gap' | 'end' | 'commands' | 'models' | 'set_model' | 'set_effort' | 'context_usage' | 'notes_updated';
+    type: 'assistant_delta' | 'assistant_message' | 'thought_delta' | 'thought_message' | 'tool_start' | 'tool_result' | 'status' | 'error' | 'permission_request' | 'permission_response' | 'input_request' | 'input_response' | 'gap' | 'end' | 'commands' | 'models' | 'set_model' | 'set_effort' | 'context_usage' | 'notes_updated';
     runtimeSequence?: number;
     messageId?: string;
     /**

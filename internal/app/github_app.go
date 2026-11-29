@@ -375,7 +375,7 @@ func (s *Service) ReceiveGitHubAppWebhook(ctx context.Context, event, signature 
 		return nil
 	case "ping":
 		return nil
-	case "check_run", "check_suite", "status", "pull_request", "pull_request_review", "issue_comment":
+	case "check_run", "check_suite", "status", "pull_request", "pull_request_review", "pull_request_review_comment", "issue_comment":
 		s.wakeCI()
 		return nil
 	default:

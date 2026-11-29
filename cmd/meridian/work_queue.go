@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Standing lead work queues (ADR 0070).
+// Standing lead work queues (ADR 0071).
 
 func newQueueCommand(config *cliConfig) *cobra.Command {
 	queue := &cobra.Command{

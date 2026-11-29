@@ -97,7 +97,7 @@ const (
 	KindWriteNote   Kind = "write-note"
 	KindSyncNotes   Kind = "sync-notes"
 	KindProposeNote Kind = "propose-note"
-	// Standing lead work queues (ADR 0070).
+	// Standing lead work queues (ADR 0071).
 	KindQueueAdd  Kind = "queue-add"
 	KindQueueList Kind = "queue-list"
 )

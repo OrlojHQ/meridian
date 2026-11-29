@@ -7,7 +7,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
 
-// Standing lead work queues (ADR 0070). All queue responses carry decrypted
+// Standing lead work queues (ADR 0071). All queue responses carry decrypted
 // item prompts and therefore set Cache-Control: no-store.
 
 func (s *Server) registerWorkQueueRoutes() {

@@ -2004,7 +2004,7 @@ paths:
       description: >-
         Returns the standing lead's bounded coding work queue and its ordered
         items, decrypting stored item prompts for the authenticated owner
-        (ADR 0070). Returns 404 when the Thread is not a lead.
+        (ADR 0071). Returns 404 when the Thread is not a lead.
       tags: [threads]
       parameters:
         - $ref: "#/components/parameters/ThreadId"
@@ -2021,7 +2021,7 @@ paths:
       summary: Update work queue settings or pause/resume the queue
       description: >-
         Updates maxConcurrent, failurePauseThreshold, or paused state on a
-        standing lead's work queue (ADR 0070). Resuming clears the pause reason
+        standing lead's work queue (ADR 0071). Resuming clears the pause reason
         and resets consecutive failures.
       tags: [threads]
       parameters:
@@ -2048,7 +2048,7 @@ paths:
       summary: Add a coding task to a standing lead's work queue
       description: >-
         Appends a bounded coding task to a standing lead's work queue
-        (ADR 0070). Prompt text and optional issue reference are stored
+        (ADR 0071). Prompt text and optional issue reference are stored
         encrypted at rest.
       tags: [threads]
       parameters:
@@ -2076,7 +2076,7 @@ paths:
       description: >-
         Edits a queued item's title, prompt, issue reference, harness/model, or
         after dependency, or transitions its state (skip/cancel, manual done,
-        or retry back to queued) (ADR 0070).
+        or retry back to queued) (ADR 0071).
       tags: [threads]
       parameters:
         - $ref: "#/components/parameters/ThreadId"
@@ -2107,7 +2107,7 @@ paths:
       summary: Reorder items in a standing lead's work queue
       description: >-
         Replaces the position order of every item in a standing lead's work
-        queue (ADR 0070).
+        queue (ADR 0071).
       tags: [threads]
       parameters:
         - $ref: "#/components/parameters/ThreadId"
@@ -7386,13 +7386,15 @@ components:
       type: object
       description: >
         Marks a user-role message Meridian wrote rather than the operator
-        typing it now: from_lead on a subagent, from_subagents on a lead, and
-        from_routine for the prompt a routine saved (ADR 0057), and from_queue
-        for a task dispatched from a standing lead's work queue (ADR 0070).
+        typing it now: from_lead on a subagent, from_subagents on a lead,
+        from_routine for the prompt a routine saved (ADR 0057), from_pr_review
+        / from_pr_event for closed-loop subagent PR wakes (ADR 0070), and
+        from_queue for a task dispatched from a standing lead's work queue
+        (ADR 0071).
       required: [source, kind]
       properties:
-        source: { type: string, enum: [coordination, routine, work_queue] }
-        kind: { type: string, enum: [from_lead, from_subagents, from_routine, from_queue] }
+        source: { type: string, enum: [coordination, routine, remote_ci, work_queue] }
+        kind: { type: string, enum: [from_lead, from_subagents, from_routine, from_pr_review, from_pr_event, from_queue] }
         linkIds:
           type: array
           maxItems: 16
@@ -7674,7 +7676,8 @@ components:
       properties:
         type:
           type: string
-          enum: [assistant_delta, assistant_message, tool_start, tool_result, status, error,
+          enum: [assistant_delta, assistant_message, thought_delta, thought_message,
+                 tool_start, tool_result, status, error,
                  permission_request, permission_response, input_request, input_response, gap, end,
                  commands, models, set_model, set_effort, context_usage, notes_updated]
         runtimeSequence: { type: integer, format: int64, minimum: 1 }

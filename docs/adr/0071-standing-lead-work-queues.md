@@ -1,9 +1,9 @@
-# ADR 0070: Merge-driven work queues on standing leads
+# ADR 0071: Merge-driven work queues on standing leads
 
 - Status: Accepted
 - Date: 2026-11-28
 - Amends: ADR 0059 (standing lead unattended bounds and wakes)
-- Extends: ADRs 0001, 0029, 0053, 0057, and 0069
+- Extends: ADRs 0001, 0029, 0053, 0057, 0069, and 0070
 
 ## Context
 
