@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -60,8 +61,28 @@ func boardRow(board app.Board, capsule domain.CapsuleID) *app.BoardItem {
 	return nil
 }
 
+func disableAutoApproveTools(t *testing.T, ctx context.Context, service *app.Service) {
+	t.Helper()
+	off := false
+	profile, err := service.GetProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.UpdateProfile(ctx, app.ProfileUpdate{
+		GitName:                 profile.GitName,
+		GitEmail:                profile.GitEmail,
+		DefaultConnections:      profile.DefaultConnections,
+		CapsuleGitHubAccess:     &profile.CapsuleGitHubAccess,
+		CapsuleAutoApproveTools: &off,
+		ExpectedResourceVersion: profile.ResourceVersion,
+	}, "disable-auto-approve-"+t.Name()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBoardFoldsSubagentsAndSurfacesOnesThatNeedYou(t *testing.T) {
 	f := newCoordFixture(t)
+	disableAutoApproveTools(t, f.ctx, f.service)
 	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{MaxChildren: 2})
 	one := f.spawnSubagent(t, mailbox, "one")
 	two := f.spawnSubagent(t, mailbox, "two")
@@ -173,6 +194,7 @@ func TestBoardStatusFollowsTheTurnAndTheRun(t *testing.T) {
 // other.
 func TestRollupAndSubagentPanelAgreeWhenASubagentRunFails(t *testing.T) {
 	f := newCoordFixture(t)
+	disableAutoApproveTools(t, f.ctx, f.service)
 	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{MaxChildren: 3})
 	failed := f.finishedSubagent(t, mailbox, "one")
 	waiting := f.spawnSubagent(t, mailbox, "two")

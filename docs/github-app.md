@@ -4,20 +4,14 @@ A GitHub App lets agents inside a Capsule use `gh` and git for one repository wi
 
 Your GitHub login under Account is unchanged. Clone, an approved push, and a pull request Meridian opens still use that login when a Project does not name its own secret. The App is an additional credential for the session inside the Capsule.
 
-## Create the App
+## Create and install the App
 
 1. Open **Settings → Account → GitHub App**.
 2. Choose **Create GitHub App**. Leave Organization empty to create it on your user, or enter an organization login to create it there. On a team Station, an administrator does this.
 3. Meridian opens GitHub in this browser, or in the system browser from the desktop app. GitHub asks you to confirm the App. The suggested name includes a short id so it does not collide with another App named Meridian. Confirm it.
-4. Return to Meridian. The private key is stored on the Station and is not shown.
-
-## Install it
-
-Choose **Install on GitHub**. Install the App on your user or organization.
-
-Choose **All repositories** if every repository you work on should be available to Capsules, including private ones, without another step. Choose selected repositories if you want to name them.
-
-Then choose **Refresh installations** in Meridian. Settings does not refresh on its own. The page lists each account and whether the install covers all repositories or selected ones. Meridian reads up to 1,000 installations.
+4. The private key is stored on the Station and is not shown. On the confirmation page, choose **Continue to Step 2: Install on GitHub** to install the App right away without leaving your browser.
+5. Choose your user or organization, then choose **All repositories** if every repository you work on should be available to Capsules, including private ones, without another step (or choose selected repositories to name them).
+6. Close the browser tab and return to Meridian. While setup is in progress, Settings automatically checks GitHub when you switch back and shows a **Ready** banner once the installation is active. You can also choose **Refresh installations** anytime after changing repository access on GitHub. Meridian reads up to 1,000 installations.
 
 ## What a Capsule can do
 

@@ -267,7 +267,7 @@ describe("Thread chat view", () => {
     expect(screen.getByText("README.md", { selector: "pre" })).toBeInTheDocument();
   });
 
-  it("shows a subagent's report as text and labels the reply after it", async () => {
+  it("shows a subagent's report as text without an after-report warning label", async () => {
     const t = transcript();
     t.user("Tell a joke.");
     t.status("running");
@@ -284,7 +284,7 @@ describe("Thread chat view", () => {
     const row = await screen.findByRole("button", { name: /Reported to lead\s*done/ });
     expect(screen.queryByText(/mcp_meridian-coord_meridian_report/)).not.toBeInTheDocument();
     expect(view.container.querySelector(".lead-report-summary")).toHaveTextContent("Five beers, please.");
-    expect(screen.getByText("After the report · not sent to the lead")).toBeInTheDocument();
+    expect(screen.queryByText(/After the report/i)).not.toBeInTheDocument();
     await user.click(row);
     expect(screen.getByText('{"ok": true}', { selector: "pre" })).toBeInTheDocument();
   });
@@ -891,6 +891,22 @@ describe("Model picker", () => {
       pushBlock(t.models({ ...withEffort, effort: { ...withEffort.effort, current: "low" } }));
     });
     expect(await screen.findByRole("button", { name: "Reasoning effort: Low" })).toBeInTheDocument();
+  });
+
+  it("clears the pending effort shimmer when the harness refuses an effort change", async () => {
+    const t = transcript();
+    t.models(withEffort);
+    vi.spyOn(api, "setThreadEffort").mockResolvedValue({ thread });
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    await user.click(await screen.findByRole("button", { name: "Reasoning effort: High" }));
+    const levels = within(screen.getByRole("menu", { name: "Reasoning effort" })).getAllByRole("menuitemradio");
+    await user.click(levels[0]);
+    expect(await screen.findByRole("button", { name: "Reasoning effort: Low, switching" })).toBeInTheDocument();
+    act(() => {
+      pushBlock(t.effortError("The agent has not reported a reasoning effort option"));
+    });
+    expect(await screen.findByRole("button", { name: "Reasoning effort: High" })).toBeInTheDocument();
   });
 
   it("hides the effort button when the harness offers no choice", async () => {

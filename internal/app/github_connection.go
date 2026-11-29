@@ -595,6 +595,9 @@ func (s *Service) storeGitHubToken(
 		if err := s.audit(ctx, tx, domain.AuditGitHubConnect, "github_connection", string(item.ID)); err != nil {
 			return err
 		}
+		if err := seedProfileGitIdentity(ctx, tx, owner, account, now); err != nil {
+			return err
+		}
 		changed = true
 		return putReplay(ctx, tx, scope, idempotencyKey, result, now)
 	})
@@ -643,6 +646,9 @@ func (s *Service) refreshGitHubAccount(
 		if err := s.touchGitHubChecked(ctx, connection.OwnerUserID); err != nil {
 			return GitHubConnectionState{}, err
 		}
+		_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
+			return seedProfileGitIdentity(ctx, tx, connection.OwnerUserID, account, s.clock.Now().UTC())
+		})
 		return s.githubState(ctx, connection.OwnerUserID)
 	}
 	owner := connection.OwnerUserID
@@ -670,6 +676,9 @@ func (s *Service) refreshGitHubAccount(
 		}
 		current.Nonce, current.Ciphertext = nonce, ciphertext
 		if err := tx.UpdateGitHubConnection(ctx, current, previous); err != nil {
+			return err
+		}
+		if err := seedProfileGitIdentity(ctx, tx, owner, account, current.UpdatedAt); err != nil {
 			return err
 		}
 		return s.appendEvent(ctx, tx, "github_connection", string(current.ID),
@@ -813,6 +822,51 @@ func validGitHubLogin(login string) bool {
 	return true
 }
 
+func githubCommitIdentity(account githubauth.Account) (string, string) {
+	name := strings.TrimSpace(account.Name)
+	if name == "" {
+		name = strings.TrimSpace(account.Login)
+	}
+	email := strings.TrimSpace(account.Email)
+	if email == "" && account.Login != "" {
+		if account.ID > 0 {
+			email = fmt.Sprintf("%d+%s@users.noreply.github.com", account.ID, account.Login)
+		} else {
+			email = account.Login + "@users.noreply.github.com"
+		}
+	}
+	if name == "" || email == "" || !domain.ValidGitIdentity(name, email) {
+		return "", ""
+	}
+	return name, email
+}
+
+// seedProfileGitIdentity populates the owner's Git commit identity from their
+// connected GitHub account when the profile does not have one yet. An existing
+// identity is never overwritten.
+func seedProfileGitIdentity(
+	ctx context.Context, tx ports.Transaction, owner domain.UserID, account githubauth.Account, now time.Time,
+) error {
+	name, email := githubCommitIdentity(account)
+	if name == "" || email == "" {
+		return nil
+	}
+	profile, err := tx.GetUserProfile(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if profile.GitName != "" || profile.GitEmail != "" {
+		return nil
+	}
+	previous := profile.ResourceVersion
+	profile.OwnerUserID = owner
+	profile.GitName = name
+	profile.GitEmail = email
+	profile.UpdatedAt = now
+	profile.ResourceVersion++
+	return tx.PutUserProfile(ctx, profile, previous)
+}
+
 func reconnectReason(err error) (domain.GitHubConnectionReason, bool) {
 	_, reason, ok := gitHubAuthFailure(err)
 	if !ok || reason == "" {
@@ -837,27 +891,40 @@ func (s *Service) ensureGitHubRepositoryAccessible(ctx context.Context, reposito
 	if err != nil {
 		return nil
 	}
-	token := ""
 	user, err := ownerOf(ctx)
 	if err != nil {
 		return err
 	}
-	connection, found, err := s.loadGitHubConnection(ctx, user)
-	if err != nil {
-		return err
+	token := ""
+	fromApp := false
+	if gitHubHTTPSRepository(repositoryURL) {
+		appToken, _, _, covered, mintErr := s.mintInstallationToken(ctx, repositoryURL)
+		if mintErr == nil && covered && appToken != "" {
+			token = appToken
+			fromApp = true
+			defer wipeString(&token)
+		} else {
+			wipeString(&appToken)
+		}
 	}
-	if found && connection.Active() {
-		token, err = s.openGitHubToken(connection)
+	if !fromApp {
+		connection, found, err := s.loadGitHubConnection(ctx, user)
 		if err != nil {
 			return err
 		}
-		defer wipeString(&token)
+		if found && connection.Active() {
+			token, err = s.openGitHubToken(connection)
+			if err != nil {
+				return err
+			}
+			defer wipeString(&token)
+		}
 	}
 	status, _, err := probe.ProbeRepository(ctx, token, ownerName, repoName)
 	if err != nil || status == 0 {
 		return nil
 	}
-	if status == 401 && token != "" {
+	if status == 401 && token != "" && !fromApp {
 		_ = s.markGitHubStatus(ctx, user, domain.GitHubConnectionNeedsReconnect, domain.GitHubReasonInvalid)
 	}
 	if status == 401 || status == 403 || status == 404 {

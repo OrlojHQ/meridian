@@ -139,12 +139,17 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"turn. Do not call "+v.call("wait")+" just to sit idle: Meridian wakes you "+
 			"with subagent reports when they arrive. Wait only when you have nothing else "+
 			"to do and the next step depends on a report.",
-		"- When reports arrive, summarize them for the operator. A subagent that reported is "+
-			"idle, not gone: it keeps its Capsule and context. When you or the operator want more "+
-			"from it, use "+v.call("send")+" instead of spawning a new subagent. Use "+
-			v.call("cancel")+" for work you no longer need.",
-		"- Use "+v.call("propose_delivery")+" only to propose; the operator approves "+
-			"every Delivery.",
+		"- When reports arrive, summarize them for the operator (including any pull request URL "+
+			"the subagent opened). A subagent that reported is "+
+			"idle, not gone: it keeps its Capsule and context. When you or the operator want changes "+
+			"or a CI fix on that PR, use "+v.call("send")+" so the subagent updates its branch instead of "+
+			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need.",
+		"- For standalone code tasks, let the subagent push its own branch and open its own pull request "+
+			"directly when GitHub access is available. Tell the subagent explicitly when NOT to open a PR "+
+			"(for example, when the operator asks to hold off on a PR or when multiple subagents' changes "+
+			"belong in one combined PR).",
+		"- Use "+v.call("propose_delivery")+" only to propose a Delivery from your own Capsule; the operator "+
+			"approves every Delivery.",
 		"",
 		"Keep this conversation light; it may run for weeks:",
 		"- Wakes carry report headlines only. Read a full report with "+v.call("result")+
@@ -226,10 +231,17 @@ func subagentBrief(v coordinationVocabulary) string {
 		"",
 		"- Work autonomously. Make reasonable decisions yourself and ask the operator only " +
 			"when you are truly blocked.",
+		"- For code changes (unless your task tells you not to open a PR yet): work on a " +
+			"dedicated branch, commit your changes, push to origin, and open a pull request " +
+			"with `gh pr create` when GitHub access is available. Include the PR URL in your " +
+			v.call("report") + " summary. If GitHub push/PR access is unavailable, commit locally " +
+			"and report your changes so the lead can integrate them or propose a Delivery.",
+		"- If you receive follow-up feedback after opening a PR, commit and push updates to " +
+			"the same branch and report again.",
 		"- When you finish, call " + v.call("report") + " with status `done` and a concise " +
-			"summary: what you changed (files), how you checked it, and anything the lead " +
-			"must know. Use `blocked` when you need a decision, and `failed` when the task " +
-			"cannot be done.",
+			"summary: what you changed (files), how you checked it, any pull request URL, and " +
+			"anything the lead must know. Use `blocked` when you need a decision, and `failed` " +
+			"when the task cannot be done.",
 		"- The report is your answer. Put the result only in it: do not write it out as a " +
 			"message before you call " + v.call("report") + ", and afterwards end the turn with " +
 			"one short line at most; do not repeat the summary or the result.",

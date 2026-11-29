@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api, normalizeAPIError } from "../api/client";
 import type { HarnessImage, IsolationClass, Project } from "../api/generated/types.gen";
 import { projectHarnessImage } from "../api/harnessPacks";
+import { queries } from "../api/queries";
 import { GitHubConnect, githubConnectionQuery } from "./GitHubConnect";
 import { RepositoryAccessNotice } from "./RepositoryAccess";
 import { isRepositoryAccessFailure } from "./startup";
@@ -84,6 +85,10 @@ export function NewProjectDialog({
   const [requiredIsolation, setRequiredIsolation] = useState<IsolationClass | "">("");
   const connection = useQuery({ ...githubConnectionQuery, enabled: open, retry: false });
   const githubConnected = connection.data?.status === "active";
+  const githubApp = useQuery({ ...queries.githubApp(), enabled: open, retry: false });
+  const githubAppReady = Boolean(
+    githubApp.data?.configured && githubApp.data.installations.some((item) => !item.suspended),
+  );
   const repos = useQuery({
     queryKey: ["github-repos", repoQuery],
     queryFn: ({ signal }) => api.searchGitHubRepos(repoQuery, signal),
@@ -271,7 +276,16 @@ export function NewProjectDialog({
         {githubConnected && github && !useToken && (
           <p className="field-hint">Private repositories use your GitHub connection. No token is stored on the Project.</p>
         )}
-        {!githubConnected && github && !useToken && (
+        {!githubConnected && githubAppReady && github && !useToken && (
+          <p className="field-hint">
+            Private repositories covered by your GitHub App work automatically.{" "}
+            <button type="button" className="text-button" onClick={() => setShowConnect((value) => !value)}>
+              Connect GitHub
+            </button>{" "}
+            to search repositories.
+          </p>
+        )}
+        {!githubConnected && !githubAppReady && github && !useToken && (
           <p className="field-hint">
             <button type="button" className="text-button" onClick={() => setShowConnect((value) => !value)}>
               Connect GitHub
