@@ -288,6 +288,7 @@ const originLabels = {
   from_lead: "From the lead",
   from_subagents: "From subagents",
   from_routine: "Routine prompt",
+  from_queue: "From work queue",
 } as const;
 
 function originLabel(origin: keyof typeof originLabels) {

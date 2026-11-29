@@ -2,6 +2,12 @@
 
 package client
 
+// AddWorkQueueItemParams is parameters of addWorkQueueItem operation.
+type AddWorkQueueItemParams struct {
+	ThreadId       string
+	IdempotencyKey string
+}
+
 // ApproveCoordinationRequestParams is parameters of approveCoordinationRequest operation.
 type ApproveCoordinationRequestParams struct {
 	RequestId      string
@@ -400,6 +406,11 @@ type GetThreadNotesParams struct {
 	ThreadId string
 }
 
+// GetThreadWorkQueueParams is parameters of getThreadWorkQueue operation.
+type GetThreadWorkQueueParams struct {
+	ThreadId string
+}
+
 // GetTimelineParams is parameters of getTimeline operation.
 type GetTimelineParams struct {
 	TimelineId string
@@ -691,6 +702,12 @@ type RenameCapsuleParams struct {
 	IdempotencyKey string
 }
 
+// ReorderWorkQueueParams is parameters of reorderWorkQueue operation.
+type ReorderWorkQueueParams struct {
+	ThreadId       string
+	IdempotencyKey string
+}
+
 // RespondThreadParams is parameters of respondThread operation.
 type RespondThreadParams struct {
 	ThreadId       string
@@ -922,6 +939,20 @@ type UpdateProviderConnectionParams struct {
 // UpdateRoutineParams is parameters of updateRoutine operation.
 type UpdateRoutineParams struct {
 	RoutineId      string
+	IdempotencyKey string
+}
+
+// UpdateThreadWorkQueueParams is parameters of updateThreadWorkQueue operation.
+type UpdateThreadWorkQueueParams struct {
+	ThreadId       string
+	IdempotencyKey string
+}
+
+// UpdateWorkQueueItemParams is parameters of updateWorkQueueItem operation.
+type UpdateWorkQueueItemParams struct {
+	ThreadId string
+	// Work queue item identifier.
+	ItemId         string
 	IdempotencyKey string
 }
 

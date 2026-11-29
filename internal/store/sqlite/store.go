@@ -38,8 +38,9 @@ type Store struct {
 // Project checks, 0034 is remote CI, 0038 is Thread pins, 0039 is
 // working notes and Project notes, 0040 is the GitHub App, 0041 is Worker
 // Model defaults, 0042 is Match Worker Model fallback, and 0043 adds the
-// upgrading Capsule maintenance state (ADR 0064).
-const CurrentSchemaVersion = 46
+// 0043 adds the upgrading Capsule maintenance state (ADR 0064), and 0047 adds
+// standing lead work queues (ADR 0070).
+const CurrentSchemaVersion = 47
 
 func Open(ctx context.Context, dataDir string) (*Store, error) {
 	return open(ctx, dataDir, testing.Testing())

@@ -50,6 +50,7 @@ const (
 	BoardAttentionCIReconnect      BoardAttention = "ci_reconnect"
 	BoardAttentionCIConnect        BoardAttention = "ci_connect"
 	BoardAttentionCIUnreadable     BoardAttention = "ci_unreadable"
+	BoardAttentionQueuePaused      BoardAttention = "queue_paused"
 )
 
 // BoardExpand chooses which subagent Capsules get their own rows.
@@ -96,8 +97,9 @@ type BoardItem struct {
 	NeedsYou       BoardAttention
 	Rollup         *ChildRollup
 	// Surfaced marks a subagent listed on its own because it needs the operator.
-	Surfaced bool
-	Checks   *ChecksSummaryView
+	Surfaced  bool
+	Checks    *ChecksSummaryView
+	WorkQueue *domain.WorkQueue
 }
 
 type Board struct {
@@ -306,6 +308,17 @@ func (s *Service) boardItem(ctx context.Context, capsule domain.Capsule) (BoardI
 		if ok {
 			item.Checks = &summary
 		}
+		if item.Thread != nil {
+			if grant, err := reader.GetCoordinationGrantByRootThread(ctx, item.Thread.ID); err == nil {
+				if queue, err := reader.GetWorkQueue(ctx, grant.ID); err == nil {
+					item.WorkQueue = &queue
+				} else if !errors.Is(err, domain.ErrNotFound) {
+					return err
+				}
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -414,6 +427,9 @@ func boardStatus(item BoardItem) (BoardStatus, time.Time, BoardAttention) {
 	}
 	if run != nil && run.State == domain.RunFailed {
 		return BoardNeedsYou, runFinishedAt(*run), BoardAttentionFailed
+	}
+	if item.WorkQueue != nil && item.WorkQueue.Paused && item.WorkQueue.PauseReason == domain.WorkQueuePauseFailureThreshold {
+		return BoardNeedsYou, item.WorkQueue.UpdatedAt, BoardAttentionQueuePaused
 	}
 	if delivery := item.LatestDelivery; delivery != nil && delivery.State.Executable() {
 		return BoardWorking, delivery.UpdatedAt, ""

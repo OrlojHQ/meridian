@@ -123,6 +123,8 @@ func (r *repository) PurgeProjectContents(
 		`DELETE FROM thread_notes WHERE project_id = ?`,
 		`DELETE FROM routine_fires WHERE project_id = ?`,
 		`DELETE FROM routines WHERE project_id = ?`,
+		`DELETE FROM work_queue_items WHERE project_id = ?`,
+		`DELETE FROM work_queues WHERE project_id = ?`,
 		`DELETE FROM remote_ci_checks WHERE watch_id IN (SELECT id FROM remote_ci_watches WHERE project_id = ?)`,
 		`DELETE FROM remote_ci_watches WHERE project_id = ?`,
 		`DELETE FROM check_results WHERE run_id IN (SELECT id FROM check_runs WHERE project_id = ?)`,

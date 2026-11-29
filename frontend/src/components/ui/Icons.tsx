@@ -54,6 +54,15 @@ export function ActivityIcon(props: IconProps) {
   );
 }
 
+export function QueueIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8.5 5.5H16M8.5 10H16M8.5 14.5H16" />
+      <path d="m3.5 5.5 1.2 1.2 2-2.2M4 10h1.5M4 14.5h1.5" />
+    </Icon>
+  );
+}
+
 export function BoardIcon(props: IconProps) {
   return (
     <Icon {...props}>

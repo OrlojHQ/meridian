@@ -26,8 +26,10 @@ import {
   FilesIcon,
   MoreIcon,
   PreviewIcon,
+  QueueIcon,
   TerminalIcon,
 } from "../components/ui/Icons";
+import { WorkQueuePane } from "../components/WorkQueuePane";
 import { WorkspaceFiles } from "../components/WorkspaceFiles";
 
 const TerminalView = lazy(() =>
@@ -36,12 +38,13 @@ const TerminalView = lazy(() =>
   })),
 );
 
-export type ContextTab = "changes" | "preview" | "files" | "terminal" | "activity";
+export type ContextTab = "queue" | "changes" | "preview" | "files" | "terminal" | "activity";
 
 // A location that asks for a Capsule tool. Opening a Thread or a Capsule
 // does not: tools stay closed until the operator opens them, or follows
 // one of these.
 export function requestedTool(pathname: string, hash: string): ContextTab | undefined {
+  if (hash === "#queue") return "queue";
   if (hash === "#terminal") return "terminal";
   if (pathname.endsWith("/diff")) return "changes";
   return undefined;
@@ -401,6 +404,7 @@ export function WorkspaceContext({
   capabilities,
   initialTab,
   scope,
+  leadThreadId,
 }: {
   capsuleId: string;
   pathname: string;
@@ -410,6 +414,8 @@ export function WorkspaceContext({
   initialTab?: ContextTab;
   /** Names whose Capsule the tools show when it is not the page's own. */
   scope?: string;
+  /** Present only when viewing a standing lead Thread; enables the Queue tab. */
+  leadThreadId?: string;
 }) {
   // A route change picks the tab for that route. Adjusting state during
   // render, rather than in an effect, keeps initialTab on the first render.
@@ -420,7 +426,8 @@ export function WorkspaceContext({
   if (selection.pathname !== pathname) {
     setSelection({ pathname, tab: tabFromPath(pathname) });
   }
-  const tab = selection.pathname === pathname ? selection.tab : tabFromPath(pathname);
+  const rawTab = selection.pathname === pathname ? selection.tab : tabFromPath(pathname);
+  const tab = rawTab === "queue" && !leadThreadId ? "changes" : rawTab;
   const setTab = (next: ContextTab) => setSelection({ pathname, tab: next });
   const capsule = useQuery(queries.capsule(capsuleId));
   const runs = useQuery(queries.runs(capsuleId));
@@ -445,6 +452,7 @@ export function WorkspaceContext({
     label: string;
     icon: typeof MoreIcon;
   }> = [
+    ...(leadThreadId ? [{ id: "queue" as const, label: "Queue", icon: QueueIcon }] : []),
     { id: "changes", label: "Changes", icon: ChangesIcon },
     { id: "preview", label: "Preview", icon: PreviewIcon },
     { id: "files", label: "Files", icon: FilesIcon },
@@ -514,7 +522,10 @@ export function WorkspaceContext({
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {isStarting(capsule.data) ? (
+        {tab === "queue" && leadThreadId ? (
+          <WorkQueuePane threadId={leadThreadId} />
+        ) : null}
+        {tab !== "queue" && isStarting(capsule.data) ? (
           <WorkspaceSkeleton label="Starting the workspace" />
         ) : null}
         {!isStarting(capsule.data) && tab === "changes" && (

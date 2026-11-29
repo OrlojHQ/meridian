@@ -6,6 +6,7 @@ package client
 type OperationName = string
 
 const (
+	AddWorkQueueItemOperation               OperationName = "AddWorkQueueItem"
 	ApproveCoordinationRequestOperation     OperationName = "ApproveCoordinationRequest"
 	ApproveDeliveryOperation                OperationName = "ApproveDelivery"
 	ApproveNoteProposalOperation            OperationName = "ApproveNoteProposal"
@@ -96,6 +97,7 @@ const (
 	GetThreadOperation                      OperationName = "GetThread"
 	GetThreadLinkOperation                  OperationName = "GetThreadLink"
 	GetThreadNotesOperation                 OperationName = "GetThreadNotes"
+	GetThreadWorkQueueOperation             OperationName = "GetThreadWorkQueue"
 	GetTimelineOperation                    OperationName = "GetTimeline"
 	GetWorkingNoteOperation                 OperationName = "GetWorkingNote"
 	GrantProjectProviderConnectionOperation OperationName = "GrantProjectProviderConnection"
@@ -155,6 +157,7 @@ const (
 	RejectNoteProposalOperation             OperationName = "RejectNoteProposal"
 	RemoveSubagentOperation                 OperationName = "RemoveSubagent"
 	RenameCapsuleOperation                  OperationName = "RenameCapsule"
+	ReorderWorkQueueOperation               OperationName = "ReorderWorkQueue"
 	RespondThreadOperation                  OperationName = "RespondThread"
 	RestoreProjectNoteOperation             OperationName = "RestoreProjectNote"
 	RestoreWorkingNoteOperation             OperationName = "RestoreWorkingNote"
@@ -198,6 +201,8 @@ const (
 	UpdateProjectEnvironmentOperation       OperationName = "UpdateProjectEnvironment"
 	UpdateProviderConnectionOperation       OperationName = "UpdateProviderConnection"
 	UpdateRoutineOperation                  OperationName = "UpdateRoutine"
+	UpdateThreadWorkQueueOperation          OperationName = "UpdateThreadWorkQueue"
+	UpdateWorkQueueItemOperation            OperationName = "UpdateWorkQueueItem"
 	UpgradeCapsuleOperation                 OperationName = "UpgradeCapsule"
 	UseHostGitHubLoginOperation             OperationName = "UseHostGitHubLogin"
 )

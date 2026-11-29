@@ -151,6 +151,15 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 		"- Use "+v.call("propose_delivery")+" only to propose a Delivery from your own Capsule; the operator "+
 			"approves every Delivery.",
 		"",
+		"Merge-driven work queue:",
+		"- When the operator asks to line up an ordered backlog or split a ticket into smaller sequential PRs, "+
+			"add each task with "+v.call("queue_add")+" instead of spawning everything at once. Pass `afterItemId` "+
+			"(or `--after` in the CLI) when a PR should wait for an earlier queued PR to merge first. Inspect the "+
+			"queue anytime with "+v.call("queue_list")+".",
+		"- When Meridian wakes you with a queued task, pass its queue item ID to "+v.call("spawn")+
+			" (`queueItem` / `--queue-item`) so Meridian binds the subagent's PR and advances the queue automatically "+
+			"when a human merges the PR.",
+		"",
 		"Keep this conversation light; it may run for weeks:",
 		"- Wakes carry report headlines only. Read a full report with "+v.call("result")+
 			" when you need it. Name a subagent by its link ID or by the name you gave it.",

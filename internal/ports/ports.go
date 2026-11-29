@@ -189,6 +189,13 @@ type Reader interface {
 	ListThreadNoteProposals(context.Context, domain.ThreadID, int) ([]domain.NoteProposal, error)
 	ListExpiredNoteProposals(context.Context, time.Time, int) ([]domain.NoteProposal, error)
 	GetThreadNotes(context.Context, domain.ThreadID) (domain.ThreadNotes, error)
+	// Standing lead work queues (ADR 0070).
+	GetWorkQueue(context.Context, domain.CoordinationGrantID) (domain.WorkQueue, error)
+	GetWorkQueueItem(context.Context, domain.WorkQueueItemID) (domain.WorkQueueItem, error)
+	ListWorkQueueItems(context.Context, domain.CoordinationGrantID) ([]domain.WorkQueueItem, error)
+	GetWorkQueueItemByCapsule(context.Context, domain.CapsuleID) (domain.WorkQueueItem, error)
+	GetWorkQueueItemByLink(context.Context, domain.ThreadLinkID) (domain.WorkQueueItem, error)
+	CountWorkQueueLeadAddsSince(context.Context, domain.CoordinationGrantID, time.Time) (int, error)
 }
 
 type Transaction interface {
@@ -337,6 +344,10 @@ type Transaction interface {
 	InsertNoteProposal(context.Context, domain.NoteProposal) error
 	UpdateNoteProposal(context.Context, domain.NoteProposal, domain.ResourceVersion) error
 	PutThreadNotes(context.Context, domain.ThreadNotes) error
+	// Standing lead work queues (ADR 0070). expected == 0 inserts.
+	PutWorkQueue(context.Context, domain.WorkQueue, domain.ResourceVersion) error
+	InsertWorkQueueItem(context.Context, domain.WorkQueueItem) error
+	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem, domain.ResourceVersion) error
 }
 
 type Store interface {

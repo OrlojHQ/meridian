@@ -71,6 +71,13 @@ func newRootCommand() *cobra.Command {
 		newProposeDeliveryCommand(run),
 		newNoteCommand(coordproto.KindWriteNote, run),
 		newNoteCommand(coordproto.KindProposeNote, run),
+		newQueueAddCommand(run),
+		&cobra.Command{
+			Use: "queue-list", Short: "List this lead's merge-driven work queue", Args: cobra.NoArgs,
+			RunE: func(command *cobra.Command, _ []string) error {
+				return run(command, coordproto.Request{Type: coordproto.KindQueueList})
+			},
+		},
 		&cobra.Command{
 			Use: "sync-notes", Short: "Refresh this tree's working notes and list what changed", Args: cobra.NoArgs,
 			Long: "Rewrite $HOME/.meridian/working-notes/ with the tree's current working notes and\n" +
@@ -121,10 +128,10 @@ func readPrompt(command *cobra.Command, flag string) (string, error) {
 }
 
 func newSpawnCommand(run runner) *cobra.Command {
-	var name, harness, model, prompt, key string
+	var name, harness, model, prompt, key, queueItem string
 	var contextFiles []string
 	command := &cobra.Command{
-		Use:   "spawn --name NAME [--harness HARNESS] [--model MODEL] [--prompt TEXT] [--context-file PATH...]",
+		Use:   "spawn --name NAME [--harness HARNESS] [--model MODEL] [--prompt TEXT] [--context-file PATH...] [--queue-item ID]",
 		Short: "Start a subagent Thread in its own Capsule (prompt from --prompt or stdin)",
 		Long: "Start a subagent Thread in its own Capsule (prompt from --prompt or stdin).\n\n" +
 			"Both --harness and --model are optional; omit them to use the lead's current worker\n" +
@@ -140,7 +147,8 @@ func newSpawnCommand(run runner) *cobra.Command {
 				return err
 			}
 			request := coordproto.Request{
-				Type: coordproto.KindSpawn, Name: name, Harness: harness, Model: model, Prompt: text, Key: key,
+				Type: coordproto.KindSpawn, Name: name, Harness: harness, Model: model,
+				Prompt: text, Key: key, QueueItem: queueItem,
 			}
 			if len(contextFiles) > 0 {
 				request.ContextFiles = contextFiles
@@ -155,7 +163,40 @@ func newSpawnCommand(run runner) *cobra.Command {
 	command.Flags().StringVar(&model, "model", "", "optional model ID for the subagent (default: worker setting)")
 	command.Flags().StringVar(&prompt, "prompt", "", "task for the subagent (default: read stdin)")
 	command.Flags().StringVar(&key, "key", "", "idempotency key (default derives from --name)")
+	command.Flags().StringVar(&queueItem, "queue-item", "", "optional work queue item ID to bind this subagent to")
 	_ = command.MarkFlagRequired("name")
+	return command
+}
+
+func newQueueAddCommand(run runner) *cobra.Command {
+	var title, prompt, issueRef, afterItemID, harness, model, key string
+	command := &cobra.Command{
+		Use:   "queue-add --title TITLE [--prompt TEXT] [--issue REF] [--after ITEM_ID] [--harness HARNESS] [--model MODEL]",
+		Short: "Add a coding task to this lead's merge-driven work queue",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			text := prompt
+			if text == "" && issueRef == "" {
+				var err error
+				text, err = readPrompt(command, prompt)
+				if err != nil {
+					return err
+				}
+			}
+			return run(command, coordproto.Request{
+				Type: coordproto.KindQueueAdd, Title: title, Prompt: text, IssueRef: issueRef,
+				AfterItemID: afterItemID, Harness: harness, Model: model, Key: key,
+			})
+		},
+	}
+	command.Flags().StringVar(&title, "title", "", "short single-line task title")
+	command.Flags().StringVar(&prompt, "prompt", "", "self-contained task prompt")
+	command.Flags().StringVar(&issueRef, "issue", "", "optional GitHub issue reference")
+	command.Flags().StringVar(&afterItemID, "after", "", "optional queue item ID that must merge first")
+	command.Flags().StringVar(&harness, "harness", "", "optional structured harness override")
+	command.Flags().StringVar(&model, "model", "", "optional model override")
+	command.Flags().StringVar(&key, "key", "", "optional idempotency key")
+	_ = command.MarkFlagRequired("title")
 	return command
 }
 

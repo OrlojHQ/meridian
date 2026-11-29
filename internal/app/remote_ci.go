@@ -105,35 +105,42 @@ func (s *Service) RecordRemoteCI(ctx context.Context, origin RemoteCIOrigin) err
 	if err := requirePrincipal(ctx); err != nil {
 		return err
 	}
+	var mergedGrant domain.CoordinationGrantID
+	var mergedNotice string
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
-		return s.insertRemoteCI(ctx, tx, origin)
+		var err error
+		mergedGrant, mergedNotice, err = s.insertRemoteCI(ctx, tx, origin)
+		return err
 	})
 	if err == nil {
 		s.wakeCI()
+		if mergedGrant != "" {
+			s.onWorkQueuePRMerged(ctx, mergedGrant, mergedNotice)
+		}
 	}
 	return err
 }
 
-func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, origin RemoteCIOrigin) error {
+func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, origin RemoteCIOrigin) (domain.CoordinationGrantID, string, error) {
 	if origin.CapsuleID == "" || origin.Number <= 0 || origin.Head == "" ||
 		origin.Owner == "" || origin.Repository == "" {
-		return fmt.Errorf("%w: remote CI needs a pull request and a commit", domain.ErrInvalid)
+		return "", "", fmt.Errorf("%w: remote CI needs a pull request and a commit", domain.ErrInvalid)
 	}
 	capsule, err := tx.GetCapsule(ctx, origin.CapsuleID)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if existing, err := tx.LatestRemoteCI(ctx, origin.CapsuleID); err == nil && existing.GitHead == origin.Head {
-		return nil
+		return s.reconcileWorkQueueOnPRTx(ctx, tx, existing)
 	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return err
+		return "", "", err
 	}
 	if err := tx.SupersedeRemoteCI(ctx, origin.CapsuleID, origin.Head); err != nil {
-		return err
+		return "", "", err
 	}
 	control, err := tx.GetCheckControl(ctx, origin.CapsuleID)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	now := s.clock.Now().UTC()
 	pullState := origin.PullState
@@ -153,7 +160,10 @@ func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, orig
 		State: domain.RemoteCIWaiting, Epoch: control.Epoch, NextPollAt: nextPoll,
 		ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
 	}
-	return tx.InsertRemoteCI(ctx, watch)
+	if err := tx.InsertRemoteCI(ctx, watch); err != nil {
+		return "", "", err
+	}
+	return s.reconcileWorkQueueOnPRTx(ctx, tx, watch)
 }
 
 // TickRemoteCI polls watches that are due. It never pushes.
@@ -270,6 +280,8 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 	}
 	section := ""
 	send := false
+	var mergedGrant domain.CoordinationGrantID
+	var mergedNotice string
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
 		current, err := tx.GetRemoteCI(ctx, id)
 		if err != nil {
@@ -279,10 +291,13 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 			return domain.ErrConflict
 		}
 		var sendRework bool
-		section, sendRework, err = s.applyRemoteCI(ctx, tx, current, snapshot, prUpdate, hasPRReader)
+		section, sendRework, mergedGrant, mergedNotice, err = s.applyRemoteCI(ctx, tx, current, snapshot, prUpdate, hasPRReader)
 		send = sendRework
 		return err
 	})
+	if err == nil && mergedGrant != "" {
+		s.onWorkQueuePRMerged(ctx, mergedGrant, mergedNotice)
+	}
 	if err != nil || !send {
 		if err == nil && section != "" {
 			s.writeCISection(ctx, token, watch, section)
@@ -301,7 +316,7 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 func (s *Service) applyRemoteCI(
 	ctx context.Context, tx ports.Transaction, watch domain.RemoteCIWatch, snapshot githubci.Snapshot,
 	prUpdate *githubci.PullRequest, hasPRReader bool,
-) (string, bool, error) {
+) (string, bool, domain.CoordinationGrantID, string, error) {
 	if prUpdate != nil {
 		if prUpdate.URL != "" {
 			watch.PullURL = prUpdate.URL
@@ -352,7 +367,7 @@ func (s *Service) applyRemoteCI(
 		if s.secretKey != nil && len(detail) > 0 {
 			nonce, ciphertext, err := s.secretKey.SealBlob(ciOutputLabel(watch, index), detail)
 			if err != nil {
-				return "", false, err
+				return "", false, "", "", err
 			}
 			item.OutputNonce, item.OutputCiphertext = nonce, ciphertext
 		}
@@ -407,15 +422,19 @@ func (s *Service) applyRemoteCI(
 		watch.NextPollAt = now.Add(s.ciPRPollDelay())
 	}
 	if err := tx.UpdateRemoteCI(ctx, watch, previous); err != nil {
-		return "", false, err
+		return "", false, "", "", err
 	}
 	if err := tx.ReplaceRemoteCIChecks(ctx, watch.ID, stored); err != nil {
-		return "", false, err
+		return "", false, "", "", err
+	}
+	mergedGrant, mergedNotice, err := s.reconcileWorkQueueOnPRTx(ctx, tx, watch)
+	if err != nil {
+		return "", false, "", "", err
 	}
 	if watch.State != domain.RemoteCIPassed && watch.State != domain.RemoteCIFailing && watch.State != domain.RemoteCIAbsent {
-		return "", send, nil
+		return "", send, mergedGrant, mergedNotice, nil
 	}
-	return s.ciSection(ctx, tx, watch, stored), send, nil
+	return s.ciSection(ctx, tx, watch, stored), send, mergedGrant, mergedNotice, nil
 }
 
 func (s *Service) planCIRework(ctx context.Context, tx ports.Transaction, watch *domain.RemoteCIWatch) bool {

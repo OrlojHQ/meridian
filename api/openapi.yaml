@@ -1997,6 +1997,136 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         default: { $ref: "#/components/responses/DefaultError" }
+  /threads/{threadId}/work-queue:
+    get:
+      operationId: getThreadWorkQueue
+      summary: Get a standing lead's merge-driven work queue
+      description: >-
+        Returns the standing lead's bounded coding work queue and its ordered
+        items, decrypting stored item prompts for the authenticated owner
+        (ADR 0070). Returns 404 when the Thread is not a lead.
+      tags: [threads]
+      parameters:
+        - $ref: "#/components/parameters/ThreadId"
+      responses:
+        "200":
+          description: Lead work queue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkQueue" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/DefaultError" }
+    patch:
+      operationId: updateThreadWorkQueue
+      summary: Update work queue settings or pause/resume the queue
+      description: >-
+        Updates maxConcurrent, failurePauseThreshold, or paused state on a
+        standing lead's work queue (ADR 0070). Resuming clears the pause reason
+        and resets consecutive failures.
+      tags: [threads]
+      parameters:
+        - $ref: "#/components/parameters/ThreadId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateWorkQueueRequest" }
+      responses:
+        "200":
+          description: Updated work queue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkQueue" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultError" }
+  /threads/{threadId}/work-queue/items:
+    post:
+      operationId: addWorkQueueItem
+      summary: Add a coding task to a standing lead's work queue
+      description: >-
+        Appends a bounded coding task to a standing lead's work queue
+        (ADR 0070). Prompt text and optional issue reference are stored
+        encrypted at rest.
+      tags: [threads]
+      parameters:
+        - $ref: "#/components/parameters/ThreadId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddWorkQueueItemRequest" }
+      responses:
+        "201":
+          description: Queued task created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkQueueItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultError" }
+  /threads/{threadId}/work-queue/items/{itemId}:
+    patch:
+      operationId: updateWorkQueueItem
+      summary: Edit a queued task or change its state
+      description: >-
+        Edits a queued item's title, prompt, issue reference, harness/model, or
+        after dependency, or transitions its state (skip/cancel, manual done,
+        or retry back to queued) (ADR 0070).
+      tags: [threads]
+      parameters:
+        - $ref: "#/components/parameters/ThreadId"
+        - name: itemId
+          in: path
+          required: true
+          description: Work queue item identifier.
+          schema: { type: string }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateWorkQueueItemRequest" }
+      responses:
+        "200":
+          description: Updated work queue item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkQueueItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultError" }
+  /threads/{threadId}/work-queue/reorder:
+    post:
+      operationId: reorderWorkQueue
+      summary: Reorder items in a standing lead's work queue
+      description: >-
+        Replaces the position order of every item in a standing lead's work
+        queue (ADR 0070).
+      tags: [threads]
+      parameters:
+        - $ref: "#/components/parameters/ThreadId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReorderWorkQueueRequest" }
+      responses:
+        "200":
+          description: Reordered work queue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkQueue" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/DefaultError" }
   /projects/{projectId}/notes:
     get:
       operationId: listProjectNotes
@@ -6711,7 +6841,7 @@ components:
         since: { type: string, format: date-time }
         needsYou:
           type: string
-          enum: [permission, input, failed, spawn_approval, proposed_delivery, checks_passed, checks_failing, checks_error, ci_passed, ci_failing, ci_reconnect, ci_connect, ci_unreadable]
+          enum: [permission, input, failed, spawn_approval, proposed_delivery, checks_passed, checks_failing, checks_error, ci_passed, ci_failing, ci_reconnect, ci_connect, ci_unreadable, queue_paused]
           description: Why the row needs the operator; set only with status needs_you.
         latestDelivery: { $ref: "#/components/schemas/DeliverySummary" }
         link:
@@ -7257,11 +7387,12 @@ components:
       description: >
         Marks a user-role message Meridian wrote rather than the operator
         typing it now: from_lead on a subagent, from_subagents on a lead, and
-        from_routine for the prompt a routine saved (ADR 0057).
+        from_routine for the prompt a routine saved (ADR 0057), and from_queue
+        for a task dispatched from a standing lead's work queue (ADR 0070).
       required: [source, kind]
       properties:
-        source: { type: string, enum: [coordination, routine] }
-        kind: { type: string, enum: [from_lead, from_subagents, from_routine] }
+        source: { type: string, enum: [coordination, routine, work_queue] }
+        kind: { type: string, enum: [from_lead, from_subagents, from_routine, from_queue] }
         linkIds:
           type: array
           maxItems: 16
@@ -8445,6 +8576,111 @@ components:
         setup:
           type: string
           description: Saved setup ID, clean, or empty to inherit the personal default.
+    WorkQueueSummary:
+      type: object
+      required: [total, queued, inProgress, prOpen, done, failed, skipped]
+      properties:
+        total: { type: integer, minimum: 0 }
+        queued: { type: integer, minimum: 0 }
+        inProgress: { type: integer, minimum: 0 }
+        prOpen: { type: integer, minimum: 0 }
+        done: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+    WorkQueueItem:
+      type: object
+      required: [id, grantId, position, title, prompt, state, createdBy, resourceVersion, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        grantId: { type: string }
+        position: { type: integer, minimum: 0 }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        prompt: { type: string }
+        issueRef: { type: string }
+        harness: { type: string }
+        model: { type: string }
+        afterItemId: { type: string }
+        state:
+          type: string
+          enum: [queued, in_progress, pr_open, done, failed, skipped]
+        createdBy:
+          type: string
+          enum: [operator, lead]
+        linkId: { type: string }
+        capsuleId: { type: string }
+        pullNumber: { type: integer, minimum: 0 }
+        pullUrl: { type: string }
+        failureReason: { type: string }
+        dispatchedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+        resourceVersion: { type: integer, format: int64, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WorkQueue:
+      type: object
+      required: [grantId, threadId, projectId, maxConcurrent, effectiveMaxConcurrent, failurePauseThreshold, paused, consecutiveFailures, summary, items, resourceVersion]
+      properties:
+        grantId: { type: string }
+        threadId: { type: string }
+        projectId: { type: string }
+        maxConcurrent: { type: integer, minimum: 1, maximum: 8 }
+        effectiveMaxConcurrent: { type: integer, minimum: 1, maximum: 8 }
+        failurePauseThreshold: { type: integer, minimum: 1, maximum: 10 }
+        paused: { type: boolean }
+        pauseReason:
+          type: string
+          enum: [operator, failure_threshold]
+        consecutiveFailures: { type: integer, minimum: 0 }
+        summary: { $ref: "#/components/schemas/WorkQueueSummary" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkQueueItem" }
+        resourceVersion: { type: integer, format: int64, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    UpdateWorkQueueRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        maxConcurrent: { type: integer, minimum: 1, maximum: 8 }
+        failurePauseThreshold: { type: integer, minimum: 1, maximum: 10 }
+        paused: { type: boolean }
+        expectedResourceVersion: { type: integer, format: int64, minimum: 0 }
+    AddWorkQueueItemRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        prompt: { type: string, maxLength: 65536 }
+        issueRef: { type: string, maxLength: 256 }
+        harness: { type: string, maxLength: 128 }
+        model: { type: string, maxLength: 256 }
+        afterItemId: { type: string, maxLength: 128 }
+    UpdateWorkQueueItemRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedResourceVersion]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        prompt: { type: string, maxLength: 65536 }
+        issueRef: { type: string, maxLength: 256 }
+        harness: { type: string, maxLength: 128 }
+        model: { type: string, maxLength: 256 }
+        afterItemId: { type: string, maxLength: 128 }
+        state:
+          type: string
+          enum: [queued, in_progress, pr_open, done, failed, skipped]
+        expectedResourceVersion: { type: integer, format: int64, minimum: 1 }
+    ReorderWorkQueueRequest:
+      type: object
+      additionalProperties: false
+      required: [itemIds, expectedResourceVersion]
+      properties:
+        itemIds:
+          type: array
+          items: { type: string }
+        expectedResourceVersion: { type: integer, format: int64, minimum: 1 }
 tags:
   - name: probes
     description: Process health and readiness.

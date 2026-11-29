@@ -284,6 +284,13 @@ export const queries = {
       queryFn: ({ signal }) => api.threadNotes(threadId, signal),
       enabled: Boolean(threadId),
     }),
+  workQueue: (threadId: string) =>
+    queryOptions({
+      queryKey: ["work-queue", threadId],
+      queryFn: ({ signal }) => api.workQueue(threadId, signal),
+      enabled: Boolean(threadId),
+      refetchInterval: 5_000,
+    }),
   timeline: (timelineId: string) =>
     queryOptions({
       queryKey: ["timeline", timelineId],
