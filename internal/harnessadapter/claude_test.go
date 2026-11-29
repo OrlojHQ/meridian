@@ -101,6 +101,37 @@ func TestClaudeStreamSendsNoContextUsageUnlessNegotiated(t *testing.T) {
 	}
 }
 
+func TestClaudeStreamReportsThoughtsWhenNegotiated(t *testing.T) {
+	caps := testCapabilities(false, false)
+	caps.Thoughts = true
+	decoder, encoder, _, _ := runClaudeFixtureCaps(t, ClaudeConfig{Permissions: true},
+		adapterproto.KindStart, "", caps)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+	sendTestMessage(t, encoder, "message-1", "think")
+	var deltaID, finalID string
+	var deltas, finals []string
+	for {
+		frame := readFrame(t, decoder)
+		switch frame.Type {
+		case adapterproto.KindThoughtDelta:
+			deltaID = frame.MessageID
+			deltas = append(deltas, frame.Content)
+		case adapterproto.KindThoughtMessage:
+			finalID = frame.MessageID
+			finals = append(finals, frame.Content)
+		case adapterproto.KindStatus:
+			if frame.Status == adapterproto.StatusIdle {
+				if deltaID == "" || deltaID != finalID ||
+					strings.Join(deltas, "") != "weighing options" ||
+					len(finals) != 1 || finals[0] != "weighing options" {
+					t.Fatalf("claude thoughts = id:%q/%q deltas:%#v finals:%#v", deltaID, finalID, deltas, finals)
+				}
+				return
+			}
+		}
+	}
+}
+
 func TestClaudeStreamReportsAndSwitchesModels(t *testing.T) {
 	decoder, encoder, _, _ := runClaudeFixtureWith(t, ClaudeConfig{Permissions: true}, adapterproto.KindStart, "", true)
 	_ = readStatus(t, decoder, adapterproto.StatusStarting)
@@ -804,6 +835,29 @@ func TestClaudeStreamHelper(t *testing.T) {
 					"type": "system", "subtype": "init", "model": "claude-haiku-5-5",
 				})
 				result("kept", false)
+			case "think":
+				emit(map[string]any{"type": "stream_event", "event": map[string]any{
+					"type": "message_start", "message": map[string]any{"id": "msg_think"},
+				}})
+				emit(map[string]any{"type": "stream_event", "event": map[string]any{
+					"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking"},
+				}})
+				emit(map[string]any{"type": "stream_event", "event": map[string]any{
+					"type": "content_block_delta", "index": 0,
+					"delta": map[string]any{"type": "thinking_delta", "thinking": "weighing "},
+				}})
+				emit(map[string]any{"type": "stream_event", "event": map[string]any{
+					"type": "content_block_delta", "index": 0,
+					"delta": map[string]any{"type": "thinking_delta", "thinking": "options"},
+				}})
+				emit(map[string]any{"type": "assistant", "message": map[string]any{
+					"id": "msg_think", "type": "message", "role": "assistant",
+					"content": []any{
+						map[string]any{"type": "thinking", "thinking": "weighing options"},
+						text("ready"),
+					},
+				}})
+				result("ready", false)
 			case "context", "context-again":
 				// Recorded shapes from Claude Code 2.1.319: every block
 				// record of a message repeats its usage, and result's

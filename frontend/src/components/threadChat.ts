@@ -3,6 +3,7 @@ import type { RunState, Thread, ThreadBlock } from "../api/generated/types.gen";
 import { leadReportCall, leadReportRefused, type LeadReportStatus } from "./leadReport";
 import {
   activePlanFocus,
+  extractThoughtHeading,
   formatToolFocus,
   isChecklistResultTool,
   isPlanToolName,
@@ -41,6 +42,17 @@ export type ToolCall = {
   startedAt?: string;
   finishedAt?: string;
 };
+
+export type ThoughtEntry = {
+  kind: "thought";
+  key: string;
+  text: string;
+  streaming: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+};
+
+export type WorkStep = ThoughtEntry | { kind: "tool"; call: ToolCall };
 
 export type ChatRequest = {
   id: string;
@@ -89,7 +101,7 @@ export type ChatItem =
       text: string;
       streaming: boolean;
     }
-  | { kind: "tools"; key: string; calls: ToolCall[] }
+  | { kind: "tools"; key: string; calls: ToolCall[]; steps: WorkStep[]; active: boolean }
   // A harness's native step checklist (ACP/Codex plan, Claude TodoWrite, etc.),
   // coalesced to one live-updating entry per turn.
   | { kind: "plan"; key: string; plan: ThreadPlan; active: boolean }
@@ -207,14 +219,14 @@ function answeredRequests(blocks: ThreadBlock[]) {
 
 // Adapters may restart their message IDs in each session, so once a message
 // has its final text, a later delta or final with that ID is a new message.
-function assistantMessageKeys(blocks: ThreadBlock[]) {
+function streamMessageKeys(blocks: ThreadBlock[], deltaType: string, finalType: string) {
   const keys = new Map<string, string>();
   const finals = new Map<string, string>();
   const current = new Map<string, { key: string; final: boolean }>();
   let generation = 0;
   for (const block of blocks) {
     const type = block.event?.type;
-    if (type !== "assistant_delta" && type !== "assistant_message") continue;
+    if (type !== deltaType && type !== finalType) continue;
     const id = block.event?.messageId ?? block.messageId;
     let entry = current.get(id);
     if (!entry || entry.final) {
@@ -222,7 +234,7 @@ function assistantMessageKeys(blocks: ThreadBlock[]) {
       current.set(id, entry);
     }
     keys.set(block.id, entry.key);
-    if (type === "assistant_message") {
+    if (type === finalType) {
       entry.final = true;
       finals.set(entry.key, block.content ?? "");
     }
@@ -236,10 +248,21 @@ export function buildThreadChat(
   localAnswers: ReadonlyMap<string, string> = new Map(),
 ): ThreadChat {
   const sessionActive = isActiveRunState(runState);
-  const { keys: assistantKeys, finals } = assistantMessageKeys(blocks);
+  const { keys: assistantKeys, finals } = streamMessageKeys(
+    blocks,
+    "assistant_delta",
+    "assistant_message",
+  );
+  const { keys: thoughtKeys, finals: thoughtFinals } = streamMessageKeys(
+    blocks,
+    "thought_delta",
+    "thought_message",
+  );
   const answers = answeredRequests(blocks);
   const items: ChatItem[] = [];
   const assistants = new Map<string, Extract<ChatItem, { kind: "assistant" }>>();
+  const thoughts = new Map<string, ThoughtEntry>();
+  const thoughtTurnOf = new Map<ThoughtEntry, number>();
   // Labels from the models reports seen so far name an operator's switch.
   const modelLabels = new Map<string, string>();
   const effortLabels = new Map<string, string>();
@@ -262,13 +285,66 @@ export function buildThreadChat(
     items.push(turnPlan);
   };
 
+  const finishStreamingThoughts = (at?: string) => {
+    for (const entry of thoughts.values()) {
+      if (entry.streaming) {
+        entry.streaming = false;
+        if (at && !entry.finishedAt) entry.finishedAt = at;
+      }
+    }
+  };
+
+  const ensureToolsGroup = (key: string) => {
+    const last = items.at(-1);
+    if (last?.kind === "tools") return last;
+    const group: Extract<ChatItem, { kind: "tools" }> = {
+      kind: "tools",
+      key: `tools-${key}`,
+      calls: [],
+      steps: [],
+      active: false,
+    };
+    items.push(group);
+    return group;
+  };
+
   const pushTool = (call: ToolCall) => {
     turnOf.set(call, turn);
-    const last = items.at(-1);
-    if (last?.kind === "tools") last.calls.push(call);
-    else items.push({ kind: "tools", key: `tools-${call.key}`, calls: [call] });
+    const group = ensureToolsGroup(call.key);
+    group.calls.push(call);
+    group.steps.push({ kind: "tool", call });
   };
-  const assistant = (key: string, text: string, final: boolean) => {
+
+  const pushThought = (key: string, text: string, final: boolean, at?: string) => {
+    const existing = thoughts.get(key);
+    if (existing) {
+      if (final) {
+        existing.text = boundedThreadText(text);
+        existing.streaming = false;
+        if (at) existing.finishedAt = at;
+      } else if (existing.streaming) {
+        existing.text = boundedThreadText(existing.text + text);
+      }
+      return;
+    }
+    const known = thoughtFinals.get(key);
+    const resolvedText = boundedThreadText(known ?? text);
+    if (!resolvedText.trim()) return;
+    const entry: ThoughtEntry = {
+      kind: "thought",
+      key: `thought-${key}`,
+      text: resolvedText,
+      streaming: known === undefined && !final,
+      startedAt: at,
+      ...(final ? { finishedAt: at } : {}),
+    };
+    thoughts.set(key, entry);
+    thoughtTurnOf.set(entry, turn);
+    ensureToolsGroup(entry.key).steps.push(entry);
+  };
+
+  const assistant = (key: string, text: string, final: boolean, at?: string) => {
+    finishStreamingThoughts(at);
     const existing = assistants.get(key);
     if (existing) {
       if (final) {
@@ -338,12 +414,35 @@ export function buildThreadChat(
           assistantKeys.get(block.id) ?? messageKey,
           event.summary ?? block.content ?? "",
           false,
+          block.createdAt,
         );
         break;
       case "assistant_message":
-        assistant(assistantKeys.get(block.id) ?? messageKey, block.content ?? "", true);
+        assistant(
+          assistantKeys.get(block.id) ?? messageKey,
+          block.content ?? "",
+          true,
+          block.createdAt,
+        );
+        break;
+      case "thought_delta":
+        pushThought(
+          thoughtKeys.get(block.id) ?? messageKey,
+          event.summary ?? block.content ?? "",
+          false,
+          block.createdAt,
+        );
+        break;
+      case "thought_message":
+        pushThought(
+          thoughtKeys.get(block.id) ?? messageKey,
+          block.content ?? "",
+          true,
+          block.createdAt,
+        );
         break;
       case "tool_start": {
+        finishStreamingThoughts(block.createdAt);
         const rawToolName = event.toolName ?? "tool";
         const rawSummary = event.summary ?? "";
         if (isPlanToolName(rawToolName)) {
@@ -543,6 +642,12 @@ export function buildThreadChat(
   for (const item of assistants.values()) {
     if (!running) item.streaming = false;
   }
+  for (const entry of thoughts.values()) {
+    const entryTurn = thoughtTurnOf.get(entry);
+    if (entry.streaming && !(running && entryTurn === turn)) {
+      entry.streaming = false;
+    }
+  }
   for (const item of items) {
     if (item.kind === "lead_report") {
       item.sent = item.call.state === "done" && !leadReportRefused(item.call.output);
@@ -558,6 +663,16 @@ export function buildThreadChat(
   if (visibleItems.some((item) => item.kind === "subagent_reports")) {
     visibleItems = visibleItems.filter((item) => item.kind !== "assistant" || !isCoordinationWakeEcho(item.text));
   }
+  const lastVisible = visibleItems.at(-1);
+  for (const item of visibleItems) {
+    if (item.kind === "tools") {
+      item.active =
+        running &&
+        (item === lastVisible ||
+          item.calls.some((call) => call.state === "running") ||
+          item.steps.some((step) => step.kind === "thought" && step.streaming));
+    }
+  }
 
   let activeFocus: string | undefined;
   if (activity === "working") {
@@ -568,6 +683,15 @@ export function buildThreadChat(
         if (callTurn === turn && call.state === "running") runningCall = call;
       }
       if (runningCall) activeFocus = formatToolFocus(runningCall.name, runningCall.summary);
+    }
+    if (!activeFocus) {
+      let streamingThought: ThoughtEntry | undefined;
+      for (const [entry, entryTurn] of thoughtTurnOf) {
+        if (entryTurn === turn && entry.streaming) streamingThought = entry;
+      }
+      if (streamingThought) {
+        activeFocus = extractThoughtHeading(streamingThought.text) ?? "Thinking…";
+      }
     }
   }
 

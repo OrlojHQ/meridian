@@ -72,6 +72,8 @@ func RunGeneric(
 	childHello.Capabilities.Effort = effort
 	usage := childHello.Capabilities.ContextUsage && controllerHello.Capabilities.ContextUsage
 	childHello.Capabilities.ContextUsage = usage
+	thoughts := childHello.Capabilities.Thoughts && controllerHello.Capabilities.Thoughts
+	childHello.Capabilities.Thoughts = thoughts
 	childHello.Capabilities.Notes = childHello.Capabilities.Notes && controllerHello.Capabilities.Notes
 	if err := parent.Write(childHello); err != nil {
 		return err
@@ -114,7 +116,8 @@ func RunGeneric(
 			}
 			if !adapterKind(frame.Type) && (frame.Type != adapterproto.KindCommands || !commands) &&
 				(frame.Type != adapterproto.KindModels || !models) &&
-				(frame.Type != adapterproto.KindContextUsage || !usage) ||
+				(frame.Type != adapterproto.KindContextUsage || !usage) &&
+				((frame.Type != adapterproto.KindThoughtDelta && frame.Type != adapterproto.KindThoughtMessage) || !thoughts) ||
 				frame.Type == adapterproto.KindModels && frame.Models.Effort != nil && !effort {
 				childErrors <- errors.New("invalid child adapter frame")
 				return

@@ -45,6 +45,10 @@ export function transcript(start = 1) {
       push("assistant", "status", "text", { type: "assistant_delta", messageId, summary }),
     final: (messageId: string, content: string) =>
       push("assistant", "response", "text", { type: "assistant_message", messageId }, content),
+    thoughtDelta: (messageId: string, summary: string) =>
+      push("assistant", "status", "text", { type: "thought_delta", messageId, summary }),
+    thought: (messageId: string, content: string) =>
+      push("assistant", "status", "text", { type: "thought_message", messageId }, content),
     tool: (toolCallId: string, toolName: string, summary: string) =>
       push("assistant", "tool_call", "tool_call", {
         type: "tool_start",

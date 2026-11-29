@@ -70,7 +70,7 @@ func RunPiRPC(
 	if err := stream.Handshake(adapterproto.Capabilities{
 		Resume: true, ToolEvents: true, Permissions: true,
 		InputRequests: true, Heartbeat: false, OpaqueMetadata: true,
-		Commands: true, Models: true, Effort: true, Images: true, ContextUsage: true, Notes: true,
+		Commands: true, Models: true, Effort: true, Images: true, ContextUsage: true, Thoughts: true, Notes: true,
 	}); err != nil {
 		return err
 	}
@@ -159,6 +159,8 @@ func RunPiRPC(
 
 	messageSequence := 0
 	currentMessage := ""
+	thoughtSequence := 0
+	currentThought := ""
 	pendingUI := map[string]piPendingUI{}
 	models := &piModels{switches: map[string]string{}}
 	usage := &piUsage{}
@@ -414,6 +416,7 @@ func RunPiRPC(
 				if piMessageRole(record.Message) == "assistant" {
 					messageSequence++
 					currentMessage = "pi-message-" + jsonNumber(messageSequence)
+					currentThought = ""
 				}
 			case "message_update":
 				event := record.AssistantMessageEvent
@@ -421,7 +424,15 @@ func RunPiRPC(
 					stream.Fail("pi_event_invalid")
 					return errors.New("Pi message update is missing its delta")
 				}
-				if event.Type == "text_delta" && event.Delta != "" {
+				if event.Type == "thinking_delta" && event.Delta != "" && stream.ThoughtsNegotiated() {
+					if currentThought == "" {
+						thoughtSequence++
+						currentThought = "pi-thought-" + jsonNumber(thoughtSequence)
+					}
+					if err := stream.WriteThoughtDelta(currentThought, event.Delta); err != nil {
+						return err
+					}
+				} else if event.Type == "text_delta" && event.Delta != "" {
 					if currentMessage == "" {
 						messageSequence++
 						currentMessage = "pi-message-" + jsonNumber(messageSequence)
@@ -438,11 +449,21 @@ func RunPiRPC(
 				if piMessageRole(record.Message) != "assistant" {
 					continue
 				}
-				content, contentErr := piMessageText(record.Message)
+				content, thinking, contentErr := piMessageParts(record.Message)
 				if contentErr != nil {
 					stream.Fail("pi_message_invalid")
 					return contentErr
 				}
+				if thinking != "" && stream.ThoughtsNegotiated() {
+					if currentThought == "" {
+						thoughtSequence++
+						currentThought = "pi-thought-" + jsonNumber(thoughtSequence)
+					}
+					if err := stream.WriteThoughtMessage(currentThought, thinking); err != nil {
+						return err
+					}
+				}
+				currentThought = ""
 				if currentMessage == "" {
 					messageSequence++
 					currentMessage = "pi-message-" + jsonNumber(messageSequence)
@@ -686,32 +707,39 @@ func piMessageRole(raw json.RawMessage) string {
 	return value.Role
 }
 
-func piMessageText(raw json.RawMessage) (string, error) {
+func piMessageParts(raw json.RawMessage) (string, string, error) {
 	var value struct {
 		Role    string `json:"role"`
 		Content any    `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &value); err != nil || value.Role != "assistant" {
-		return "", errors.New("Pi assistant message is malformed")
+		return "", "", errors.New("Pi assistant message is malformed")
 	}
 	switch content := value.Content.(type) {
 	case string:
-		return content, nil
+		return content, "", nil
 	case []any:
-		var result strings.Builder
+		var textResult strings.Builder
+		var thinkingParts []string
 		for _, item := range content {
 			block, ok := item.(map[string]any)
-			if !ok || block["type"] != "text" {
+			if !ok {
 				continue
 			}
-			text, ok := block["text"].(string)
-			if ok {
-				result.WriteString(text)
+			switch block["type"] {
+			case "text":
+				if text, ok := block["text"].(string); ok {
+					textResult.WriteString(text)
+				}
+			case "thinking":
+				if thinking, ok := block["thinking"].(string); ok && strings.TrimSpace(thinking) != "" {
+					thinkingParts = append(thinkingParts, thinking)
+				}
 			}
 		}
-		return result.String(), nil
+		return textResult.String(), strings.Join(thinkingParts, "\n\n"), nil
 	default:
-		return "", errors.New("Pi assistant content is malformed")
+		return "", "", errors.New("Pi assistant content is malformed")
 	}
 }
 

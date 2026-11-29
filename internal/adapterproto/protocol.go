@@ -18,6 +18,7 @@ const (
 
 	MaxFrameBytes       = 256 << 10
 	MaxContentBytes     = 128 << 10
+	MaxThoughtBytes     = 32 << 10
 	MaxToolNameBytes    = 512
 	MaxToolSummaryBytes = 32 << 10
 	MaxResultBytes      = 64 << 10
@@ -66,6 +67,8 @@ const (
 	KindUserMessage        Kind = "user_message"
 	KindAssistantDelta     Kind = "assistant_delta"
 	KindAssistantMessage   Kind = "assistant_message"
+	KindThoughtDelta       Kind = "thought_delta"
+	KindThoughtMessage     Kind = "thought_message"
 	KindToolStart          Kind = "tool_start"
 	KindToolResult         Kind = "tool_result"
 	KindStatus             Kind = "status"
@@ -209,6 +212,9 @@ type Capabilities struct {
 	// ContextUsage says the peer understands context_usage frames. An
 	// adapter reports usage only when both hellos set it.
 	ContextUsage bool `json:"contextUsage,omitempty"`
+	// Thoughts says the peer understands thought_delta and thought_message
+	// frames. An adapter reports model reasoning only when both hellos set it.
+	Thoughts bool `json:"thoughts,omitempty"`
 	// Notes says the peer understands the notes index in Start and Resume
 	// metadata (ADR 0060). capsuled removes the index when the adapter did
 	// not offer it; the note files are delivered either way.
@@ -348,6 +354,11 @@ func validateShape(f Frame) error {
 	case KindAssistantDelta, KindAssistantMessage:
 		if f.Role != RoleAssistant || f.Content == "" || f.MessageID == "" {
 			return invalid("assistant message")
+		}
+	case KindThoughtDelta, KindThoughtMessage:
+		if f.Role != RoleAssistant || f.Content == "" || f.MessageID == "" ||
+			!validText(f.Content, MaxThoughtBytes) {
+			return invalid("thought message")
 		}
 	case KindToolStart:
 		if f.Role != RoleAssistant || f.ToolCallID == "" || f.ToolName == "" {
@@ -556,7 +567,8 @@ func validPermission(value Permission, response bool) bool {
 func knownKind(kind Kind) bool {
 	switch kind {
 	case KindHello, KindStart, KindResume, KindUserMessage, KindAssistantDelta,
-		KindAssistantMessage, KindToolStart, KindToolResult, KindStatus, KindError,
+		KindAssistantMessage, KindThoughtDelta, KindThoughtMessage, KindToolStart,
+		KindToolResult, KindStatus, KindError,
 		KindPermissionRequest, KindPermissionResponse, KindInputRequest,
 		KindInputResponse, KindHeartbeat, KindCancel, KindAck, KindCursor,
 		KindGap, KindEnd, KindCommands, KindModels, KindSetModel, KindSetEffort,

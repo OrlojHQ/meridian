@@ -1971,7 +1971,7 @@ export type ThreadInput = {
 };
 
 export type ThreadAdapterEvent = {
-    type: 'assistant_delta' | 'assistant_message' | 'tool_start' | 'tool_result' | 'status' | 'error' | 'permission_request' | 'permission_response' | 'input_request' | 'input_response' | 'gap' | 'end' | 'commands' | 'models' | 'set_model' | 'set_effort' | 'context_usage' | 'notes_updated';
+    type: 'assistant_delta' | 'assistant_message' | 'thought_delta' | 'thought_message' | 'tool_start' | 'tool_result' | 'status' | 'error' | 'permission_request' | 'permission_response' | 'input_request' | 'input_response' | 'gap' | 'end' | 'commands' | 'models' | 'set_model' | 'set_effort' | 'context_usage' | 'notes_updated';
     runtimeSequence?: number;
     messageId?: string;
     /**

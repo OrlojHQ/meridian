@@ -88,6 +88,33 @@ func TestCodexAppServerReportsContextUsage(t *testing.T) {
 	}
 }
 
+func TestCodexAppServerReportsThoughtsWhenNegotiated(t *testing.T) {
+	caps := testCapabilities(false, false)
+	caps.Thoughts = true
+	decoder, encoder, _, _ := runCodexFixtureCaps(t, CodexConfig{ApprovalPolicy: "untrusted"},
+		adapterproto.KindStart, "", caps)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+	sendTestMessage(t, encoder, "message-1", "think")
+	var deltas, finals []string
+	for {
+		frame := readFrame(t, decoder)
+		switch frame.Type {
+		case adapterproto.KindThoughtDelta:
+			deltas = append(deltas, frame.Content)
+		case adapterproto.KindThoughtMessage:
+			finals = append(finals, frame.Content)
+		case adapterproto.KindStatus:
+			if frame.Status == adapterproto.StatusIdle {
+				if strings.Join(deltas, "") != "**Checking code**\nInspecting handler" ||
+					len(finals) != 1 || finals[0] != "**Checking code**\nInspecting handler" {
+					t.Fatalf("codex thoughts = deltas:%#v finals:%#v", deltas, finals)
+				}
+				return
+			}
+		}
+	}
+}
+
 func TestCodexAppServerReportsAndSwitchesModels(t *testing.T) {
 	decoder, encoder, argumentsPath, _ := runCodexFixtureWith(t, CodexConfig{
 		ApprovalPolicy: "on-request", Sandbox: "workspace-write",
@@ -765,6 +792,16 @@ func TestCodexAppServerHelper(t *testing.T) {
 				}})
 			case "/hello":
 				message("msg_plain", "/hello")
+				complete("completed", nil)
+			case "think":
+				notify("item/reasoning/summaryTextDelta", map[string]any{"itemId": "rs_1", "delta": "**Checking code**\n"})
+				notify("item/reasoning/textDelta", map[string]any{"itemId": "rs_1", "delta": "ignored raw text"})
+				notify("item/reasoning/summaryTextDelta", map[string]any{"itemId": "rs_1", "delta": "Inspecting handler"})
+				notify("item/completed", map[string]any{"item": map[string]any{
+					"type": "reasoning", "id": "rs_1",
+					"summary": []any{"**Checking code**\nInspecting handler"},
+				}})
+				message("msg_think", "done")
 				complete("completed", nil)
 			case "hold":
 			case "withdraw":

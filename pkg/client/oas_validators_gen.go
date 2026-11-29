@@ -13277,6 +13277,10 @@ func (s ThreadAdapterEventType) Validate() error {
 		return nil
 	case "assistant_message":
 		return nil
+	case "thought_delta":
+		return nil
+	case "thought_message":
+		return nil
 	case "tool_start":
 		return nil
 	case "tool_result":

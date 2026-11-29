@@ -47153,6 +47153,10 @@ func (s *ThreadAdapterEventType) Decode(d *jx.Decoder) error {
 		*s = ThreadAdapterEventTypeAssistantDelta
 	case ThreadAdapterEventTypeAssistantMessage:
 		*s = ThreadAdapterEventTypeAssistantMessage
+	case ThreadAdapterEventTypeThoughtDelta:
+		*s = ThreadAdapterEventTypeThoughtDelta
+	case ThreadAdapterEventTypeThoughtMessage:
+		*s = ThreadAdapterEventTypeThoughtMessage
 	case ThreadAdapterEventTypeToolStart:
 		*s = ThreadAdapterEventTypeToolStart
 	case ThreadAdapterEventTypeToolResult:

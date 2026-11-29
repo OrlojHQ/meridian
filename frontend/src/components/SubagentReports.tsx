@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { ThreadLink } from "../api/generated/types.gen";
 import type { ChatItem } from "./threadChat";
+import { ChevronIcon, ThreadIcon } from "./ui/Icons";
 import {
   resolveSubagentReport,
   subagentHref,
@@ -49,45 +50,91 @@ export function SubagentReportGroup({
   const label = described.length > 0
     ? `Subagent reports delivered by Meridian: ${described.join(", ")}`
     : `Meridian delivered ${count} ${count === 1 ? "subagent report" : "subagent reports"}`;
+  const hasDetails =
+    reports.some((report) => Boolean(report.summary)) ||
+    item.notices.length > 0 ||
+    Boolean(item.wakeText);
   return (
     <div className="subagent-wake-line" role="group" aria-label={label}>
-      <p>
-        <span aria-hidden="true">↳ </span>
-        {named.length === 0 ? (
-          <>{count === 1 ? "A subagent report" : `${count} subagent reports`}</>
-        ) : (
-          <>
-            Reports from{" "}
-            {named.map((report, index) => {
-              const suffix = reportStatusSuffix(report.status);
-              return (
-                <span key={`${report.linkId ?? report.name}-${index}`} className="subagent-wake-name">
-                  {index > 0 && ", "}
-                  {report.href ? <Link to={report.href}>{report.name}</Link> : report.name}
-                  {suffix && <span className="subagent-wake-status"> {suffix}</span>}
-                </span>
-              );
-            })}
-            {more > 0 && <>{" "}+{more} more</>}
-          </>
+      <div
+        className={`subagent-wake-header${hasDetails ? " interactive" : ""}`}
+        onClick={
+          hasDetails
+            ? (event) => {
+                if ((event.target as HTMLElement).closest("a, button")) return;
+                setOpen((value) => !value);
+              }
+            : undefined
+        }
+      >
+        <span className="tool-icon">
+          <ThreadIcon />
+        </span>
+        <span className="subagent-wake-summary">
+          {named.length === 0 ? (
+            <span className="tool-name">
+              {count === 1 ? "Subagent reported" : `${count} subagents reported`}
+            </span>
+          ) : (
+            <>
+              <span className="tool-name">Reported by</span>{" "}
+              {named.map((report, index) => {
+                const suffix = reportStatusSuffix(report.status);
+                return (
+                  <span key={`${report.linkId ?? report.name}-${index}`} className="subagent-wake-name">
+                    {index > 0 && ", "}
+                    {report.href ? <Link to={report.href}>{report.name}</Link> : report.name}
+                    {suffix && <span className="subagent-wake-status"> {suffix}</span>}
+                  </span>
+                );
+              })}
+              {more > 0 && <span className="subagent-wake-more"> +{more} more</span>}
+            </>
+          )}
+        </span>
+        {hasDetails && (
+          <button
+            type="button"
+            className="subagent-wake-toggle"
+            aria-label={open ? "Hide subagent reports" : "Show subagent reports"}
+            aria-expanded={open}
+            aria-controls={wakeId}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <ChevronIcon className="tool-chevron" />
+          </button>
         )}
-        {item.wakeText && (
-          <>
-            {" · "}
-            <button
-              type="button"
-              className="subagent-wake-toggle"
-              aria-expanded={open}
-              aria-controls={wakeId}
-              onClick={() => setOpen((value) => !value)}
-            >
-              Wake prompt <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-            </button>
-          </>
-        )}
-      </p>
-      {item.wakeText && open && (
-        <pre id={wakeId} className="subagent-wake-text">{item.wakeText}</pre>
+      </div>
+      {hasDetails && open && (
+        <div id={wakeId} className="subagent-wake-panel">
+          {reports.length > 0 ? (
+            <ul className="subagent-report-list">
+              {reports.map((report, index) => {
+                const suffix = reportStatusSuffix(report.status);
+                return (
+                  <li key={`${report.linkId ?? report.name}-${index}`} className="subagent-report-item">
+                    <div className="subagent-report-item-head">
+                      <span className="tool-name">
+                        {report.href ? <Link to={report.href}>{report.name}</Link> : report.name}
+                      </span>
+                      {suffix && <span className="subagent-wake-status">{suffix}</span>}
+                    </div>
+                    {report.summary && (
+                      <div className="subagent-report-body">{report.summary}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            item.wakeText && <div className="subagent-report-body">{item.wakeText}</div>
+          )}
+          {item.notices.map((notice, index) => (
+            <p key={index} className="subagent-wake-notice">
+              {notice}
+            </p>
+          ))}
+        </div>
       )}
     </div>
   );
