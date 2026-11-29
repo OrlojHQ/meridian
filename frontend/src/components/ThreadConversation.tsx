@@ -64,7 +64,6 @@ import { ThreadModelPicker } from "./ThreadModelPicker";
 import { latestThreadModels, type ThreadModels } from "./threadModels";
 import { ThreadPlanCard } from "./ThreadPlanCard";
 import {
-  extractThoughtHeading,
   formatElapsed,
   formatToolFocus,
   thoughtPreview,
@@ -271,37 +270,21 @@ function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
   );
 }
 
-function activeGroupDetail(calls: ToolCall[], steps: WorkStep[], active: boolean) {
-  if (active) {
-    for (let index = calls.length - 1; index >= 0; index -= 1) {
-      if (calls[index].state === "running") {
-        return formatToolFocus(calls[index].name, calls[index].summary);
-      }
-    }
-    for (let index = steps.length - 1; index >= 0; index -= 1) {
-      const step = steps[index];
-      if (step.kind === "thought" && step.streaming) {
-        const heading = extractThoughtHeading(step.text);
-        if (heading) return heading;
-        return calls.length > 0 ? "Thinking…" : undefined;
-      }
-    }
-    return calls.length > 0 ? "Thinking…" : undefined;
-  }
-  if (calls.length === 1) {
-    return formatToolFocus(calls[0].name, calls[0].summary);
-  }
-  return undefined;
-}
+type LiveToolStatus = {
+  label: string;
+  elapsed: string;
+};
 
 function ToolGroup({
   calls,
   steps,
   active,
+  liveStatus,
 }: {
   calls: ToolCall[];
   steps: WorkStep[];
   active: boolean;
+  liveStatus?: LiveToolStatus;
 }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
@@ -313,37 +296,59 @@ function ToolGroup({
       : "Thought"
     : active
       ? calls.length === 1
-        ? "Running 1 tool"
-        : `Running ${calls.length} tools`
+        ? "1 tool"
+        : `${calls.length} tools`
       : calls.length === 1
         ? "Ran 1 tool"
         : `Ran ${calls.length} tools`;
-  const detail = activeGroupDetail(calls, steps, active);
+  const detail = !active && calls.length === 1 ? formatToolFocus(calls[0].name, calls[0].summary) : undefined;
   const singleThought = steps.length === 1 && steps[0].kind === "thought" ? steps[0] : undefined;
 
   return (
     <div className={`tool-group${active ? " active" : ""}`}>
-      <button
-        type="button"
-        className="tool-line tool-group-toggle"
-        aria-expanded={expanded}
-        aria-controls={panelId}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="tool-icon">
-          {thoughtOnly ? <ThoughtIcon /> : <ToolIcon />}
-        </span>
-        <span className="tool-name">{label}</span>
-        {detail && <span className="tool-group-detail">{detail}</span>}
-        <span className="tool-group-meta">
-          {active ? (
-            <span className="spinner" aria-hidden="true" />
-          ) : (
-            duration && <span className="chat-elapsed">{duration}</span>
+      {liveStatus ? (
+        <button
+          type="button"
+          className="tool-line tool-group-toggle tool-group-live"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className="tool-icon">
+            <ActivityDot />
+          </span>
+          <span className="tool-live-label" role="status">
+            <span className="shimmer">{liveStatus.label}</span>
+          </span>
+          {calls.length > 0 && (
+            <span className="tool-group-count">
+              · {calls.length === 1 ? "1 tool" : `${calls.length} tools`}
+            </span>
           )}
-          <ChevronIcon className="tool-chevron" />
-        </span>
-      </button>
+          <span className="tool-group-meta">
+            {liveStatus.elapsed && <span className="chat-elapsed">{liveStatus.elapsed}</span>}
+            <ChevronIcon className="tool-chevron" />
+          </span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="tool-line tool-group-toggle"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className="tool-icon">
+            {thoughtOnly ? <ThoughtIcon /> : <ToolIcon />}
+          </span>
+          <span className="tool-name">{label}</span>
+          {detail && <span className="tool-group-detail">{detail}</span>}
+          <span className="tool-group-meta">
+            {duration && <span className="chat-elapsed">{duration}</span>}
+            <ChevronIcon className="tool-chevron" />
+          </span>
+        </button>
+      )}
       {expanded &&
         (singleThought ? (
           <div id={panelId} className="thought-body thought-body-root">
@@ -517,12 +522,14 @@ export function ChatEntry({
   item,
   thread,
   links,
+  liveToolStatus,
   onAnswered,
   onConflict,
 }: {
   item: ChatItem;
   thread: Thread;
   links: readonly ThreadLink[];
+  liveToolStatus?: LiveToolStatus;
   onAnswered: (id: string, answer: string) => void;
   onConflict: () => Promise<void>;
 }) {
@@ -575,7 +582,12 @@ export function ChatEntry({
     case "tools":
       return (
         <li className="chat-tools">
-          <ToolGroup calls={item.calls} steps={item.steps} active={item.active} />
+          <ToolGroup
+            calls={item.calls}
+            steps={item.steps}
+            active={item.active}
+            liveStatus={liveToolStatus}
+          />
         </li>
       );
     case "plan":
@@ -1328,6 +1340,14 @@ export function ThreadConversation({
         ? "Thinking…"
         : label;
   const elapsedText = formatElapsed(elapsedSeconds);
+  const mergedLiveKey =
+    chat.activity === "working" &&
+    !chat.livePlan &&
+    focusLabel &&
+    lastItem?.kind === "tools" &&
+    lastItem.active
+      ? lastItem.key
+      : undefined;
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
   const addFilesRef = useRef<(files: File[]) => void>(() => undefined);
   const [dropOver, setDropOver] = useState(false);
@@ -1368,6 +1388,11 @@ export function ThreadConversation({
                     item={item}
                     thread={thread}
                     links={subagents}
+                    liveToolStatus={
+                      mergedLiveKey === item.key && focusLabel
+                        ? { label: focusLabel, elapsed: elapsedText }
+                        : undefined
+                    }
                     onAnswered={onAnswered}
                     onConflict={onRefresh}
                   />
@@ -1377,7 +1402,7 @@ export function ThreadConversation({
                     <ThreadPlanCard plan={chat.livePlan} active />
                   </li>
                 )}
-                {focusLabel && (
+                {focusLabel && !mergedLiveKey && (
                   <li className="chat-working" role="status">
                     <span className="chat-working-label">
                       <ActivityDot />

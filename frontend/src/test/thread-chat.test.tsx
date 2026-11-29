@@ -267,30 +267,36 @@ describe("Thread chat view", () => {
     expect(screen.getByText("README.md", { selector: "pre" })).toBeInTheDocument();
   });
 
-  it("keeps tool bursts collapsed from the first call across live tool and thinking transitions", async () => {
+  it("keeps tool bursts collapsed from the first call in a single live row without duplicating status", async () => {
     const t = transcript();
     t.user("investigate issue");
     t.status("running");
     const user = userEvent.setup();
-    renderThread([...t.blocks]);
+    const view = renderThread([...t.blocks]);
     await screen.findByText("investigate issue");
 
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "frontend/src/App.tsx" }))));
-    const toggle = await screen.findByRole("button", { name: /Running 1 tool/ });
+    const toggle = await screen.findByRole("button", { name: /Reading App\.tsx.*1 tool/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Reading App.tsx");
     expect(screen.getByRole("status")).toHaveTextContent("Reading App.tsx");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
-    // When a tool finishes while the turn is still working, the group stays
-    // stably active and collapsed rather than flapping between Ran/Running or
-    // popping open on the next tool_start.
+    // When a tool finishes while the turn is still working, the single live row
+    // transitions cleanly to Thinking… · 1 tool without duplicating status rows
+    // or popping open on the next tool_start.
     act(() => pushBlock(t.result("t1", "export function App() {}")));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Thinking…"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Running 1 tool");
+    expect(toggle).toHaveTextContent("Thinking…");
+    expect(toggle).toHaveTextContent("1 tool");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
-    act(() => pushBlock(t.tool("t2", "grep", JSON.stringify({ pattern: "tool-group" }))));
-    await waitFor(() => expect(toggle).toHaveTextContent("Running 2 tools"));
+    act(() =>
+      pushBlock(
+        t.tool("t2", "grep", `Run grep\n${JSON.stringify({ pattern: "tool-group" })}`),
+      ),
+    );
+    await waitFor(() => expect(toggle).toHaveTextContent("2 tools"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent("Searching tool-group");
     expect(screen.getByRole("status")).toHaveTextContent("Searching tool-group");
@@ -298,11 +304,12 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.result("t2", "features.css:833")));
     act(() => pushBlock(t.final("a1", "Found the root cause.")));
     act(() => pushBlock(t.status("idle")));
-    await waitFor(() => expect(toggle).toHaveTextContent("Ran 2 tools"));
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Ran 2 tools/ })).toBeInTheDocument());
+    const settled = screen.getByRole("button", { name: /Ran 2 tools/ });
+    expect(settled).toHaveAttribute("aria-expanded", "false");
 
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(settled);
+    expect(settled).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("read_file")).toBeInTheDocument();
     expect(screen.getByText("grep")).toBeInTheDocument();
   });
@@ -316,10 +323,10 @@ describe("Thread chat view", () => {
     await screen.findByText("check css");
 
     act(() => pushBlock(t.thoughtDelta("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
-    const toggle = await screen.findByRole("button", { name: /Thinking/ });
+    const toggle = await screen.findByRole("button", { name: /Inspecting tool CSS/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Inspecting tool CSS");
     expect(screen.getByRole("status")).toHaveTextContent("Inspecting tool CSS");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
     act(() => pushBlock(t.thought("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "styles/features.css" }))));

@@ -920,6 +920,26 @@ button.tool-line:hover {
   white-space: nowrap;
 }
 
+.tool-live-label {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-group-count {
+  flex: none;
+  color: var(--faint);
+  font-size: 0.74rem;
+  font-weight: 450;
+}
+
+.tool-group-live .load-dot {
+  margin-top: 0;
+}
+
 .tool-group-meta {
   display: inline-flex;
   flex: none;
