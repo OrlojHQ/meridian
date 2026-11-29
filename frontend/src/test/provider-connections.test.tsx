@@ -167,6 +167,35 @@ it("lets the user finish manual Claude sign-in with an authorization code", asyn
   expect(document.body.textContent).not.toContain("auth-code");
 });
 
+it("drops the spent Claude code form when finishing fails", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const begin = vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "login-manual",
+    authorizeUrl: "https://claude.ai/oauth/authorize?code=true&state=state-1",
+    expiresAt: createdAt,
+    manual: true,
+  });
+  const reason = "invalid input: Claude rejected the code (invalid_grant); a code works once and expires within minutes, so start the sign-in again";
+  vi.spyOn(api, "finishClaudeLogin").mockRejectedValue({ error: { code: "invalid", message: reason } });
+
+  show();
+  await user.click(await screen.findByLabelText("Provider"));
+  await user.click(screen.getByRole("option", { name: "Claude" }));
+  await user.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+  await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+
+  await user.type(screen.getByLabelText("Authorization code"), "auth-code#state-1");
+  await user.click(screen.getByRole("button", { name: "Finish sign-in" }));
+
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("invalid_grant"));
+  expect(screen.queryByLabelText("Authorization code")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Continue to Claude" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+  await waitFor(() => expect(begin).toHaveBeenCalledTimes(2));
+});
+
 it("lets the user enter a Claude authorization code while loopback sign-in is waiting", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });

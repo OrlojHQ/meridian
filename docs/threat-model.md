@@ -1448,7 +1448,10 @@ refresh token, and expiry under the installation credential KEK. The verifier
 lives only in daemon memory, is single-use, and expires in ten minutes. The
 callback is unauthenticated and is authorized by that state plus the verifier;
 the client cannot choose the redirect URI; the token client does not follow
-redirects and does not copy a token response body into errors. When the
+redirects and does not copy a token response body into errors. A refused
+exchange reports only the HTTP status and, when present, one of the RFC 6749
+error codes such as `invalid_grant`; `error_description` and any other body
+text are dropped. When the
 browser cannot reach loopback, the same page accepts the authorization code
 Claude displays and exchanges it the same way. Pasting an API key or a
 `claude setup-token` value remains a fallback, through the UI or

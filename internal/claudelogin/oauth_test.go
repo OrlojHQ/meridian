@@ -2,6 +2,7 @@ package claudelogin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -143,5 +144,34 @@ func TestRefreshKeepsAnOmittedRefreshTokenAndRefusesNull(t *testing.T) {
 	}
 	if err := AllowedEndpoint("http://8.8.8.8/token"); err == nil {
 		t.Fatal("accepted a public http token host")
+	}
+}
+
+func TestExchangeRefusalKeepsOnlyTheStatusAndAStandardCode(t *testing.T) {
+	const code = "auth-code-canary"
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"error":"invalid_grant","error_description":"code auth-code-canary is bad"}`, "invalid_grant"},
+		{`{"error":"auth-code-canary"}`, ""},
+		{`not json auth-code-canary`, ""},
+	} {
+		token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		_, err := Exchange(context.Background(), token.URL, ManualRedirectURI, strings.Repeat("a", 43), code, strings.Repeat("b", 43), time.Now())
+		token.Close()
+		var refused *TokenError
+		if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || refused.Code != tc.want {
+			t.Fatalf("body %q: err = %#v", tc.body, err)
+		}
+		if strings.Contains(err.Error(), code) {
+			t.Fatalf("error echoed the code: %v", err)
+		}
+	}
+	if _, err := Exchange(context.Background(), "http://127.0.0.1:1/token", ManualRedirectURI, strings.Repeat("a", 43), "bad code!", strings.Repeat("b", 43), time.Now()); !errors.Is(err, ErrMalformedCode) {
+		t.Fatalf("malformed code err = %v", err)
 	}
 }

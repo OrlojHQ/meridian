@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OrlojHQ/meridian/internal/claudelogin"
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/providergateway"
@@ -219,4 +220,22 @@ func between(value, start, end string) string {
 		return ""
 	}
 	return value[:to]
+}
+
+func TestClaudeExchangeErrorSaysWhatToDo(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&claudelogin.TokenError{Status: 400, Code: "invalid_grant"}, "Claude rejected the code (invalid_grant)"},
+		{&claudelogin.TokenError{Status: 403}, "Claude sign-in failed (claude token endpoint returned HTTP 403)"},
+		{claudelogin.ErrMalformedCode, "not a complete Claude sign-in code"},
+		{claudelogin.ErrUnreachable, "could not reach Claude"},
+		{errors.New("claude token response was unreadable"), "Claude sign-in failed; start the sign-in again"},
+	} {
+		got := claudeExchangeError(tc.err)
+		if !errors.Is(got, domain.ErrInvalid) || !strings.Contains(got.Error(), tc.want) {
+			t.Fatalf("%v -> %v", tc.err, got)
+		}
+	}
 }
