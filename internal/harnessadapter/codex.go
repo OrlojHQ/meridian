@@ -3,6 +3,7 @@ package harnessadapter
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ const (
 	codexStartupTimeout = time.Minute
 	codexMaxQueue       = 32
 	codexMaxPending     = 64
+	codexMaxPlanEntries = 64
 )
 
 var codexThreadID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -117,6 +119,11 @@ type codexSession struct {
 	// call's input and the model's window.
 	context  adapterproto.ContextUsage
 	reported adapterproto.ContextUsage
+
+	// plans counts emitted turn/plan/updated snapshots; plan deduplicates
+	// identical plan updates within a session.
+	plans int
+	plan  [32]byte
 }
 
 type codexEfforts struct {
@@ -915,10 +922,73 @@ func (s *codexSession) notification(method string, raw json.RawMessage) error {
 		}
 	case "thread/tokenUsage/updated":
 		return s.tokenUsage(raw)
+	case "turn/plan/updated":
+		return s.reportPlan(raw)
 	}
-	// Thread, rate-limit, reasoning, plan, output-delta, and other
+	// Thread, rate-limit, reasoning, output-delta, and other
 	// presentation notifications have no lossless Meridian v1 equivalent.
 	return nil
+}
+
+// reportPlan maps Codex turn/plan/updated notifications onto the same bounded
+// "plan" tool checklist format that the ACP driver uses.
+func (s *codexSession) reportPlan(raw json.RawMessage) error {
+	var params struct {
+		ThreadID string `json:"threadId"`
+		Plan     []struct {
+			Step   string `json:"step"`
+			Status string `json:"status"`
+		} `json:"plan"`
+	}
+	if json.Unmarshal(raw, &params) != nil {
+		return nil
+	}
+	if s.threadID != "" && params.ThreadID != "" && params.ThreadID != s.threadID {
+		return nil
+	}
+	if len(params.Plan) == 0 {
+		return nil
+	}
+	var checklist strings.Builder
+	done := 0
+	for index, entry := range params.Plan {
+		mark := "[ ]"
+		switch strings.ToLower(strings.TrimSpace(entry.Status)) {
+		case "completed", "done":
+			mark = "[x]"
+			done++
+		case "inprogress", "in_progress":
+			mark = "[~]"
+		case "skipped", "cancelled", "canceled":
+			mark = "[-]"
+		case "failed":
+			mark = "[!]"
+		}
+		if index < codexMaxPlanEntries {
+			checklist.WriteString(mark + " " + commandLine(entry.Step, adapterproto.MaxCommandDescriptionBytes) + "\n")
+		}
+	}
+	if len(params.Plan) > codexMaxPlanEntries {
+		checklist.WriteString("… " + strconv.Itoa(len(params.Plan)-codexMaxPlanEntries) + " more\n")
+	}
+	digest := sha256.Sum256([]byte(checklist.String()))
+	if digest == s.plan {
+		return nil
+	}
+	s.plan = digest
+	s.plans++
+	id := "codex-plan-" + strconv.Itoa(s.plans)
+	if err := s.write(adapterproto.Frame{
+		Type: adapterproto.KindToolStart, Role: adapterproto.RoleAssistant, ToolCallID: id,
+		ToolName: "plan", Summary: strconv.Itoa(done) + " of " + strconv.Itoa(len(params.Plan)) + " done",
+	}); err != nil {
+		return err
+	}
+	s.lastAssistant = false
+	return s.write(adapterproto.Frame{
+		Type: adapterproto.KindToolResult, Role: adapterproto.RoleTool, ToolCallID: id,
+		Result: bounded(checklist.String(), adapterproto.MaxResultBytes),
+	})
 }
 
 // tokenUsage reads thread/tokenUsage/updated. last is the most recent model

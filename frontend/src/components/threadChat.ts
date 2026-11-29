@@ -2,6 +2,15 @@ import type { RunState, Thread, ThreadBlock } from "../api/generated/types.gen";
 
 import { leadReportCall, leadReportRefused, type LeadReportStatus } from "./leadReport";
 import {
+  activePlanFocus,
+  formatToolFocus,
+  isChecklistResultTool,
+  isPlanToolName,
+  parsePlanFromChecklist,
+  parsePlanFromToolInput,
+  type ThreadPlan,
+} from "./threadPlan";
+import {
   isCoordinationWakeEcho,
   parseSubagentReports,
   type SubagentReport,
@@ -29,6 +38,8 @@ export type ToolCall = {
   summary: string;
   output?: string;
   state: "running" | "done" | "interrupted";
+  startedAt?: string;
+  finishedAt?: string;
 };
 
 export type ChatRequest = {
@@ -79,6 +90,9 @@ export type ChatItem =
       streaming: boolean;
     }
   | { kind: "tools"; key: string; calls: ToolCall[] }
+  // A harness's native step checklist (ACP/Codex plan, Claude TodoWrite, etc.),
+  // coalesced to one live-updating entry per turn.
+  | { kind: "plan"; key: string; plan: ThreadPlan; active: boolean }
   // A subagent's report to its lead, shown as its own row with the summary
   // as text. sent is true once the call finished and its output shows no
   // refusal.
@@ -105,6 +119,14 @@ export type ChatActivity = "idle" | "starting" | "working" | "waiting" | "stoppi
 export type ThreadChat = {
   items: ChatItem[];
   activity: ChatActivity;
+  // The active turn's live plan checklist while the turn is running, rendered
+  // directly above the live activity status line.
+  livePlan?: ThreadPlan;
+  // High-level focus text for the active turn (current in-progress plan step
+  // or running tool), when available.
+  activeFocus?: string;
+  // Timestamp when the active turn started, used for the live elapsed timer.
+  turnStartedAt?: string;
 };
 
 const ACTIVE_RUN_STATES: RunState[] = ["Queued", "Starting", "Running", "Cancelling"];
@@ -223,9 +245,22 @@ export function buildThreadChat(
   const effortLabels = new Map<string, string>();
   const tools = new Map<string, ToolCall>();
   const turnOf = new Map<ToolCall, number>();
+  const planToolCalls = new Set<string>();
   const retryNotices = new Set<string>();
+  // Coalesced plan checklist for the current turn.
+  let turnPlan: Extract<ChatItem, { kind: "plan" }> | undefined;
+  let turnStartedAt: string | undefined;
   let turn = 0;
   let busy = false;
+
+  const setTurnPlan = (key: string, plan: ThreadPlan) => {
+    if (turnPlan) {
+      turnPlan.plan = plan;
+      return;
+    }
+    turnPlan = { kind: "plan", key: `plan-${key}`, plan, active: false };
+    items.push(turnPlan);
+  };
 
   const pushTool = (call: ToolCall) => {
     turnOf.set(call, turn);
@@ -262,6 +297,8 @@ export function buildThreadChat(
         items.push({ kind: "meridian", key: block.id, text: boundedThreadText(block.content) });
       } else if (block.role === "user" && block.kind === "text") {
         turn += 1;
+        turnPlan = undefined;
+        turnStartedAt = block.createdAt;
         busy = true;
         if (block.origin?.kind === "from_subagents") {
           const parsed = parseSubagentReports(block.content, block.origin.linkIds ?? []);
@@ -307,14 +344,29 @@ export function buildThreadChat(
         assistant(assistantKeys.get(block.id) ?? messageKey, block.content ?? "", true);
         break;
       case "tool_start": {
+        const rawToolName = event.toolName ?? "tool";
+        const rawSummary = event.summary ?? "";
+        if (isPlanToolName(rawToolName)) {
+          if (isChecklistResultTool(rawToolName)) {
+            if (event.toolCallId) planToolCalls.add(event.toolCallId);
+            break;
+          }
+          const parsedPlan = parsePlanFromToolInput(rawToolName, rawSummary);
+          if (parsedPlan) {
+            if (event.toolCallId) planToolCalls.add(event.toolCallId);
+            setTurnPlan(block.id, parsedPlan);
+            break;
+          }
+        }
         const call: ToolCall = {
           key: block.id,
-          name: safeInline(event.toolName ?? "tool"),
-          summary: safeInline(event.summary ?? ""),
+          name: safeInline(rawToolName),
+          summary: safeInline(rawSummary),
           state: "running",
+          startedAt: block.createdAt,
         };
         if (event.toolCallId) tools.set(event.toolCallId, call);
-        const parsed = leadReportCall(event.toolName ?? "", event.summary ?? "");
+        const parsed = leadReportCall(rawToolName, rawSummary);
         if (parsed) {
           // Its own row, so a collapsed tool group never hides it.
           turnOf.set(call, turn);
@@ -332,11 +384,17 @@ export function buildThreadChat(
         break;
       }
       case "tool_result": {
-        const started = event.toolCallId ? tools.get(event.toolCallId) : undefined;
         const output = boundedThreadText(event.result ?? block.content);
+        if (event.toolCallId && planToolCalls.has(event.toolCallId)) {
+          const parsedPlan = parsePlanFromChecklist(output);
+          if (parsedPlan) setTurnPlan(block.id, parsedPlan);
+          break;
+        }
+        const started = event.toolCallId ? tools.get(event.toolCallId) : undefined;
         if (started) {
           started.output = output;
           started.state = "done";
+          started.finishedAt = block.createdAt;
         } else {
           pushTool({ key: block.id, name: "Tool result", summary: "", output, state: "done" });
         }
@@ -344,7 +402,11 @@ export function buildThreadChat(
       }
       case "status":
       case "end":
-        if (event.status) busy = isBusyAdapterStatus(event.status);
+        if (event.status) {
+          const nextBusy = isBusyAdapterStatus(event.status);
+          if (nextBusy && !busy && !turnStartedAt) turnStartedAt = block.createdAt;
+          busy = nextBusy;
+        }
         if (event.type === "end") busy = false;
         if (event.status === "failed") {
           items.push({ kind: "error", key: block.id, text: "The session failed." });
@@ -486,11 +548,34 @@ export function buildThreadChat(
       item.sent = item.call.state === "done" && !leadReportRefused(item.call.output);
     }
   }
-  if (items.some((item) => item.kind === "subagent_reports")) {
-    return {
-      items: items.filter((item) => item.kind !== "assistant" || !isCoordinationWakeEcho(item.text)),
-      activity,
-    };
+  let livePlan: ThreadPlan | undefined;
+  let visibleItems = items;
+  if (running && turnPlan) {
+    turnPlan.active = true;
+    livePlan = turnPlan.plan;
+    visibleItems = items.filter((item) => item !== turnPlan);
   }
-  return { items, activity };
+  if (visibleItems.some((item) => item.kind === "subagent_reports")) {
+    visibleItems = visibleItems.filter((item) => item.kind !== "assistant" || !isCoordinationWakeEcho(item.text));
+  }
+
+  let activeFocus: string | undefined;
+  if (activity === "working") {
+    activeFocus = activePlanFocus(livePlan);
+    if (!activeFocus) {
+      let runningCall: ToolCall | undefined;
+      for (const [call, callTurn] of turnOf) {
+        if (callTurn === turn && call.state === "running") runningCall = call;
+      }
+      if (runningCall) activeFocus = formatToolFocus(runningCall.name, runningCall.summary);
+    }
+  }
+
+  return {
+    items: visibleItems,
+    activity,
+    ...(livePlan ? { livePlan } : {}),
+    ...(activeFocus ? { activeFocus } : {}),
+    ...(running && turnStartedAt ? { turnStartedAt } : {}),
+  };
 }

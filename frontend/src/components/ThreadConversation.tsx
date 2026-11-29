@@ -60,6 +60,8 @@ import { ThreadError } from "./ThreadError";
 import { SubagentsButton } from "./ThreadSubagents";
 import { ThreadModelPicker } from "./ThreadModelPicker";
 import { latestThreadModels, type ThreadModels } from "./threadModels";
+import { ThreadPlanCard } from "./ThreadPlanCard";
+import { formatElapsed } from "./threadPlan";
 import {
   CheckIcon,
   ChevronIcon,
@@ -195,9 +197,26 @@ function LeadReportRow({ item }: { item: Extract<ChatItem, { kind: "lead_report"
   );
 }
 
+function toolGroupDuration(calls: ToolCall[]) {
+  const firstStart = calls.find((call) => call.startedAt)?.startedAt;
+  let lastFinish: string | undefined;
+  for (let index = calls.length - 1; index >= 0; index -= 1) {
+    if (calls[index].finishedAt) {
+      lastFinish = calls[index].finishedAt;
+      break;
+    }
+  }
+  if (!firstStart || !lastFinish) return "";
+  const startMs = Date.parse(firstStart);
+  const finishMs = Date.parse(lastFinish);
+  if (Number.isNaN(startMs) || Number.isNaN(finishMs) || finishMs <= startMs) return "";
+  return formatElapsed((finishMs - startMs) / 1000);
+}
+
 function ToolGroup({ calls }: { calls: ToolCall[] }) {
   const running = calls.some((call) => call.state === "running");
   const [expanded, setExpanded] = useState<boolean>();
+  const duration = running ? "" : toolGroupDuration(calls);
   const rows = (
     <ul className="tool-rows">
       {calls.map((call) => (
@@ -221,6 +240,7 @@ function ToolGroup({ calls }: { calls: ToolCall[] }) {
         <span className="tool-name">
           {running ? `Running ${calls.length} tools` : `Ran ${calls.length} tools`}
         </span>
+        {duration && <span className="chat-elapsed">{duration}</span>}
         <ChevronIcon className="tool-chevron" />
       </button>
       {open && rows}
@@ -435,6 +455,8 @@ export function ChatEntry({
       );
     case "tools":
       return <li className="chat-tools"><ToolGroup calls={item.calls} /></li>;
+    case "plan":
+      return <li className="chat-plan"><ThreadPlanCard plan={item.plan} active={item.active} /></li>;
     case "lead_report":
       return <li className="chat-lead-report"><LeadReportRow item={item} /></li>;
     case "request":
@@ -1099,6 +1121,23 @@ function ThreadComposer({
   );
 }
 
+function useElapsedSeconds(startedAt: string | undefined, active: boolean) {
+  const startMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const valid = active && !Number.isNaN(startMs);
+  const [seconds, setSeconds] = useState(() => (valid ? Math.floor((Date.now() - startMs) / 1000) : 0));
+  useEffect(() => {
+    if (!valid) {
+      setSeconds(0);
+      return;
+    }
+    const update = () => setSeconds(Math.floor((Date.now() - startMs) / 1000));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [startMs, valid]);
+  return valid ? seconds : 0;
+}
+
 export function ThreadConversation({
   thread,
   blocks,
@@ -1152,6 +1191,12 @@ export function ThreadConversation({
     [onRefresh],
   );
   const label = activityLabels[chat.activity];
+  const elapsedSeconds = useElapsedSeconds(
+    chat.turnStartedAt,
+    chat.activity === "working" || chat.activity === "waiting",
+  );
+  const focusLabel = chat.activity === "working" && chat.activeFocus ? chat.activeFocus : label;
+  const elapsedText = formatElapsed(elapsedSeconds);
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
   const addFilesRef = useRef<(files: File[]) => void>(() => undefined);
   const [dropOver, setDropOver] = useState(false);
@@ -1196,11 +1241,17 @@ export function ThreadConversation({
                     onConflict={onRefresh}
                   />
                 ))}
-                {label && (
+                {chat.livePlan && (
+                  <li className="chat-plan chat-plan-live">
+                    <ThreadPlanCard plan={chat.livePlan} active />
+                  </li>
+                )}
+                {focusLabel && (
                   <li className="chat-working" role="status">
                     <span className="chat-working-label">
                       <ActivityDot />
-                      <span className="shimmer">{label}</span>
+                      <span className="shimmer">{focusLabel}</span>
+                      {elapsedText && <span className="chat-elapsed">{elapsedText}</span>}
                     </span>
                     {chat.activity === "starting" && (
                       <ProgressBar label="Waiting for the first response" />
