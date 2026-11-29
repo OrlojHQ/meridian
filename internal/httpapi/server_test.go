@@ -360,6 +360,14 @@ func TestGeneratedClientLifecycle(t *testing.T) {
 		t.Fatalf("deferred HTTP delivery = %#v", runtime.sends)
 	}
 	runtime.mu.Unlock()
+	// Turn off in-Capsule auto-approval so this lifecycle test exercises the
+	// explicit permission prompt and operator response endpoint.
+	off := false
+	if _, err := service.UpdateProfile(principal.With(ctx, principal.Owner()), app.ProfileUpdate{
+		CapsuleAutoApproveTools: &off,
+	}, "http-disable-auto-approve"); err != nil {
+		t.Fatal(err)
+	}
 	blockResult, err := api.ListThreadBlocks(ctx, client.ListThreadBlocksParams{
 		ThreadId: threadStarted.Response.Thread.ID, Limit: client.NewOptInt(100),
 	})

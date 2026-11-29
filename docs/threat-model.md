@@ -2249,3 +2249,37 @@ Residual risks:
   NetworkPolicy admits. That surface is smaller than port-forward's
   dependency on API server, kubelet, and runtime streaming, but it is new.
 - None of this supports untrusted multi-tenancy; ADR 0010's bar is unchanged.
+
+### Auto-approved in-Capsule tool permissions (ADR 0068)
+
+`UserProfile.CapsuleAutoApproveTools` defaults to on so lead and subagent
+Capsules do not block on per-command and per-edit harness permission prompts.
+Controls and boundaries:
+
+- **Capsule remains the isolation boundary.** Auto-approval applies only to
+  tool execution inside the Capsule; it never grants a host Docker socket,
+  host filesystem access, cross-Capsule access, or the operator's personal
+  standing credentials.
+- **Control-plane operator gates stay manual.** Delivery push/PR approval
+  (exact tree), Project note proposals, subagent spawn approval (when
+  "Approve each spawn" is enabled), and agent questions/input prompts
+  (`input_request`, and `permission_request` with kind `question`, `select`,
+  or `confirm`) are never auto-approved.
+- **Fail closed on ambiguity or delivery failure.** If a `permission_request`
+  offers no recognized allow option, or sending `permission_response` to the
+  Capsule fails, the request is persisted normally for the operator.
+- **Operator override is immediate and audited.** Turning off
+  **Auto-approve in-Capsule tool permissions** in **Settings → General**
+  restores manual per-tool approval prompts without restarting Capsules and
+  writes a `profile.tool_approval` audit record.
+
+Residual risks:
+
+- A prompt-injected agent inside a Capsule can run shell commands and edit
+  workspace files without waiting for a per-tool operator click. When
+  **Give Capsules a GitHub App token** (ADR 0061) is also enabled, the agent
+  can invoke `gh` and HTTPS `git push` against that Capsule's single
+  repository using the one-hour installation token without a per-command
+  prompt. Operators who want to inspect every command before execution can
+  turn off **Auto-approve in-Capsule tool permissions** and/or
+  **Give Capsules a GitHub App token** under **Settings → General**.

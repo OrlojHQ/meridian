@@ -6031,6 +6031,9 @@ components:
         failed: { type: integer, minimum: 0 }
         pending: { type: integer, minimum: 0 }
         pullRequestUrl: { type: string }
+        pullState:
+          type: string
+          enum: [open, draft, merged, closed]
         pushReview: { type: boolean }
         reworkSent: { type: boolean }
     RemoteCICheck:
@@ -6061,6 +6064,9 @@ components:
         failed: { type: integer, minimum: 0 }
         pending: { type: integer, minimum: 0 }
         pullRequestUrl: { type: string }
+        pullState:
+          type: string
+          enum: [open, draft, merged, closed]
         pushReview: { type: boolean }
         reworkSent: { type: boolean }
         checks:
@@ -7211,9 +7217,25 @@ components:
         filesChanged: { type: integer, minimum: 0 }
         insertions: { type: integer, minimum: 0 }
         deletions: { type: integer, minimum: 0 }
+        pullRequest:
+          $ref: "#/components/schemas/ThreadLinkPullRequest"
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         resourceVersion: { type: integer, format: int64, minimum: 1 }
+    ThreadLinkPullRequest:
+      type: object
+      description: Latest pull request and CI status for a subagent Capsule.
+      required: [number, url, state]
+      properties:
+        number: { type: integer, format: int64, minimum: 1 }
+        url: { type: string }
+        state:
+          type: string
+          enum: [open, draft, merged, closed]
+        ciState:
+          type: string
+          enum: [waiting, passed, failing, reconnect, connect, unreadable, absent]
+        ciLabel: { type: string }
     ThreadLinkPage:
       type: object
       required: [items]
@@ -7886,7 +7908,7 @@ components:
           items: {$ref: "#/components/schemas/HarnessSetupIssue"}
     Profile:
       type: object
-      required: [gitName, gitEmail, capsuleGitHubAccess, defaultConnections, setups, resourceVersion]
+      required: [gitName, gitEmail, capsuleGitHubAccess, capsuleAutoApproveTools, defaultConnections, setups, resourceVersion]
       properties:
         gitName: {type: string}
         gitEmail: {type: string}
@@ -7895,6 +7917,13 @@ components:
           description: >-
             When true, a Capsule session can use a short-lived GitHub App
             token for this repository. On by default. The token is not included.
+        capsuleAutoApproveTools:
+          type: boolean
+          description: >-
+            When true, Meridian automatically approves in-Capsule tool
+            permission prompts for lead and subagent Threads (ADR 0068). On by
+            default. Delivery, note proposals, spawn approval, and agent
+            questions still ask the operator.
         defaultConnections:
           type: object
           description: Harness name to one of the caller's provider connection ids.
@@ -7920,6 +7949,11 @@ components:
           description: >-
             Replaces the Capsule GitHub access switch. Omitted keeps the
             current value.
+        capsuleAutoApproveTools:
+          type: boolean
+          description: >-
+            Replaces the in-Capsule tool permission auto-approval switch.
+            Omitted keeps the current value.
         defaultConnections:
           type: object
           additionalProperties: {type: string}

@@ -77,9 +77,6 @@ export type ChatItem =
       key: string;
       text: string;
       streaming: boolean;
-      // True for a reply after an accepted report in the same turn. Meridian
-      // does not send that reply to the lead (ADR 0029, 0.15.2 amendment).
-      afterReport?: boolean;
     }
   | { kind: "tools"; key: string; calls: ToolCall[] }
   // A subagent's report to its lead, shown as its own row with the summary
@@ -227,9 +224,6 @@ export function buildThreadChat(
   const tools = new Map<string, ToolCall>();
   const turnOf = new Map<ToolCall, number>();
   const retryNotices = new Set<string>();
-  // The report of the current turn, and the replies that followed it.
-  let report: Extract<ChatItem, { kind: "lead_report" }> | undefined;
-  const afterReport: [Extract<ChatItem, { kind: "assistant" }>, Extract<ChatItem, { kind: "lead_report" }>][] = [];
   let turn = 0;
   let busy = false;
 
@@ -259,7 +253,6 @@ export function buildThreadChat(
     };
     assistants.set(key, item);
     items.push(item);
-    if (report) afterReport.push([item, report]);
   };
 
   for (const block of blocks) {
@@ -269,7 +262,6 @@ export function buildThreadChat(
         items.push({ kind: "meridian", key: block.id, text: boundedThreadText(block.content) });
       } else if (block.role === "user" && block.kind === "text") {
         turn += 1;
-        report = undefined;
         busy = true;
         if (block.origin?.kind === "from_subagents") {
           const parsed = parseSubagentReports(block.content, block.origin.linkIds ?? []);
@@ -326,15 +318,14 @@ export function buildThreadChat(
         if (parsed) {
           // Its own row, so a collapsed tool group never hides it.
           turnOf.set(call, turn);
-          report = {
+          items.push({
             kind: "lead_report",
             key: `report-${block.id}`,
             call,
             status: parsed.status,
             summary: boundedThreadText(parsed.summary),
             sent: false,
-          };
-          items.push(report);
+          });
         } else {
           pushTool(call);
         }
@@ -494,9 +485,6 @@ export function buildThreadChat(
     if (item.kind === "lead_report") {
       item.sent = item.call.state === "done" && !leadReportRefused(item.call.output);
     }
-  }
-  for (const [item, owner] of afterReport) {
-    if (owner.sent) item.afterReport = true;
   }
   if (items.some((item) => item.kind === "subagent_reports")) {
     return {

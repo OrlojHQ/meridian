@@ -938,6 +938,11 @@ func (s *Service) coordReport(
 	}
 	_ = result
 	s.refreshChildGit(ctx, link)
+	latestLink := link
+	if refreshed, err := s.GetThreadLink(ctx, link.ID); err == nil {
+		latestLink = refreshed
+	}
+	s.discoverSubagentPullRequest(ctx, latestLink, request.Summary)
 	s.invalidateCoordinationPush(link.ParentThreadID)
 	return s.reportResponse(ctx, link.ID)
 }
@@ -1068,6 +1073,9 @@ func (s *Service) refreshChildGit(ctx context.Context, link domain.ThreadLink) {
 		return
 	}
 	s.storeGitMetadata(ctx, link, result)
+	if refreshed, err := s.GetThreadLink(ctx, link.ID); err == nil && refreshed.Head != "" && refreshed.Head != link.Head {
+		s.discoverSubagentPullRequest(ctx, refreshed, "")
+	}
 }
 
 func (s *Service) storeGitMetadata(ctx context.Context, link domain.ThreadLink, result ports.GitPatchResult) {

@@ -47,6 +47,7 @@ const profile: Profile = {
   gitName: "Ada Lovelace",
   gitEmail: "ada@example.com",
   capsuleGitHubAccess: true,
+  capsuleAutoApproveTools: true,
   defaultConnections: {},
   setups: [],
   resourceVersion: 1,
@@ -131,7 +132,7 @@ describe("settings window", () => {
     await user.click(await screen.findByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-    expect(within(dialog).getByText("Git commit identity")).toBeInTheDocument();
+    expect(within(dialog).getByText("Auto-approve in-Capsule tool permissions")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     await user.keyboard("{Control>},{/Control}");
@@ -159,12 +160,22 @@ describe("settings window", () => {
     expect(localStorage.getItem(harnessPreferenceKey)).toBe("claude");
   });
 
-  it("turns off the Capsule GitHub App token from General and keeps the rest of the profile", async () => {
+  it("turns off the Capsule GitHub App token from Account and keeps the rest of the profile", async () => {
     mockShell();
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
+    vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
+    vi.spyOn(api, "githubApp").mockResolvedValue({
+      configured: false,
+      canManage: true,
+      webhook: false,
+      installations: [],
+      resourceVersion: 0,
+    });
     const update = vi.spyOn(api, "updateProfile").mockResolvedValue({ ...profile, capsuleGitHubAccess: false, resourceVersion: 2 });
     const user = userEvent.setup();
-    renderShell("/ui/?settings=general");
+    renderShell("/ui/?settings=account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByText("Git commit identity")).toBeInTheDocument();
     const toggle = await within(dialog).findByRole("checkbox", { name: "Give Capsules a GitHub App token" });
     expect(toggle).toBeChecked();
     await user.click(toggle);
@@ -176,6 +187,29 @@ describe("settings window", () => {
       expectedResourceVersion: 1,
     });
     expect(await within(dialog).findByRole("checkbox", { name: "Give Capsules a GitHub App token" })).not.toBeChecked();
+  });
+
+  it("turns off auto-approve in-Capsule tool permissions from General", async () => {
+    mockShell();
+    const update = vi
+      .spyOn(api, "updateProfile")
+      .mockResolvedValue({ ...profile, capsuleAutoApproveTools: false, resourceVersion: 2 });
+    const user = userEvent.setup();
+    renderShell("/ui/?settings=general");
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const toggle = await within(dialog).findByRole("checkbox", { name: "Auto-approve in-Capsule tool permissions" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(update).toHaveBeenCalledWith({
+      gitName: "Ada Lovelace",
+      gitEmail: "ada@example.com",
+      capsuleAutoApproveTools: false,
+      defaultConnections: {},
+      expectedResourceVersion: 1,
+    });
+    expect(
+      await within(dialog).findByRole("checkbox", { name: "Auto-approve in-Capsule tool permissions" }),
+    ).not.toBeChecked();
   });
 
   it("keeps Settings open when clearing a Routines project filter or dismissing a stacked modal", async () => {
@@ -333,10 +367,19 @@ describe("settings window", () => {
 
   it("opens the app's review window from the git identity setting", async () => {
     mockShell();
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
+    vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
+    vi.spyOn(api, "githubApp").mockResolvedValue({
+      configured: false,
+      canManage: true,
+      webhook: false,
+      installations: [],
+      resourceVersion: 0,
+    });
     const openImport = vi.fn().mockResolvedValue(true);
     window.__MERIDIAN_DESKTOP__ = { notify: () => undefined, setAttention: () => undefined, openImport };
     const user = userEvent.setup();
-    renderShell("/ui/?settings=general");
+    renderShell("/ui/?settings=account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     await user.click(await within(dialog).findByRole("button", { name: "Use this computer's identity…" }));
     expect(openImport).toHaveBeenCalledOnce();
@@ -345,7 +388,16 @@ describe("settings window", () => {
 
   it("offers no computer identity in the browser", async () => {
     mockShell();
-    renderShell("/ui/?settings=general");
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
+    vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
+    vi.spyOn(api, "githubApp").mockResolvedValue({
+      configured: false,
+      canManage: true,
+      webhook: false,
+      installations: [],
+      resourceVersion: 0,
+    });
+    renderShell("/ui/?settings=account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(await within(dialog).findByRole("button", { name: "Save identity" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Use this computer's identity…" })).not.toBeInTheDocument();

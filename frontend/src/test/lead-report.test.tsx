@@ -60,7 +60,7 @@ describe("Lead report parsing", () => {
 });
 
 describe("Lead report in the subagent thread", () => {
-  it("shows the report as its own item and marks the reply after it as not sent", () => {
+  it("shows the report as its own item without adding a warning label to the reply after it", () => {
     const t = transcript();
     t.user("Tell a joke and return it in your final response.");
     t.status("running");
@@ -71,18 +71,11 @@ describe("Lead report in the subagent thread", () => {
     t.status("idle");
     const items = buildThreadChat(t.blocks, "Running").items;
     expect(items.map((item) => item.kind)).toEqual(["user", "assistant", "lead_report", "assistant"]);
-    expect(items[1]).not.toHaveProperty("afterReport");
     expect(items[2]).toMatchObject({ status: "done", summary: "A Roman walks into a bar.", sent: true });
-    expect(items[3]).toMatchObject({ afterReport: true });
-
-    // A follow-up starts a new turn: its reply becomes the next report.
-    t.user("Another one?");
-    t.status("running");
-    t.final("a3", "Sure.");
-    expect(buildThreadChat(t.blocks, "Running").items.at(-1)).not.toHaveProperty("afterReport");
+    expect(items[3]).toEqual({ kind: "assistant", key: "assistant-a2", text: "A Roman walks into a bar.", streaming: false });
   });
 
-  it("does not mark replies after a refused or unfinished report", () => {
+  it("marks refused or unfinished reports as not sent", () => {
     const t = transcript();
     t.user("go");
     t.status("running");
@@ -93,10 +86,8 @@ describe("Lead report in the subagent thread", () => {
       { kind: "lead_report", sent: false },
       { kind: "assistant", text: "Waiting on the report." },
     ]);
-    expect(buildThreadChat(t.blocks, "Running").items[2]).not.toHaveProperty("afterReport");
     t.result("r1", '{"ok": false}');
     expect(buildThreadChat(t.blocks, "Running").items[1]).toMatchObject({ sent: false });
-    expect(buildThreadChat(t.blocks, "Running").items[2]).not.toHaveProperty("afterReport");
   });
 
   it("counts a finished report as sent when the harness returns only a status", () => {
@@ -108,7 +99,6 @@ describe("Lead report in the subagent thread", () => {
     t.final("a1", "Report submitted.");
     const items = buildThreadChat(t.blocks, "Running").items;
     expect(items[1]).toMatchObject({ kind: "lead_report", sent: true });
-    expect(items[2]).toMatchObject({ afterReport: true });
   });
 
   it("keeps a report out of a collapsed tool group", () => {

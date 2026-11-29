@@ -21,6 +21,10 @@ type UserProfile struct {
 	// in Capsule sessions (ADR 0061). It defaults on. It does not grant the
 	// user's personal GitHub login.
 	CapsuleGitHubAccess bool
+	// CapsuleAutoApproveTools is the switch for auto-approving in-Capsule tool
+	// permission prompts (ADR 0068). It defaults on. Delivery, note proposals,
+	// spawn approval, and agent questions still ask the operator.
+	CapsuleAutoApproveTools bool
 	// ResourceVersion is zero for a user who has never saved a profile.
 	ResourceVersion ResourceVersion
 	UpdatedAt       time.Time

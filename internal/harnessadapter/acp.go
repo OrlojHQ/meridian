@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -216,11 +217,17 @@ func RunACP(ctx context.Context, input io.Reader, output io.Writer, config ACPCo
 		byRPC: map[string]string{}, retired: retiredPrompts{}, retiredRPC: map[int]bool{},
 	}
 	if initial.Type == adapterproto.KindResume {
-		session.resume, session.briefed, session.briefDigest, err = acpResumeState(initial.ResumeState)
+		resumed, err := parseACPResumeState(initial.ResumeState)
 		if err != nil {
 			stream.Fail("acp_resume_invalid")
 			return err
 		}
+		session.resume = resumed.SessionID
+		session.briefed = resumed.Role
+		session.briefDigest = resumed.BriefDigest
+		session.modelConfig, session.models = resumed.modelConfig, resumed.models
+		session.effortConfig, session.efforts = resumed.effortConfig, resumed.efforts
+		session.chosenEffort = resumed.ChosenEffort
 	}
 	session.role = adapterproto.CoordinationRole(initial.Metadata)
 	if coord := coordinationBrief(initial.Metadata, coordinationMCP); coord != "" {
@@ -426,7 +433,7 @@ func (s *acpSession) refuse(id json.RawMessage, code int, message string) error 
 func (s *acpSession) idle() error {
 	return s.write(adapterproto.Frame{
 		Type: adapterproto.KindStatus, Status: adapterproto.StatusIdle,
-		ResumeState: boundedJSON(acpResumeFields(s.sessionID, s.briefed, s.briefDigest), adapterproto.MaxResumeStateBytes),
+		ResumeState: s.resumeState(),
 	})
 }
 
@@ -1456,31 +1463,106 @@ func validBriefDigest(value string) bool {
 	return true
 }
 
+type acpResumeOptionSet struct {
+	ConfigID string                     `json:"configId"`
+	Current  string                     `json:"current,omitempty"`
+	Options  []adapterproto.ModelOption `json:"options"`
+}
+
+type acpResumeData struct {
+	Driver       string              `json:"driver"`
+	SessionID    string              `json:"sessionId"`
+	Role         string              `json:"role,omitempty"`
+	BriefDigest  string              `json:"briefDigest,omitempty"`
+	Models       *acpResumeOptionSet `json:"models,omitempty"`
+	Efforts      *acpResumeOptionSet `json:"efforts,omitempty"`
+	ChosenEffort string              `json:"chosenEffort,omitempty"`
+
+	modelConfig  string
+	models       *modelSet
+	effortConfig string
+	efforts      *modelSet
+}
+
+func acpResumeOptionSnapshot(configID string, set *modelSet, limit int, includeDescriptions bool) *acpResumeOptionSet {
+	if configID == "" || set == nil || len(set.options) == 0 {
+		return nil
+	}
+	count := min(len(set.options), limit)
+	options := make([]adapterproto.ModelOption, 0, count)
+	for _, option := range set.options[:count] {
+		if !includeDescriptions {
+			option.Description = ""
+		}
+		options = append(options, option)
+	}
+	return &acpResumeOptionSet{
+		ConfigID: configID,
+		Current:  set.current,
+		Options:  options,
+	}
+}
+
+func acpRestoreOptionSet(raw *acpResumeOptionSet, limit int) (string, *modelSet, bool) {
+	if raw == nil {
+		return "", nil, true
+	}
+	if raw.ConfigID == "" || len(raw.ConfigID) > adapterproto.MaxIDBytes {
+		return "", nil, false
+	}
+	set := newModelSet()
+	set.setCurrent(raw.Current)
+	for _, option := range raw.Options {
+		if len(set.options) >= limit {
+			break
+		}
+		set.add(option.ID, option.Label, option.Description)
+	}
+	if len(set.options) == 0 {
+		return "", nil, true
+	}
+	return raw.ConfigID, set, true
+}
+
+func parseACPResumeState(raw string) (acpResumeData, error) {
+	var state acpResumeData
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&state) != nil || state.Driver != "acp" || !validACPSessionID(state.SessionID) ||
+		(state.Role != "" && state.Role != adapterproto.CoordinationLead &&
+			state.Role != adapterproto.CoordinationSubagent) ||
+		!validBriefDigest(state.BriefDigest) ||
+		(state.ChosenEffort != "" && !adapterproto.ValidModelID(state.ChosenEffort)) {
+		return acpResumeData{}, errors.New("ACP resume state is invalid")
+	}
+	modelConfig, models, ok := acpRestoreOptionSet(state.Models, adapterproto.MaxModels)
+	if !ok {
+		return acpResumeData{}, errors.New("ACP resume state is invalid")
+	}
+	effortConfig, efforts, ok := acpRestoreOptionSet(state.Efforts, adapterproto.MaxEfforts)
+	if !ok {
+		return acpResumeData{}, errors.New("ACP resume state is invalid")
+	}
+	state.modelConfig, state.models = modelConfig, models
+	state.effortConfig, state.efforts = effortConfig, efforts
+	return state, nil
+}
+
 // acpResumeState reads the adapter's own resume state: the ACP session to
 // resume, the coordination role whose brief that session already holds, and
 // the brief digest (ADR 0059, ADR 0064). State written before roles or digests
 // were recorded leaves them empty, so a resumed lead or subagent is briefed
 // once more.
 func acpResumeState(raw string) (string, string, string, error) {
-	var state struct {
-		Driver      string `json:"driver"`
-		SessionID   string `json:"sessionId"`
-		Role        string `json:"role"`
-		BriefDigest string `json:"briefDigest"`
-	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&state) != nil || state.Driver != "acp" || !validACPSessionID(state.SessionID) ||
-		(state.Role != "" && state.Role != adapterproto.CoordinationLead &&
-			state.Role != adapterproto.CoordinationSubagent) ||
-		!validBriefDigest(state.BriefDigest) {
-		return "", "", "", errors.New("ACP resume state is invalid")
+	state, err := parseACPResumeState(raw)
+	if err != nil {
+		return "", "", "", err
 	}
 	return state.SessionID, state.Role, state.BriefDigest, nil
 }
 
-func acpResumeFields(sessionID, briefed, digest string) map[string]string {
-	fields := map[string]string{"driver": "acp", "sessionId": sessionID}
+func acpResumeFields(sessionID, briefed, digest string) map[string]any {
+	fields := map[string]any{"driver": "acp", "sessionId": sessionID}
 	if briefed != "" {
 		fields["role"] = briefed
 	}
@@ -1488,6 +1570,50 @@ func acpResumeFields(sessionID, briefed, digest string) map[string]string {
 		fields["briefDigest"] = digest
 	}
 	return fields
+}
+
+// resumeState serializes the ACP resume state within MaxResumeStateBytes.
+// Config options (model and thought_level) are carried across resume so agents
+// whose session/resume omits configOptions can still switch models and effort.
+func (s *acpSession) resumeState() string {
+	base := acpResumeFields(s.sessionID, s.briefed, s.briefDigest)
+	tryMarshal := func(fields map[string]any) (string, bool) {
+		encoded, err := json.Marshal(fields)
+		if err != nil || len(encoded) > adapterproto.MaxResumeStateBytes {
+			return "", false
+		}
+		return string(encoded), true
+	}
+	hasModels := s.modelConfig != "" && s.models != nil && len(s.models.options) > 0
+	hasEfforts := s.effortConfig != "" && s.efforts != nil && len(s.efforts.options) > 0
+	if hasModels || hasEfforts {
+		for _, includeDescriptions := range []bool{true, false} {
+			fields := maps.Clone(base)
+			if hasModels {
+				fields["models"] = acpResumeOptionSnapshot(s.modelConfig, s.models, adapterproto.MaxModels, includeDescriptions)
+			}
+			if hasEfforts {
+				fields["efforts"] = acpResumeOptionSnapshot(s.effortConfig, s.efforts, adapterproto.MaxEfforts, includeDescriptions)
+			}
+			if s.chosenEffort != "" {
+				fields["chosenEffort"] = s.chosenEffort
+			}
+			if encoded, ok := tryMarshal(fields); ok {
+				return encoded
+			}
+		}
+		if hasEfforts {
+			fields := maps.Clone(base)
+			fields["efforts"] = acpResumeOptionSnapshot(s.effortConfig, s.efforts, adapterproto.MaxEfforts, false)
+			if s.chosenEffort != "" {
+				fields["chosenEffort"] = s.chosenEffort
+			}
+			if encoded, ok := tryMarshal(fields); ok {
+				return encoded
+			}
+		}
+	}
+	return boundedJSON(base, adapterproto.MaxResumeStateBytes)
 }
 
 func acpEnvironment(names []string) ([]string, error) {
@@ -1537,10 +1663,15 @@ func validateACPConfig(config ACPConfig) error {
 }
 
 // setModel switches the agent's model config option to a value it reported.
-// A switch asked during a turn waits until that turn ends.
+// A switch asked before the session opens or during a turn waits until the
+// session is ready and idle.
 func (s *acpSession) setModel(id string) error {
+	if !s.ready || s.sessionID == "" {
+		s.pendingModel = id
+		return nil
+	}
 	switch {
-	case !s.ready || s.sessionID == "" || s.modelConfig == "":
+	case s.modelConfig == "":
 		return s.stream.modelUnavailable("The agent has not reported a model option")
 	case !s.models.has(id):
 		return s.stream.modelUnavailable("The agent does not offer that model")
@@ -1550,10 +1681,15 @@ func (s *acpSession) setModel(id string) error {
 }
 
 // setEffort changes the agent's thought_level config option to a value it
-// reported.
+// reported. A switch asked before the session opens or during a turn waits
+// until the session is ready and idle.
 func (s *acpSession) setEffort(id string) error {
+	if !s.ready || s.sessionID == "" {
+		s.pendingEffort = id
+		return nil
+	}
 	switch {
-	case !s.ready || s.sessionID == "" || s.effortConfig == "":
+	case s.effortConfig == "":
 		return s.stream.effortUnavailable("The agent has not reported a reasoning effort option")
 	case !s.efforts.has(id):
 		return s.stream.effortUnavailable("The agent does not offer that reasoning effort")
@@ -1569,8 +1705,17 @@ func (s *acpSession) flushSwitch() error {
 	if s.pendingModel != "" {
 		id := s.pendingModel
 		s.pendingModel = ""
-		if s.modelConfig == "" || !s.models.has(id) {
-			return s.stream.modelUnavailable("The agent does not offer that model")
+		switch {
+		case s.modelConfig == "":
+			if err := s.stream.modelUnavailable("The agent has not reported a model option"); err != nil {
+				return err
+			}
+			return s.flushSwitch()
+		case !s.models.has(id):
+			if err := s.stream.modelUnavailable("The agent does not offer that model"); err != nil {
+				return err
+			}
+			return s.flushSwitch()
 		}
 		s.switching, s.switchingEffort = id, false
 		if err := s.call("session/set_config_option", map[string]any{
@@ -1584,7 +1729,10 @@ func (s *acpSession) flushSwitch() error {
 	if s.pendingEffort != "" {
 		id := s.pendingEffort
 		s.pendingEffort = ""
-		if s.effortConfig == "" || !s.efforts.has(id) {
+		switch {
+		case s.effortConfig == "":
+			return s.stream.effortUnavailable("The agent has not reported a reasoning effort option")
+		case !s.efforts.has(id):
 			return s.stream.effortUnavailable("The agent does not offer that reasoning effort")
 		}
 		s.switching, s.switchingEffort = id, true

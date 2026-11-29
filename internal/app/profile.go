@@ -27,7 +27,11 @@ type ProfileUpdate struct {
 	DefaultConnections map[string]string `json:"defaultConnections"`
 	// CapsuleGitHubAccess, when set, replaces the switch. Omitted keeps the
 	// current value, which is on until an owner turns it off.
-	CapsuleGitHubAccess     *bool                  `json:"capsuleGitHubAccess,omitempty"`
+	CapsuleGitHubAccess *bool `json:"capsuleGitHubAccess,omitempty"`
+	// CapsuleAutoApproveTools, when set, replaces the auto-approve switch for
+	// in-Capsule tool permissions (ADR 0068). Omitted keeps the current value,
+	// which is on until an owner turns it off.
+	CapsuleAutoApproveTools *bool                  `json:"capsuleAutoApproveTools,omitempty"`
 	ExpectedResourceVersion domain.ResourceVersion `json:"expectedResourceVersion"`
 }
 
@@ -201,10 +205,15 @@ func (s *Service) UpdateProfile(ctx context.Context, input ProfileUpdate, key st
 		if input.CapsuleGitHubAccess != nil {
 			access = *input.CapsuleGitHubAccess
 		}
+		autoApprove := current.CapsuleAutoApproveTools
+		if input.CapsuleAutoApproveTools != nil {
+			autoApprove = *input.CapsuleAutoApproveTools
+		}
 		next := domain.UserProfile{
 			OwnerUserID: owner, GitName: input.GitName, GitEmail: input.GitEmail,
 			DefaultConnections: input.DefaultConnections, CapsuleGitHubAccess: access,
-			ResourceVersion: current.ResourceVersion + 1, UpdatedAt: now,
+			CapsuleAutoApproveTools: autoApprove,
+			ResourceVersion:         current.ResourceVersion + 1, UpdatedAt: now,
 		}
 		if err := tx.PutUserProfile(ctx, next, current.ResourceVersion); err != nil {
 			return err
@@ -220,6 +229,11 @@ func (s *Service) UpdateProfile(ctx context.Context, input ProfileUpdate, key st
 		}
 		if current.CapsuleGitHubAccess != next.CapsuleGitHubAccess {
 			if err := s.audit(ctx, tx, domain.AuditProfileGitHubAccess, "profile", string(owner)); err != nil {
+				return err
+			}
+		}
+		if current.CapsuleAutoApproveTools != next.CapsuleAutoApproveTools {
+			if err := s.audit(ctx, tx, domain.AuditProfileToolApproval, "profile", string(owner)); err != nil {
 				return err
 			}
 		}

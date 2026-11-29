@@ -287,14 +287,20 @@ export function ThreadModelPicker({
       await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
     },
   });
-  // Once the harness reports what it switched to, stop showing the request
-  // as pending.
+  // Once the harness reports what it switched to, or refuses the switch,
+  // stop showing the request as pending.
   useEffect(() => {
     if (requestedModel !== undefined && models.current === requestedModel) setRequestedModel(undefined);
   }, [models.current, requestedModel]);
   useEffect(() => {
+    if (models.lastModelRefusal) setRequestedModel(undefined);
+  }, [models.lastModelRefusal]);
+  useEffect(() => {
     if (requestedEffort !== undefined && effort?.current === requestedEffort) setRequestedEffort(undefined);
   }, [effort, requestedEffort]);
+  useEffect(() => {
+    if (models.lastEffortRefusal) setRequestedEffort(undefined);
+  }, [models.lastEffortRefusal]);
   useEffect(() => {
     if (open === "model" && models.options.length === 0) setOpen(null);
     if (open === "effort" && !effort) setOpen(null);

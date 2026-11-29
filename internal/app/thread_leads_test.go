@@ -187,6 +187,7 @@ func TestMakeThreadLeadDefersRenewalUntilTheTurnEnds(t *testing.T) {
 // A Thread waiting on the operator is not restarted either.
 func TestMakeThreadLeadLeavesASessionWaitingOnTheOperator(t *testing.T) {
 	f := newCoordFixture(t)
+	disableAutoApproveTools(t, f.ctx, f.service)
 	thread, _ := f.plainThread(t, "plain")
 	f.runtime.mu.Lock()
 	next := uint64(len(f.runtime.events[thread.CurrentRunID]) + 1)

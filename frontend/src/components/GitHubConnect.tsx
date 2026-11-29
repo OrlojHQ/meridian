@@ -31,6 +31,7 @@ export function GitHubReconnectBanner() {
     queryFn: async () => {
       const next = await api.checkGitHubConnection();
       cache.setQueryData(githubConnectionQuery.queryKey, next);
+      void cache.invalidateQueries({ queryKey: ["profile"] });
       return next;
     },
     enabled: connection.data?.connected === true,
@@ -68,6 +69,7 @@ export function GitHubConnect() {
   const refresh = async () => {
     await cache.invalidateQueries({ queryKey: ["github-connection"] });
     await cache.invalidateQueries({ queryKey: ["github-connection-check"] });
+    await cache.invalidateQueries({ queryKey: ["profile"] });
   };
 
   const useHost = useMutation({
@@ -134,7 +136,10 @@ export function GitHubConnect() {
   if (current.connected && current.status === "active") {
     return (
       <div className="github-connect">
-        <p className="is-ready">Connected as @{current.login}. Clone, push, and pull requests use this login.</p>
+        <p className="is-ready">
+          Connected as @{current.login}. Used by this Station for repository search, cloning, and Delivery pull
+          requests. Capsules never hold your personal token — they use the GitHub App below.
+        </p>
         <Button type="button" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
           {disconnect.isPending ? "Disconnecting…" : "Disconnect"}
         </Button>

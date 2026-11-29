@@ -168,7 +168,7 @@ export function GitIdentitySetting() {
           Name
           <Input
             value={gitName}
-            placeholder="Ada Lovelace"
+            placeholder="Your name"
             maxLength={320}
             onChange={(event) => {
               setSavedNotice(false);
@@ -181,7 +181,7 @@ export function GitIdentitySetting() {
           <Input
             type="email"
             value={gitEmail}
-            placeholder="ada@example.com"
+            placeholder="you@example.com"
             maxLength={320}
             onChange={(event) => {
               setSavedNotice(false);
@@ -263,6 +263,40 @@ export function CapsuleGitHubAccessSetting() {
         className="settings-switch"
         aria-label="Give Capsules a GitHub App token"
         checked={profile.data.capsuleGitHubAccess}
+        disabled={save.isPending}
+        onChange={(event) => save.mutate(event.target.checked)}
+      />
+      {save.isError && <p role="alert">{normalizeAPIError(save.error).message}</p>}
+    </div>
+  );
+}
+
+export function CapsuleAutoApproveToolsSetting() {
+  const cache = useQueryClient();
+  const profile = useQuery(profileQuery);
+  const save = useMutation({
+    mutationFn: (capsuleAutoApproveTools: boolean) => {
+      const current = profile.data;
+      if (!current) throw new Error("Profile is not loaded");
+      return api.updateProfile({
+        gitName: current.gitName,
+        gitEmail: current.gitEmail,
+        capsuleAutoApproveTools,
+        defaultConnections: current.defaultConnections,
+        expectedResourceVersion: current.resourceVersion,
+      });
+    },
+    onSuccess: (next) => cache.setQueryData(["profile"], next),
+  });
+  if (profile.isPending) return <p role="status">Loading…</p>;
+  if (profile.isError) return <p role="alert">{normalizeAPIError(profile.error).message}</p>;
+  return (
+    <div className="settings-toggle-wrap">
+      <input
+        type="checkbox"
+        className="settings-switch"
+        aria-label="Auto-approve in-Capsule tool permissions"
+        checked={profile.data.capsuleAutoApproveTools}
         disabled={save.isPending}
         onChange={(event) => save.mutate(event.target.checked)}
       />

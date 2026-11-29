@@ -31,10 +31,10 @@ const installed: GitHubApp = {
   ],
 };
 
-function show(ui: React.ReactNode) {
+function show(ui: React.ReactNode, initialEntries: string[] = ["/"]) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -84,12 +84,34 @@ it("hides refresh and removal from someone who cannot manage the App", async () 
   expect(screen.getByRole("link", { name: "Install on GitHub" })).toBeInTheDocument();
 });
 
-it("names an installation that covers every repository", async () => {
+it("names an installation that covers every repository and shows a ready banner", async () => {
   vi.spyOn(api, "githubApp").mockResolvedValue(installed);
   vi.spyOn(api, "syncGitHubAppInstallations").mockResolvedValue(installed);
   show(<GitHubAppSettings />);
   expect(await screen.findByRole("listitem")).toHaveTextContent("all repositories");
+  expect(screen.getByRole("status")).toHaveTextContent(/Ready — Capsules can use GitHub on octocat/);
   expect(screen.getByText(/keeps polling checks/)).toBeInTheDocument();
+});
+
+it("auto-syncs installations when returning after clicking Install on GitHub", async () => {
+  vi.spyOn(api, "githubApp").mockResolvedValue({ ...installed, installations: [] });
+  const sync = vi.spyOn(api, "syncGitHubAppInstallations").mockResolvedValue(installed);
+  show(<GitHubAppSettings />);
+  const installLink = await screen.findByRole("link", { name: "Install on GitHub" });
+  expect(sync).not.toHaveBeenCalled();
+  await userEvent.click(installLink);
+  expect(screen.getByText(/Waiting for installation on GitHub/)).toBeInTheDocument();
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole("status")).toHaveTextContent(/Ready — Capsules can use GitHub on octocat/);
+});
+
+it("auto-syncs once when returning from the browser setup-complete page", async () => {
+  vi.spyOn(api, "githubApp").mockResolvedValue({ ...installed, installations: [] });
+  const sync = vi.spyOn(api, "syncGitHubAppInstallations").mockResolvedValue(installed);
+  show(<GitHubAppSettings />, ["/ui/settings/account?github_app=installed"]);
+  await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole("status")).toHaveTextContent(/Ready — Capsules can use GitHub on octocat/);
 });
 
 it("tells a Project when the App is not installed on its repository", async () => {

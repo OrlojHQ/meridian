@@ -13607,6 +13607,52 @@ func (o OptProviderConnectionType) Or(d ProviderConnectionType) ProviderConnecti
 	return d
 }
 
+// NewOptRemoteCIPullState returns new OptRemoteCIPullState with value set to v.
+func NewOptRemoteCIPullState(v RemoteCIPullState) OptRemoteCIPullState {
+	return OptRemoteCIPullState{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptRemoteCIPullState is optional RemoteCIPullState.
+type OptRemoteCIPullState struct {
+	Value RemoteCIPullState
+	Set   bool
+}
+
+// IsSet returns true if OptRemoteCIPullState was set.
+func (o OptRemoteCIPullState) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptRemoteCIPullState) Reset() {
+	var v RemoteCIPullState
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptRemoteCIPullState) SetTo(v RemoteCIPullState) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptRemoteCIPullState) Get() (v RemoteCIPullState, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptRemoteCIPullState) Or(d RemoteCIPullState) RemoteCIPullState {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptRemoteCISummary returns new OptRemoteCISummary with value set to v.
 func NewOptRemoteCISummary(v RemoteCISummary) OptRemoteCISummary {
 	return OptRemoteCISummary{
@@ -13647,6 +13693,52 @@ func (o OptRemoteCISummary) Get() (v RemoteCISummary, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptRemoteCISummary) Or(d RemoteCISummary) RemoteCISummary {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptRemoteCISummaryPullState returns new OptRemoteCISummaryPullState with value set to v.
+func NewOptRemoteCISummaryPullState(v RemoteCISummaryPullState) OptRemoteCISummaryPullState {
+	return OptRemoteCISummaryPullState{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptRemoteCISummaryPullState is optional RemoteCISummaryPullState.
+type OptRemoteCISummaryPullState struct {
+	Value RemoteCISummaryPullState
+	Set   bool
+}
+
+// IsSet returns true if OptRemoteCISummaryPullState was set.
+func (o OptRemoteCISummaryPullState) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptRemoteCISummaryPullState) Reset() {
+	var v RemoteCISummaryPullState
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptRemoteCISummaryPullState) SetTo(v RemoteCISummaryPullState) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptRemoteCISummaryPullState) Get() (v RemoteCISummaryPullState, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptRemoteCISummaryPullState) Or(d RemoteCISummaryPullState) RemoteCISummaryPullState {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -14521,6 +14613,98 @@ func (o OptThreadLinkLastReportStatus) Get() (v ThreadLinkLastReportStatus, ok b
 
 // Or returns value if set, or given parameter if does not.
 func (o OptThreadLinkLastReportStatus) Or(d ThreadLinkLastReportStatus) ThreadLinkLastReportStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptThreadLinkPullRequest returns new OptThreadLinkPullRequest with value set to v.
+func NewOptThreadLinkPullRequest(v ThreadLinkPullRequest) OptThreadLinkPullRequest {
+	return OptThreadLinkPullRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptThreadLinkPullRequest is optional ThreadLinkPullRequest.
+type OptThreadLinkPullRequest struct {
+	Value ThreadLinkPullRequest
+	Set   bool
+}
+
+// IsSet returns true if OptThreadLinkPullRequest was set.
+func (o OptThreadLinkPullRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptThreadLinkPullRequest) Reset() {
+	var v ThreadLinkPullRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptThreadLinkPullRequest) SetTo(v ThreadLinkPullRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptThreadLinkPullRequest) Get() (v ThreadLinkPullRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptThreadLinkPullRequest) Or(d ThreadLinkPullRequest) ThreadLinkPullRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptThreadLinkPullRequestCiState returns new OptThreadLinkPullRequestCiState with value set to v.
+func NewOptThreadLinkPullRequestCiState(v ThreadLinkPullRequestCiState) OptThreadLinkPullRequestCiState {
+	return OptThreadLinkPullRequestCiState{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptThreadLinkPullRequestCiState is optional ThreadLinkPullRequestCiState.
+type OptThreadLinkPullRequestCiState struct {
+	Value ThreadLinkPullRequestCiState
+	Set   bool
+}
+
+// IsSet returns true if OptThreadLinkPullRequestCiState was set.
+func (o OptThreadLinkPullRequestCiState) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptThreadLinkPullRequestCiState) Reset() {
+	var v ThreadLinkPullRequestCiState
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptThreadLinkPullRequestCiState) SetTo(v ThreadLinkPullRequestCiState) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptThreadLinkPullRequestCiState) Get() (v ThreadLinkPullRequestCiState, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptThreadLinkPullRequestCiState) Or(d ThreadLinkPullRequestCiState) ThreadLinkPullRequestCiState {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -15760,6 +15944,10 @@ type Profile struct {
 	// When true, a Capsule session can use a short-lived GitHub App token for this repository. On by
 	// default. The token is not included.
 	CapsuleGitHubAccess bool `json:"capsuleGitHubAccess"`
+	// When true, Meridian automatically approves in-Capsule tool permission prompts for lead and subagent
+	// Threads (ADR 0068). On by default. Delivery, note proposals, spawn approval, and agent questions
+	// still ask the operator.
+	CapsuleAutoApproveTools bool `json:"capsuleAutoApproveTools"`
 	// Harness name to one of the caller's provider connection ids.
 	DefaultConnections ProfileDefaultConnections `json:"defaultConnections"`
 	// The caller's current default setup for each harness.
@@ -15781,6 +15969,11 @@ func (s *Profile) GetGitEmail() string {
 // GetCapsuleGitHubAccess returns the value of CapsuleGitHubAccess.
 func (s *Profile) GetCapsuleGitHubAccess() bool {
 	return s.CapsuleGitHubAccess
+}
+
+// GetCapsuleAutoApproveTools returns the value of CapsuleAutoApproveTools.
+func (s *Profile) GetCapsuleAutoApproveTools() bool {
+	return s.CapsuleAutoApproveTools
 }
 
 // GetDefaultConnections returns the value of DefaultConnections.
@@ -15816,6 +16009,11 @@ func (s *Profile) SetGitEmail(val string) {
 // SetCapsuleGitHubAccess sets the value of CapsuleGitHubAccess.
 func (s *Profile) SetCapsuleGitHubAccess(val bool) {
 	s.CapsuleGitHubAccess = val
+}
+
+// SetCapsuleAutoApproveTools sets the value of CapsuleAutoApproveTools.
+func (s *Profile) SetCapsuleAutoApproveTools(val bool) {
+	s.CapsuleAutoApproveTools = val
 }
 
 // SetDefaultConnections sets the value of DefaultConnections.
@@ -17735,18 +17933,19 @@ func (*RejectNoteProposalUnprocessableEntity) rejectNoteProposalRes() {}
 
 // Ref: #/components/schemas/RemoteCI
 type RemoteCI struct {
-	State          RemoteCIState   `json:"state"`
-	Label          string          `json:"label"`
-	Head           OptString       `json:"head"`
-	Attempt        OptInt          `json:"attempt"`
-	MaxAttempts    OptInt          `json:"maxAttempts"`
-	Passed         OptInt          `json:"passed"`
-	Failed         OptInt          `json:"failed"`
-	Pending        OptInt          `json:"pending"`
-	PullRequestUrl OptString       `json:"pullRequestUrl"`
-	PushReview     OptBool         `json:"pushReview"`
-	ReworkSent     OptBool         `json:"reworkSent"`
-	Checks         []RemoteCICheck `json:"checks"`
+	State          RemoteCIState        `json:"state"`
+	Label          string               `json:"label"`
+	Head           OptString            `json:"head"`
+	Attempt        OptInt               `json:"attempt"`
+	MaxAttempts    OptInt               `json:"maxAttempts"`
+	Passed         OptInt               `json:"passed"`
+	Failed         OptInt               `json:"failed"`
+	Pending        OptInt               `json:"pending"`
+	PullRequestUrl OptString            `json:"pullRequestUrl"`
+	PullState      OptRemoteCIPullState `json:"pullState"`
+	PushReview     OptBool              `json:"pushReview"`
+	ReworkSent     OptBool              `json:"reworkSent"`
+	Checks         []RemoteCICheck      `json:"checks"`
 }
 
 // GetState returns the value of State.
@@ -17792,6 +17991,11 @@ func (s *RemoteCI) GetPending() OptInt {
 // GetPullRequestUrl returns the value of PullRequestUrl.
 func (s *RemoteCI) GetPullRequestUrl() OptString {
 	return s.PullRequestUrl
+}
+
+// GetPullState returns the value of PullState.
+func (s *RemoteCI) GetPullState() OptRemoteCIPullState {
+	return s.PullState
 }
 
 // GetPushReview returns the value of PushReview.
@@ -17852,6 +18056,11 @@ func (s *RemoteCI) SetPending(val OptInt) {
 // SetPullRequestUrl sets the value of PullRequestUrl.
 func (s *RemoteCI) SetPullRequestUrl(val OptString) {
 	s.PullRequestUrl = val
+}
+
+// SetPullState sets the value of PullState.
+func (s *RemoteCI) SetPullState(val OptRemoteCIPullState) {
+	s.PullState = val
 }
 
 // SetPushReview sets the value of PushReview.
@@ -17972,6 +18181,61 @@ func (s *RemoteCICheckSource) UnmarshalText(data []byte) error {
 	}
 }
 
+type RemoteCIPullState string
+
+const (
+	RemoteCIPullStateOpen   RemoteCIPullState = "open"
+	RemoteCIPullStateDraft  RemoteCIPullState = "draft"
+	RemoteCIPullStateMerged RemoteCIPullState = "merged"
+	RemoteCIPullStateClosed RemoteCIPullState = "closed"
+)
+
+// AllValues returns all RemoteCIPullState values.
+func (RemoteCIPullState) AllValues() []RemoteCIPullState {
+	return []RemoteCIPullState{
+		RemoteCIPullStateOpen,
+		RemoteCIPullStateDraft,
+		RemoteCIPullStateMerged,
+		RemoteCIPullStateClosed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s RemoteCIPullState) MarshalText() ([]byte, error) {
+	switch s {
+	case RemoteCIPullStateOpen:
+		return []byte(s), nil
+	case RemoteCIPullStateDraft:
+		return []byte(s), nil
+	case RemoteCIPullStateMerged:
+		return []byte(s), nil
+	case RemoteCIPullStateClosed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *RemoteCIPullState) UnmarshalText(data []byte) error {
+	switch RemoteCIPullState(data) {
+	case RemoteCIPullStateOpen:
+		*s = RemoteCIPullStateOpen
+		return nil
+	case RemoteCIPullStateDraft:
+		*s = RemoteCIPullStateDraft
+		return nil
+	case RemoteCIPullStateMerged:
+		*s = RemoteCIPullStateMerged
+		return nil
+	case RemoteCIPullStateClosed:
+		*s = RemoteCIPullStateClosed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 type RemoteCIState string
 
 const (
@@ -18051,17 +18315,18 @@ func (s *RemoteCIState) UnmarshalText(data []byte) error {
 // Content-free GitHub CI line for the pushed commit. It has no log tail.
 // Ref: #/components/schemas/RemoteCISummary
 type RemoteCISummary struct {
-	State          RemoteCISummaryState `json:"state"`
-	Label          string               `json:"label"`
-	Head           OptString            `json:"head"`
-	Attempt        OptInt               `json:"attempt"`
-	MaxAttempts    OptInt               `json:"maxAttempts"`
-	Passed         OptInt               `json:"passed"`
-	Failed         OptInt               `json:"failed"`
-	Pending        OptInt               `json:"pending"`
-	PullRequestUrl OptString            `json:"pullRequestUrl"`
-	PushReview     OptBool              `json:"pushReview"`
-	ReworkSent     OptBool              `json:"reworkSent"`
+	State          RemoteCISummaryState        `json:"state"`
+	Label          string                      `json:"label"`
+	Head           OptString                   `json:"head"`
+	Attempt        OptInt                      `json:"attempt"`
+	MaxAttempts    OptInt                      `json:"maxAttempts"`
+	Passed         OptInt                      `json:"passed"`
+	Failed         OptInt                      `json:"failed"`
+	Pending        OptInt                      `json:"pending"`
+	PullRequestUrl OptString                   `json:"pullRequestUrl"`
+	PullState      OptRemoteCISummaryPullState `json:"pullState"`
+	PushReview     OptBool                     `json:"pushReview"`
+	ReworkSent     OptBool                     `json:"reworkSent"`
 }
 
 // GetState returns the value of State.
@@ -18107,6 +18372,11 @@ func (s *RemoteCISummary) GetPending() OptInt {
 // GetPullRequestUrl returns the value of PullRequestUrl.
 func (s *RemoteCISummary) GetPullRequestUrl() OptString {
 	return s.PullRequestUrl
+}
+
+// GetPullState returns the value of PullState.
+func (s *RemoteCISummary) GetPullState() OptRemoteCISummaryPullState {
+	return s.PullState
 }
 
 // GetPushReview returns the value of PushReview.
@@ -18164,6 +18434,11 @@ func (s *RemoteCISummary) SetPullRequestUrl(val OptString) {
 	s.PullRequestUrl = val
 }
 
+// SetPullState sets the value of PullState.
+func (s *RemoteCISummary) SetPullState(val OptRemoteCISummaryPullState) {
+	s.PullState = val
+}
+
 // SetPushReview sets the value of PushReview.
 func (s *RemoteCISummary) SetPushReview(val OptBool) {
 	s.PushReview = val
@@ -18172,6 +18447,61 @@ func (s *RemoteCISummary) SetPushReview(val OptBool) {
 // SetReworkSent sets the value of ReworkSent.
 func (s *RemoteCISummary) SetReworkSent(val OptBool) {
 	s.ReworkSent = val
+}
+
+type RemoteCISummaryPullState string
+
+const (
+	RemoteCISummaryPullStateOpen   RemoteCISummaryPullState = "open"
+	RemoteCISummaryPullStateDraft  RemoteCISummaryPullState = "draft"
+	RemoteCISummaryPullStateMerged RemoteCISummaryPullState = "merged"
+	RemoteCISummaryPullStateClosed RemoteCISummaryPullState = "closed"
+)
+
+// AllValues returns all RemoteCISummaryPullState values.
+func (RemoteCISummaryPullState) AllValues() []RemoteCISummaryPullState {
+	return []RemoteCISummaryPullState{
+		RemoteCISummaryPullStateOpen,
+		RemoteCISummaryPullStateDraft,
+		RemoteCISummaryPullStateMerged,
+		RemoteCISummaryPullStateClosed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s RemoteCISummaryPullState) MarshalText() ([]byte, error) {
+	switch s {
+	case RemoteCISummaryPullStateOpen:
+		return []byte(s), nil
+	case RemoteCISummaryPullStateDraft:
+		return []byte(s), nil
+	case RemoteCISummaryPullStateMerged:
+		return []byte(s), nil
+	case RemoteCISummaryPullStateClosed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *RemoteCISummaryPullState) UnmarshalText(data []byte) error {
+	switch RemoteCISummaryPullState(data) {
+	case RemoteCISummaryPullStateOpen:
+		*s = RemoteCISummaryPullStateOpen
+		return nil
+	case RemoteCISummaryPullStateDraft:
+		*s = RemoteCISummaryPullStateDraft
+		return nil
+	case RemoteCISummaryPullStateMerged:
+		*s = RemoteCISummaryPullStateMerged
+		return nil
+	case RemoteCISummaryPullStateClosed:
+		*s = RemoteCISummaryPullStateClosed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 type RemoteCISummaryState string
@@ -21925,13 +22255,14 @@ type ThreadLink struct {
 	// Child workspace HEAD when the Capsule became Ready. Patch bytes are never stored.
 	BaseCommit OptString `json:"baseCommit"`
 	// Latest observed child HEAD. Content-free.
-	Head            OptString `json:"head"`
-	FilesChanged    OptInt    `json:"filesChanged"`
-	Insertions      OptInt    `json:"insertions"`
-	Deletions       OptInt    `json:"deletions"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
-	ResourceVersion int64     `json:"resourceVersion"`
+	Head            OptString                `json:"head"`
+	FilesChanged    OptInt                   `json:"filesChanged"`
+	Insertions      OptInt                   `json:"insertions"`
+	Deletions       OptInt                   `json:"deletions"`
+	PullRequest     OptThreadLinkPullRequest `json:"pullRequest"`
+	CreatedAt       time.Time                `json:"createdAt"`
+	UpdatedAt       time.Time                `json:"updatedAt"`
+	ResourceVersion int64                    `json:"resourceVersion"`
 }
 
 // GetID returns the value of ID.
@@ -22087,6 +22418,11 @@ func (s *ThreadLink) GetInsertions() OptInt {
 // GetDeletions returns the value of Deletions.
 func (s *ThreadLink) GetDeletions() OptInt {
 	return s.Deletions
+}
+
+// GetPullRequest returns the value of PullRequest.
+func (s *ThreadLink) GetPullRequest() OptThreadLinkPullRequest {
+	return s.PullRequest
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -22257,6 +22593,11 @@ func (s *ThreadLink) SetInsertions(val OptInt) {
 // SetDeletions sets the value of Deletions.
 func (s *ThreadLink) SetDeletions(val OptInt) {
 	s.Deletions = val
+}
+
+// SetPullRequest sets the value of PullRequest.
+func (s *ThreadLink) SetPullRequest(val OptThreadLinkPullRequest) {
+	s.PullRequest = val
 }
 
 // SetCreatedAt sets the value of CreatedAt.
@@ -22576,6 +22917,197 @@ func (s *ThreadLinkPhase) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadLinkPhaseFailed:
 		*s = ThreadLinkPhaseFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Latest pull request and CI status for a subagent Capsule.
+// Ref: #/components/schemas/ThreadLinkPullRequest
+type ThreadLinkPullRequest struct {
+	Number  int64                           `json:"number"`
+	URL     string                          `json:"url"`
+	State   ThreadLinkPullRequestState      `json:"state"`
+	CiState OptThreadLinkPullRequestCiState `json:"ciState"`
+	CiLabel OptString                       `json:"ciLabel"`
+}
+
+// GetNumber returns the value of Number.
+func (s *ThreadLinkPullRequest) GetNumber() int64 {
+	return s.Number
+}
+
+// GetURL returns the value of URL.
+func (s *ThreadLinkPullRequest) GetURL() string {
+	return s.URL
+}
+
+// GetState returns the value of State.
+func (s *ThreadLinkPullRequest) GetState() ThreadLinkPullRequestState {
+	return s.State
+}
+
+// GetCiState returns the value of CiState.
+func (s *ThreadLinkPullRequest) GetCiState() OptThreadLinkPullRequestCiState {
+	return s.CiState
+}
+
+// GetCiLabel returns the value of CiLabel.
+func (s *ThreadLinkPullRequest) GetCiLabel() OptString {
+	return s.CiLabel
+}
+
+// SetNumber sets the value of Number.
+func (s *ThreadLinkPullRequest) SetNumber(val int64) {
+	s.Number = val
+}
+
+// SetURL sets the value of URL.
+func (s *ThreadLinkPullRequest) SetURL(val string) {
+	s.URL = val
+}
+
+// SetState sets the value of State.
+func (s *ThreadLinkPullRequest) SetState(val ThreadLinkPullRequestState) {
+	s.State = val
+}
+
+// SetCiState sets the value of CiState.
+func (s *ThreadLinkPullRequest) SetCiState(val OptThreadLinkPullRequestCiState) {
+	s.CiState = val
+}
+
+// SetCiLabel sets the value of CiLabel.
+func (s *ThreadLinkPullRequest) SetCiLabel(val OptString) {
+	s.CiLabel = val
+}
+
+type ThreadLinkPullRequestCiState string
+
+const (
+	ThreadLinkPullRequestCiStateWaiting    ThreadLinkPullRequestCiState = "waiting"
+	ThreadLinkPullRequestCiStatePassed     ThreadLinkPullRequestCiState = "passed"
+	ThreadLinkPullRequestCiStateFailing    ThreadLinkPullRequestCiState = "failing"
+	ThreadLinkPullRequestCiStateReconnect  ThreadLinkPullRequestCiState = "reconnect"
+	ThreadLinkPullRequestCiStateConnect    ThreadLinkPullRequestCiState = "connect"
+	ThreadLinkPullRequestCiStateUnreadable ThreadLinkPullRequestCiState = "unreadable"
+	ThreadLinkPullRequestCiStateAbsent     ThreadLinkPullRequestCiState = "absent"
+)
+
+// AllValues returns all ThreadLinkPullRequestCiState values.
+func (ThreadLinkPullRequestCiState) AllValues() []ThreadLinkPullRequestCiState {
+	return []ThreadLinkPullRequestCiState{
+		ThreadLinkPullRequestCiStateWaiting,
+		ThreadLinkPullRequestCiStatePassed,
+		ThreadLinkPullRequestCiStateFailing,
+		ThreadLinkPullRequestCiStateReconnect,
+		ThreadLinkPullRequestCiStateConnect,
+		ThreadLinkPullRequestCiStateUnreadable,
+		ThreadLinkPullRequestCiStateAbsent,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ThreadLinkPullRequestCiState) MarshalText() ([]byte, error) {
+	switch s {
+	case ThreadLinkPullRequestCiStateWaiting:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStatePassed:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStateFailing:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStateReconnect:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStateConnect:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStateUnreadable:
+		return []byte(s), nil
+	case ThreadLinkPullRequestCiStateAbsent:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ThreadLinkPullRequestCiState) UnmarshalText(data []byte) error {
+	switch ThreadLinkPullRequestCiState(data) {
+	case ThreadLinkPullRequestCiStateWaiting:
+		*s = ThreadLinkPullRequestCiStateWaiting
+		return nil
+	case ThreadLinkPullRequestCiStatePassed:
+		*s = ThreadLinkPullRequestCiStatePassed
+		return nil
+	case ThreadLinkPullRequestCiStateFailing:
+		*s = ThreadLinkPullRequestCiStateFailing
+		return nil
+	case ThreadLinkPullRequestCiStateReconnect:
+		*s = ThreadLinkPullRequestCiStateReconnect
+		return nil
+	case ThreadLinkPullRequestCiStateConnect:
+		*s = ThreadLinkPullRequestCiStateConnect
+		return nil
+	case ThreadLinkPullRequestCiStateUnreadable:
+		*s = ThreadLinkPullRequestCiStateUnreadable
+		return nil
+	case ThreadLinkPullRequestCiStateAbsent:
+		*s = ThreadLinkPullRequestCiStateAbsent
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type ThreadLinkPullRequestState string
+
+const (
+	ThreadLinkPullRequestStateOpen   ThreadLinkPullRequestState = "open"
+	ThreadLinkPullRequestStateDraft  ThreadLinkPullRequestState = "draft"
+	ThreadLinkPullRequestStateMerged ThreadLinkPullRequestState = "merged"
+	ThreadLinkPullRequestStateClosed ThreadLinkPullRequestState = "closed"
+)
+
+// AllValues returns all ThreadLinkPullRequestState values.
+func (ThreadLinkPullRequestState) AllValues() []ThreadLinkPullRequestState {
+	return []ThreadLinkPullRequestState{
+		ThreadLinkPullRequestStateOpen,
+		ThreadLinkPullRequestStateDraft,
+		ThreadLinkPullRequestStateMerged,
+		ThreadLinkPullRequestStateClosed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ThreadLinkPullRequestState) MarshalText() ([]byte, error) {
+	switch s {
+	case ThreadLinkPullRequestStateOpen:
+		return []byte(s), nil
+	case ThreadLinkPullRequestStateDraft:
+		return []byte(s), nil
+	case ThreadLinkPullRequestStateMerged:
+		return []byte(s), nil
+	case ThreadLinkPullRequestStateClosed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ThreadLinkPullRequestState) UnmarshalText(data []byte) error {
+	switch ThreadLinkPullRequestState(data) {
+	case ThreadLinkPullRequestStateOpen:
+		*s = ThreadLinkPullRequestStateOpen
+		return nil
+	case ThreadLinkPullRequestStateDraft:
+		*s = ThreadLinkPullRequestStateDraft
+		return nil
+	case ThreadLinkPullRequestStateMerged:
+		*s = ThreadLinkPullRequestStateMerged
+		return nil
+	case ThreadLinkPullRequestStateClosed:
+		*s = ThreadLinkPullRequestStateClosed
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -24054,7 +24586,9 @@ type UpdateProfileRequest struct {
 	GitName  string `json:"gitName"`
 	GitEmail string `json:"gitEmail"`
 	// Replaces the Capsule GitHub access switch. Omitted keeps the current value.
-	CapsuleGitHubAccess     OptBool                                   `json:"capsuleGitHubAccess"`
+	CapsuleGitHubAccess OptBool `json:"capsuleGitHubAccess"`
+	// Replaces the in-Capsule tool permission auto-approval switch. Omitted keeps the current value.
+	CapsuleAutoApproveTools OptBool                                   `json:"capsuleAutoApproveTools"`
 	DefaultConnections      OptUpdateProfileRequestDefaultConnections `json:"defaultConnections"`
 	ExpectedResourceVersion int64                                     `json:"expectedResourceVersion"`
 }
@@ -24072,6 +24606,11 @@ func (s *UpdateProfileRequest) GetGitEmail() string {
 // GetCapsuleGitHubAccess returns the value of CapsuleGitHubAccess.
 func (s *UpdateProfileRequest) GetCapsuleGitHubAccess() OptBool {
 	return s.CapsuleGitHubAccess
+}
+
+// GetCapsuleAutoApproveTools returns the value of CapsuleAutoApproveTools.
+func (s *UpdateProfileRequest) GetCapsuleAutoApproveTools() OptBool {
+	return s.CapsuleAutoApproveTools
 }
 
 // GetDefaultConnections returns the value of DefaultConnections.
@@ -24097,6 +24636,11 @@ func (s *UpdateProfileRequest) SetGitEmail(val string) {
 // SetCapsuleGitHubAccess sets the value of CapsuleGitHubAccess.
 func (s *UpdateProfileRequest) SetCapsuleGitHubAccess(val OptBool) {
 	s.CapsuleGitHubAccess = val
+}
+
+// SetCapsuleAutoApproveTools sets the value of CapsuleAutoApproveTools.
+func (s *UpdateProfileRequest) SetCapsuleAutoApproveTools(val OptBool) {
+	s.CapsuleAutoApproveTools = val
 }
 
 // SetDefaultConnections sets the value of DefaultConnections.
