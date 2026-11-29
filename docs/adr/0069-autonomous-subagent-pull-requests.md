@@ -1,6 +1,6 @@
 # ADR 0069: Autonomous subagent pull requests and live PR status badges
 
-- Status: Accepted
+- Status: Accepted; implemented in v0.22.0
 - Date: 2026-11-28
 - Extends: ADR 0029 (delegated coordination), ADR 0053 (remote CI on pull requests), ADR 0061 (GitHub App installation tokens)
 

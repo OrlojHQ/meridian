@@ -1,6 +1,6 @@
 # ADR 0068: Auto-approve in-Capsule tool permissions by default
 
-- Status: Accepted
+- Status: Accepted; implemented in v0.22.0
 - Date: 2026-11-28
 - Extends: ADR 0026 (structured official harness packs), ADR 0030 (ACP adapter), ADR 0045 (trusted MCP tools), ADR 0049 (workstation profile), ADR 0061 (GitHub App installation tokens), ADR 0063 (ACP profile MCP tools)
 

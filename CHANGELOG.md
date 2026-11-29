@@ -7,11 +7,102 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-11-28
+
+### Added
+
+- In-Capsule tool permissions are approved automatically (ADR 0068).
+  **Settings → General → Auto-approve in-Capsule tool permissions** is on
+  by default, including for a profile saved before this release, and the
+  same switch is on **What Capsules inherit**. Lead and subagent sessions
+  no longer stop for command, file-edit, and other tool permission prompts
+  inside the Capsule. Meridian answers with the harness's allow option,
+  preferring a session or always allow when the harness offers one, and
+  the tool call itself stays in the transcript. Questions, Delivery push
+  and pull request approval, note proposals, and spawn approval when
+  **Approve each spawn** is on still ask you. A prompt that lists no
+  options is answered allow. A prompt whose options are not a recognized
+  allow, or an answer that cannot be sent, stays for you. Turning the
+  switch off brings the prompts back at once, without restarting
+  Capsules, and writes a `profile.tool_approval` audit record. The Capsule
+  remains the boundary: this does not grant a host Docker socket, the host
+  filesystem, another Capsule, or a personal standing credential. With
+  **Give Capsules a GitHub App token** also on, an agent in the Capsule
+  can run `gh` and HTTPS `git push` against that one repository without a
+  per-command prompt
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
+- A standalone code subagent works on its own branch, commits, pushes, and
+  opens its own pull request when the Capsule has GitHub access, unless
+  the task says not to or several subagents' changes belong in one pull
+  request (ADR 0069). The pull request URL goes in the report. Without
+  that access it commits locally and reports, so the lead can integrate
+  the work or propose a Delivery. Follow-up, including a CI fix, goes back
+  to that subagent, which pushes to the same branch. The lead and
+  subagent briefs say so, and a Delivery from the lead's own Capsule is
+  still a proposal you approve. Meridian attaches the pull request when
+  the report names one in the Project's own repository, or when the
+  subagent's commit is on one there. A URL for a different repository is
+  ignored. Each subagent row links to `#number`: green when the pull
+  request is open and checks are passing or there are no checks, amber
+  while CI is waiting, red when CI is failing, purple when it is merged,
+  and grey when it is a draft or closed. A repository that reports no
+  checks stays green. While a pull request is open, Meridian keeps
+  reading its state and its latest commit, including after checks have
+  finished, and stops once the pull request is merged or closed. While
+  checks are still pending it does not wait longer than 15 seconds
+  between reads
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
+- A Thread shows the harness's step checklist as one card while the turn
+  is running, pinned above the activity line, and updates that card in
+  place. A finished step shows a check, the step in progress pulses, and
+  a pending, skipped, or failed step has its own mark. A plan longer than
+  the card says how many further steps were left out. When the turn
+  finishes, the card collapses to "N steps completed" or "N of M steps
+  done" and opens again on click. A turn that reports no plan shows no
+  card. While the turn is running, the activity line names the step in
+  progress, or the tool that is running, and otherwise "Working…", with
+  how long the turn has been going (`27s`, `1m 12s`). A finished group of
+  tools shows its duration when it ran for at least a second
+  ([#311](https://github.com/OrlojHQ/meridian/pull/311)).
+
 ### Changed
 
 - A subagent's reply after its report no longer carries the "After the
   report · not sent to the lead" label. The "Reported to lead" row already
-  shows what the lead got.
+  shows what the lead got. That reply is still not sent to the lead
+  ([#309](https://github.com/OrlojHQ/meridian/pull/309)).
+- **Git commit identity** and **Give Capsules a GitHub App token** move
+  from Settings → General to Settings → Account, with GitHub and the
+  GitHub App. When both the name and the email are still blank, connecting
+  GitHub, or refreshing that account, fills them from the account: its
+  name, or the login when the name is empty, and its email, or
+  `<id>+<login>@users.noreply.github.com` when it has no email. A name or
+  an email already saved is left as it is
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
+- Creating a GitHub App continues straight to installing it. The
+  confirmation page offers **Continue to Step 2: Install on GitHub**.
+  Settings checks again when you come back to the window and shows a
+  **Ready** banner once an installation is active. **Refresh
+  installations** still updates the list after repository access changes
+  on GitHub
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
+- A private repository the Station's GitHub App covers can be added as a
+  Project without a personal GitHub login. Meridian checks the repository
+  with the App's installation token first, and uses the personal login
+  when the App does not cover it. Searching repositories still needs
+  **Connect GitHub**
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
+
+### Fixed
+
+- Resuming a session keeps the model and reasoning-effort choices the
+  harness already reported. Changing either after resume no longer fails
+  with "The agent has not reported a reasoning effort option" when the
+  resumed session does not list them again. A change asked before the
+  session is open, or during a turn, waits until the session is ready and
+  idle. The model and effort menus clear a pending change once the
+  harness refuses it
+  ([#310](https://github.com/OrlojHQ/meridian/pull/310)).
 
 ## [0.21.0] - 2026-11-28
 
@@ -2232,7 +2323,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/OrlojHQ/meridian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/OrlojHQ/meridian/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/OrlojHQ/meridian/compare/v0.18.1...v0.19.0
