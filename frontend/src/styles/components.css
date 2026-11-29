@@ -852,6 +852,18 @@ input.capsule-title-input:focus-visible {
   background: var(--surface-subtle);
 }
 
+.account-settings [role="status"].is-ready {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+}
+
+.account-settings [role="status"].is-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .account-settings [role="status"] code {
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
@@ -859,6 +871,103 @@ input.capsule-title-input:focus-visible {
 
 .account-settings [role="status"] > button {
   justify-self: start;
+}
+
+.github-app-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-settings .github-app-steps li {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.account-settings .github-app-steps li + li {
+  border-top: 1px solid var(--border);
+}
+
+.account-settings .github-app-steps li.is-current {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-subtle));
+}
+
+.account-settings .github-app-steps li.is-done {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+}
+
+.github-app-step-num {
+  flex: 0 0 1.45rem;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface-raised);
+}
+
+.github-app-steps li.is-current .github-app-step-num {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.github-app-steps li.is-done .github-app-step-num {
+  border-color: transparent;
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+}
+
+.github-app-step-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.github-app-step-copy small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.github-app-waiting-actions,
+.github-app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.account-settings .github-app-installations li > .github-app-pill {
+  flex: 0 0 auto;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.github-app-pill.is-ready {
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+}
+
+.github-app-pill.is-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .account-settings [role="alert"]:not(.error-state) {

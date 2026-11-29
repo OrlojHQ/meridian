@@ -138,40 +138,41 @@ type coordinationGrantJSON struct {
 }
 
 type threadLinkJSON struct {
-	ID                 string `json:"id"`
-	GrantID            string `json:"grantId"`
-	ParentThreadID     string `json:"parentThreadId"`
-	ParentCapsuleID    string `json:"parentCapsuleId"`
-	ChildThreadID      string `json:"childThreadId"`
-	ChildCapsuleID     string `json:"childCapsuleId"`
-	ChildIntentID      string `json:"childIntentId"`
-	Depth              int    `json:"depth"`
-	Name               string `json:"name"`
-	Harness            string `json:"harness"`
-	State              string `json:"state"`
-	CloseReason        string `json:"closeReason,omitempty"`
-	Model              string `json:"model,omitempty"`
-	RequestedModel     string `json:"requestedModel,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	Phase              string `json:"phase"`
-	ReportSeq          int    `json:"reportSeq"`
-	ReportDeliveredSeq int    `json:"reportDeliveredSeq"`
-	LastReportStatus   string `json:"lastReportStatus,omitempty"`
-	LastReportReason   string `json:"lastReportReason,omitempty"`
-	LastReportAt       string `json:"lastReportAt,omitempty"`
-	MessagesForwarded  int    `json:"messagesForwarded"`
-	OperatorMessages   int    `json:"operatorMessages"`
-	ArchivedAt         string `json:"archivedAt,omitempty"`
-	PromotedAt         string `json:"promotedAt,omitempty"`
-	CapsuleRemoved     bool   `json:"capsuleRemoved,omitempty"`
-	BaseCommit         string `json:"baseCommit,omitempty"`
-	Head               string `json:"head,omitempty"`
-	FilesChanged       int    `json:"filesChanged,omitempty"`
-	Insertions         int    `json:"insertions,omitempty"`
-	Deletions          int    `json:"deletions,omitempty"`
-	CreatedAt          string `json:"createdAt"`
-	UpdatedAt          string `json:"updatedAt"`
-	ResourceVersion    int64  `json:"resourceVersion"`
+	ID                 string                         `json:"id"`
+	GrantID            string                         `json:"grantId"`
+	ParentThreadID     string                         `json:"parentThreadId"`
+	ParentCapsuleID    string                         `json:"parentCapsuleId"`
+	ChildThreadID      string                         `json:"childThreadId"`
+	ChildCapsuleID     string                         `json:"childCapsuleId"`
+	ChildIntentID      string                         `json:"childIntentId"`
+	Depth              int                            `json:"depth"`
+	Name               string                         `json:"name"`
+	Harness            string                         `json:"harness"`
+	State              string                         `json:"state"`
+	CloseReason        string                         `json:"closeReason,omitempty"`
+	Model              string                         `json:"model,omitempty"`
+	RequestedModel     string                         `json:"requestedModel,omitempty"`
+	Effort             string                         `json:"effort,omitempty"`
+	Phase              string                         `json:"phase"`
+	ReportSeq          int                            `json:"reportSeq"`
+	ReportDeliveredSeq int                            `json:"reportDeliveredSeq"`
+	LastReportStatus   string                         `json:"lastReportStatus,omitempty"`
+	LastReportReason   string                         `json:"lastReportReason,omitempty"`
+	LastReportAt       string                         `json:"lastReportAt,omitempty"`
+	MessagesForwarded  int                            `json:"messagesForwarded"`
+	OperatorMessages   int                            `json:"operatorMessages"`
+	ArchivedAt         string                         `json:"archivedAt,omitempty"`
+	PromotedAt         string                         `json:"promotedAt,omitempty"`
+	CapsuleRemoved     bool                           `json:"capsuleRemoved,omitempty"`
+	BaseCommit         string                         `json:"baseCommit,omitempty"`
+	Head               string                         `json:"head,omitempty"`
+	FilesChanged       int                            `json:"filesChanged,omitempty"`
+	Insertions         int                            `json:"insertions,omitempty"`
+	Deletions          int                            `json:"deletions,omitempty"`
+	PullRequest        *app.ThreadLinkPullRequestView `json:"pullRequest,omitempty"`
+	CreatedAt          string                         `json:"createdAt"`
+	UpdatedAt          string                         `json:"updatedAt"`
+	ResourceVersion    int64                          `json:"resourceVersion"`
 }
 
 type threadLinkPageJSON struct {
@@ -337,6 +338,7 @@ func (s *Server) linkResponse(request *http.Request, link domain.ThreadLink) thr
 		CapsuleRemoved:   s.service.ThreadLinkCapsuleRemoved(request.Context(), link),
 		BaseCommit:       link.BaseCommit, Head: link.Head, FilesChanged: link.FilesChanged,
 		Insertions: link.Insertions, Deletions: link.Deletions,
+		PullRequest:     s.service.ThreadLinkPullRequest(request.Context(), link),
 		CreatedAt:       link.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt:       link.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		ResourceVersion: int64(link.ResourceVersion),

@@ -65,7 +65,10 @@ type DevicePoll struct {
 // Account is the authenticated GitHub user. Scopes come from the response
 // header and may be empty for some token kinds.
 type Account struct {
+	ID     int64
 	Login  string
+	Name   string
+	Email  string
 	Scopes string
 }
 
@@ -166,7 +169,10 @@ func (c *Client) PollDeviceToken(ctx context.Context, clientID, deviceCode strin
 
 func (c *Client) CurrentUser(ctx context.Context, token string) (Account, error) {
 	var response struct {
+		ID    int64  `json:"id"`
 		Login string `json:"login"`
+		Name  string `json:"name"`
+		Email string `json:"email"`
 	}
 	header, err := c.getJSON(ctx, c.APIBase+"/user", token, &response)
 	if err != nil {
@@ -175,7 +181,13 @@ func (c *Client) CurrentUser(ctx context.Context, token string) (Account, error)
 	if response.Login == "" {
 		return Account{}, errors.New("GitHub user response had no login")
 	}
-	return Account{Login: response.Login, Scopes: header.Get("X-OAuth-Scopes")}, nil
+	return Account{
+		ID:     response.ID,
+		Login:  response.Login,
+		Name:   strings.TrimSpace(response.Name),
+		Email:  strings.TrimSpace(response.Email),
+		Scopes: header.Get("X-OAuth-Scopes"),
+	}, nil
 }
 
 // ProbeRepository reports the HTTP status of GET /repos/owner/name. An empty

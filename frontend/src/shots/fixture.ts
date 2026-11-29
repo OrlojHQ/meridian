@@ -429,6 +429,7 @@ const profile = {
   gitName: "Ada Lovelace",
   gitEmail: "ada@example.com",
   capsuleGitHubAccess: true,
+  capsuleAutoApproveTools: true,
   defaultConnections: { claude: "conn-claude" },
   setups: harnessSetups,
   resourceVersion: 3,

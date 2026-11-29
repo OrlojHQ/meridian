@@ -50,6 +50,7 @@ func TestRuntimeRefreshSurfacesUnansweredRequestsWithoutAViewer(t *testing.T) {
 	store, service, runtime, key, capsuleID := threadService(t, ctx)
 	defer store.Close()
 	defer key.Zero()
+	disableAutoApproveTools(t, ctx, service)
 	permission := structuredEvent(1, adapterproto.Frame{
 		Type: adapterproto.KindPermissionRequest, ID: "permission-1",
 		Permission: &adapterproto.Permission{Kind: "shell", Summary: "rm -rf build"},
@@ -115,6 +116,7 @@ func TestThreadAwaitingMatchesResponsesToTheirRequests(t *testing.T) {
 	store, service, runtime, key, capsuleID := threadService(t, ctx)
 	defer store.Close()
 	defer key.Zero()
+	disableAutoApproveTools(t, ctx, service)
 	request := func(sequence uint64, id string) ports.RuntimeStructuredEvent {
 		return structuredEvent(sequence, adapterproto.Frame{
 			Type: adapterproto.KindPermissionRequest, ID: id,

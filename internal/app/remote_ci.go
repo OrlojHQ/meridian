@@ -24,8 +24,19 @@ type RemoteCIOrigin struct {
 	Repository string
 	Number     int64
 	URL        string
+	PullState  domain.PullRequestState
 	Head       string
 	Tree       string
+}
+
+// ThreadLinkPullRequestView is the compact PR and CI badge attached to a
+// subagent's ThreadLink.
+type ThreadLinkPullRequestView struct {
+	Number  int64  `json:"number"`
+	URL     string `json:"url"`
+	State   string `json:"state"`
+	CIState string `json:"ciState,omitempty"`
+	CILabel string `json:"ciLabel,omitempty"`
 }
 
 // RemoteCISummaryView is the content-free CI line on a Capsule. It has no log tail.
@@ -39,6 +50,7 @@ type RemoteCISummaryView struct {
 	Failed         int    `json:"failed,omitempty"`
 	Pending        int    `json:"pending,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	PullState      string `json:"pullState,omitempty"`
 	PushReview     bool   `json:"pushReview,omitempty"`
 	ReworkSent     bool   `json:"reworkSent,omitempty"`
 }
@@ -124,12 +136,21 @@ func (s *Service) insertRemoteCI(ctx context.Context, tx ports.Transaction, orig
 		return err
 	}
 	now := s.clock.Now().UTC()
+	pullState := origin.PullState
+	if !pullState.Valid() {
+		pullState = domain.PullRequestOpen
+	}
+	nextPoll := now
+	if !pullState.Active() {
+		nextPoll = time.Time{}
+	}
 	watch := domain.RemoteCIWatch{
 		ID: domain.RemoteCIWatchID(s.ids.NewID()), CapsuleID: capsule.ID, ProjectID: capsule.ProjectID,
 		OwnerUserID: capsule.OwnerUserID, DeliveryID: origin.DeliveryID,
 		RepositoryOwner: origin.Owner, RepositoryName: origin.Repository,
-		PullNumber: origin.Number, PullURL: origin.URL, GitHead: origin.Head, GitTree: origin.Tree,
-		State: domain.RemoteCIWaiting, Epoch: control.Epoch, NextPollAt: now,
+		PullNumber: origin.Number, PullURL: origin.URL, PullState: pullState,
+		GitHead: origin.Head, GitTree: origin.Tree,
+		State: domain.RemoteCIWaiting, Epoch: control.Epoch, NextPollAt: nextPoll,
 		ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	return tx.InsertRemoteCI(ctx, watch)
@@ -213,7 +234,7 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 	if err != nil {
 		return err
 	}
-	if watch.Superseded || !watch.State.Polling() && watch.ErrorCode != "rework_due" {
+	if watch.Superseded || (!watch.State.Polling() && watch.ErrorCode != "rework_due" && (!watch.PullState.Active() || watch.NextPollAt.IsZero())) {
 		return nil
 	}
 	if !remoteCICapsuleLive(capsule.State) || !s.clock.Now().Before(watch.CreatedAt.Add(domain.RemoteCIWatchLifetime)) {
@@ -232,7 +253,18 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 	if s.remoteCI == nil {
 		return s.touchCI(ctx, watch, domain.RemoteCIWaiting, "")
 	}
-	snapshot, readErr := s.remoteCI.ReadCommit(ctx, token, watch.RepositoryOwner, watch.RepositoryName, watch.GitHead)
+	var prUpdate *githubci.PullRequest
+	prReader, hasPRReader := s.remoteCI.(githubci.PullRequestReader)
+	pollHead := watch.GitHead
+	if hasPRReader {
+		if pr, prErr := prReader.ReadPullRequest(ctx, token, watch.RepositoryOwner, watch.RepositoryName, watch.PullNumber); prErr == nil {
+			prUpdate = &pr
+			if pr.HeadSHA != "" {
+				pollHead = pr.HeadSHA
+			}
+		}
+	}
+	snapshot, readErr := s.remoteCI.ReadCommit(ctx, token, watch.RepositoryOwner, watch.RepositoryName, pollHead)
 	if readErr != nil {
 		return s.storeCIReadError(ctx, watch, kind, readErr)
 	}
@@ -247,7 +279,7 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 			return domain.ErrConflict
 		}
 		var sendRework bool
-		section, sendRework, err = s.applyRemoteCI(ctx, tx, current, snapshot)
+		section, sendRework, err = s.applyRemoteCI(ctx, tx, current, snapshot, prUpdate, hasPRReader)
 		send = sendRework
 		return err
 	})
@@ -268,7 +300,23 @@ func (s *Service) pollRemoteCI(ctx context.Context, id domain.RemoteCIWatchID) e
 
 func (s *Service) applyRemoteCI(
 	ctx context.Context, tx ports.Transaction, watch domain.RemoteCIWatch, snapshot githubci.Snapshot,
+	prUpdate *githubci.PullRequest, hasPRReader bool,
 ) (string, bool, error) {
+	if prUpdate != nil {
+		if prUpdate.URL != "" {
+			watch.PullURL = prUpdate.URL
+		}
+		if nextState := domain.PullRequestState(prUpdate.State); nextState.Valid() {
+			watch.PullState = nextState
+		}
+		if prUpdate.HeadSHA != "" && prUpdate.HeadSHA != watch.GitHead {
+			watch.GitHead = prUpdate.HeadSHA
+			watch.PollCount = 0
+		}
+	}
+	if watch.PullState == "" {
+		watch.PullState = domain.PullRequestOpen
+	}
 	passed, failed, pending := 0, 0, 0
 	stored := make([]domain.RemoteCICheck, 0, len(snapshot.Checks))
 	for index, check := range snapshot.Checks {
@@ -325,7 +373,14 @@ func (s *Service) applyRemoteCI(
 	watch.ResourceVersion++
 	send := false
 	switch {
-	case pending > 0 || (len(snapshot.Checks) == 0 && watch.PollCount < domain.RemoteCIQuietPolls):
+	case pending > 0:
+		watch.State = domain.RemoteCIWaiting
+		delay := s.ciBackoff(watch.PollCount)
+		if delay > 15*time.Second {
+			delay = 15 * time.Second
+		}
+		watch.NextPollAt = now.Add(delay)
+	case len(snapshot.Checks) == 0 && watch.PollCount < domain.RemoteCIQuietPolls:
 		watch.State = domain.RemoteCIWaiting
 		watch.NextPollAt = now.Add(s.ciBackoff(watch.PollCount))
 	case len(snapshot.Checks) == 0:
@@ -342,6 +397,14 @@ func (s *Service) applyRemoteCI(
 		watch.State = domain.RemoteCIPassed
 		watch.NextPollAt = time.Time{}
 		watch.FinishedAt = now
+	}
+	if !watch.PullState.Active() {
+		watch.NextPollAt = time.Time{}
+		if watch.FinishedAt.IsZero() {
+			watch.FinishedAt = now
+		}
+	} else if hasPRReader && watch.NextPollAt.IsZero() {
+		watch.NextPollAt = now.Add(s.ciPRPollDelay())
 	}
 	if err := tx.UpdateRemoteCI(ctx, watch, previous); err != nil {
 		return "", false, err
@@ -718,7 +781,229 @@ func remoteCISummary(watch domain.RemoteCIWatch, config domain.ProjectChecks) Re
 		Label: domain.RemoteCILabel(watch.State, shown, total, watch.ReworkSent, watch.PushReview, watch.ErrorCode),
 		Head:  watch.GitHead, Attempt: shown, MaxAttempts: total,
 		Passed: watch.Passed, Failed: watch.Failed, Pending: watch.Pending,
-		PullRequestURL: watch.PullURL, PushReview: watch.PushReview, ReworkSent: watch.ReworkSent,
+		PullRequestURL: watch.PullURL, PullState: string(watch.PullState),
+		PushReview: watch.PushReview, ReworkSent: watch.ReworkSent,
+	}
+}
+
+func (s *Service) ciPRPollDelay() time.Duration {
+	if s.ciImmediate {
+		return 0
+	}
+	return 15 * time.Second
+}
+
+// ThreadLinkPullRequest returns the compact PR and CI badge for a subagent's
+// Capsule, or nil when no pull request has been opened or discovered for it.
+func (s *Service) ThreadLinkPullRequest(ctx context.Context, link domain.ThreadLink) *ThreadLinkPullRequestView {
+	if err := requirePrincipal(ctx); err != nil {
+		return nil
+	}
+	if link.ChildCapsuleID == "" {
+		return nil
+	}
+	var result *ThreadLinkPullRequestView
+	_ = s.store.View(ctx, func(reader ports.Reader) error {
+		watch, err := reader.LatestRemoteCI(ctx, link.ChildCapsuleID)
+		if err != nil || watch.PullNumber <= 0 {
+			return err
+		}
+		config, err := s.loadChecks(ctx, reader, watch.ProjectID)
+		if err != nil {
+			return err
+		}
+		summary := remoteCISummary(watch, config)
+		state := watch.PullState
+		if !state.Valid() {
+			state = domain.PullRequestOpen
+		}
+		pullURL := watch.PullURL
+		if pullURL == "" && watch.RepositoryOwner != "" && watch.RepositoryName != "" {
+			pullURL = fmt.Sprintf("https://github.com/%s/%s/pull/%d", watch.RepositoryOwner, watch.RepositoryName, watch.PullNumber)
+		}
+		ciState := summary.State
+		ciLabel := summary.Label
+		// Only mark the PR badge as waiting on CI when GitHub has actually
+		// reported at least one pending check. Repositories with no CI stay
+		// green instead of sitting amber for several quiet-poll minutes.
+		if watch.State == domain.RemoteCIWaiting && watch.Pending == 0 && watch.Passed == 0 && watch.Failed == 0 {
+			ciState = ""
+			ciLabel = ""
+		}
+		result = &ThreadLinkPullRequestView{
+			Number:  watch.PullNumber,
+			URL:     pullURL,
+			State:   string(state),
+			CIState: ciState,
+			CILabel: ciLabel,
+		}
+		return nil
+	})
+	return result
+}
+
+// discoverSubagentPullRequest records a RemoteCIWatch when a subagent opens a
+// pull request directly (e.g. via gh pr create) or pushes commits onto one.
+// Only pull requests in the Project's own github.com repository are accepted.
+func (s *Service) discoverSubagentPullRequest(ctx context.Context, link domain.ThreadLink, reportSummary string) {
+	if link.ChildCapsuleID == "" {
+		return
+	}
+	var capsule domain.Capsule
+	var project domain.Project
+	var existing *domain.RemoteCIWatch
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		capsule, err = reader.GetCapsule(ctx, link.ChildCapsuleID)
+		if err != nil {
+			return err
+		}
+		project, err = reader.GetProject(ctx, capsule.ProjectID)
+		if err != nil {
+			return err
+		}
+		if watch, err := reader.LatestRemoteCI(ctx, link.ChildCapsuleID); err == nil {
+			copyWatch := watch
+			existing = &copyWatch
+		}
+		return nil
+	}); err != nil {
+		return
+	}
+	owner, repo, ok := gitHubAppRepository(project.RepositoryURL)
+	if !ok {
+		return
+	}
+	var prNumber int64
+	var prURL string
+	var prHead string
+	var prState domain.PullRequestState
+
+	if number, parsedURL, found := parseSameRepoPullRequestURL(reportSummary, owner, repo); found {
+		prNumber, prURL, prState = number, parsedURL, domain.PullRequestOpen
+	}
+
+	prReader, hasPRReader := s.remoteCI.(githubci.PullRequestReader)
+	if hasPRReader {
+		token, _, tokenErr := s.openRemoteCIToken(ctx, project)
+		if token != "" {
+			defer wipeString(&token)
+		}
+		if tokenErr == nil && token != "" {
+			if prNumber > 0 {
+				if pr, err := prReader.ReadPullRequest(ctx, token, owner, repo, prNumber); err == nil {
+					if pr.URL != "" {
+						prURL = pr.URL
+					}
+					if pr.HeadSHA != "" {
+						prHead = pr.HeadSHA
+					}
+					if next := domain.PullRequestState(pr.State); next.Valid() {
+						prState = next
+					}
+				}
+			} else if link.Head != "" && link.Head != link.BaseCommit {
+				if pr, err := prReader.FindPullRequestForCommit(ctx, token, owner, repo, link.Head); err == nil && pr != nil && pr.Number > 0 {
+					prNumber, prURL, prHead = pr.Number, pr.URL, pr.HeadSHA
+					if next := domain.PullRequestState(pr.State); next.Valid() {
+						prState = next
+					}
+				}
+			}
+		}
+	}
+
+	if prNumber <= 0 {
+		return
+	}
+	if prURL == "" {
+		prURL = fmt.Sprintf("https://github.com/%s/%s/pull/%d", owner, repo, prNumber)
+	}
+	if prHead == "" {
+		prHead = link.Head
+	}
+	if prHead == "" {
+		return
+	}
+	if existing != nil && existing.PullNumber == prNumber && existing.GitHead == prHead {
+		if prState.Valid() && existing.PullState != prState {
+			_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
+				current, err := tx.GetRemoteCI(ctx, existing.ID)
+				if err != nil {
+					return err
+				}
+				previous := current.ResourceVersion
+				current.PullState = prState
+				if prURL != "" {
+					current.PullURL = prURL
+				}
+				current.UpdatedAt = s.clock.Now().UTC()
+				current.ResourceVersion++
+				return tx.UpdateRemoteCI(ctx, current, previous)
+			})
+		}
+		return
+	}
+	_ = s.RecordRemoteCI(ctx, RemoteCIOrigin{
+		CapsuleID:  link.ChildCapsuleID,
+		Owner:      owner,
+		Repository: repo,
+		Number:     prNumber,
+		URL:        prURL,
+		PullState:  prState,
+		Head:       prHead,
+	})
+}
+
+// parseSameRepoPullRequestURL extracts the first GitHub pull request URL in
+// text that belongs to owner/repo (case-insensitive). Foreign repositories
+// are ignored.
+func parseSameRepoPullRequestURL(text, owner, repo string) (int64, string, bool) {
+	if text == "" || owner == "" || repo == "" {
+		return 0, "", false
+	}
+	const prefix = "https://github.com/"
+	rest := text
+	for {
+		idx := strings.Index(rest, prefix)
+		if idx < 0 {
+			return 0, "", false
+		}
+		rest = rest[idx+len(prefix):]
+		slash1 := strings.IndexByte(rest, '/')
+		if slash1 <= 0 {
+			continue
+		}
+		uOwner := rest[:slash1]
+		afterOwner := rest[slash1+1:]
+		slash2 := strings.IndexByte(afterOwner, '/')
+		if slash2 <= 0 {
+			continue
+		}
+		uRepo := afterOwner[:slash2]
+		afterRepo := afterOwner[slash2+1:]
+		if !strings.EqualFold(uOwner, owner) || !strings.EqualFold(uRepo, repo) {
+			continue
+		}
+		if !strings.HasPrefix(afterRepo, "pull/") {
+			continue
+		}
+		digits := afterRepo[len("pull/"):]
+		end := 0
+		for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
+			end++
+		}
+		if end == 0 || end > 12 {
+			continue
+		}
+		var number int64
+		for i := 0; i < end; i++ {
+			number = number*10 + int64(digits[i]-'0')
+		}
+		if number <= 0 {
+			continue
+		}
+		return number, fmt.Sprintf("https://github.com/%s/%s/pull/%d", owner, repo, number), true
 	}
 }
 

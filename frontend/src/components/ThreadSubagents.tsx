@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
-import type { CoordinationGrant, CoordinationRequest, Thread, ThreadLink } from "../api/generated/types.gen";
+import type { CoordinationGrant, CoordinationRequest, Thread, ThreadLink, ThreadLinkPullRequest } from "../api/generated/types.gen";
 import { packMayRunStructured } from "../api/harnessPacks";
 import { queries } from "../api/queries";
 import { harnessName } from "../shell/capsuleActivity";
@@ -42,6 +42,69 @@ function CapsulePageIcon() {
       <path d="M9.5 2.75h3.75v3.75M13.25 2.75 7.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M11.5 9.5v3a.75.75 0 0 1-.75.75h-7.5a.75.75 0 0 1-.75-.75v-7.5a.75.75 0 0 1 .75-.75h3" strokeLinecap="round" />
     </svg>
+  );
+}
+
+function PullRequestIcon({ merged }: { merged: boolean }) {
+  if (merged) {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <circle cx="4.5" cy="3.5" r="1.5" />
+        <circle cx="4.5" cy="12.5" r="1.5" />
+        <circle cx="11.5" cy="10.5" r="1.5" />
+        <path d="M4.5 5v6M4.5 5c0 2.75 2.25 4 5.5 4.75" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="12.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function subagentPullRequestBadge(pr: ThreadLinkPullRequest): {
+  tone: "open" | "merged" | "failing" | "pending" | "closed";
+  label: string;
+} {
+  if (pr.state === "merged") {
+    return { tone: "merged", label: `Pull request #${pr.number} merged` };
+  }
+  if (pr.state === "closed") {
+    return { tone: "closed", label: `Pull request #${pr.number} closed` };
+  }
+  if (pr.ciState === "failing") {
+    return { tone: "failing", label: `Pull request #${pr.number}: ${pr.ciLabel || "CI failing"}` };
+  }
+  if (pr.state === "draft") {
+    return { tone: "closed", label: `Draft pull request #${pr.number}` };
+  }
+  if (pr.ciState === "waiting") {
+    return { tone: "pending", label: `Pull request #${pr.number}: ${pr.ciLabel || "Waiting on CI"}` };
+  }
+  if (pr.ciState === "passed") {
+    return { tone: "open", label: `Pull request #${pr.number}: CI passed` };
+  }
+  return { tone: "open", label: `Pull request #${pr.number} open` };
+}
+
+function SubagentPullRequestBadge({ pr }: { pr: ThreadLinkPullRequest }) {
+  const { tone, label } = subagentPullRequestBadge(pr);
+  return (
+    <a
+      className={`subagent-pr pr-${tone}`}
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={label}
+      aria-label={label}
+    >
+      <PullRequestIcon merged={pr.state === "merged"} />
+      <span>#{pr.number}</span>
+    </a>
   );
 }
 
@@ -103,6 +166,7 @@ function SubagentRow({ link, request }: { link: ThreadLink; request?: Coordinati
           ) : (
             <Link to={subagentHref(link)} className="subagent-name">{link.name}</Link>
           )}
+          {link.pullRequest && <SubagentPullRequestBadge pr={link.pullRequest} />}
           {link.promotedAt && (
             <span className="subagent-tag">{link.closeReason === "detached" ? "Promoted, detached" : "Promoted"}</span>
           )}

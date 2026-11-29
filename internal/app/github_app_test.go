@@ -171,8 +171,12 @@ func TestGitHubAppTokensStayOnTheStationExceptTheInstallationToken(t *testing.T)
 		t.Fatalf("redirect_url = %s", redirect)
 	}
 	state := strings.TrimPrefix(action, "https://github.com/settings/apps/new?state=")
-	if err := service.CompleteGitHubAppSetup(context.Background(), state, "one-time-code"); err != nil {
+	completed, err := service.CompleteGitHubAppSetup(context.Background(), state, "one-time-code")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if completed.Slug != "meridian" || completed.InstallURL != "https://github.com/apps/meridian/installations/new" {
+		t.Fatalf("completed = %+v", completed)
 	}
 	view, err := service.GitHubApp(ctx)
 	if err != nil || !view.Configured || view.Slug != "meridian" || view.CanManage != true {
@@ -236,9 +240,14 @@ func TestGitHubAppTokensStayOnTheStationExceptTheInstallationToken(t *testing.T)
 		t.Fatalf("access = %+v %v", status, err)
 	}
 
+	profile, err := service.GetProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	off := false
 	if _, err := service.UpdateProfile(ctx, ProfileUpdate{
-		CapsuleGitHubAccess: &off, ExpectedResourceVersion: 0,
+		GitName: profile.GitName, GitEmail: profile.GitEmail,
+		CapsuleGitHubAccess: &off, ExpectedResourceVersion: profile.ResourceVersion,
 	}, "profile-off"); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +307,7 @@ func TestGitHubAppWebhookVerifiesTheSignature(t *testing.T) {
 		t.Fatal("public https station did not request webhook events")
 	}
 	state := action[strings.Index(action, "?state=")+len("?state="):]
-	if err := service.CompleteGitHubAppSetup(principal.WithSystem(context.Background()), state, "code"); err != nil {
+	if _, err := service.CompleteGitHubAppSetup(principal.WithSystem(context.Background()), state, "code"); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte(`{"action":"created","installation":{"id":5,"repository_selection":"all","account":{"login":"acme","type":"Organization"}}}`)
@@ -426,7 +435,7 @@ func TestGitHubRefreshRetriesThenStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	ticket := strings.TrimPrefix(setup.HandoffURL, "/github/app/handoff?ticket=")
-	if err := service.CompleteGitHubAppSetup(context.Background(), ticket, "code"); err != nil {
+	if _, err := service.CompleteGitHubAppSetup(context.Background(), ticket, "code"); err != nil {
 		t.Fatal(err)
 	}
 	push := &flakyPush{failUntil: 2, done: make(chan struct{})}
@@ -571,7 +580,7 @@ func TestGitHubRefreshDoesNotResurrectAfterStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	ticket := strings.TrimPrefix(setup.HandoffURL, "/github/app/handoff?ticket=")
-	if err := service.CompleteGitHubAppSetup(context.Background(), ticket, "code"); err != nil {
+	if _, err := service.CompleteGitHubAppSetup(context.Background(), ticket, "code"); err != nil {
 		t.Fatal(err)
 	}
 	push := &blockingPush{started: make(chan struct{}), release: make(chan struct{})}
@@ -644,5 +653,113 @@ func TestReconcilerStopsGitHubRefreshWhenCapsulePauses(t *testing.T) {
 	}
 	if len(stopped) != 1 || stopped[0] != "provider-pause" {
 		t.Fatalf("stopped = %v", stopped)
+	}
+}
+
+type tokenCheckingProbe struct {
+	expectedToken string
+	seenTokens    []string
+}
+
+func (p *tokenCheckingProbe) RequestDeviceCode(context.Context, string) (githubauth.DeviceCode, error) {
+	return githubauth.DeviceCode{}, nil
+}
+func (p *tokenCheckingProbe) PollDeviceToken(context.Context, string, string) (githubauth.DevicePoll, error) {
+	return githubauth.DevicePoll{}, nil
+}
+func (p *tokenCheckingProbe) CurrentUser(context.Context, string) (githubauth.Account, error) {
+	return githubauth.Account{}, nil
+}
+func (p *tokenCheckingProbe) ListRepos(context.Context, string, string) ([]githubauth.Repo, error) {
+	return nil, nil
+}
+func (p *tokenCheckingProbe) ProbeRepository(_ context.Context, token, _, _ string) (int, bool, error) {
+	p.seenTokens = append(p.seenTokens, token)
+	if token == p.expectedToken && token != "" {
+		return http.StatusOK, true, nil
+	}
+	return http.StatusNotFound, false, nil
+}
+
+func TestCreateProjectProbesPrivateRepoWithGitHubAppToken(t *testing.T) {
+	ctx := principal.With(context.Background(), principal.Owner())
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	key, err := secrets.OpenOrCreateKey(dir+"/key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Zero)
+
+	appKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(appKey)}))
+	const installToken = "ghs_project_probe_token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/conversions"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 42, "slug": "meridian", "name": "Meridian",
+				"client_id": "Iv1.public", "client_secret": "cs", "webhook_secret": "ws",
+				"pem": pemKey, "html_url": "https://github.com/apps/meridian",
+				"owner": map[string]string{"login": "octocat", "type": "User"},
+			})
+		case r.URL.Path == "/repos/octocat/private-repo/installation":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 99, "repository_selection": "all",
+				"account": map[string]string{"login": "octocat", "type": "User"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/99/access_tokens":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": installToken, "expires_at": time.Now().Add(time.Hour).UTC(),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	probe := &tokenCheckingProbe{expectedToken: installToken}
+	service := NewService(store, ghAppClock{now: time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)}, &ghAppIDs{}, ghAppQueue{})
+	service.ConfigureSecrets(key)
+	service.ConfigureGitHubApp("", githubapp.NewClient(server.Client()).WithBase(server.URL))
+	service.ConfigureGitHub("", nil, probe)
+
+	setup, err := service.BeginGitHubAppSetup(ctx, "", "http://127.0.0.1:7777", "127.0.0.1:7777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimPrefix(setup.HandoffURL, "/github/app/handoff?ticket=")
+	if _, err := service.CompleteGitHubAppSetup(context.Background(), state, "code"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Covered private repo succeeds with no personal GitHub login and no named secret.
+	project, err := service.CreateProjectConfigured(ctx, "private-repo", ProjectConfiguration{
+		RepositoryURL: "https://github.com/octocat/private-repo",
+	}, "create-covered")
+	if err != nil {
+		t.Fatalf("CreateProject covered by GitHub App failed: %v", err)
+	}
+	if project.RepositoryURL != "https://github.com/octocat/private-repo" {
+		t.Fatalf("project repo = %q", project.RepositoryURL)
+	}
+	if len(probe.seenTokens) != 1 || probe.seenTokens[0] != installToken {
+		t.Fatalf("probe tokens = %q, want %q", probe.seenTokens, installToken)
+	}
+
+	// Uncovered private repo still fails closed as RepositoryAccessError.
+	_, err = service.CreateProjectConfigured(ctx, "other-repo", ProjectConfiguration{
+		RepositoryURL: "https://github.com/otherorg/secret",
+	}, "create-uncovered")
+	var access *domain.RepositoryAccessError
+	if !errors.As(err, &access) {
+		t.Fatalf("uncovered repo err = %v, want RepositoryAccessError", err)
 	}
 }

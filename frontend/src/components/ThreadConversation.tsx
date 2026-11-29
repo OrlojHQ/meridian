@@ -446,8 +446,7 @@ export function ChatEntry({
       );
     case "assistant":
       return (
-        <li className={`chat-assistant${item.streaming ? " streaming" : ""}${item.afterReport ? " after-report" : ""}`}>
-          {item.afterReport && <span className="chat-origin">After the report · not sent to the lead</span>}
+        <li className={`chat-assistant${item.streaming ? " streaming" : ""}`}>
           <Suspense fallback={<div className="markdown plain">{item.text}</div>}>
             <ThreadMarkdown text={item.text} />
           </Suspense>

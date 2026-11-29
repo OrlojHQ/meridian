@@ -26,6 +26,10 @@ export type ThreadModels = ThreadOptionSet & {
   // composer then uses the level the Thread started with or the last level
   // the operator chose.
   effort?: ThreadOptionSet;
+  // Block IDs of the latest model/effort switch refusals, so the composer
+  // clears a pending switch instead of staying stuck shimmering.
+  lastModelRefusal?: string;
+  lastEffortRefusal?: string;
 };
 
 // Canonical effort scale. A level the current model does not offer is
@@ -123,6 +127,16 @@ export function latestThreadModels(blocks: ThreadBlock[]): ThreadModels | undefi
     resolved: clean(event.models.resolved, 128),
     images: event.models.images === true,
   };
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const entry = blocks[index];
+    if (entry.event?.type !== "error") continue;
+    if (!models.lastModelRefusal && entry.event.code === "model_unavailable") {
+      models.lastModelRefusal = entry.id;
+    } else if (!models.lastEffortRefusal && entry.event.code === "effort_unavailable") {
+      models.lastEffortRefusal = entry.id;
+    }
+    if (models.lastModelRefusal && models.lastEffortRefusal) break;
+  }
   if (event.models.effort) {
     const effort = optionSet(event.models.effort, MAX_EFFORTS);
     // One level is not a choice.

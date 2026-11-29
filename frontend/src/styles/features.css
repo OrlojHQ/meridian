@@ -3942,6 +3942,68 @@ button.tool-line:hover {
   font-weight: 560;
 }
 
+.subagent-pr {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.22rem;
+  border-radius: var(--radius-full);
+  padding: 0.04rem 0.45rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.45;
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.subagent-pr svg {
+  width: 0.78rem;
+  height: 0.78rem;
+  flex: none;
+}
+
+.subagent-pr.pr-open {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.subagent-pr.pr-merged {
+  color: #a371f7;
+  background: color-mix(in srgb, #a371f7 16%, transparent);
+  border-color: color-mix(in srgb, #a371f7 38%, transparent);
+}
+
+@media (prefers-color-scheme: light) {
+  .subagent-pr.pr-merged {
+    color: #8250df;
+    background: color-mix(in srgb, #8250df 12%, transparent);
+    border-color: color-mix(in srgb, #8250df 30%, transparent);
+  }
+}
+
+.subagent-pr.pr-failing {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+
+.subagent-pr.pr-pending {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 38%, transparent);
+}
+
+.subagent-pr.pr-closed {
+  color: var(--muted);
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+.subagent-pr:hover {
+  filter: brightness(1.08);
+}
+
 .subagent-phase {
   display: inline-flex;
   flex: none;
@@ -5406,10 +5468,4 @@ button.tool-line:hover {
   border-left: 1px solid var(--border);
   padding-left: 0.7rem;
   overflow-wrap: anywhere;
-}
-
-.chat-assistant.after-report {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
 }

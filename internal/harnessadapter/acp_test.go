@@ -187,6 +187,63 @@ func TestACPReportsAndChangesEffort(t *testing.T) {
 	}
 }
 
+func TestACPResumePreservesModelAndEffortOptions(t *testing.T) {
+	decoder, _, _, _ := runACPFixture(t, "models", ACPConfig{Permissions: true}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusStarting)
+	_ = readKind(t, decoder, adapterproto.KindModels)
+	saved := readStatus(t, decoder, adapterproto.StatusIdle).ResumeState
+	if !strings.Contains(saved, `"configId":"effort"`) || !strings.Contains(saved, `"configId":"model"`) {
+		t.Fatalf("saved resume state missing config options: %s", saved)
+	}
+
+	// Resume against an agent whose session/resume returns {} with no configOptions.
+	resumedDecoder, resumedEncoder, log, _ := runACPFixture(t, "models", ACPConfig{Permissions: true}, adapterproto.KindResume, saved)
+	_ = readStatus(t, resumedDecoder, adapterproto.StatusStarting)
+	idle := readStatus(t, resumedDecoder, adapterproto.StatusIdle)
+	if !strings.Contains(idle.ResumeState, `"configId":"effort"`) {
+		t.Fatalf("resumed idle dropped effort config from resume state: %s", idle.ResumeState)
+	}
+
+	sendSetEffort(t, resumedEncoder, "effort-resumed", "low")
+	changed := readKind(t, resumedDecoder, adapterproto.KindModels).Models
+	if changed.Effort == nil || changed.Effort.Current != "low" {
+		t.Fatalf("resumed effort switch = %#v", changed)
+	}
+	call := findACP(t, readACPLog(t, log), func(record acpRecord) bool {
+		return record.Method == "session/set_config_option" && strings.Contains(string(record.Params), `"configId":"effort"`)
+	})
+	if !strings.Contains(string(call.Params), `"value":"low"`) {
+		t.Fatalf("resumed effort call = %s", call.Params)
+	}
+
+	// Verify model switching also works on a resumed session without configOptions.
+	modelDecoder, modelEncoder, _, _ := runACPFixture(t, "models", ACPConfig{Permissions: true}, adapterproto.KindResume, saved)
+	_ = readStatus(t, modelDecoder, adapterproto.StatusStarting)
+	_ = readStatus(t, modelDecoder, adapterproto.StatusIdle)
+	sendSetModel(t, modelEncoder, "model-resumed", "gw/pro")
+	switched := readKind(t, modelDecoder, adapterproto.KindModels).Models
+	if switched.Current != "gw/pro" {
+		t.Fatalf("resumed model switch = %#v", switched)
+	}
+}
+
+func TestACPQueuesEffortSwitchBeforeSessionReady(t *testing.T) {
+	decoder, _, _, _ := runACPFixture(t, "models", ACPConfig{Permissions: true}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusStarting)
+	_ = readKind(t, decoder, adapterproto.KindModels)
+	saved := readStatus(t, decoder, adapterproto.StatusIdle).ResumeState
+
+	// Send set_effort right after startup begins, before session/resume completes.
+	resumedDecoder, resumedEncoder, _, _ := runACPFixture(t, "models", ACPConfig{Permissions: true}, adapterproto.KindResume, saved)
+	sendSetEffort(t, resumedEncoder, "effort-early", "low")
+	_ = readStatus(t, resumedDecoder, adapterproto.StatusStarting)
+	_ = readStatus(t, resumedDecoder, adapterproto.StatusIdle)
+	changed := readKind(t, resumedDecoder, adapterproto.KindModels).Models
+	if changed.Effort == nil || changed.Effort.Current != "low" {
+		t.Fatalf("queued effort switch = %#v", changed)
+	}
+}
+
 func TestACPWithoutModelsCapabilityReportsNothing(t *testing.T) {
 	controller, adapter := net.Pipe()
 	t.Cleanup(func() { _ = controller.Close() })
@@ -928,7 +985,7 @@ func TestACPAgentHelper(t *testing.T) {
 		switch record.Method {
 		case "initialize":
 			capabilities := map[string]any{"loadSession": mode == "load", "sessionCapabilities": map[string]any{}}
-			if mode == "resume" || mode == "missing" {
+			if mode == "resume" || mode == "missing" || mode == "models" {
 				capabilities["sessionCapabilities"] = map[string]any{"resume": map[string]any{}}
 			}
 			if mode == "images" {

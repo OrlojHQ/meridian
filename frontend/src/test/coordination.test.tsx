@@ -214,6 +214,56 @@ describe("Subagents panel", () => {
     expect(await within(panel).findByText("Approving spawns")).toBeInTheDocument();
   });
 
+  it("renders colored PR status badges for open, merged, and CI-failing subagent PRs", async () => {
+    vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
+    vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [
+        {
+          ...link("readme-editor", "idle", 1),
+          pullRequest: {
+            number: 14,
+            url: "https://github.com/octocat/demo/pull/14",
+            state: "open",
+            ciState: "passed",
+            ciLabel: "CI passed",
+          },
+        },
+        {
+          ...link("merged-worker", "idle", 1),
+          pullRequest: {
+            number: 15,
+            url: "https://github.com/octocat/demo/pull/15",
+            state: "merged",
+            ciState: "passed",
+            ciLabel: "CI passed",
+          },
+        },
+        {
+          ...link("failing-worker", "idle", 1),
+          pullRequest: {
+            number: 16,
+            url: "https://github.com/octocat/demo/pull/16",
+            state: "open",
+            ciState: "failing",
+            ciLabel: "CI failing (1/1)",
+          },
+        },
+      ],
+    });
+    wrapper(<SubagentsPanel thread={leadThread} grantId={grant.id} />);
+    const panel = await screen.findByRole("region", { name: "Subagents" });
+    const openBadge = await within(panel).findByRole("link", { name: /Pull request #14/ });
+    expect(openBadge).toHaveClass("subagent-pr", "pr-open");
+    expect(openBadge).toHaveAttribute("href", "https://github.com/octocat/demo/pull/14");
+
+    const mergedBadge = within(panel).getByRole("link", { name: /Pull request #15 merged/ });
+    expect(mergedBadge).toHaveClass("subagent-pr", "pr-merged");
+
+    const failingBadge = within(panel).getByRole("link", { name: /Pull request #16: CI failing/ });
+    expect(failingBadge).toHaveClass("subagent-pr", "pr-failing");
+  });
+
   it("keeps a lead's subagents behind the composer's Agents button", async () => {
     vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
     vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });

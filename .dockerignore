@@ -1,8 +1,13 @@
 .git
 .github
 .cursor
+.claude
+.local
+.tools
+.cache
 bin
 data
+desktop
 dist
 node_modules
 frontend/node_modules
