@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -126,4 +126,99 @@ it("offers default connections with what each one is", () => {
   ]);
   expect(options[0].icon).toBeUndefined();
   expect(options[1].icon).toBeDefined();
+});
+
+it("lets the user finish manual Claude sign-in with an authorization code", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const begin = vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "login-manual",
+    authorizeUrl: "https://claude.ai/oauth/authorize?code=true&state=state-1",
+    expiresAt: createdAt,
+    manual: true,
+  });
+  const poll = vi.spyOn(api, "getClaudeLogin").mockResolvedValue({ status: "pending" });
+  const finish = vi.spyOn(api, "finishClaudeLogin").mockResolvedValue({ status: "complete", connectionId: "claude-1" });
+
+  show();
+  await user.click(await screen.findByLabelText("Provider"));
+  await user.click(screen.getByRole("option", { name: "Claude" }));
+  await user.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+
+  await waitFor(() => expect(begin).toHaveBeenCalledWith({}));
+  expect(screen.getByRole("link", { name: "Continue to Claude" })).toHaveAttribute(
+    "href",
+    "https://claude.ai/oauth/authorize?code=true&state=state-1",
+  );
+  expect(poll).not.toHaveBeenCalled();
+
+  const finishButton = screen.getByRole("button", { name: "Finish sign-in" });
+  expect(finishButton).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Sign in with Claude" })).toBeEnabled();
+
+  await user.type(screen.getByLabelText("Authorization code"), "auth-code#state-1");
+  expect(finishButton).toBeEnabled();
+  await user.click(finishButton);
+
+  await waitFor(() => expect(finish).toHaveBeenCalledWith("login-manual", "auth-code#state-1"));
+  expect(screen.getByRole("status")).toHaveTextContent("Signed in. Meridian stored the login encrypted and will not show it.");
+  expect(screen.queryByLabelText("Authorization code")).toBeNull();
+  expect(document.body.textContent).not.toContain("auth-code");
+});
+
+it("lets the user enter a Claude authorization code while loopback sign-in is waiting", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });
+  const popup = { closed: false, close: vi.fn(), location: { href: "" } } as unknown as Window;
+  vi.spyOn(window, "open").mockReturnValue(popup);
+  vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "login-loopback",
+    authorizeUrl: "https://claude.ai/oauth/authorize?state=state-2",
+    expiresAt: createdAt,
+    manual: false,
+  });
+  vi.spyOn(api, "getClaudeLogin").mockResolvedValue({ status: "pending" });
+  const finish = vi.spyOn(api, "finishClaudeLogin").mockResolvedValue({ status: "complete", connectionId: "claude-2" });
+
+  show();
+  await user.click(await screen.findByLabelText("Provider"));
+  await user.click(screen.getByRole("option", { name: "Claude" }));
+  await user.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+
+  await user.click(await screen.findByRole("button", { name: "Enter the code from Claude" }));
+  await user.type(screen.getByLabelText("Authorization code"), "fallback-code#state-2");
+  const finishButton = screen.getByRole("button", { name: "Finish sign-in" });
+  expect(finishButton).toBeEnabled();
+  await user.click(finishButton);
+
+  await waitFor(() => expect(finish).toHaveBeenCalledWith("login-loopback", "fallback-code#state-2"));
+  expect(popup.close).toHaveBeenCalled();
+  expect(screen.getByRole("status")).toHaveTextContent("Signed in. Meridian stored the login encrypted and will not show it.");
+});
+
+it("shows the Claude code input when clicking Sign in again from a saved connection", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "providerConnections").mockResolvedValue({
+    enabled: true,
+    items: [connection({ id: "claude-1", provider: "anthropic", name: "Claude", credentialKind: "oauth" })],
+  });
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const begin = vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "login-reauth",
+    authorizeUrl: "https://claude.ai/oauth/authorize?code=true&state=state-3",
+    expiresAt: createdAt,
+    manual: true,
+  });
+  const finish = vi.spyOn(api, "finishClaudeLogin").mockResolvedValue({ status: "complete", connectionId: "claude-1" });
+
+  show();
+  await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+
+  await waitFor(() => expect(begin).toHaveBeenCalledWith({ connectionId: "claude-1" }));
+  await user.type(await screen.findByLabelText("Authorization code"), "reauth-code#state-3");
+  await user.keyboard("{Enter}");
+
+  await waitFor(() => expect(finish).toHaveBeenCalledWith("login-reauth", "reauth-code#state-3"));
+  expect(screen.getByRole("status")).toHaveTextContent("Signed in. Meridian stored the login encrypted and will not show it.");
 });
