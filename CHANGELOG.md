@@ -7,6 +7,61 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-29
+
+### Added
+
+- A fenced code block in a Thread names its language and, when that
+  language is recognized, highlights the code. The block offers **Wrap
+  lines** and **Copy code**. A block in an unrecognized language, or one
+  too long to highlight, stays as text. If highlighting cannot run, the
+  plain text remains
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+- A path in an assistant message that points at a file in the Capsule
+  workspace, including `file:///workspace/…` with a line number, opens
+  that file in **Files** and scrolls to the line. A path that leaves the
+  workspace, a host path, or an application route stays ordinary text.
+  An ordinary web or mail link is unchanged
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+- When a turn finishes after editing files, the tool group shows a quiet
+  chip such as **1 file changed +2 −1**. Opening it shows **Changes**.
+  Hovering the chip lists the files
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+- Hovering a message shows the time it was sent and **Copy message**,
+  which copies the message text. **Add to Project notes** stays in the
+  message actions menu when the Thread belongs to a Project
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+
+### Changed
+
+- While a turn is running and tools are in progress, the live status and
+  the tool group are one row. It says **Thinking…**, or names the work
+  (**Reading**, **Editing**, **Searching**, **Running**, or
+  **Fetching**), with how many tools have run and how long the turn has
+  been going. The status lives on that row alone. The row still opens
+  onto the thoughts and tool calls. When you have scrolled up, **Jump
+  to latest** is a round down arrow
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+- An expanded thought is rendered as markdown, in the same quiet type as
+  the transcript, so a heading, inline code, or a list stays readable
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+- An expanded tool row leads with a short summary of the call: the file,
+  the command, or the search. A file edit shows a short red and green
+  diff, and a long diff is cut short. Another call shows **Input**, and
+  **Output** when there is a result
+  ([#322](https://github.com/OrlojHQ/meridian/pull/322)).
+
+### Fixed
+
+- Meridian's Claude provider sign-in no longer holds **Finish sign-in**
+  disabled while it waits for an authorization code. You can paste the
+  code and submit it, including with Enter, as soon as it is there. You
+  can start sign-in again while an attempt is still waiting. When the
+  browser cannot return on its own, Meridian asks for the code and waits
+  for you to send it. Sending the code stops a poll that is still
+  running. **Sign in again** on a saved connection shows the code field
+  ([#323](https://github.com/OrlojHQ/meridian/pull/323)).
+
 ## [0.23.0] - 2026-11-29
 
 ### Added
@@ -2394,7 +2449,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/OrlojHQ/meridian/compare/v0.20.0...v0.21.0
