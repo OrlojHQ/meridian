@@ -7,6 +7,77 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-29
+
+### Added
+
+- A subagent's own pull request stays in a closed loop until it merges
+  or closes (ADR 0070). When checks fail, Meridian asks that subagent to
+  fix the failure, verify, and push to the same branch, using the
+  Project's auto-rework setting and attempt limit. When the Project has
+  not saved its own checks, that is on, with three tries. **Stop
+  auto-fix** stops the automatic fix, the review follow-up, and the
+  rebase. When rework is off, stopped, or out of attempts, the lead is
+  woken once for that failing commit, naming the subagent, the pull
+  request, and the checks that failed, without the raw logs. A review,
+  an inline comment, or a pull-request comment from someone with write,
+  maintain, or admin on the repository wakes the idle subagent. The
+  message is marked **PR review feedback**. Bots, the Station's own
+  GitHub App, and anyone else are ignored, and a denied attempt is
+  audited. Comment text is not kept in the clear: Meridian stores
+  identifiers and outcomes only. One pull request gets at most five of
+  these wakes. When the pull request conflicts with its base, the
+  subagent is asked once for each base commit to rebase and retest, and
+  at most three times for that pull request. Merging or closing wakes
+  the lead once, marked **Pull request update**. A merged pull request
+  counts as saved work. The idle unpromoted subagent Capsule is then
+  archived and deleted, and its encrypted transcript stays. A person
+  still merges the pull request on GitHub
+  ([#317](https://github.com/OrlojHQ/meridian/pull/317)).
+- While a turn is running, a Thread shows the model's thoughts as they
+  stream. Between tool steps the activity line says **Thinking…**, or
+  the heading inside the thought. Thoughts stay in the same collapsed
+  group as the tool calls. The text is bounded, redacted inside the
+  Capsule, and stored only as an encrypted status block. The assistant's
+  finished message is unchanged
+  ([#318](https://github.com/OrlojHQ/meridian/pull/318)).
+- A standing lead can hold one ordered queue of coding tasks (ADR 0071).
+  You add them from the **Queue** tab on that lead's Thread, with
+  `meridian queue`, or by asking the lead, which can add and list tasks
+  from the chat. A task can wait until an earlier task is done. When a
+  pull request merges, the next task that is free to run starts, and the
+  lead is woken with it, marked **From work queue**. The queue runs one
+  task at a time until you raise how many may be in flight, and that
+  number stays within the lead's live Capsule limit. Spawn approval, the
+  rolling spawn limit, and the installation's live Capsule cap still
+  apply. Queue wakes do not refresh the unattended window. After
+  consecutive failures, two by default, the queue pauses and the lead
+  appears in **Needs you** as **Work queue paused after failures**. Task
+  prompts are encrypted with the installation key. The **Queue** tab is
+  only on a standing lead. A task is done when a person merges its pull
+  request, or when you mark it done
+  ([#319](https://github.com/OrlojHQ/meridian/pull/319)).
+
+### Changed
+
+- Tool steps in a Thread start collapsed, including a single step, and
+  the group does not open and close as each tool starts and finishes.
+  The row stays active, with a live summary, while the model is thinking
+  between tools. The activity line names the work: **Reading** a file,
+  **Editing** a file, **Searching**, **Running** a command, or
+  **Fetching** a page. Thoughts and tool calls from the same turn share
+  that one group
+  ([#318](https://github.com/OrlojHQ/meridian/pull/318)).
+- A subagent's report to the lead is a quiet **Reported by** row.
+  Opening it shows the report summaries and any operator notice
+  ([#318](https://github.com/OrlojHQ/meridian/pull/318)).
+
+### Fixed
+
+- A tool row in the transcript no longer inherits a button's centered
+  alignment or shadow
+  ([#318](https://github.com/OrlojHQ/meridian/pull/318)).
+
 ## [0.22.0] - 2026-11-28
 
 ### Added
@@ -2323,7 +2394,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/OrlojHQ/meridian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/OrlojHQ/meridian/compare/v0.19.0...v0.20.0
