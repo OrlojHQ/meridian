@@ -145,9 +145,11 @@ type acpSession struct {
 	promptID int
 	queue    []adapterproto.Frame
 
-	turn    int
-	segment int
-	message *acpMessage
+	turn           int
+	segment        int
+	message        *acpMessage
+	thoughtSegment int
+	thought        *acpMessage
 
 	tools     map[string]*acpTool
 	toolOrder []string
@@ -200,7 +202,7 @@ func RunACP(ctx context.Context, input io.Reader, output io.Writer, config ACPCo
 	if err := stream.Handshake(adapterproto.Capabilities{
 		Resume: true, ToolEvents: true, Permissions: config.Permissions,
 		InputRequests: config.Permissions, Heartbeat: false, OpaqueMetadata: true, Commands: true,
-		Models: true, Effort: true, Images: true, ContextUsage: true, Notes: true,
+		Models: true, Effort: true, Images: true, ContextUsage: true, Thoughts: true, Notes: true,
 	}); err != nil {
 		return err
 	}
@@ -938,6 +940,22 @@ func (s *acpSession) update(kind string, raw json.RawMessage) error {
 			messageID = *chunk.MessageID
 		}
 		return s.chunk(messageID, chunk.Content.Text)
+	case "agent_thought_chunk":
+		var chunk struct {
+			MessageID *string `json:"messageId"`
+			Content   struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if json.Unmarshal(raw, &chunk) != nil || chunk.Content.Type != "text" || chunk.Content.Text == "" {
+			return nil
+		}
+		messageID := ""
+		if chunk.MessageID != nil {
+			messageID = *chunk.MessageID
+		}
+		return s.thoughtChunk(messageID, chunk.Content.Text)
 	case "tool_call", "tool_call_update":
 		var fields acpToolFields
 		if json.Unmarshal(raw, &fields) != nil || fields.ToolCallID == "" {
@@ -993,6 +1011,9 @@ func acpCount(value float64) (int64, bool) {
 }
 
 func (s *acpSession) chunk(messageID, text string) error {
+	if err := s.flushThought(); err != nil {
+		return err
+	}
 	id := ""
 	if messageID != "" {
 		id = acpFrameID(messageID, "acp-message")
@@ -1022,8 +1043,11 @@ func (s *acpSession) chunk(messageID, text string) error {
 	})
 }
 
-// flush finalizes the streamed assistant message, if any.
+// flush finalizes any streamed thought and assistant message.
 func (s *acpSession) flush() error {
+	if err := s.flushThought(); err != nil {
+		return err
+	}
 	message := s.message
 	s.message = nil
 	if message == nil {
@@ -1037,6 +1061,41 @@ func (s *acpSession) flush() error {
 		Type: adapterproto.KindAssistantMessage, Role: adapterproto.RoleAssistant,
 		MessageID: message.id, Content: content,
 	})
+}
+
+func (s *acpSession) thoughtChunk(messageID, text string) error {
+	if !s.stream.ThoughtsNegotiated() {
+		return nil
+	}
+	id := ""
+	if messageID != "" {
+		id = acpFrameID(messageID, "acp-thought")
+	}
+	if s.thought != nil && id != "" && s.thought.id != id {
+		if err := s.flushThought(); err != nil {
+			return err
+		}
+	}
+	if s.thought == nil {
+		if id == "" {
+			s.thoughtSegment++
+			id = "acp-thought-" + strconv.Itoa(s.turn) + "-" + strconv.Itoa(s.thoughtSegment)
+		}
+		s.thought = &acpMessage{id: id}
+	}
+	if s.thought.text.Len() < adapterproto.MaxThoughtBytes {
+		s.thought.text.WriteString(acpText(text, adapterproto.MaxThoughtBytes-s.thought.text.Len()))
+	}
+	return s.stream.WriteThoughtDelta(s.thought.id, text)
+}
+
+func (s *acpSession) flushThought() error {
+	thought := s.thought
+	s.thought = nil
+	if thought == nil {
+		return nil
+	}
+	return s.stream.WriteThoughtMessage(thought.id, thought.text.String())
 }
 
 func (s *acpSession) tool(id string) *acpTool {

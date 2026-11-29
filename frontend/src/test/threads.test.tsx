@@ -307,6 +307,10 @@ describe("Thread detail transcript and controls", () => {
     expect(screen.queryByText("partial")).not.toBeInTheDocument();
     expect(view.container.querySelector("script")).toBeNull();
     expect(view.container.querySelector("b")).toBeNull();
+    const toolGroup = screen.getByRole("button", { name: /Running 1 tool/ });
+    expect(toolGroup).toHaveAttribute("aria-expanded", "false");
+    await user.click(toolGroup);
+    expect(view.container.querySelector("b")).toBeNull();
     expect(screen.getByText("<b>shell</b>")).toBeInTheDocument();
     expect(screen.getByText("safe summary")).toBeInTheDocument();
     expect(screen.getByText("Unrecognized event · future_event")).toBeInTheDocument();

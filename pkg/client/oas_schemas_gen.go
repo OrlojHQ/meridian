@@ -21345,6 +21345,8 @@ type ThreadAdapterEventType string
 const (
 	ThreadAdapterEventTypeAssistantDelta     ThreadAdapterEventType = "assistant_delta"
 	ThreadAdapterEventTypeAssistantMessage   ThreadAdapterEventType = "assistant_message"
+	ThreadAdapterEventTypeThoughtDelta       ThreadAdapterEventType = "thought_delta"
+	ThreadAdapterEventTypeThoughtMessage     ThreadAdapterEventType = "thought_message"
 	ThreadAdapterEventTypeToolStart          ThreadAdapterEventType = "tool_start"
 	ThreadAdapterEventTypeToolResult         ThreadAdapterEventType = "tool_result"
 	ThreadAdapterEventTypeStatus             ThreadAdapterEventType = "status"
@@ -21368,6 +21370,8 @@ func (ThreadAdapterEventType) AllValues() []ThreadAdapterEventType {
 	return []ThreadAdapterEventType{
 		ThreadAdapterEventTypeAssistantDelta,
 		ThreadAdapterEventTypeAssistantMessage,
+		ThreadAdapterEventTypeThoughtDelta,
+		ThreadAdapterEventTypeThoughtMessage,
 		ThreadAdapterEventTypeToolStart,
 		ThreadAdapterEventTypeToolResult,
 		ThreadAdapterEventTypeStatus,
@@ -21393,6 +21397,10 @@ func (s ThreadAdapterEventType) MarshalText() ([]byte, error) {
 	case ThreadAdapterEventTypeAssistantDelta:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeAssistantMessage:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtMessage:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeToolStart:
 		return []byte(s), nil
@@ -21439,6 +21447,12 @@ func (s *ThreadAdapterEventType) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadAdapterEventTypeAssistantMessage:
 		*s = ThreadAdapterEventTypeAssistantMessage
+		return nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		*s = ThreadAdapterEventTypeThoughtDelta
+		return nil
+	case ThreadAdapterEventTypeThoughtMessage:
+		*s = ThreadAdapterEventTypeThoughtMessage
 		return nil
 	case ThreadAdapterEventTypeToolStart:
 		*s = ThreadAdapterEventTypeToolStart

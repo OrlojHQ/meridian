@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/adapterproto"
 )
@@ -37,6 +38,7 @@ type Stream struct {
 	resolved bool
 	images   bool
 	usage    bool
+	thoughts bool
 }
 
 func NewStream(input io.Reader, output io.Writer) *Stream {
@@ -87,6 +89,8 @@ func (s *Stream) Handshake(capabilities adapterproto.Capabilities) error {
 	capabilities.Images = s.images
 	s.usage = capabilities.ContextUsage && frame.Capabilities.ContextUsage
 	capabilities.ContextUsage = s.usage
+	s.thoughts = capabilities.Thoughts && frame.Capabilities.Thoughts
+	capabilities.Thoughts = s.thoughts
 	capabilities.Notes = capabilities.Notes && frame.Capabilities.Notes
 	return s.Write(adapterproto.Frame{
 		Protocol:     adapterproto.Version,
@@ -126,6 +130,59 @@ func (s *Stream) ReportContextUsage(usage adapterproto.ContextUsage) error {
 // a driver can skip asking its harness for counts nobody will read.
 func (s *Stream) ContextUsageNegotiated() bool {
 	return s.usage
+}
+
+// ThoughtsNegotiated reports whether thought_delta and thought_message frames
+// were negotiated with the controller.
+func (s *Stream) ThoughtsNegotiated() bool {
+	return s.thoughts
+}
+
+// WriteThoughtDelta forwards a bounded reasoning delta when thoughts were
+// negotiated, and drops it otherwise.
+func (s *Stream) WriteThoughtDelta(messageID, text string) error {
+	if !s.thoughts {
+		return nil
+	}
+	content := boundedThought(text, adapterproto.MaxThoughtBytes)
+	if content == "" || messageID == "" {
+		return nil
+	}
+	return s.Write(adapterproto.Frame{
+		Protocol: adapterproto.Version, Type: adapterproto.KindThoughtDelta,
+		Role: adapterproto.RoleAssistant, MessageID: messageID, Content: content,
+	})
+}
+
+// WriteThoughtMessage forwards a finalized bounded reasoning block when
+// thoughts were negotiated, and drops it otherwise.
+func (s *Stream) WriteThoughtMessage(messageID, text string) error {
+	if !s.thoughts {
+		return nil
+	}
+	content := boundedThought(text, adapterproto.MaxThoughtBytes)
+	if strings.TrimSpace(content) == "" || messageID == "" {
+		return nil
+	}
+	return s.Write(adapterproto.Frame{
+		Protocol: adapterproto.Version, Type: adapterproto.KindThoughtMessage,
+		Role: adapterproto.RoleAssistant, MessageID: messageID, Content: content,
+	})
+}
+
+func boundedThought(value string, limit int) string {
+	value = strings.ReplaceAll(strings.ToValidUTF8(value, "\uFFFD"), "\x00", "")
+	if len(value) <= limit {
+		return value
+	}
+	if limit < len("…") {
+		return ""
+	}
+	cut := limit - len("…")
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut] + "…"
 }
 
 func (s *Stream) Fail(code string) {

@@ -42,7 +42,9 @@ import {
   type ChatItem,
   type ChatRequest,
   safeInline,
+  type ThoughtEntry,
   type ToolCall,
+  type WorkStep,
 } from "./threadChat";
 import { harnessName } from "../shell/capsuleActivity";
 import { ActivityDot, ProgressBar } from "./ui/loading";
@@ -61,7 +63,12 @@ import { SubagentsButton } from "./ThreadSubagents";
 import { ThreadModelPicker } from "./ThreadModelPicker";
 import { latestThreadModels, type ThreadModels } from "./threadModels";
 import { ThreadPlanCard } from "./ThreadPlanCard";
-import { formatElapsed } from "./threadPlan";
+import {
+  extractThoughtHeading,
+  formatElapsed,
+  formatToolFocus,
+  thoughtPreview,
+} from "./threadPlan";
 import {
   CheckIcon,
   ChevronIcon,
@@ -72,6 +79,7 @@ import {
   SendIcon,
   StopIcon,
   TerminalIcon,
+  ThoughtIcon,
   ToolIcon,
   WarningIcon,
 } from "./ui/Icons";
@@ -80,7 +88,6 @@ const ThreadMarkdown = lazy(() =>
   import("./ThreadMarkdown").then((module) => ({ default: module.ThreadMarkdown })),
 );
 
-const COLLAPSE_TOOL_GROUP_AT = 3;
 const STICK_THRESHOLD_PX = 48;
 
 function toolIcon(name: string) {
@@ -197,12 +204,26 @@ function LeadReportRow({ item }: { item: Extract<ChatItem, { kind: "lead_report"
   );
 }
 
-function toolGroupDuration(calls: ToolCall[]) {
-  const firstStart = calls.find((call) => call.startedAt)?.startedAt;
+function workStepTimes(step: WorkStep) {
+  return step.kind === "thought"
+    ? { startedAt: step.startedAt, finishedAt: step.finishedAt }
+    : { startedAt: step.call.startedAt, finishedAt: step.call.finishedAt };
+}
+
+function workGroupDuration(steps: WorkStep[]) {
+  let firstStart: string | undefined;
+  for (const step of steps) {
+    const startedAt = workStepTimes(step).startedAt;
+    if (startedAt) {
+      firstStart = startedAt;
+      break;
+    }
+  }
   let lastFinish: string | undefined;
-  for (let index = calls.length - 1; index >= 0; index -= 1) {
-    if (calls[index].finishedAt) {
-      lastFinish = calls[index].finishedAt;
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const finishedAt = workStepTimes(steps[index]).finishedAt;
+    if (finishedAt) {
+      lastFinish = finishedAt;
       break;
     }
   }
@@ -213,37 +234,132 @@ function toolGroupDuration(calls: ToolCall[]) {
   return formatElapsed((finishMs - startMs) / 1000);
 }
 
-function ToolGroup({ calls }: { calls: ToolCall[] }) {
-  const running = calls.some((call) => call.state === "running");
-  const [expanded, setExpanded] = useState<boolean>();
-  const duration = running ? "" : toolGroupDuration(calls);
-  const rows = (
-    <ul className="tool-rows">
-      {calls.map((call) => (
-        <ToolRow key={call.key} call={call} />
-      ))}
-    </ul>
-  );
-  if (calls.length < COLLAPSE_TOOL_GROUP_AT) return <div className="tool-group">{rows}</div>;
-  const open = expanded ?? running;
+function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const preview = thoughtPreview(entry.text);
+  const duration = entry.streaming ? "" : workGroupDuration([entry]);
   return (
-    <div className="tool-group">
+    <li className="tool-row thought-row">
+      <button
+        type="button"
+        className="tool-line"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="tool-icon">
+          <ThoughtIcon />
+        </span>
+        <span className="tool-name">{entry.streaming ? "Thinking" : "Thought"}</span>
+        {preview && <span className="tool-group-detail">{preview}</span>}
+        <span className="tool-group-meta">
+          {entry.streaming ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : (
+            duration && <span className="chat-elapsed">{duration}</span>
+          )}
+          <ChevronIcon className="tool-chevron" />
+        </span>
+      </button>
+      {open && (
+        <div id={bodyId} className="thought-body">
+          {entry.text}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function activeGroupDetail(calls: ToolCall[], steps: WorkStep[], active: boolean) {
+  if (active) {
+    for (let index = calls.length - 1; index >= 0; index -= 1) {
+      if (calls[index].state === "running") {
+        return formatToolFocus(calls[index].name, calls[index].summary);
+      }
+    }
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const step = steps[index];
+      if (step.kind === "thought" && step.streaming) {
+        const heading = extractThoughtHeading(step.text);
+        if (heading) return heading;
+        return calls.length > 0 ? "Thinking…" : undefined;
+      }
+    }
+    return calls.length > 0 ? "Thinking…" : undefined;
+  }
+  if (calls.length === 1) {
+    return formatToolFocus(calls[0].name, calls[0].summary);
+  }
+  return undefined;
+}
+
+function ToolGroup({
+  calls,
+  steps,
+  active,
+}: {
+  calls: ToolCall[];
+  steps: WorkStep[];
+  active: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+  const duration = active ? "" : workGroupDuration(steps);
+  const thoughtOnly = calls.length === 0;
+  const label = thoughtOnly
+    ? active
+      ? "Thinking"
+      : "Thought"
+    : active
+      ? calls.length === 1
+        ? "Running 1 tool"
+        : `Running ${calls.length} tools`
+      : calls.length === 1
+        ? "Ran 1 tool"
+        : `Ran ${calls.length} tools`;
+  const detail = activeGroupDetail(calls, steps, active);
+  const singleThought = steps.length === 1 && steps[0].kind === "thought" ? steps[0] : undefined;
+
+  return (
+    <div className={`tool-group${active ? " active" : ""}`}>
       <button
         type="button"
         className="tool-line tool-group-toggle"
-        aria-expanded={open}
-        onClick={() => setExpanded(!open)}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded((value) => !value)}
       >
         <span className="tool-icon">
-          <ToolIcon />
+          {thoughtOnly ? <ThoughtIcon /> : <ToolIcon />}
         </span>
-        <span className="tool-name">
-          {running ? `Running ${calls.length} tools` : `Ran ${calls.length} tools`}
+        <span className="tool-name">{label}</span>
+        {detail && <span className="tool-group-detail">{detail}</span>}
+        <span className="tool-group-meta">
+          {active ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : (
+            duration && <span className="chat-elapsed">{duration}</span>
+          )}
+          <ChevronIcon className="tool-chevron" />
         </span>
-        {duration && <span className="chat-elapsed">{duration}</span>}
-        <ChevronIcon className="tool-chevron" />
       </button>
-      {open && rows}
+      {expanded &&
+        (singleThought ? (
+          <div id={panelId} className="thought-body thought-body-root">
+            {singleThought.text}
+          </div>
+        ) : (
+          <ul id={panelId} className="tool-rows">
+            {steps.map((step) =>
+              step.kind === "thought" ? (
+                <ThoughtRow key={step.key} entry={step} />
+              ) : (
+                <ToolRow key={step.call.key} call={step.call} />
+              ),
+            )}
+          </ul>
+        ))}
     </div>
   );
 }
@@ -456,7 +572,11 @@ export function ChatEntry({
         </li>
       );
     case "tools":
-      return <li className="chat-tools"><ToolGroup calls={item.calls} /></li>;
+      return (
+        <li className="chat-tools">
+          <ToolGroup calls={item.calls} steps={item.steps} active={item.active} />
+        </li>
+      );
     case "plan":
       return <li className="chat-plan"><ThreadPlanCard plan={item.plan} active={item.active} /></li>;
     case "lead_report":
@@ -1197,7 +1317,15 @@ export function ThreadConversation({
     chat.turnStartedAt,
     chat.activity === "working" || chat.activity === "waiting",
   );
-  const focusLabel = chat.activity === "working" && chat.activeFocus ? chat.activeFocus : label;
+  const lastItem = chat.items.at(-1);
+  const thinkingBetweenSteps =
+    chat.activity === "working" && !chat.activeFocus && lastItem?.kind === "tools" && lastItem.active;
+  const focusLabel =
+    chat.activity === "working" && chat.activeFocus
+      ? chat.activeFocus
+      : thinkingBetweenSteps
+        ? "Thinking…"
+        : label;
   const elapsedText = formatElapsed(elapsedSeconds);
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
   const addFilesRef = useRef<(files: File[]) => void>(() => undefined);

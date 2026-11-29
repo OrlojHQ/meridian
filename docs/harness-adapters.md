@@ -690,6 +690,23 @@ block with `compacted: true` and no counts. The browser shows a toolbar meter
 on plain Threads from half full, shows the figure in Thread details, and draws
 a divider at each compaction.
 
+## Model thoughts
+
+Adapters forward model reasoning in `thought_delta` and `thought_message`
+frames only when both hellos negotiate the `thoughts` capability. Each frame's
+`content` is UTF-8-safe, NUL-stripped, and bounded to 32 KiB
+(`adapterproto.MaxThoughtBytes`), redacted by `capsuled` alongside other frame
+fields, and persisted in the encrypted transcript as an assistant `status`
+block so reasoning never replaces final response text.
+
+| Driver | Streamed delta (`thought_delta`) | Final block (`thought_message`) |
+| --- | --- | --- |
+| `acp` | `agent_thought_chunk` text chunks | flushed before text, tool calls, or turn end |
+| `codex-app-server` | `item/reasoning/summaryTextDelta` (or `textDelta` when no summary delta was streamed for that item) | completed `reasoning` item's `summary` (fallback `content`) |
+| `claude-stream` | `stream_event` `content_block_delta` with `thinking_delta` | `assistant` message `thinking` content blocks |
+| `pi-rpc` | `message_update` `thinking_delta` | `message_end` `thinking` content blocks |
+| `generic` | the child adapter | forwarded when `thoughts` is negotiated |
+
 ## Adding an ACP harness
 
 A harness that speaks ACP over stdio needs no new Go code (ADR 0030). Add a
@@ -713,6 +730,7 @@ The `acp` driver maps ACP onto `meridian.adapter.v1` like this:
 | `session/new`, `session/resume`, or `session/load` | `status: idle` with resume state `{"driver":"acp","sessionId":...}` |
 | `user_message` | one `session/prompt` with a single text block; messages sent during a turn queue (at most 32) |
 | `agent_message_chunk` | `assistant_delta`, then one `assistant_message` per ACP message ID |
+| `agent_thought_chunk` | `thought_delta`, then one `thought_message` per ACP thought segment (when `thoughts` capability is negotiated) |
 | `tool_call`, `tool_call_update` | `tool_start` once the call runs or asks permission, `tool_result` when it completes or fails |
 | `plan` | a `plan` tool with a checklist; an unchanged plan is not repeated |
 | `available_commands_update` | `commands` |
@@ -723,7 +741,7 @@ The `acp` driver maps ACP onto `meridian.adapter.v1` like this:
 | controller `cancel` | answers open permission prompts with `cancelled` and open elicitations with `cancel`, sends `session/cancel`, and ends after the agent stops or 2 seconds |
 
 `usage_update` becomes `context_usage` (see [Context usage](#context-usage)).
-Thoughts, user-message replays, mode, model, session-info, and compaction
+User-message replays, mode, model, session-info, and compaction
 updates are dropped. The adapter advertises no `fs` or `terminal` client capability
 and refuses every other agent-to-client request, so the agent edits files and
 runs commands with its own tools inside the Capsule, under its own permission

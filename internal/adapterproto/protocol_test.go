@@ -288,6 +288,35 @@ func TestContextUsageFramesAreBoundedAndValidated(t *testing.T) {
 	}
 }
 
+func TestThoughtFramesAreBoundedAndValidated(t *testing.T) {
+	for _, kind := range []Kind{KindThoughtDelta, KindThoughtMessage} {
+		frame := Frame{
+			Protocol: Version, Type: kind, Role: RoleAssistant,
+			MessageID: "thought-1", Content: "**Checking CSS**\nLooks clean.",
+		}
+		var buffer bytes.Buffer
+		if err := NewEncoder(&buffer).Encode(frame); err != nil {
+			t.Fatalf("%s rejected: %v", kind, err)
+		}
+		decoded, err := NewDecoder(&buffer).Decode()
+		if err != nil || decoded.Type != kind || decoded.Content != frame.Content {
+			t.Fatalf("%s round trip = %#v, %v", kind, decoded, err)
+		}
+	}
+	for name, frame := range map[string]Frame{
+		"empty content": {Protocol: Version, Type: KindThoughtDelta, Role: RoleAssistant, MessageID: "t1"},
+		"missing id":    {Protocol: Version, Type: KindThoughtMessage, Role: RoleAssistant, Content: "x"},
+		"wrong role":    {Protocol: Version, Type: KindThoughtMessage, Role: RoleTool, MessageID: "t1", Content: "x"},
+		"oversized":     {Protocol: Version, Type: KindThoughtMessage, Role: RoleAssistant, MessageID: "t1", Content: strings.Repeat("x", MaxThoughtBytes+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := frame.Validate(); err == nil {
+				t.Fatal("invalid thought frame accepted")
+			}
+		})
+	}
+}
+
 func FuzzDecoderNeverAcceptsMalformedFraming(f *testing.F) {
 	f.Add([]byte(`{"protocol":"meridian.adapter.v1","type":"heartbeat"}` + "\n"))
 	f.Add([]byte("{"))

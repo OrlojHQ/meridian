@@ -2110,6 +2110,12 @@ func mapStructuredEvent(event ports.RuntimeStructuredEvent) (
 	case adapterproto.KindAssistantMessage:
 		payload.Content = frame.Content
 		return domain.ThreadRoleAssistant, domain.ThreadMessageResponse, domain.ThreadBlockText, payload, true
+	case adapterproto.KindThoughtDelta:
+		public.Summary = frame.Content
+		return domain.ThreadRoleAssistant, domain.ThreadMessageStatus, domain.ThreadBlockText, payload, true
+	case adapterproto.KindThoughtMessage:
+		payload.Content = frame.Content
+		return domain.ThreadRoleAssistant, domain.ThreadMessageStatus, domain.ThreadBlockText, payload, true
 	case adapterproto.KindToolStart:
 		return domain.ThreadRoleAssistant, domain.ThreadMessageToolCall, domain.ThreadBlockToolCall, payload, true
 	case adapterproto.KindToolResult:
