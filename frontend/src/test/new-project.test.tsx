@@ -52,6 +52,13 @@ describe("NewProjectDialog", () => {
 
   function disconnected() {
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: true });
+    vi.spyOn(api, "githubApp").mockResolvedValue({
+      configured: false,
+      canManage: true,
+      resourceVersion: 0,
+      webhook: false,
+      installations: [],
+    });
   }
 
   it("preselects the first installation pack", async () => {
@@ -342,5 +349,29 @@ describe("NewProjectDialog", () => {
     })));
     expect(put).not.toHaveBeenCalled();
     expect(JSON.stringify(create.mock.calls)).not.toContain("gitSecretName");
+  });
+
+  it("explains that private repositories covered by the GitHub App work automatically", async () => {
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
+    vi.spyOn(api, "githubApp").mockResolvedValue({
+      configured: true,
+      canManage: true,
+      resourceVersion: 2,
+      slug: "meridian",
+      name: "Meridian",
+      ownerLogin: "octocat",
+      webhook: false,
+      installUrl: "https://github.com/apps/meridian/installations/new",
+      installations: [
+        { id: 5, accountLogin: "octocat", accountType: "User", repositorySelection: "all", suspended: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.type(screen.getByLabelText(/^Repository/), "https://github.com/octocat/private-repo");
+    expect(
+      await screen.findByText(/Private repositories covered by your GitHub App work automatically/),
+    ).toBeInTheDocument();
   });
 });

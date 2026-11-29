@@ -11,12 +11,18 @@ import (
 // GetUserProfile returns owner's workstation profile (ADR 0049). A user with
 // no row has an empty profile at resource version zero.
 func (r *repository) GetUserProfile(ctx context.Context, owner domain.UserID) (domain.UserProfile, error) {
-	profile := domain.UserProfile{OwnerUserID: owner, DefaultConnections: map[string]string{}, CapsuleGitHubAccess: true}
+	profile := domain.UserProfile{
+		OwnerUserID:             owner,
+		DefaultConnections:      map[string]string{},
+		CapsuleGitHubAccess:     true,
+		CapsuleAutoApproveTools: true,
+	}
 	var updated string
 	var access int
+	var autoApprove int
 	err := r.q.QueryRowContext(ctx,
-		"SELECT git_name, git_email, capsule_github_access, resource_version, updated_at FROM user_profiles WHERE owner_user_id = ?", owner,
-	).Scan(&profile.GitName, &profile.GitEmail, &access, &profile.ResourceVersion, &updated)
+		"SELECT git_name, git_email, capsule_github_access, capsule_auto_approve_tools, resource_version, updated_at FROM user_profiles WHERE owner_user_id = ?", owner,
+	).Scan(&profile.GitName, &profile.GitEmail, &access, &autoApprove, &profile.ResourceVersion, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return profile, nil
 	}
@@ -27,6 +33,7 @@ func (r *repository) GetUserProfile(ctx context.Context, owner domain.UserID) (d
 		return domain.UserProfile{}, err
 	}
 	profile.CapsuleGitHubAccess = access != 0
+	profile.CapsuleAutoApproveTools = autoApprove != 0
 	rows, err := r.q.QueryContext(ctx,
 		"SELECT harness, connection_id FROM user_profile_connections WHERE owner_user_id = ? ORDER BY harness", owner)
 	if err != nil {
@@ -57,15 +64,19 @@ func (r *repository) PutUserProfile(ctx context.Context, profile domain.UserProf
 	if profile.CapsuleGitHubAccess {
 		access = 1
 	}
+	autoApprove := 0
+	if profile.CapsuleAutoApproveTools {
+		autoApprove = 1
+	}
 	if expected == 0 {
-		if _, err := r.q.ExecContext(ctx, `INSERT INTO user_profiles(owner_user_id, git_name, git_email, capsule_github_access, resource_version, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, profile.OwnerUserID, profile.GitName, profile.GitEmail, access, profile.ResourceVersion, updated); err != nil {
+		if _, err := r.q.ExecContext(ctx, `INSERT INTO user_profiles(owner_user_id, git_name, git_email, capsule_github_access, capsule_auto_approve_tools, resource_version, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, profile.OwnerUserID, profile.GitName, profile.GitEmail, access, autoApprove, profile.ResourceVersion, updated); err != nil {
 			return mapError(err)
 		}
 	} else {
-		result, err := r.q.ExecContext(ctx, `UPDATE user_profiles SET git_name = ?, git_email = ?, capsule_github_access = ?, resource_version = ?, updated_at = ?
+		result, err := r.q.ExecContext(ctx, `UPDATE user_profiles SET git_name = ?, git_email = ?, capsule_github_access = ?, capsule_auto_approve_tools = ?, resource_version = ?, updated_at = ?
 			WHERE owner_user_id = ? AND resource_version = ?`,
-			profile.GitName, profile.GitEmail, access, profile.ResourceVersion, updated, profile.OwnerUserID, expected)
+			profile.GitName, profile.GitEmail, access, autoApprove, profile.ResourceVersion, updated, profile.OwnerUserID, expected)
 		if err != nil {
 			return mapError(err)
 		}

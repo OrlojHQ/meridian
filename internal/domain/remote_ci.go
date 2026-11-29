@@ -87,6 +87,29 @@ func (c RemoteCICheck) Validate() error {
 	return nil
 }
 
+// PullRequestState is the GitHub lifecycle state of the watched PR.
+type PullRequestState string
+
+const (
+	PullRequestOpen   PullRequestState = "open"
+	PullRequestDraft  PullRequestState = "draft"
+	PullRequestMerged PullRequestState = "merged"
+	PullRequestClosed PullRequestState = "closed"
+)
+
+func (s PullRequestState) Valid() bool {
+	switch s {
+	case PullRequestOpen, PullRequestDraft, PullRequestMerged, PullRequestClosed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s PullRequestState) Active() bool {
+	return s == "" || s == PullRequestOpen || s == PullRequestDraft
+}
+
 // RemoteCIWatch is the CI reading for one pushed commit.
 type RemoteCIWatch struct {
 	ID              RemoteCIWatchID
@@ -98,6 +121,7 @@ type RemoteCIWatch struct {
 	RepositoryName  string
 	PullNumber      int64
 	PullURL         string
+	PullState       PullRequestState
 	GitHead         string
 	GitTree         string
 	State           RemoteCIState
@@ -121,6 +145,7 @@ type RemoteCIWatch struct {
 
 func (w RemoteCIWatch) Validate() error {
 	if w.ID == "" || w.CapsuleID == "" || w.ProjectID == "" || !w.State.Valid() ||
+		(w.PullState != "" && !w.PullState.Valid()) ||
 		w.PullNumber <= 0 || w.GitHead == "" || len(w.GitHead) > 128 || len(w.GitTree) > 128 ||
 		w.RepositoryOwner == "" || w.RepositoryName == "" ||
 		w.Attempt < 0 || w.Attempt > MaxReworkAttemptSetting ||

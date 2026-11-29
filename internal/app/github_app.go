@@ -60,6 +60,15 @@ type GitHubAppSetup struct {
 	HandoffURL string `json:"handoffUrl"`
 }
 
+// GitHubAppCompletion is the public metadata returned after saving a newly
+// created GitHub App so the callback page can continue directly to Step 2
+// (installing the App on GitHub).
+type GitHubAppCompletion struct {
+	Name       string
+	Slug       string
+	InstallURL string
+}
+
 // GitHubAppAccess is whether Capsules for one Project can use the App.
 type GitHubAppAccess struct {
 	State      string `json:"state"`
@@ -186,36 +195,36 @@ func (s *Service) GitHubAppHandoff(ticket string) (actionURL, manifest string, e
 // CompleteGitHubAppSetup exchanges the manifest code and stores the App.
 // state was issued by BeginGitHubAppSetup. The private key is sealed and
 // is not returned.
-func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string) error {
+func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string) (GitHubAppCompletion, error) {
 	pending, ok := s.takeGitHubAppSetup(state)
 	if !ok {
-		return fmt.Errorf("%w: this GitHub App setup has expired; start it again from Meridian", domain.ErrInvalid)
+		return GitHubAppCompletion{}, fmt.Errorf("%w: this GitHub App setup has expired; start it again from Meridian", domain.ErrInvalid)
 	}
 	user, ok := principal.User(pending.user)
 	if !ok {
-		return domain.ErrInvalid
+		return GitHubAppCompletion{}, domain.ErrInvalid
 	}
 	ctx = principal.With(ctx, user)
 	if err := s.requireGitHubAppManager(ctx); err != nil {
-		return err
+		return GitHubAppCompletion{}, err
 	}
 	if s.secretKey == nil {
-		return domain.ErrInvalid
+		return GitHubAppCompletion{}, domain.ErrInvalid
 	}
 	conversion, err := s.githubAPI().ExchangeManifest(ctx, code)
 	if err != nil {
 		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", domain.GitHubAppRowID, err)
-		return fmt.Errorf("%w: GitHub did not finish creating the App", domain.ErrInvalid)
+		return GitHubAppCompletion{}, fmt.Errorf("%w: GitHub did not finish creating the App", domain.ErrInvalid)
 	}
 	defer wipeString(&conversion.PrivateKey)
 	defer wipeString(&conversion.ClientSecret)
 	defer wipeString(&conversion.WebhookSecret)
 	conversion.Slug = strings.ToLower(conversion.Slug)
 	if _, err := githubapp.ParsePrivateKey(conversion.PrivateKey); err != nil {
-		return fmt.Errorf("%w: GitHub returned an unusable App key", domain.ErrInvalid)
+		return GitHubAppCompletion{}, fmt.Errorf("%w: GitHub returned an unusable App key", domain.ErrInvalid)
 	}
 	if err := validateGitHubAppConversion(conversion); err != nil {
-		return err
+		return GitHubAppCompletion{}, err
 	}
 	now := s.clock.Now().UTC()
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
@@ -259,9 +268,17 @@ func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string
 	s.clearGitHubAppCache()
 	if err != nil {
 		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", domain.GitHubAppRowID, err)
-		return err
+		return GitHubAppCompletion{}, err
 	}
-	return nil
+	name := conversion.Name
+	if name == "" {
+		name = conversion.Slug
+	}
+	return GitHubAppCompletion{
+		Name:       name,
+		Slug:       conversion.Slug,
+		InstallURL: "https://github.com/apps/" + url.PathEscape(conversion.Slug) + "/installations/new",
+	}, nil
 }
 
 // DeleteGitHubApp removes the stored App. It does not uninstall it on GitHub.

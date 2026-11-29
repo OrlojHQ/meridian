@@ -29647,6 +29647,39 @@ func (s *OptProviderConnectionType) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes RemoteCIPullState as json.
+func (o OptRemoteCIPullState) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes RemoteCIPullState from json.
+func (o *OptRemoteCIPullState) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptRemoteCIPullState to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptRemoteCIPullState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptRemoteCIPullState) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes RemoteCISummary as json.
 func (o OptRemoteCISummary) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -29676,6 +29709,39 @@ func (s OptRemoteCISummary) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptRemoteCISummary) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RemoteCISummaryPullState as json.
+func (o OptRemoteCISummaryPullState) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes RemoteCISummaryPullState from json.
+func (o *OptRemoteCISummaryPullState) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptRemoteCISummaryPullState to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptRemoteCISummaryPullState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptRemoteCISummaryPullState) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -30306,6 +30372,72 @@ func (s OptThreadLinkLastReportStatus) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptThreadLinkLastReportStatus) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes ThreadLinkPullRequest as json.
+func (o OptThreadLinkPullRequest) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes ThreadLinkPullRequest from json.
+func (o *OptThreadLinkPullRequest) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptThreadLinkPullRequest to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptThreadLinkPullRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptThreadLinkPullRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes ThreadLinkPullRequestCiState as json.
+func (o OptThreadLinkPullRequestCiState) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes ThreadLinkPullRequestCiState from json.
+func (o *OptThreadLinkPullRequestCiState) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptThreadLinkPullRequestCiState to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptThreadLinkPullRequestCiState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptThreadLinkPullRequestCiState) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -33107,6 +33239,10 @@ func (s *Profile) encodeFields(e *jx.Encoder) {
 		e.Bool(s.CapsuleGitHubAccess)
 	}
 	{
+		e.FieldStart("capsuleAutoApproveTools")
+		e.Bool(s.CapsuleAutoApproveTools)
+	}
+	{
 		e.FieldStart("defaultConnections")
 		s.DefaultConnections.Encode(e)
 	}
@@ -33130,14 +33266,15 @@ func (s *Profile) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfProfile = [7]string{
+var jsonFieldsNameOfProfile = [8]string{
 	0: "gitName",
 	1: "gitEmail",
 	2: "capsuleGitHubAccess",
-	3: "defaultConnections",
-	4: "setups",
-	5: "resourceVersion",
-	6: "updatedAt",
+	3: "capsuleAutoApproveTools",
+	4: "defaultConnections",
+	5: "setups",
+	6: "resourceVersion",
+	7: "updatedAt",
 }
 
 // Decode decodes Profile from json.
@@ -33185,8 +33322,20 @@ func (s *Profile) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"capsuleGitHubAccess\"")
 			}
-		case "defaultConnections":
+		case "capsuleAutoApproveTools":
 			requiredBitSet[0] |= 1 << 3
+			if err := func() error {
+				v, err := d.Bool()
+				s.CapsuleAutoApproveTools = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"capsuleAutoApproveTools\"")
+			}
+		case "defaultConnections":
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				if err := s.DefaultConnections.Decode(d); err != nil {
 					return err
@@ -33196,7 +33345,7 @@ func (s *Profile) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"defaultConnections\"")
 			}
 		case "setups":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				s.Setups = make([]HarnessSetup, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -33214,7 +33363,7 @@ func (s *Profile) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"setups\"")
 			}
 		case "resourceVersion":
-			requiredBitSet[0] |= 1 << 5
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				v, err := d.Int64()
 				s.ResourceVersion = int64(v)
@@ -33245,7 +33394,7 @@ func (s *Profile) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00111111,
+		0b01111111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -38194,6 +38343,12 @@ func (s *RemoteCI) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PullState.Set {
+			e.FieldStart("pullState")
+			s.PullState.Encode(e)
+		}
+	}
+	{
 		if s.PushReview.Set {
 			e.FieldStart("pushReview")
 			s.PushReview.Encode(e)
@@ -38215,7 +38370,7 @@ func (s *RemoteCI) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfRemoteCI = [12]string{
+var jsonFieldsNameOfRemoteCI = [13]string{
 	0:  "state",
 	1:  "label",
 	2:  "head",
@@ -38225,9 +38380,10 @@ var jsonFieldsNameOfRemoteCI = [12]string{
 	6:  "failed",
 	7:  "pending",
 	8:  "pullRequestUrl",
-	9:  "pushReview",
-	10: "reworkSent",
-	11: "checks",
+	9:  "pullState",
+	10: "pushReview",
+	11: "reworkSent",
+	12: "checks",
 }
 
 // Decode decodes RemoteCI from json.
@@ -38331,6 +38487,16 @@ func (s *RemoteCI) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"pullRequestUrl\"")
 			}
+		case "pullState":
+			if err := func() error {
+				s.PullState.Reset()
+				if err := s.PullState.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"pullState\"")
+			}
 		case "pushReview":
 			if err := func() error {
 				s.PushReview.Reset()
@@ -38352,7 +38518,7 @@ func (s *RemoteCI) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"reworkSent\"")
 			}
 		case "checks":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				s.Checks = make([]RemoteCICheck, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -38380,7 +38546,7 @@ func (s *RemoteCI) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
 		0b00000011,
-		0b00001000,
+		0b00010000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -38628,6 +38794,50 @@ func (s *RemoteCICheckSource) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes RemoteCIPullState as json.
+func (s RemoteCIPullState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes RemoteCIPullState from json.
+func (s *RemoteCIPullState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RemoteCIPullState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch RemoteCIPullState(v) {
+	case RemoteCIPullStateOpen:
+		*s = RemoteCIPullStateOpen
+	case RemoteCIPullStateDraft:
+		*s = RemoteCIPullStateDraft
+	case RemoteCIPullStateMerged:
+		*s = RemoteCIPullStateMerged
+	case RemoteCIPullStateClosed:
+		*s = RemoteCIPullStateClosed
+	default:
+		*s = RemoteCIPullState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s RemoteCIPullState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RemoteCIPullState) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes RemoteCIState as json.
 func (s RemoteCIState) Encode(e *jx.Encoder) {
 	e.Str(string(s))
@@ -38738,6 +38948,12 @@ func (s *RemoteCISummary) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PullState.Set {
+			e.FieldStart("pullState")
+			s.PullState.Encode(e)
+		}
+	}
+	{
 		if s.PushReview.Set {
 			e.FieldStart("pushReview")
 			s.PushReview.Encode(e)
@@ -38751,7 +38967,7 @@ func (s *RemoteCISummary) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfRemoteCISummary = [11]string{
+var jsonFieldsNameOfRemoteCISummary = [12]string{
 	0:  "state",
 	1:  "label",
 	2:  "head",
@@ -38761,8 +38977,9 @@ var jsonFieldsNameOfRemoteCISummary = [11]string{
 	6:  "failed",
 	7:  "pending",
 	8:  "pullRequestUrl",
-	9:  "pushReview",
-	10: "reworkSent",
+	9:  "pullState",
+	10: "pushReview",
+	11: "reworkSent",
 }
 
 // Decode decodes RemoteCISummary from json.
@@ -38866,6 +39083,16 @@ func (s *RemoteCISummary) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"pullRequestUrl\"")
 			}
+		case "pullState":
+			if err := func() error {
+				s.PullState.Reset()
+				if err := s.PullState.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"pullState\"")
+			}
 		case "pushReview":
 			if err := func() error {
 				s.PushReview.Reset()
@@ -38939,6 +39166,50 @@ func (s *RemoteCISummary) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *RemoteCISummary) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RemoteCISummaryPullState as json.
+func (s RemoteCISummaryPullState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes RemoteCISummaryPullState from json.
+func (s *RemoteCISummaryPullState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RemoteCISummaryPullState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch RemoteCISummaryPullState(v) {
+	case RemoteCISummaryPullStateOpen:
+		*s = RemoteCISummaryPullStateOpen
+	case RemoteCISummaryPullStateDraft:
+		*s = RemoteCISummaryPullStateDraft
+	case RemoteCISummaryPullStateMerged:
+		*s = RemoteCISummaryPullStateMerged
+	case RemoteCISummaryPullStateClosed:
+		*s = RemoteCISummaryPullStateClosed
+	default:
+		*s = RemoteCISummaryPullState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s RemoteCISummaryPullState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RemoteCISummaryPullState) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -48734,6 +49005,12 @@ func (s *ThreadLink) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PullRequest.Set {
+			e.FieldStart("pullRequest")
+			s.PullRequest.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
@@ -48747,7 +49024,7 @@ func (s *ThreadLink) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfThreadLink = [34]string{
+var jsonFieldsNameOfThreadLink = [35]string{
 	0:  "id",
 	1:  "grantId",
 	2:  "parentThreadId",
@@ -48779,9 +49056,10 @@ var jsonFieldsNameOfThreadLink = [34]string{
 	28: "filesChanged",
 	29: "insertions",
 	30: "deletions",
-	31: "createdAt",
-	32: "updatedAt",
-	33: "resourceVersion",
+	31: "pullRequest",
+	32: "createdAt",
+	33: "updatedAt",
+	34: "resourceVersion",
 }
 
 // Decode decodes ThreadLink from json.
@@ -49131,8 +49409,18 @@ func (s *ThreadLink) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"deletions\"")
 			}
+		case "pullRequest":
+			if err := func() error {
+				s.PullRequest.Reset()
+				if err := s.PullRequest.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"pullRequest\"")
+			}
 		case "createdAt":
-			requiredBitSet[3] |= 1 << 7
+			requiredBitSet[4] |= 1 << 0
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -49144,7 +49432,7 @@ func (s *ThreadLink) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[4] |= 1 << 0
+			requiredBitSet[4] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -49156,7 +49444,7 @@ func (s *ThreadLink) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"updatedAt\"")
 			}
 		case "resourceVersion":
-			requiredBitSet[4] |= 1 << 1
+			requiredBitSet[4] |= 1 << 2
 			if err := func() error {
 				v, err := d.Int64()
 				s.ResourceVersion = int64(v)
@@ -49180,8 +49468,8 @@ func (s *ThreadLink) Decode(d *jx.Decoder) error {
 		0b11111111,
 		0b00010111,
 		0b01100011,
-		0b10000000,
-		0b00000011,
+		0b00000000,
+		0b00000111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -49517,6 +49805,262 @@ func (s ThreadLinkPhase) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *ThreadLinkPhase) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *ThreadLinkPullRequest) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *ThreadLinkPullRequest) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("number")
+		e.Int64(s.Number)
+	}
+	{
+		e.FieldStart("url")
+		e.Str(s.URL)
+	}
+	{
+		e.FieldStart("state")
+		s.State.Encode(e)
+	}
+	{
+		if s.CiState.Set {
+			e.FieldStart("ciState")
+			s.CiState.Encode(e)
+		}
+	}
+	{
+		if s.CiLabel.Set {
+			e.FieldStart("ciLabel")
+			s.CiLabel.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfThreadLinkPullRequest = [5]string{
+	0: "number",
+	1: "url",
+	2: "state",
+	3: "ciState",
+	4: "ciLabel",
+}
+
+// Decode decodes ThreadLinkPullRequest from json.
+func (s *ThreadLinkPullRequest) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode ThreadLinkPullRequest to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "number":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Int64()
+				s.Number = int64(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"number\"")
+			}
+		case "url":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Str()
+				s.URL = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"url\"")
+			}
+		case "state":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				if err := s.State.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"state\"")
+			}
+		case "ciState":
+			if err := func() error {
+				s.CiState.Reset()
+				if err := s.CiState.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"ciState\"")
+			}
+		case "ciLabel":
+			if err := func() error {
+				s.CiLabel.Reset()
+				if err := s.CiLabel.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"ciLabel\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode ThreadLinkPullRequest")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000111,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfThreadLinkPullRequest) {
+					name = jsonFieldsNameOfThreadLinkPullRequest[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *ThreadLinkPullRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *ThreadLinkPullRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes ThreadLinkPullRequestCiState as json.
+func (s ThreadLinkPullRequestCiState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes ThreadLinkPullRequestCiState from json.
+func (s *ThreadLinkPullRequestCiState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode ThreadLinkPullRequestCiState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch ThreadLinkPullRequestCiState(v) {
+	case ThreadLinkPullRequestCiStateWaiting:
+		*s = ThreadLinkPullRequestCiStateWaiting
+	case ThreadLinkPullRequestCiStatePassed:
+		*s = ThreadLinkPullRequestCiStatePassed
+	case ThreadLinkPullRequestCiStateFailing:
+		*s = ThreadLinkPullRequestCiStateFailing
+	case ThreadLinkPullRequestCiStateReconnect:
+		*s = ThreadLinkPullRequestCiStateReconnect
+	case ThreadLinkPullRequestCiStateConnect:
+		*s = ThreadLinkPullRequestCiStateConnect
+	case ThreadLinkPullRequestCiStateUnreadable:
+		*s = ThreadLinkPullRequestCiStateUnreadable
+	case ThreadLinkPullRequestCiStateAbsent:
+		*s = ThreadLinkPullRequestCiStateAbsent
+	default:
+		*s = ThreadLinkPullRequestCiState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s ThreadLinkPullRequestCiState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *ThreadLinkPullRequestCiState) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes ThreadLinkPullRequestState as json.
+func (s ThreadLinkPullRequestState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes ThreadLinkPullRequestState from json.
+func (s *ThreadLinkPullRequestState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode ThreadLinkPullRequestState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch ThreadLinkPullRequestState(v) {
+	case ThreadLinkPullRequestStateOpen:
+		*s = ThreadLinkPullRequestStateOpen
+	case ThreadLinkPullRequestStateDraft:
+		*s = ThreadLinkPullRequestStateDraft
+	case ThreadLinkPullRequestStateMerged:
+		*s = ThreadLinkPullRequestStateMerged
+	case ThreadLinkPullRequestStateClosed:
+		*s = ThreadLinkPullRequestStateClosed
+	default:
+		*s = ThreadLinkPullRequestState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s ThreadLinkPullRequestState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *ThreadLinkPullRequestState) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -52501,6 +53045,12 @@ func (s *UpdateProfileRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.CapsuleAutoApproveTools.Set {
+			e.FieldStart("capsuleAutoApproveTools")
+			s.CapsuleAutoApproveTools.Encode(e)
+		}
+	}
+	{
 		if s.DefaultConnections.Set {
 			e.FieldStart("defaultConnections")
 			s.DefaultConnections.Encode(e)
@@ -52512,12 +53062,13 @@ func (s *UpdateProfileRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdateProfileRequest = [5]string{
+var jsonFieldsNameOfUpdateProfileRequest = [6]string{
 	0: "gitName",
 	1: "gitEmail",
 	2: "capsuleGitHubAccess",
-	3: "defaultConnections",
-	4: "expectedResourceVersion",
+	3: "capsuleAutoApproveTools",
+	4: "defaultConnections",
+	5: "expectedResourceVersion",
 }
 
 // Decode decodes UpdateProfileRequest from json.
@@ -52563,6 +53114,16 @@ func (s *UpdateProfileRequest) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"capsuleGitHubAccess\"")
 			}
+		case "capsuleAutoApproveTools":
+			if err := func() error {
+				s.CapsuleAutoApproveTools.Reset()
+				if err := s.CapsuleAutoApproveTools.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"capsuleAutoApproveTools\"")
+			}
 		case "defaultConnections":
 			if err := func() error {
 				s.DefaultConnections.Reset()
@@ -52574,7 +53135,7 @@ func (s *UpdateProfileRequest) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"defaultConnections\"")
 			}
 		case "expectedResourceVersion":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int64()
 				s.ExpectedResourceVersion = int64(v)
@@ -52595,7 +53156,7 @@ func (s *UpdateProfileRequest) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00010011,
+		0b00100011,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

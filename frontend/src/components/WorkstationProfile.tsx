@@ -239,12 +239,21 @@ export function WhatCapsulesInherit() {
     setGitEmail(profile.data?.gitEmail ?? "");
   }, [profile.data?.gitName, profile.data?.gitEmail]);
   const save = useMutation({
-    mutationFn: (change: Partial<{ gitName: string; gitEmail: string; defaultConnections: Record<string, string>; capsuleGitHubAccess: boolean }>) => {
+    mutationFn: (
+      change: Partial<{
+        gitName: string;
+        gitEmail: string;
+        defaultConnections: Record<string, string>;
+        capsuleGitHubAccess: boolean;
+        capsuleAutoApproveTools: boolean;
+      }>,
+    ) => {
       const current = profile.data!;
       return api.updateProfile({
         gitName: change.gitName ?? current.gitName,
         gitEmail: change.gitEmail ?? current.gitEmail,
         capsuleGitHubAccess: change.capsuleGitHubAccess ?? current.capsuleGitHubAccess,
+        capsuleAutoApproveTools: change.capsuleAutoApproveTools ?? current.capsuleAutoApproveTools,
         defaultConnections: change.defaultConnections ?? current.defaultConnections,
         expectedResourceVersion: current.resourceVersion,
       });
@@ -318,6 +327,23 @@ export function WhatCapsulesInherit() {
             onChange={(event) => save.mutate({ capsuleGitHubAccess: event.target.checked })}
           />{" "}
           Give Capsules a GitHub App token
+        </label>
+      </section>
+      <section className="profile-git" id="tool-permissions">
+        <h3>Tool permissions</h3>
+        <p>
+          Automatically approve command, file-edit, and tool permission prompts inside Capsules (lead and subagents).
+          Turn off to review and approve every tool call yourself. Delivery push/PR, agent questions, note proposals,
+          and spawn approval still ask you.
+        </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={value.capsuleAutoApproveTools}
+            disabled={save.isPending}
+            onChange={(event) => save.mutate({ capsuleAutoApproveTools: event.target.checked })}
+          />{" "}
+          Auto-approve in-Capsule tool permissions
         </label>
       </section>
       <form

@@ -78,36 +78,67 @@ func (s *Server) githubAppCallback(writer http.ResponseWriter, request *http.Req
 	writer.Header().Set("Referrer-Policy", "no-referrer")
 	query := request.URL.Query()
 	if query.Get("error") != "" {
-		writeGitHubAppPage(writer, http.StatusBadRequest, "GitHub did not create the App. Start again from Meridian.")
+		writeGitHubAppPage(writer, http.StatusBadRequest, githubAppPage{
+			title:   "GitHub App not created",
+			badge:   "Setup cancelled",
+			message: "GitHub did not create the App. Close this tab and start again from Meridian.",
+			note:    "Using Meridian in this browser?",
+			noteURL: "/ui/settings/account#github-app",
+			noteCTA: "Open Account settings",
+		})
 		return
 	}
-	err := s.service.CompleteGitHubAppSetup(request.Context(), query.Get("state"), query.Get("code"))
+	completed, err := s.service.CompleteGitHubAppSetup(request.Context(), query.Get("state"), query.Get("code"))
 	if err != nil {
-		writeGitHubAppPage(writer, http.StatusBadRequest, "Meridian could not save the GitHub App. Start again from settings.")
+		writeGitHubAppPage(writer, http.StatusBadRequest, githubAppPage{
+			title:   "Could not save GitHub App",
+			badge:   "Setup error",
+			message: "Meridian could not save the GitHub App. Close this tab and start again from settings.",
+			note:    "Using Meridian in this browser?",
+			noteURL: "/ui/settings/account#github-app",
+			noteCTA: "Open Account settings",
+		})
 		return
 	}
-	writeGitHubAppPage(writer, http.StatusOK, "The GitHub App is saved on this Station. Return to Meridian and install it on your account or organization. Choose All repositories if you want every private repository to work without another setup step.")
+	writeGitHubAppPage(writer, http.StatusOK, githubAppPage{
+		title:      "Step 1 of 2 complete",
+		badge:      "App saved on this Station",
+		tone:       "ready",
+		message:    completed.Name + " is saved on this Station. Next, install it on your GitHub account or organization and choose All repositories so private repositories work without another setup step.",
+		primaryURL: completed.InstallURL,
+		primaryCTA: "Continue to Step 2: Install on GitHub",
+		note:       "Prefer to install later in this browser?",
+		noteURL:    "/ui/settings/account#github-app",
+		noteCTA:    "Open Account settings",
+	})
 }
 
 func (s *Server) githubAppHandoff(writer http.ResponseWriter, request *http.Request) {
 	action, manifest, err := s.service.GitHubAppHandoff(request.URL.Query().Get("ticket"))
 	if err != nil {
-		writeGitHubAppPage(writer, http.StatusBadRequest, "This GitHub App setup has expired. Start again from Meridian.")
+		writeGitHubAppPage(writer, http.StatusBadRequest, githubAppPage{
+			title:   "Setup link expired",
+			badge:   "Expired",
+			message: "This GitHub App setup has expired. Close this tab and start again from Meridian.",
+			note:    "Using Meridian in this browser?",
+			noteURL: "/ui/settings/account#github-app",
+			noteCTA: "Open Account settings",
+		})
 		return
 	}
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Referrer-Policy", "no-referrer")
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action https://github.com; frame-ancestors 'none'; script-src 'unsafe-inline'")
+	writer.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action https://github.com; frame-ancestors 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
 	writer.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(writer, `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Create the GitHub App</title></head>
-<body><p>Continue to GitHub to create the App. The private key comes back to this Station and is not shown.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Create GitHub App · Meridian</title><style>`+githubAppPageCSS+`</style></head>
+<body><main class="card"><span class="badge">Step 1 of 2</span><h1>Opening GitHub…</h1><p>Continue to GitHub to create the App. The private key comes back to this Station and is never shown.</p>
 <form id="github-app-manifest" method="post" action="`+html.EscapeString(action)+`">
 <input type="hidden" name="manifest" value="`+html.EscapeString(manifest)+`">
-<button type="submit">Continue to GitHub</button>
-</form>
+<button class="button primary" type="submit">Continue to GitHub</button>
+</form></main>
 <script>document.getElementById("github-app-manifest").submit()</script>
 </body></html>`)
 }
@@ -118,7 +149,15 @@ func (s *Server) githubAppSetupComplete(writer http.ResponseWriter, request *htt
 	// The installation id in the query is not stored here. Settings asks
 	// GitHub, with the App key, which installations exist.
 	_ = request
-	writeGitHubAppPage(writer, http.StatusOK, "If you installed the App, return to Meridian. Settings shows the accounts it is installed on.")
+	writeGitHubAppPage(writer, http.StatusOK, githubAppPage{
+		title:   "You're all set on GitHub",
+		badge:   "Setup complete",
+		tone:    "ready",
+		message: "Your GitHub App is installed. Close this tab and return to Meridian — Settings updates automatically when you switch back.",
+		note:    "Using Meridian in this browser?",
+		noteURL: "/ui/settings/account?github_app=installed#github-app",
+		noteCTA: "Open Account settings",
+	})
 }
 
 func (s *Server) githubAppWebhook(writer http.ResponseWriter, request *http.Request) {
@@ -148,14 +187,54 @@ func (s *Server) githubAppWebhook(writer http.ResponseWriter, request *http.Requ
 	writer.WriteHeader(http.StatusNoContent)
 }
 
-func writeGitHubAppPage(writer http.ResponseWriter, status int, message string) {
+type githubAppPage struct {
+	title      string
+	badge      string
+	tone       string
+	message    string
+	primaryURL string
+	primaryCTA string
+	note       string
+	noteURL    string
+	noteCTA    string
+}
+
+const githubAppPageCSS = `
+:root{color-scheme:light dark;--bg:#f6f7f6;--card:#ffffff;--border:#dfe3e0;--text:#18201c;--muted:#526059;--accent:#315c4e;--accent-hover:#26493e;--accent-contrast:#ffffff;--ready-bg:#d7f0e3;--ready-fg:#145239;--badge-bg:#edf1ef;--badge-fg:#394740}
+@media (prefers-color-scheme:dark){:root{--bg:#111513;--card:#181e1b;--border:#29332e;--text:#e9efec;--muted:#9eb0a7;--accent:#315c4e;--accent-hover:#3d6e5d;--accent-contrast:#ffffff;--ready-bg:#1c3d2e;--ready-fg:#b7ebcf;--badge-bg:#222b26;--badge-fg:#b6c6be}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.card{width:100%;max-width:460px;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:28px;display:grid;gap:14px}
+.badge{justify-self:start;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--badge-bg);color:var(--badge-fg)}
+.badge.ready{background:var(--ready-bg);color:var(--ready-fg)}
+h1{margin:0;font-size:20px;line-height:1.25}
+p{margin:0;color:var(--muted)}
+.button{display:inline-flex;align-items:center;justify-content:center;padding:10px 16px;border-radius:8px;border:1px solid var(--border);text-decoration:none;font:inherit;font-weight:600;cursor:pointer;justify-self:start}
+.button.primary{background:var(--accent);border-color:transparent;color:var(--accent-contrast)}
+.button.primary:hover{background:var(--accent-hover)}
+.note{font-size:13px;padding-top:6px;border-top:1px solid var(--border)}
+.note a{color:var(--text)}
+`
+
+func writeGitHubAppPage(writer http.ResponseWriter, status int, page githubAppPage) {
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Referrer-Policy", "no-referrer")
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	writer.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'")
 	writer.WriteHeader(status)
+	badgeClass := "badge"
+	if page.tone == "ready" {
+		badgeClass = "badge ready"
+	}
+	var primary, note string
+	if page.primaryURL != "" && page.primaryCTA != "" {
+		primary = `<p><a class="button primary" href="` + html.EscapeString(page.primaryURL) + `">` + html.EscapeString(page.primaryCTA) + `</a></p>`
+	}
+	if page.noteURL != "" && page.noteCTA != "" {
+		note = `<p class="note">` + html.EscapeString(page.note) + ` <a href="` + html.EscapeString(page.noteURL) + `">` + html.EscapeString(page.noteCTA) + `</a></p>`
+	}
 	_, _ = io.WriteString(writer, `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Meridian GitHub App</title></head>
-<body><p>`+html.EscapeString(message)+`</p><p><a href="/ui/settings/account#github-app">Return to Meridian</a></p></body></html>`)
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>`+html.EscapeString(page.title)+` · Meridian</title><style>`+githubAppPageCSS+`</style></head>
+<body><main class="card"><span class="`+badgeClass+`">`+html.EscapeString(page.badge)+`</span><h1>`+html.EscapeString(page.title)+`</h1><p>`+html.EscapeString(page.message)+`</p>`+primary+note+`</main></body></html>`)
 }

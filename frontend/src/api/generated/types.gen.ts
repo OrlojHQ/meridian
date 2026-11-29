@@ -907,6 +907,7 @@ export type RemoteCiSummary = {
     failed?: number;
     pending?: number;
     pullRequestUrl?: string;
+    pullState?: 'open' | 'draft' | 'merged' | 'closed';
     pushReview?: boolean;
     reworkSent?: boolean;
 };
@@ -932,6 +933,7 @@ export type RemoteCi = {
     failed?: number;
     pending?: number;
     pullRequestUrl?: string;
+    pullState?: 'open' | 'draft' | 'merged' | 'closed';
     pushReview?: boolean;
     reworkSent?: boolean;
     checks: Array<RemoteCiCheck>;
@@ -1723,9 +1725,21 @@ export type ThreadLink = {
     filesChanged?: number;
     insertions?: number;
     deletions?: number;
+    pullRequest?: ThreadLinkPullRequest;
     createdAt: string;
     updatedAt: string;
     resourceVersion: number;
+};
+
+/**
+ * Latest pull request and CI status for a subagent Capsule.
+ */
+export type ThreadLinkPullRequest = {
+    number: number;
+    url: string;
+    state: 'open' | 'draft' | 'merged' | 'closed';
+    ciState?: 'waiting' | 'passed' | 'failing' | 'reconnect' | 'connect' | 'unreadable' | 'absent';
+    ciLabel?: string;
 };
 
 export type ThreadLinkPage = {
@@ -2197,6 +2211,10 @@ export type Profile = {
      */
     capsuleGitHubAccess: boolean;
     /**
+     * When true, Meridian automatically approves in-Capsule tool permission prompts for lead and subagent Threads (ADR 0068). On by default. Delivery, note proposals, spawn approval, and agent questions still ask the operator.
+     */
+    capsuleAutoApproveTools: boolean;
+    /**
      * Harness name to one of the caller's provider connection ids.
      */
     defaultConnections: {
@@ -2217,6 +2235,10 @@ export type UpdateProfileRequest = {
      * Replaces the Capsule GitHub access switch. Omitted keeps the current value.
      */
     capsuleGitHubAccess?: boolean;
+    /**
+     * Replaces the in-Capsule tool permission auto-approval switch. Omitted keeps the current value.
+     */
+    capsuleAutoApproveTools?: boolean;
     defaultConnections?: {
         [key: string]: string;
     };

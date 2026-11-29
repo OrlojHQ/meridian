@@ -499,3 +499,83 @@ func TestRemoteCIStalledDelayIsBounded(t *testing.T) {
 		}
 	}
 }
+
+type scriptPRReader struct {
+	scriptCI
+	prStates []githubci.PullRequest
+	prIndex  int
+}
+
+func (r *scriptPRReader) ReadPullRequest(_ context.Context, _, _, _ string, _ int64) (githubci.PullRequest, error) {
+	if len(r.prStates) == 0 {
+		return githubci.PullRequest{}, nil
+	}
+	idx := r.prIndex
+	if idx >= len(r.prStates) {
+		idx = len(r.prStates) - 1
+	}
+	r.prIndex++
+	return r.prStates[idx], nil
+}
+
+func (r *scriptPRReader) FindPullRequestForCommit(_ context.Context, _, _, _, _ string) (*githubci.PullRequest, error) {
+	return nil, nil
+}
+
+func TestRemoteCIPollsPullStateUntilMergedAndExposesThreadLinkPR(t *testing.T) {
+	ctx, _, store, service, _, capsuleID := ciService(t)
+	if _, err := service.ConnectGitHubToken(ctx, "ghp_testtokenvalue", 0, "connect-pr-state"); err != nil {
+		t.Fatal(err)
+	}
+
+	head := strings.Repeat("a", 40)
+	reader := &scriptPRReader{
+		scriptCI: scriptCI{snapshots: []githubci.Snapshot{
+			{Checks: []githubci.Check{{Name: "test", Source: "check_run", Conclusion: "success"}}},
+		}},
+		prStates: []githubci.PullRequest{
+			{Number: 42, URL: "https://github.com/orloj/meridian/pull/42", State: "open", HeadSHA: head},
+			{Number: 42, URL: "https://github.com/orloj/meridian/pull/42", State: "merged", HeadSHA: head},
+		},
+	}
+	service.ConfigureRemoteCI(reader)
+	if err := service.RecordRemoteCI(ctx, app.RemoteCIOrigin{
+		CapsuleID: capsuleID, Owner: "orloj", Repository: "meridian", Number: 42,
+		URL: "https://github.com/orloj/meridian/pull/42", Head: head,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before any check run is reported, the PR badge stays open (green) rather
+	// than claiming "Waiting on CI".
+	link := domain.ThreadLink{ChildCapsuleID: capsuleID}
+	if pr := service.ThreadLinkPullRequest(ctx, link); pr == nil || pr.State != "open" || pr.CIState != "" {
+		t.Fatalf("quiet PR badge before checks = %+v", pr)
+	}
+
+	// First tick: CI passes, PR is still open, and polling continues for merge state.
+	if err := service.TickRemoteCI(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pr := service.ThreadLinkPullRequest(ctx, link)
+	if pr == nil || pr.Number != 42 || pr.State != "open" || pr.CIState != "passed" {
+		t.Fatalf("open PR badge = %+v", pr)
+	}
+	watch := latestWatch(t, ctx, store, capsuleID)
+	if watch.NextPollAt.IsZero() {
+		t.Fatal("open PR stopped polling before merge")
+	}
+
+	// Second tick: PR merges, badge flips to merged, and polling stops.
+	if err := service.TickRemoteCI(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pr = service.ThreadLinkPullRequest(ctx, link)
+	if pr == nil || pr.Number != 42 || pr.State != "merged" {
+		t.Fatalf("merged PR badge = %+v", pr)
+	}
+	watch = latestWatch(t, ctx, store, capsuleID)
+	if !watch.NextPollAt.IsZero() {
+		t.Fatalf("merged PR kept polling: %v", watch.NextPollAt)
+	}
+}

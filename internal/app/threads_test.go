@@ -127,6 +127,7 @@ func TestThreadAtomicIdempotencySyncAndCryptoShred(t *testing.T) {
 	store, service, runtime, key, capsuleID := threadService(t, ctx)
 	defer store.Close()
 	defer key.Zero()
+	disableAutoApproveTools(t, ctx, service)
 	runtime.events = ports.RuntimeStructuredEvents{
 		Items: []ports.RuntimeStructuredEvent{
 			{Sequence: 1, Frame: adapterproto.Frame{
@@ -1131,5 +1132,139 @@ func TestCreateThreadPersistsCapsuledStructuredStartError(t *testing.T) {
 	}
 	if stored.Failure != created.Run.Failure {
 		t.Fatalf("stored failure = %q", stored.Failure)
+	}
+}
+
+func TestAutoApproveCapsuleToolPermissionsAndManualGates(t *testing.T) {
+	ctx := operatorContext()
+	store, service, runtime, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+
+	// Default profile has CapsuleAutoApproveTools enabled.
+	profile, err := service.GetProfile(ctx)
+	if err != nil || !profile.CapsuleAutoApproveTools {
+		t.Fatalf("default profile = %+v, %v", profile, err)
+	}
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "edit readme",
+		Start: true, IdempotencyKey: "create-auto-approve",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Tool edit permission is auto-approved (preferring session/always allow)
+	// and omitted from the transcript while questions remain manual.
+	runtime.mu.Lock()
+	runtime.events = ports.RuntimeStructuredEvents{
+		Items: []ports.RuntimeStructuredEvent{
+			{Sequence: 1, Frame: adapterproto.Frame{
+				Protocol: adapterproto.Version, Type: adapterproto.KindToolStart,
+				Role: adapterproto.RoleAssistant, ToolCallID: "tool-edit", ToolName: "write_file", Summary: "README.md",
+			}},
+			{Sequence: 2, Frame: adapterproto.Frame{
+				Protocol: adapterproto.Version, Type: adapterproto.KindPermissionRequest,
+				ID: "perm-edit", Permission: &adapterproto.Permission{
+					Kind: "edit", Summary: "File README.md", Options: []string{"Allow once", "Allow always", "Reject once"},
+				},
+			}},
+			{Sequence: 3, Frame: adapterproto.Frame{
+				Protocol: adapterproto.Version, Type: adapterproto.KindPermissionRequest,
+				ID: "perm-question", Permission: &adapterproto.Permission{
+					Kind: "question", Summary: "Target branch?", Options: []string{"main", "dev"},
+				},
+			}},
+		},
+		NextCursor: 3,
+	}
+	runtime.mu.Unlock()
+
+	page, err := service.ThreadBlocks(ctx, created.Thread.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var editResponse *adapterproto.Frame
+	var questionResponse *adapterproto.Frame
+	runtime.mu.Lock()
+	for _, frame := range runtime.frames {
+		if frame.Type != adapterproto.KindPermissionResponse {
+			continue
+		}
+		copyFrame := frame
+		if frame.ResponseTo == "perm-edit" {
+			editResponse = &copyFrame
+		}
+		if frame.ResponseTo == "perm-question" {
+			questionResponse = &copyFrame
+		}
+	}
+	runtime.mu.Unlock()
+	if editResponse == nil || editResponse.Permission == nil || editResponse.Permission.Choice != "Allow always" {
+		t.Fatalf("auto-approve response for perm-edit = %#v", editResponse)
+	}
+	if questionResponse != nil {
+		t.Fatalf("question was unexpectedly auto-approved: %#v", questionResponse)
+	}
+	for _, block := range page.Items {
+		if block.Event != nil && block.Event.MessageID == "perm-edit" {
+			t.Fatalf("auto-approved permission card was persisted: %#v", block)
+		}
+	}
+	if kind := awaitingKind(t, ctx, service, created.Thread.ID); kind != "permission" {
+		t.Fatalf("awaiting question = %q, want permission", kind)
+	}
+
+	// Answer the question so awaiting clears.
+	thread, _ := service.GetThread(ctx, created.Thread.ID)
+	answer := "main"
+	if _, err := service.RespondThread(ctx, thread.ID, thread.ResourceVersion, "perm-question", &answer, nil, "answer-q"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. If SendStructured fails, auto-approve fails closed and surfaces the prompt.
+	runtime.mu.Lock()
+	runtime.sendFailures = 1
+	runtime.events.Items = append(runtime.events.Items, ports.RuntimeStructuredEvent{
+		Sequence: 4, Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version, Type: adapterproto.KindPermissionRequest,
+			ID: "perm-fail-closed", Permission: &adapterproto.Permission{
+				Kind: "command", Summary: "go test ./...", Options: []string{"allow", "deny"},
+			},
+		},
+	})
+	runtime.events.NextCursor = 4
+	runtime.mu.Unlock()
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	if kind := awaitingKind(t, ctx, service, created.Thread.ID); kind != "permission" {
+		t.Fatalf("awaiting after SendStructured failure = %q, want permission", kind)
+	}
+
+	// 3. Turning CapsuleAutoApproveTools off restores manual prompts and writes an audit record.
+	off := false
+	updated, err := service.UpdateProfile(ctx, app.ProfileUpdate{
+		CapsuleAutoApproveTools: &off,
+		ExpectedResourceVersion: profile.ResourceVersion,
+	}, "turn-off-auto-approve")
+	if err != nil || updated.CapsuleAutoApproveTools {
+		t.Fatalf("updated profile = %+v, %v", updated, err)
+	}
+	var audited bool
+	if err := store.View(ctx, func(reader ports.Reader) error {
+		records, _, err := reader.ListAuditRecords(ctx, "", 0, 100)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			if record.Action == domain.AuditProfileToolApproval && record.Result == domain.AuditAllowed {
+				audited = true
+			}
+		}
+		return nil
+	}); err != nil || !audited {
+		t.Fatalf("audit record for profile.tool_approval = %v, %v", audited, err)
 	}
 }

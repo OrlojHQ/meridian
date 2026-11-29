@@ -9,7 +9,7 @@ import (
 
 const remoteCISelect = `
 	SELECT id, capsule_id, project_id, owner_user_id, delivery_id, repository_owner,
-		repository_name, pull_number, pull_url, git_head, git_tree, state, epoch, attempt,
+		repository_name, pull_number, pull_url, pull_state, git_head, git_tree, state, epoch, attempt,
 		counted, passed_count, failed_count, pending_count, poll_count, next_poll_at,
 		rework_sent, push_review, superseded, error_code, resource_version, created_at,
 		updated_at, finished_at
@@ -35,6 +35,7 @@ func (r *repository) ListDueRemoteCI(ctx context.Context, now time.Time, limit i
 			AND (
 				state IN ('waiting', 'connect', 'reconnect', 'unreadable')
 				OR (state = 'failing' AND error_code = 'rework_due')
+				OR pull_state IN ('open', 'draft')
 			)
 		ORDER BY next_poll_at LIMIT ?`, pollTime(now), limit)
 	if err != nil {
@@ -61,19 +62,22 @@ func (r *repository) CountRemoteCIFailures(ctx context.Context, id domain.Capsul
 }
 
 func (r *repository) InsertRemoteCI(ctx context.Context, watch domain.RemoteCIWatch) error {
+	if watch.PullState == "" {
+		watch.PullState = domain.PullRequestOpen
+	}
 	if err := watch.Validate(); err != nil {
 		return err
 	}
 	_, err := r.q.ExecContext(ctx, `
 		INSERT INTO remote_ci_watches(
 			id, capsule_id, project_id, owner_user_id, delivery_id, repository_owner,
-			repository_name, pull_number, pull_url, git_head, git_tree, state, epoch, attempt,
+			repository_name, pull_number, pull_url, pull_state, git_head, git_tree, state, epoch, attempt,
 			counted, passed_count, failed_count, pending_count, poll_count, next_poll_at,
 			rework_sent, push_review, superseded, error_code, resource_version, created_at,
 			updated_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		watch.ID, watch.CapsuleID, watch.ProjectID, watch.OwnerUserID, watch.DeliveryID,
-		watch.RepositoryOwner, watch.RepositoryName, watch.PullNumber, watch.PullURL,
+		watch.RepositoryOwner, watch.RepositoryName, watch.PullNumber, watch.PullURL, watch.PullState,
 		watch.GitHead, watch.GitTree, watch.State, watch.Epoch, watch.Attempt,
 		boolInt(watch.Counted), watch.Passed, watch.Failed, watch.Pending, watch.PollCount,
 		pollTime(watch.NextPollAt), boolInt(watch.ReworkSent), boolInt(watch.PushReview),
@@ -84,15 +88,20 @@ func (r *repository) InsertRemoteCI(ctx context.Context, watch domain.RemoteCIWa
 }
 
 func (r *repository) UpdateRemoteCI(ctx context.Context, watch domain.RemoteCIWatch, expected domain.ResourceVersion) error {
+	if watch.PullState == "" {
+		watch.PullState = domain.PullRequestOpen
+	}
 	if err := watch.Validate(); err != nil {
 		return err
 	}
 	result, err := r.q.ExecContext(ctx, `
 		UPDATE remote_ci_watches SET
+			pull_url = ?, pull_state = ?, git_head = ?,
 			state = ?, epoch = ?, attempt = ?, counted = ?, passed_count = ?, failed_count = ?,
 			pending_count = ?, poll_count = ?, next_poll_at = ?, rework_sent = ?, push_review = ?,
 			superseded = ?, error_code = ?, resource_version = ?, updated_at = ?, finished_at = ?
 		WHERE id = ? AND resource_version = ?`,
+		watch.PullURL, watch.PullState, watch.GitHead,
 		watch.State, watch.Epoch, watch.Attempt, boolInt(watch.Counted), watch.Passed, watch.Failed,
 		watch.Pending, watch.PollCount, pollTime(watch.NextPollAt), boolInt(watch.ReworkSent),
 		boolInt(watch.PushReview), boolInt(watch.Superseded), watch.ErrorCode, watch.ResourceVersion,
@@ -172,7 +181,7 @@ func scanRemoteCI(row checkScanner) (domain.RemoteCIWatch, error) {
 	var next, created, updated, finished string
 	err := row.Scan(
 		&watch.ID, &watch.CapsuleID, &watch.ProjectID, &watch.OwnerUserID, &watch.DeliveryID,
-		&watch.RepositoryOwner, &watch.RepositoryName, &watch.PullNumber, &watch.PullURL,
+		&watch.RepositoryOwner, &watch.RepositoryName, &watch.PullNumber, &watch.PullURL, &watch.PullState,
 		&watch.GitHead, &watch.GitTree, &watch.State, &watch.Epoch, &watch.Attempt,
 		&counted, &watch.Passed, &watch.Failed, &watch.Pending, &watch.PollCount, &next,
 		&rework, &review, &superseded, &watch.ErrorCode, &watch.ResourceVersion,

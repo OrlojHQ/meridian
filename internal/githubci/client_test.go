@@ -117,3 +117,35 @@ func TestWriteChecksSectionReplacesTheMarkerOnly(t *testing.T) {
 		t.Fatalf("patched = %s", patched)
 	}
 }
+
+func TestReadPullRequestAndFindForCommit(t *testing.T) {
+	sha := strings.Repeat("d", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/orloj/meridian/pulls/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number": 12, "html_url": "https://github.com/orloj/meridian/pull/12",
+				"state": "closed", "merged": true, "head": map[string]string{"sha": sha},
+			})
+		case "/repos/orloj/meridian/commits/" + sha + "/pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"number": 9, "html_url": "https://github.com/orloj/meridian/pull/9", "state": "closed", "head": map[string]string{"sha": sha}},
+				{"number": 12, "html_url": "https://github.com/orloj/meridian/pull/12", "state": "open", "head": map[string]string{"sha": sha}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := New(server.Client())
+	client.APIBase = server.URL
+
+	pr, err := client.ReadPullRequest(context.Background(), "ghs_tok", "orloj", "meridian", 12)
+	if err != nil || pr.Number != 12 || pr.State != "merged" || pr.HeadSHA != sha {
+		t.Fatalf("ReadPullRequest = %+v, %v", pr, err)
+	}
+	found, err := client.FindPullRequestForCommit(context.Background(), "ghs_tok", "orloj", "meridian", sha)
+	if err != nil || found == nil || found.Number != 12 || found.State != "open" {
+		t.Fatalf("FindPullRequestForCommit = %+v, %v", found, err)
+	}
+}

@@ -1337,6 +1337,46 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		}
 		return nil
 	}
+	autoApproved := map[uint64]bool{}
+	if !run.State.Terminal() {
+		autoApproveTools := false
+		if viewErr := s.store.View(ctx, func(reader ports.Reader) error {
+			profile, err := reader.GetUserProfile(ctx, capsule.OwnerUserID)
+			if err != nil {
+				return err
+			}
+			autoApproveTools = profile.CapsuleAutoApproveTools
+			return nil
+		}); viewErr == nil && autoApproveTools {
+			for _, event := range events.Items {
+				if event.Sequence <= run.EventCursor ||
+					event.Frame.Type != adapterproto.KindPermissionRequest ||
+					event.Frame.ID == "" {
+					continue
+				}
+				choice, ok := autoApprovePermissionChoice(event.Frame.Permission)
+				if !ok {
+					continue
+				}
+				responseFrame := adapterproto.Frame{
+					Protocol:   adapterproto.Version,
+					Type:       adapterproto.KindPermissionResponse,
+					ID:         s.ids.NewID(),
+					SessionID:  string(thread.ID),
+					ResponseTo: event.Frame.ID,
+					Permission: &adapterproto.Permission{
+						Kind:   event.Frame.Permission.Kind,
+						Choice: choice,
+					},
+				}
+				if sendErr := s.structured.SendStructured(ctx, ports.RuntimeStructuredSendRequest{
+					ResourceID: capsule.ProviderResourceID, RunID: run.ID, Frame: responseFrame,
+				}); sendErr == nil {
+					autoApproved[event.Sequence] = true
+				}
+			}
+		}
+	}
 	var endStatus adapterproto.Status
 	var reportedModels *adapterproto.ModelSet
 	var reportedUsage *adapterproto.ContextUsage
@@ -1405,6 +1445,11 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 					return err
 				}
 				cursor = event.Sequence - 1
+			}
+			if autoApproved[event.Sequence] {
+				persisted = true
+				cursor = event.Sequence
+				continue
 			}
 			role, messageKind, blockKind, payload, persist := mapStructuredEvent(event)
 			if persist {
@@ -1991,6 +2036,45 @@ func (s *Service) latestResumeRecord(
 		return "", "", time.Time{}, errNoHarnessSession
 	}
 	return state, sessionID, savedAt, nil
+}
+
+// autoApprovePermissionChoice chooses the harness allow option for an
+// in-Capsule tool permission request when CapsuleAutoApproveTools is enabled
+// (ADR 0068). Questions and interactive selections are never auto-approved,
+// and an unrecognized option set fails closed to operator review.
+func autoApprovePermissionChoice(permission *adapterproto.Permission) (string, bool) {
+	if permission == nil {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(permission.Kind)) {
+	case "question", "select", "confirm":
+		return "", false
+	}
+	if len(permission.Options) == 0 {
+		return "allow", true
+	}
+	// Prefer a session/always option when offered so harnesses that remember
+	// session grants stop prompting for the remainder of the session.
+	for _, option := range permission.Options {
+		switch strings.ToLower(strings.TrimSpace(option)) {
+		case "acceptforsession", "allowsession", "allow_always", "allow always", "always allow", "allow for session", "allow_for_session":
+			return option, true
+		}
+	}
+	for _, option := range permission.Options {
+		norm := strings.ToLower(strings.TrimSpace(option))
+		switch norm {
+		case "allow_once", "allow once", "allow", "accept", "allowturn", "approve", "yes", "once":
+			return option, true
+		}
+		if (strings.HasPrefix(norm, "allow ") || strings.HasPrefix(norm, "allow_") ||
+			strings.HasPrefix(norm, "accept ") || strings.HasPrefix(norm, "approve ")) &&
+			!strings.Contains(norm, "deny") && !strings.Contains(norm, "reject") &&
+			!strings.Contains(norm, "decline") && !strings.Contains(norm, "cancel") {
+			return option, true
+		}
+	}
+	return "", false
 }
 
 func mapStructuredEvent(event ports.RuntimeStructuredEvent) (

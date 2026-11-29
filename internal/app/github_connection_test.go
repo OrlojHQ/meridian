@@ -19,7 +19,10 @@ import (
 )
 
 type fakeGitHubOAuth struct {
+	id          int64
 	login       string
+	name        string
+	email       string
 	scopes      string
 	token       string
 	dead        string
@@ -46,7 +49,7 @@ func (f *fakeGitHubOAuth) CurrentUser(_ context.Context, token string) (githubau
 	if f.dead != "" && token == f.dead {
 		return githubauth.Account{}, &githubauth.StatusError{Status: http.StatusUnauthorized, Reason: "expired"}
 	}
-	return githubauth.Account{Login: f.login, Scopes: f.scopes}, nil
+	return githubauth.Account{ID: f.id, Login: f.login, Name: f.name, Email: f.email, Scopes: f.scopes}, nil
 }
 
 func (f *fakeGitHubOAuth) ListRepos(context.Context, string, string) ([]githubauth.Repo, error) {
@@ -720,4 +723,59 @@ type anonymousDeniedProbe struct{}
 
 func (anonymousDeniedProbe) ProbeRepository(context.Context, string, string, string) (int, bool, error) {
 	return http.StatusNotFound, false, nil
+}
+
+func TestConnectGitHubSeedsBlankGitCommitIdentityWithoutOverwriting(t *testing.T) {
+	ctx := operatorContext()
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	clock := &testClock{now: time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)}
+	service := app.NewService(store, clock, &testIDs{}, &recordingQueue{})
+	key, err := secrets.OpenOrCreateKey(secrets.DefaultKeyPath(dir), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Zero)
+	service.ConfigureSecrets(key)
+	oauth := &fakeGitHubOAuth{id: 4242, login: "AnonJon", scopes: "repo"}
+	service.ConfigureGitHub("", nil, oauth)
+
+	if _, err := service.ConnectGitHubToken(ctx, "ghp_seedtokenvalue", 0, "connect-seed"); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := service.GetProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.GitName != "AnonJon" || profile.GitEmail != "4242+AnonJon@users.noreply.github.com" {
+		t.Fatalf("seeded git identity = %q <%s>, want AnonJon <4242+AnonJon@users.noreply.github.com>",
+			profile.GitName, profile.GitEmail)
+	}
+
+	// Custom identity is preserved when checking or reconnecting GitHub.
+	updated, err := service.UpdateProfile(ctx, app.ProfileUpdate{
+		GitName:                 "Jon Custom",
+		GitEmail:                "jon@custom.test",
+		ExpectedResourceVersion: profile.ResourceVersion,
+	}, "custom-git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth.name = "Different Name"
+	oauth.email = "other@example.test"
+	if _, err := service.CheckGitHubConnection(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	after, err := service.GetProfile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.GitName != updated.GitName || after.GitEmail != updated.GitEmail {
+		t.Fatalf("custom identity overwritten: got %q <%s>, want %q <%s>",
+			after.GitName, after.GitEmail, updated.GitName, updated.GitEmail)
+	}
 }

@@ -56,6 +56,21 @@ type Reader interface {
 	ReadCommit(ctx context.Context, token, owner, repo, sha string) (Snapshot, error)
 }
 
+// PullRequest is the lifecycle state of a GitHub pull request.
+type PullRequest struct {
+	Number  int64
+	URL     string
+	State   string // open, draft, merged, closed
+	HeadSHA string
+}
+
+// PullRequestReader optionally reads PR lifecycle state and discovers PRs for
+// a pushed commit. Implementations must not log the token.
+type PullRequestReader interface {
+	ReadPullRequest(ctx context.Context, token, owner, repo string, number int64) (PullRequest, error)
+	FindPullRequestForCommit(ctx context.Context, token, owner, repo, sha string) (*PullRequest, error)
+}
+
 // Editor replaces the server-owned checks section of a pull request body.
 // A reader may also implement it. The section contains no log output.
 type Editor interface {
@@ -147,6 +162,94 @@ func (c *Client) ReadCommit(ctx context.Context, token, owner, repo, sha string)
 		})
 	}
 	return snapshot, nil
+}
+
+type githubPRPayload struct {
+	Number  int64  `json:"number"`
+	HTMLURL string `json:"html_url"`
+	State   string `json:"state"`
+	Draft   bool   `json:"draft"`
+	Merged  bool   `json:"merged"`
+	MergedA string `json:"merged_at"`
+	Head    struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+}
+
+func (p githubPRPayload) toPullRequest() PullRequest {
+	state := "open"
+	switch {
+	case p.Merged || p.MergedA != "":
+		state = "merged"
+	case strings.EqualFold(p.State, "closed"):
+		state = "closed"
+	case p.Draft:
+		state = "draft"
+	}
+	head := strings.ToLower(strings.TrimSpace(p.Head.SHA))
+	if !objectID(head) {
+		head = ""
+	}
+	return PullRequest{
+		Number:  p.Number,
+		URL:     safeURL(p.HTMLURL),
+		State:   state,
+		HeadSHA: head,
+	}
+}
+
+func (c *Client) ReadPullRequest(ctx context.Context, token, owner, repo string, number int64) (PullRequest, error) {
+	if !slug(owner) || !slug(repo) || number <= 0 {
+		return PullRequest{}, errors.New("invalid GitHub pull request lookup")
+	}
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)
+	var body githubPRPayload
+	if err := c.get(ctx, path, token, &body); err != nil {
+		return PullRequest{}, err
+	}
+	if body.Number <= 0 {
+		body.Number = number
+	}
+	return body.toPullRequest(), nil
+}
+
+func (c *Client) FindPullRequestForCommit(ctx context.Context, token, owner, repo, sha string) (*PullRequest, error) {
+	if !slug(owner) || !slug(repo) || !objectID(sha) {
+		return nil, errors.New("invalid GitHub commit pull request lookup")
+	}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) +
+		"/commits/" + url.PathEscape(sha) + "/pulls?per_page=10"
+	var items []githubPRPayload
+	if err := c.get(ctx, path, token, &items); err != nil {
+		var status *StatusError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	var best *PullRequest
+	for _, raw := range items {
+		if raw.Number <= 0 {
+			continue
+		}
+		pr := raw.toPullRequest()
+		if best == nil {
+			copyPR := pr
+			best = &copyPR
+		}
+		if pr.State == "open" || pr.State == "draft" {
+			copyPR := pr
+			return &copyPR, nil
+		}
+		if pr.State == "merged" && best.State != "merged" {
+			copyPR := pr
+			best = &copyPR
+		}
+	}
+	return best, nil
 }
 
 func (c *Client) WriteChecksSection(ctx context.Context, token, owner, repo string, number int64, section string) error {

@@ -13,6 +13,7 @@ import {
 } from "../components/ui/Icons";
 import {
   AccountSetting,
+  CapsuleAutoApproveToolsSetting,
   CapsuleGitHubAccessSetting,
   CheckUpdatesSetting,
   DefaultConnectionsSetting,
@@ -80,7 +81,7 @@ export const settingsSections: {
   {
     id: "general",
     label: "General",
-    description: "Workstation sync, git commit identity, alerts, and project defaults.",
+    description: "Workstation sync, permissions, alerts, and project defaults.",
     icon: GearIcon,
   },
   {
@@ -122,7 +123,7 @@ export const settingsSections: {
   {
     id: "account",
     label: "Account",
-    description: "Sign-in, GitHub access, active sessions, tokens, and team members.",
+    description: "Sign-in, GitHub, GitHub App, git commit identity, sessions, and team members.",
     icon: AccountIcon,
   },
   {
@@ -154,24 +155,14 @@ export const settingsRegistry: SettingDefinition[] = [
     Control: SetupCheckSetting,
   },
   {
-    id: "git-identity",
+    id: "capsule-auto-approve-tools",
     section: "general",
-    label: "Git commit identity",
-    keywords: "name email git commit author",
-    hint: "Agents commit as this. Set both name and email to enable it. SSH keys are not stored.",
-    chrome: "fields",
-    layout: "stack",
-    Control: GitIdentitySetting,
-  },
-  {
-    id: "capsule-github-access",
-    section: "general",
-    label: "Give Capsules a GitHub App token",
-    keywords: "github app gh git token capsule repository installation access",
-    hint: "When a GitHub App is installed for the repository, agents use gh and git with a short-lived token. Takes effect on the next session.",
+    label: "Auto-approve in-Capsule tool permissions",
+    keywords: "permissions approve approval auto tool command edit bash capsule subagent prompt",
+    hint: "Automatically approve command, file-edit, and tool permission prompts inside Capsules (lead and subagents). Turn off to review and approve every tool call yourself. Delivery push/PR, agent questions, note proposals, and spawn approval still ask you.",
     chrome: "fields",
     layout: "split",
-    Control: CapsuleGitHubAccessSetting,
+    Control: CapsuleAutoApproveToolsSetting,
   },
   {
     id: "desktop-alerts",
@@ -405,6 +396,26 @@ export const settingsRegistry: SettingDefinition[] = [
     hint: "Sign-in, GitHub, sessions, personal access tokens, and members.",
     chrome: "panel",
     Control: AccountSetting,
+  },
+  {
+    id: "capsule-github-access",
+    section: "account",
+    label: "Give Capsules a GitHub App token",
+    keywords: "github app gh git token capsule repository installation access",
+    hint: "When a GitHub App is installed for the repository, agents use gh and git with a short-lived App token. Takes effect on the next session.",
+    chrome: "fields",
+    layout: "split",
+    Control: CapsuleGitHubAccessSetting,
+  },
+  {
+    id: "git-identity",
+    section: "account",
+    label: "Git commit identity",
+    keywords: "name email git commit author github",
+    hint: "Agents commit as this (auto-filled from your GitHub account when connected). Set both name and email to override. SSH keys are not stored.",
+    chrome: "fields",
+    layout: "stack",
+    Control: GitIdentitySetting,
   },
   {
     id: "station",
