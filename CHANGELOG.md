@@ -7,6 +7,32 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-11-29
+
+### Fixed
+
+- Signing in with Claude on a Station reached by a non-localhost address
+  uses the paste-the-code flow. When the code was rejected, the UI only
+  said `invalid input: Claude sign-in failed`. Meridian discarded the
+  token endpoint's response, so an expired or reused code, a partial
+  paste, and an unreachable endpoint all looked the same. A refused
+  exchange now keeps the HTTP status and, when the body names one, a
+  standard OAuth error code such as `invalid_grant` or
+  `invalid_request`. The error description and any other body text are
+  still dropped, so a reflected code or token cannot reach the message.
+  The message says what happened and what to do, for example `Claude
+  rejected the code (invalid_grant); a code works once and expires
+  within minutes, so start the sign-in again`. A malformed code and an
+  unreachable endpoint have their own messages
+  ([#325](https://github.com/OrlojHQ/meridian/pull/325)).
+- A first failure also made every retry fail. The daemon spends a
+  sign-in on its first exchange, but the UI kept the code form open, so
+  pasting a fresh code into it could never succeed. Pasting into an
+  already-failed sign-in now says so. A failed finish closes the code
+  form and the **Continue to Claude** link, so the next step is a fresh
+  **Sign in with Claude**
+  ([#325](https://github.com/OrlojHQ/meridian/pull/325)).
+
 ## [0.24.0] - 2026-11-29
 
 ### Added
@@ -2449,7 +2475,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/OrlojHQ/meridian/compare/v0.21.0...v0.22.0
