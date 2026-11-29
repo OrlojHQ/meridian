@@ -125,7 +125,7 @@ func NewManifest(name, redirectURL, setupURL, webhookURL string) (Manifest, erro
 		manifest.HookAttributes = &HookAttributes{URL: webhookURL, Active: true}
 		manifest.DefaultEvents = []string{
 			"check_run", "check_suite", "status",
-			"pull_request", "pull_request_review", "issue_comment",
+			"pull_request", "pull_request_review", "pull_request_review_comment", "issue_comment",
 			"installation", "installation_repositories",
 		}
 	}

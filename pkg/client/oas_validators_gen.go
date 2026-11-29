@@ -15487,6 +15487,10 @@ func (s ThreadOriginKind) Validate() error {
 		return nil
 	case "from_routine":
 		return nil
+	case "from_pr_review":
+		return nil
+	case "from_pr_event":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -15497,6 +15501,8 @@ func (s ThreadOriginSource) Validate() error {
 	case "coordination":
 		return nil
 	case "routine":
+		return nil
+	case "remote_ci":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

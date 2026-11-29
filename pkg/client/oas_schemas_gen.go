@@ -23633,7 +23633,8 @@ func (s *ThreadNotesChoice) UnmarshalText(data []byte) error {
 }
 
 // Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a
-// subagent, from_subagents on a lead, and from_routine for the prompt a routine saved (ADR 0057).
+// subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057), and
+// from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070).
 // Ref: #/components/schemas/ThreadOrigin
 type ThreadOrigin struct {
 	Source  ThreadOriginSource `json:"source"`
@@ -23677,6 +23678,8 @@ const (
 	ThreadOriginKindFromLead      ThreadOriginKind = "from_lead"
 	ThreadOriginKindFromSubagents ThreadOriginKind = "from_subagents"
 	ThreadOriginKindFromRoutine   ThreadOriginKind = "from_routine"
+	ThreadOriginKindFromPrReview  ThreadOriginKind = "from_pr_review"
+	ThreadOriginKindFromPrEvent   ThreadOriginKind = "from_pr_event"
 )
 
 // AllValues returns all ThreadOriginKind values.
@@ -23685,6 +23688,8 @@ func (ThreadOriginKind) AllValues() []ThreadOriginKind {
 		ThreadOriginKindFromLead,
 		ThreadOriginKindFromSubagents,
 		ThreadOriginKindFromRoutine,
+		ThreadOriginKindFromPrReview,
+		ThreadOriginKindFromPrEvent,
 	}
 }
 
@@ -23696,6 +23701,10 @@ func (s ThreadOriginKind) MarshalText() ([]byte, error) {
 	case ThreadOriginKindFromSubagents:
 		return []byte(s), nil
 	case ThreadOriginKindFromRoutine:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrReview:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrEvent:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -23714,6 +23723,12 @@ func (s *ThreadOriginKind) UnmarshalText(data []byte) error {
 	case ThreadOriginKindFromRoutine:
 		*s = ThreadOriginKindFromRoutine
 		return nil
+	case ThreadOriginKindFromPrReview:
+		*s = ThreadOriginKindFromPrReview
+		return nil
+	case ThreadOriginKindFromPrEvent:
+		*s = ThreadOriginKindFromPrEvent
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -23724,6 +23739,7 @@ type ThreadOriginSource string
 const (
 	ThreadOriginSourceCoordination ThreadOriginSource = "coordination"
 	ThreadOriginSourceRoutine      ThreadOriginSource = "routine"
+	ThreadOriginSourceRemoteCi     ThreadOriginSource = "remote_ci"
 )
 
 // AllValues returns all ThreadOriginSource values.
@@ -23731,6 +23747,7 @@ func (ThreadOriginSource) AllValues() []ThreadOriginSource {
 	return []ThreadOriginSource{
 		ThreadOriginSourceCoordination,
 		ThreadOriginSourceRoutine,
+		ThreadOriginSourceRemoteCi,
 	}
 }
 
@@ -23740,6 +23757,8 @@ func (s ThreadOriginSource) MarshalText() ([]byte, error) {
 	case ThreadOriginSourceCoordination:
 		return []byte(s), nil
 	case ThreadOriginSourceRoutine:
+		return []byte(s), nil
+	case ThreadOriginSourceRemoteCi:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -23754,6 +23773,9 @@ func (s *ThreadOriginSource) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadOriginSourceRoutine:
 		*s = ThreadOriginSourceRoutine
+		return nil
+	case ThreadOriginSourceRemoteCi:
+		*s = ThreadOriginSourceRemoteCi
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
