@@ -406,6 +406,7 @@ const originLabels = {
   from_routine: "Routine prompt",
   from_pr_review: "PR review feedback",
   from_pr_event: "Pull request update",
+  from_queue: "From work queue",
 } as const;
 
 function originLabel(origin: keyof typeof originLabels) {

@@ -98,6 +98,8 @@ func (s *Service) CoordinationTick(ctx context.Context) {
 		s.sweepClosedChildren(ctx, grant)
 		s.pushCoordinationState(ctx, grant)
 		s.wakeLead(ctx, grant)
+		s.reconcileWorkQueueLinks(ctx, grant)
+		s.advanceWorkQueue(ctx, grant, "")
 	}
 	s.deleteOrphanedSubagents(ctx)
 	s.reconcileCoordinationPollers(ctx, wanted)

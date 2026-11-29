@@ -2295,3 +2295,89 @@ func (t *scopedTx) PutThreadNotes(ctx context.Context, item domain.ThreadNotes) 
 	}
 	return t.tx.PutThreadNotes(ctx, item)
 }
+
+func (r *scopedReader) GetWorkQueue(ctx context.Context, grantID domain.CoordinationGrantID) (domain.WorkQueue, error) {
+	if err := r.grant(ctx, grantID); err != nil {
+		return domain.WorkQueue{}, err
+	}
+	return r.inner.GetWorkQueue(ctx, grantID)
+}
+
+func (r *scopedReader) GetWorkQueueItem(ctx context.Context, id domain.WorkQueueItemID) (domain.WorkQueueItem, error) {
+	item, err := r.inner.GetWorkQueueItem(ctx, id)
+	if err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	if err := r.owned("work_queue_item", string(item.ID), item.OwnerUserID); err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	return item, nil
+}
+
+func (r *scopedReader) ListWorkQueueItems(ctx context.Context, grantID domain.CoordinationGrantID) ([]domain.WorkQueueItem, error) {
+	if err := r.grant(ctx, grantID); err != nil {
+		return nil, err
+	}
+	return r.inner.ListWorkQueueItems(ctx, grantID)
+}
+
+func (r *scopedReader) GetWorkQueueItemByCapsule(ctx context.Context, capsuleID domain.CapsuleID) (domain.WorkQueueItem, error) {
+	if err := r.capsule(ctx, capsuleID); err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	return r.inner.GetWorkQueueItemByCapsule(ctx, capsuleID)
+}
+
+func (r *scopedReader) GetWorkQueueItemByLink(ctx context.Context, linkID domain.ThreadLinkID) (domain.WorkQueueItem, error) {
+	link, err := r.GetThreadLink(ctx, linkID)
+	if err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	return r.inner.GetWorkQueueItemByLink(ctx, link.ID)
+}
+
+func (r *scopedReader) CountWorkQueueLeadAddsSince(ctx context.Context, grantID domain.CoordinationGrantID, since time.Time) (int, error) {
+	if err := r.grant(ctx, grantID); err != nil {
+		return 0, err
+	}
+	return r.inner.CountWorkQueueLeadAddsSince(ctx, grantID, since)
+}
+
+func (t *scopedTx) PutWorkQueue(ctx context.Context, queue domain.WorkQueue, expected domain.ResourceVersion) error {
+	if err := t.grant(ctx, queue.GrantID); err != nil {
+		return err
+	}
+	project, err := t.GetProject(ctx, queue.ProjectID)
+	if err != nil {
+		return err
+	}
+	if queue.OwnerUserID != project.OwnerUserID {
+		return domain.ErrNotFound
+	}
+	return t.tx.PutWorkQueue(ctx, queue, expected)
+}
+
+func (t *scopedTx) InsertWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	if err := t.grant(ctx, item.GrantID); err != nil {
+		return err
+	}
+	project, err := t.GetProject(ctx, item.ProjectID)
+	if err != nil {
+		return err
+	}
+	if item.OwnerUserID != project.OwnerUserID {
+		return domain.ErrNotFound
+	}
+	return t.tx.InsertWorkQueueItem(ctx, item)
+}
+
+func (t *scopedTx) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem, expected domain.ResourceVersion) error {
+	current, err := t.GetWorkQueueItem(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	if item.OwnerUserID != current.OwnerUserID || item.GrantID != current.GrantID || item.ProjectID != current.ProjectID {
+		return domain.ErrNotFound
+	}
+	return t.tx.UpdateWorkQueueItem(ctx, item, expected)
+}

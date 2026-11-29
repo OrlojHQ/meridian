@@ -1346,7 +1346,7 @@ export type BoardItem = {
     /**
      * Why the row needs the operator; set only with status needs_you.
      */
-    needsYou?: 'permission' | 'input' | 'failed' | 'spawn_approval' | 'proposed_delivery' | 'checks_passed' | 'checks_failing' | 'checks_error' | 'ci_passed' | 'ci_failing' | 'ci_reconnect' | 'ci_connect' | 'ci_unreadable';
+    needsYou?: 'permission' | 'input' | 'failed' | 'spawn_approval' | 'proposed_delivery' | 'checks_passed' | 'checks_failing' | 'checks_error' | 'ci_passed' | 'ci_failing' | 'ci_reconnect' | 'ci_connect' | 'ci_unreadable' | 'queue_paused';
     latestDelivery?: DeliverySummary;
     /**
      * The subagent's link to its lead, on sub-Capsules.
@@ -1756,12 +1756,12 @@ export type CoordinationCapability = {
 };
 
 /**
- * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057), and from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070).
+ * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057), from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070), and from_queue for a task dispatched from a standing lead's work queue (ADR 0071).
  *
  */
 export type ThreadOrigin = {
-    source: 'coordination' | 'routine' | 'remote_ci';
-    kind: 'from_lead' | 'from_subagents' | 'from_routine' | 'from_pr_review' | 'from_pr_event';
+    source: 'coordination' | 'routine' | 'remote_ci' | 'work_queue';
+    kind: 'from_lead' | 'from_subagents' | 'from_routine' | 'from_pr_review' | 'from_pr_event' | 'from_queue';
     linkIds?: Array<string>;
 };
 
@@ -2605,6 +2605,89 @@ export type ProjectHarnessSetup = {
      * Saved setup ID, clean, or empty to inherit the personal default.
      */
     setup: string;
+};
+
+export type WorkQueueSummary = {
+    total: number;
+    queued: number;
+    inProgress: number;
+    prOpen: number;
+    done: number;
+    failed: number;
+    skipped: number;
+};
+
+export type WorkQueueItem = {
+    id: string;
+    grantId: string;
+    position: number;
+    title: string;
+    prompt: string;
+    issueRef?: string;
+    harness?: string;
+    model?: string;
+    afterItemId?: string;
+    state: 'queued' | 'in_progress' | 'pr_open' | 'done' | 'failed' | 'skipped';
+    createdBy: 'operator' | 'lead';
+    linkId?: string;
+    capsuleId?: string;
+    pullNumber?: number;
+    pullUrl?: string;
+    failureReason?: string;
+    dispatchedAt?: string;
+    completedAt?: string;
+    resourceVersion: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type WorkQueue = {
+    grantId: string;
+    threadId: string;
+    projectId: string;
+    maxConcurrent: number;
+    effectiveMaxConcurrent: number;
+    failurePauseThreshold: number;
+    paused: boolean;
+    pauseReason?: 'operator' | 'failure_threshold';
+    consecutiveFailures: number;
+    summary: WorkQueueSummary;
+    items: Array<WorkQueueItem>;
+    resourceVersion: number;
+    createdAt?: string;
+    updatedAt?: string;
+};
+
+export type UpdateWorkQueueRequest = {
+    maxConcurrent?: number;
+    failurePauseThreshold?: number;
+    paused?: boolean;
+    expectedResourceVersion?: number;
+};
+
+export type AddWorkQueueItemRequest = {
+    title: string;
+    prompt?: string;
+    issueRef?: string;
+    harness?: string;
+    model?: string;
+    afterItemId?: string;
+};
+
+export type UpdateWorkQueueItemRequest = {
+    title?: string;
+    prompt?: string;
+    issueRef?: string;
+    harness?: string;
+    model?: string;
+    afterItemId?: string;
+    state?: 'queued' | 'in_progress' | 'pr_open' | 'done' | 'failed' | 'skipped';
+    expectedResourceVersion: number;
+};
+
+export type ReorderWorkQueueRequest = {
+    itemIds: Array<string>;
+    expectedResourceVersion: number;
 };
 
 export type CapabilitiesWritable = {
@@ -5642,6 +5725,209 @@ export type MakeThreadLeadResponses = {
 };
 
 export type MakeThreadLeadResponse2 = MakeThreadLeadResponses[keyof MakeThreadLeadResponses];
+
+export type GetThreadWorkQueueData = {
+    body?: never;
+    path: {
+        threadId: string;
+    };
+    query?: never;
+    url: '/threads/{threadId}/work-queue';
+};
+
+export type GetThreadWorkQueueErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetThreadWorkQueueError = GetThreadWorkQueueErrors[keyof GetThreadWorkQueueErrors];
+
+export type GetThreadWorkQueueResponses = {
+    /**
+     * Lead work queue
+     */
+    200: WorkQueue;
+};
+
+export type GetThreadWorkQueueResponse = GetThreadWorkQueueResponses[keyof GetThreadWorkQueueResponses];
+
+export type UpdateThreadWorkQueueData = {
+    body: UpdateWorkQueueRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        threadId: string;
+    };
+    query?: never;
+    url: '/threads/{threadId}/work-queue';
+};
+
+export type UpdateThreadWorkQueueErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type UpdateThreadWorkQueueError = UpdateThreadWorkQueueErrors[keyof UpdateThreadWorkQueueErrors];
+
+export type UpdateThreadWorkQueueResponses = {
+    /**
+     * Updated work queue
+     */
+    200: WorkQueue;
+};
+
+export type UpdateThreadWorkQueueResponse = UpdateThreadWorkQueueResponses[keyof UpdateThreadWorkQueueResponses];
+
+export type AddWorkQueueItemData = {
+    body: AddWorkQueueItemRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        threadId: string;
+    };
+    query?: never;
+    url: '/threads/{threadId}/work-queue/items';
+};
+
+export type AddWorkQueueItemErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type AddWorkQueueItemError = AddWorkQueueItemErrors[keyof AddWorkQueueItemErrors];
+
+export type AddWorkQueueItemResponses = {
+    /**
+     * Queued task created
+     */
+    201: WorkQueueItem;
+};
+
+export type AddWorkQueueItemResponse = AddWorkQueueItemResponses[keyof AddWorkQueueItemResponses];
+
+export type UpdateWorkQueueItemData = {
+    body: UpdateWorkQueueItemRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        threadId: string;
+        /**
+         * Work queue item identifier.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/threads/{threadId}/work-queue/items/{itemId}';
+};
+
+export type UpdateWorkQueueItemErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type UpdateWorkQueueItemError = UpdateWorkQueueItemErrors[keyof UpdateWorkQueueItemErrors];
+
+export type UpdateWorkQueueItemResponses = {
+    /**
+     * Updated work queue item
+     */
+    200: WorkQueueItem;
+};
+
+export type UpdateWorkQueueItemResponse = UpdateWorkQueueItemResponses[keyof UpdateWorkQueueItemResponses];
+
+export type ReorderWorkQueueData = {
+    body: ReorderWorkQueueRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        threadId: string;
+    };
+    query?: never;
+    url: '/threads/{threadId}/work-queue/reorder';
+};
+
+export type ReorderWorkQueueErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ReorderWorkQueueError = ReorderWorkQueueErrors[keyof ReorderWorkQueueErrors];
+
+export type ReorderWorkQueueResponses = {
+    /**
+     * Reordered work queue
+     */
+    200: WorkQueue;
+};
+
+export type ReorderWorkQueueResponse = ReorderWorkQueueResponses[keyof ReorderWorkQueueResponses];
 
 export type ListProjectNotesData = {
     body?: never;

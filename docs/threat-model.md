@@ -2325,3 +2325,41 @@ Residual risks:
   CI workflows; a compromised workflow could steer a subagent during CI rework
   within its single-repository Capsule boundary. Operators can disable Project
   auto-rework or click **Stop auto-fix** on any Capsule.
+
+### Standing lead work queues (ADR 0071)
+
+A standing lead may hold one bounded work queue driven by pull request merges
+(ADR 0071). Controls and boundaries:
+
+- **No bypass of grant or unattended budgets.** Queue advancement never
+  updates `coordination_grants.last_operator_at`. When a grant lapses past
+  `unattendedLimit`, is revoked, hits its rolling 24-hour spawn cap, or hits
+  `--max-live-capsules`, queue dispatch stops. Effective concurrency is always
+  `min(queue.maxConcurrent, grant.maxLiveCapsules)`.
+- **Human-only merge gate and failure circuit breaker.** Meridian never merges
+  pull requests; items advance to `done` automatically only after a human
+  merges the pull request on GitHub. Repeated failures pause the queue
+  automatically after `failurePauseThreshold` consecutive failed items and
+  surface the lead in **Needs you** so a broken repository cannot burn budget.
+- **Hostile lead queue additions.** A prompt-injected lead can call
+  `meridian_queue_add`, so lead additions are bounded by a rolling per-grant
+  rate limit (32 per hour), queue size caps (at most 32 non-terminal items,
+  64 total), single-line title sanitization, prompt size limits (64 KiB),
+  and cycle rejection on `afterItemId`. Lead-added items record `createdBy =
+  "lead"` and remain subject to `spawnApproval`, `maxConcurrent`,
+  `unattendedLimit`, and operator pause.
+- **Encrypted prompts and content-free metadata.** Item prompts, optional
+  issue references, and harness/model overrides are sealed at rest with
+  AES-256-GCM under the installation key (AAD bound to item ID and Project
+  ID). Audit events and board summaries emit only identifiers, counts, and
+  state codes—never titles or prompts. Queue rows purge with their Project
+  and follow departed-member ownership transfer rules.
+
+Residual risks:
+
+- A prompt-injected lead that still has unattended time remaining on an
+  active, unpaused queue with `spawnApproval = "auto"` could enqueue and
+  dispatch follow-up tasks up to the grant's existing rolling 24-hour spawn
+  cap and `unattendedLimit`. Operators who want manual approval before each
+  queued task spawns can enable `spawnApproval = "operator"` or pause the
+  queue while brainstorming.

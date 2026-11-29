@@ -43,6 +43,7 @@ import {
   FilesIcon,
   GatewayIcon,
   GearIcon,
+  QueueIcon,
   MenuIcon,
   PinIcon,
   PlusIcon,
@@ -502,10 +503,13 @@ export function AppShell() {
   const subagentTab =
     Boolean(directCapsuleId) &&
     openSubagentIds(new URLSearchParams(location.search)).includes(sessionId);
-  const tabThreads = useQuery({ ...queries.threads(directCapsuleId), enabled: subagentTab });
+  const capsuleThreads = useQuery({
+    ...queries.threads(directCapsuleId),
+    enabled: Boolean(directCapsuleId),
+  });
   const tabLink = useLinkedSubagents(
     directCapsuleId,
-    subagentTab ? tabThreads.data?.items : undefined,
+    subagentTab ? capsuleThreads.data?.items : undefined,
     subagentTab ? [sessionId] : [],
   ).tabs[0];
   const onSubagentTab = Boolean(tabLink);
@@ -516,6 +520,19 @@ export function AppShell() {
       ? `Lead Capsule. ${tabName}'s Capsule was removed.`
       : `Subagent ${tabName}'s Capsule`
     : undefined;
+  const leadThreadId = useMemo(() => {
+    if (onSubagentTab) return undefined;
+    if (threadId && thread.data?.coordinationGrantId && !thread.data.parentThreadId) {
+      return thread.data.id;
+    }
+    if (!directCapsuleId) return undefined;
+    const list = capsuleThreads.data?.items ?? [];
+    const active =
+      (sessionId ? list.find((item) => item.id === sessionId) : undefined) ??
+      list.find((item) => item.state === "active") ??
+      list[0];
+    return active?.coordinationGrantId && !active.parentThreadId ? active.id : undefined;
+  }, [onSubagentTab, threadId, thread.data, directCapsuleId, capsuleThreads.data?.items, sessionId]);
 
   const visibleItems = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -1103,6 +1120,12 @@ export function AppShell() {
           <button type="button" className="tool-rail-expand" aria-label="Show Capsule tools" title="Show Capsule tools" onClick={() => openContext()}>
             <ChevronIcon />
           </button>
+          {leadThreadId && (
+            <button type="button" onClick={() => openContext("queue")}>
+              <QueueIcon />
+              Queue
+            </button>
+          )}
           <button type="button" onClick={() => openContext("changes")}>
             <ChangesIcon />
             Changes
@@ -1147,6 +1170,7 @@ export function AppShell() {
               session={sessionId}
               capabilities={capabilities.data}
               initialTab={contextTab}
+              leadThreadId={leadThreadId}
             />
           )}
         </>

@@ -48,6 +48,7 @@ const needsYouLabels: Record<NonNullable<BoardItem["needsYou"]>, string> = {
   ci_reconnect: "Can't read CI: Reconnect GitHub",
   ci_connect: "Connect GitHub to read CI",
   ci_unreadable: "Can't read CI for this repository",
+  queue_paused: "Work queue paused after failures",
 };
 
 export function boardFailure(item: BoardItem) {
