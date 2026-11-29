@@ -7,6 +7,12 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A subagent's reply after its report no longer carries the "After the
+  report · not sent to the lead" label. The "Reported to lead" row already
+  shows what the lead got.
+
 ## [0.21.0] - 2026-11-28
 
 ### Added
