@@ -395,6 +395,9 @@
   position: absolute;
   top: 0;
   right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
   opacity: 0;
   transition: opacity var(--duration-fast, 120ms) var(--ease-out, ease-out);
 }
@@ -402,6 +405,41 @@
 .chat-user .chat-message-actions {
   right: auto;
   left: 0;
+}
+
+.chat-message-time {
+  padding: 0 0.2rem;
+  color: var(--faint);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-copy-button {
+  display: inline-grid;
+  width: 1.65rem;
+  height: 1.65rem;
+  min-height: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  color: var(--faint);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.chat-copy-button svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.chat-copy-button:hover {
+  border-color: transparent;
+  color: var(--text);
+  background: var(--surface-hover);
+  box-shadow: none;
 }
 
 .chat-user:hover .chat-message-actions,

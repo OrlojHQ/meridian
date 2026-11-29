@@ -102,6 +102,11 @@ import { NotesToReview } from "../components/NotesToReview";
 import { useWorkingSet, type WorkingSetItem } from "./useWorkingSet";
 import { pinnableThread, setThreadPinned } from "./pins";
 import { requestedTool, WorkspaceContext, type ContextTab } from "./WorkspaceContext";
+import {
+  CapsuleToolsContext,
+  type CapsuleToolsActions,
+  type RequestedWorkspaceFile,
+} from "./capsuleToolsContext";
 import { ContextResizer, contextWidthStyle, readContextWidth } from "./ContextResizer";
 
 const pathID = (pathname: string, resource: string) => {
@@ -424,6 +429,9 @@ export function AppShell() {
   );
   // The tab a collapsed-rail button asked for. Undefined lets the route pick.
   const [contextTab, setContextTab] = useState<ContextTab>();
+  const [requestedTab, setRequestedTab] = useState<{ tab: ContextTab; nonce: number }>();
+  const [requestedFile, setRequestedFile] = useState<RequestedWorkspaceFile>();
+  const requestNonce = useRef(0);
   // The operator's chosen panel width in pixels. Undefined uses the default.
   const [contextWidth, setContextWidth] = useState(readContextWidth);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -571,8 +579,35 @@ export function AppShell() {
   const openContext = (tab?: ContextTab) => {
     toolsChoice.current = { route: toolsRouteKey, open: true };
     setContextTab(tab);
+    if (tab) {
+      requestNonce.current += 1;
+      setRequestedTab({ tab, nonce: requestNonce.current });
+    }
     setContextOpen(true);
   };
+  const capsuleToolsActions = useMemo<CapsuleToolsActions | undefined>(
+    () =>
+      capsuleId
+        ? {
+            openChanges: () => {
+              toolsChoice.current = { route: toolsRouteKey, open: true };
+              requestNonce.current += 1;
+              setContextTab("changes");
+              setRequestedTab({ tab: "changes", nonce: requestNonce.current });
+              setContextOpen(true);
+            },
+            openFile: (path: string, line?: number) => {
+              toolsChoice.current = { route: toolsRouteKey, open: true };
+              requestNonce.current += 1;
+              setContextTab("files");
+              setRequestedTab({ tab: "files", nonce: requestNonce.current });
+              setRequestedFile({ path, line, nonce: requestNonce.current });
+              setContextOpen(true);
+            },
+          }
+        : undefined,
+    [capsuleId, toolsRouteKey],
+  );
   const hideContext = () => {
     toolsChoice.current = { route: toolsRouteKey, open: false };
     setContextOpen(false);
@@ -1083,15 +1118,17 @@ export function AppShell() {
         {signInRequired && !location.pathname.startsWith("/ui/settings/account") ? (
           <AuthenticationState />
         ) : (
-          <Outlet
-            context={
-              {
-                openNewProject: () => setNewProjectOpen(true),
-                openDeleteProject: setDeleteProject,
-                openNewSession,
-              } satisfies ShellOutletContext
-            }
-          />
+          <CapsuleToolsContext.Provider value={capsuleToolsActions}>
+            <Outlet
+              context={
+                {
+                  openNewProject: () => setNewProjectOpen(true),
+                  openDeleteProject: setDeleteProject,
+                  openNewSession,
+                } satisfies ShellOutletContext
+              }
+            />
+          </CapsuleToolsContext.Provider>
         )}
       </main>
 
@@ -1170,6 +1207,8 @@ export function AppShell() {
               session={sessionId}
               capabilities={capabilities.data}
               initialTab={contextTab}
+              requestedTab={requestedTab}
+              requestedFile={requestedFile}
               leadThreadId={leadThreadId}
             />
           )}

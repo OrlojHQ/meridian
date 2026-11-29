@@ -736,6 +736,7 @@ button.blocker-peek-toggle {
 .markdown ul,
 .markdown ol,
 .markdown pre,
+.markdown .markdown-code,
 .markdown blockquote,
 .markdown .markdown-table {
   margin: 0 0 0.7rem;
@@ -770,10 +771,14 @@ button.blocker-peek-toggle {
 
 .markdown code {
   border-radius: var(--radius-sm);
-  padding: 0.08rem 0.3rem;
+  padding: 0.08rem 0.34rem;
   background: var(--surface-subtle);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.86em;
+}
+
+.markdown :not(pre) > code {
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
 .markdown pre {
@@ -785,7 +790,7 @@ button.blocker-peek-toggle {
   border-radius: var(--radius-md);
   padding: 0.65rem 0.8rem;
   background: var(--surface-subtle);
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre;
   overflow-wrap: normal;
 }
@@ -794,6 +799,77 @@ button.blocker-peek-toggle {
   padding: 0;
   background: transparent;
   font-size: 0.78rem;
+}
+
+.markdown-code {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-subtle);
+}
+
+.markdown-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem 0.1rem 0.85rem;
+}
+
+.markdown-code-lang {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  user-select: none;
+}
+
+.markdown-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.markdown-code-action {
+  display: inline-grid;
+  width: 1.65rem;
+  height: 1.65rem;
+  min-height: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  color: var(--faint);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.markdown-code-action svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.markdown-code-action:hover,
+.markdown-code-action[aria-pressed="true"] {
+  border-color: transparent;
+  color: var(--text);
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.markdown-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0.5rem 0.85rem 0.8rem;
+  background: transparent;
+}
+
+.markdown-code.is-wrapped pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .markdown blockquote {
@@ -828,6 +904,38 @@ button.blocker-peek-toggle {
 
 .markdown-unsafe-link {
   text-decoration: underline dotted;
+}
+
+button.markdown-file-link {
+  display: inline;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 0.16em;
+  overflow-wrap: anywhere;
+}
+
+button.markdown-file-link:hover {
+  border-color: transparent;
+  color: var(--accent);
+  background: transparent;
+  box-shadow: none;
+  text-decoration-color: currentColor;
+}
+
+button.markdown-file-link code {
+  color: inherit;
 }
 
 .tool-group {
@@ -920,6 +1028,26 @@ button.tool-line:hover {
   white-space: nowrap;
 }
 
+.tool-live-label {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-group-count {
+  flex: none;
+  color: var(--faint);
+  font-size: 0.74rem;
+  font-weight: 450;
+}
+
+.tool-group-live .load-dot {
+  margin-top: 0;
+}
+
 .tool-group-meta {
   display: inline-flex;
   flex: none;
@@ -961,6 +1089,29 @@ button.tool-line:hover {
   transform: rotate(90deg);
 }
 
+.tool-detail-drawer {
+  display: grid;
+  gap: 0.4rem;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0.15rem 0 0.4rem 1.75rem;
+}
+
+.tool-detail-section {
+  display: grid;
+  gap: 0.2rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tool-detail-label {
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
 .tool-output {
   max-width: 100%;
   min-width: 0;
@@ -976,6 +1127,66 @@ button.tool-line:hover {
   overflow-wrap: anywhere;
 }
 
+.tool-detail-drawer .tool-output {
+  margin: 0;
+}
+
+.tool-input {
+  max-height: 10rem;
+  color: var(--muted);
+}
+
+.tool-mini-diff {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.tool-mini-diff-path {
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  padding: 0.28rem 0.65rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-mini-diff-lines {
+  max-height: 15rem;
+  margin: 0;
+  overflow: auto;
+  padding: 0.35rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.tool-diff-line {
+  display: block;
+  min-width: max-content;
+  padding: 0 0.65rem;
+}
+
+.tool-diff-line.is-add {
+  color: var(--text);
+  background: var(--diff-add-bg);
+}
+
+.tool-diff-line.is-del {
+  color: var(--text);
+  background: var(--diff-delete-bg);
+}
+
+.tool-diff-line.is-ctx {
+  color: var(--faint);
+}
+
 .thought-body {
   max-width: 100%;
   min-width: 0;
@@ -989,8 +1200,40 @@ button.tool-line:hover {
   background: var(--surface-subtle);
   font-size: 0.76rem;
   line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.thought-body .markdown {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.thought-body .markdown p,
+.thought-body .markdown ul,
+.thought-body .markdown ol,
+.thought-body .markdown pre,
+.thought-body .markdown .markdown-code,
+.thought-body .markdown blockquote {
+  margin: 0 0 0.45rem;
+}
+
+.thought-body .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.thought-body .markdown strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.thought-body .markdown h1,
+.thought-body .markdown h2,
+.thought-body .markdown h3,
+.thought-body .markdown h4 {
+  margin: 0.6rem 0 0.3rem;
+  color: var(--text);
+  font-size: 0.8rem;
 }
 
 .thought-body-root {
@@ -998,6 +1241,40 @@ button.tool-line:hover {
   border: 0;
   border-left: 1px solid var(--border);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.turn-changes-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.55rem;
+  margin: 0.2rem 0 0.1rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  color: var(--muted);
+  background: var(--surface-subtle);
+  box-shadow: none;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+button.turn-changes-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.turn-changes-chip svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: none;
+}
+
+.turn-changes-chip .diff-file-stats {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .spinner {
@@ -1450,15 +1727,28 @@ button.tool-line:hover {
   position: absolute;
   bottom: 0.75rem;
   left: 50%;
-  min-height: 1.8rem;
-  border-color: var(--border-strong);
+  display: inline-grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  min-height: 0;
+  place-items: center;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  padding: 0.25rem 0.8rem;
-  color: var(--text);
+  padding: 0;
+  color: var(--muted);
   background: var(--surface-raised);
-  box-shadow: 0 2px 8px rgb(28 33 29 / 14%);
-  font-size: 0.72rem;
+  box-shadow: 0 2px 10px rgb(28 33 29 / 16%);
   transform: translateX(-50%);
+}
+
+.chat-jump svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.chat-jump:hover {
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .raw-events {
@@ -2679,6 +2969,16 @@ button.tool-line:hover {
 
 .code-row:hover {
   background: var(--surface-hover);
+}
+
+.code-row.is-highlighted {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.code-row.is-highlighted .code-gutter {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--app-bg));
+  font-weight: 600;
 }
 
 .code-gutter {

@@ -26,8 +26,9 @@ import {
 } from "../components/composerDelivery";
 import { buildThreadChat } from "../components/threadChat";
 import { latestThreadModels } from "../components/threadModels";
-import { safeLinkTarget, ThreadMarkdown } from "../components/ThreadMarkdown";
+import { safeLinkTarget, safeWorkspaceFileTarget, ThreadMarkdown } from "../components/ThreadMarkdown";
 import { ThreadDetail } from "../components/Threads";
+import { CapsuleToolsContext, type CapsuleToolsActions } from "../shell/capsuleToolsContext";
 import { reportedScreenshotTranscript, transcript } from "./threadFixtures";
 
 const thread: Thread = {
@@ -57,7 +58,11 @@ function installComposerCss() {
   document.head.append(style);
 }
 
-function renderThread(blocks: ThreadBlock[], value: Thread = thread) {
+function renderThread(
+  blocks: ThreadBlock[],
+  value: Thread = thread,
+  capsuleTools?: CapsuleToolsActions,
+) {
   vi.spyOn(api, "thread").mockResolvedValue(value);
   // A Thread Capsule: no launcher harness, so Start fresh is offered.
   vi.spyOn(api, "capsule").mockResolvedValue({
@@ -92,9 +97,11 @@ function renderThread(blocks: ThreadBlock[], value: Thread = thread) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/ui/threads/thread-1"]}>
-        <Routes>
-          <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
-        </Routes>
+        <CapsuleToolsContext.Provider value={capsuleTools}>
+          <Routes>
+            <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+          </Routes>
+        </CapsuleToolsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -267,30 +274,36 @@ describe("Thread chat view", () => {
     expect(screen.getByText("README.md", { selector: "pre" })).toBeInTheDocument();
   });
 
-  it("keeps tool bursts collapsed from the first call across live tool and thinking transitions", async () => {
+  it("keeps tool bursts collapsed from the first call in a single live row without duplicating status", async () => {
     const t = transcript();
     t.user("investigate issue");
     t.status("running");
     const user = userEvent.setup();
-    renderThread([...t.blocks]);
+    const view = renderThread([...t.blocks]);
     await screen.findByText("investigate issue");
 
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "frontend/src/App.tsx" }))));
-    const toggle = await screen.findByRole("button", { name: /Running 1 tool/ });
+    const toggle = await screen.findByRole("button", { name: /Reading App\.tsx.*1 tool/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Reading App.tsx");
     expect(screen.getByRole("status")).toHaveTextContent("Reading App.tsx");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
-    // When a tool finishes while the turn is still working, the group stays
-    // stably active and collapsed rather than flapping between Ran/Running or
-    // popping open on the next tool_start.
+    // When a tool finishes while the turn is still working, the single live row
+    // transitions cleanly to Thinking… · 1 tool without duplicating status rows
+    // or popping open on the next tool_start.
     act(() => pushBlock(t.result("t1", "export function App() {}")));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Thinking…"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Running 1 tool");
+    expect(toggle).toHaveTextContent("Thinking…");
+    expect(toggle).toHaveTextContent("1 tool");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
-    act(() => pushBlock(t.tool("t2", "grep", JSON.stringify({ pattern: "tool-group" }))));
-    await waitFor(() => expect(toggle).toHaveTextContent("Running 2 tools"));
+    act(() =>
+      pushBlock(
+        t.tool("t2", "grep", `Run grep\n${JSON.stringify({ pattern: "tool-group" })}`),
+      ),
+    );
+    await waitFor(() => expect(toggle).toHaveTextContent("2 tools"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent("Searching tool-group");
     expect(screen.getByRole("status")).toHaveTextContent("Searching tool-group");
@@ -298,11 +311,12 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.result("t2", "features.css:833")));
     act(() => pushBlock(t.final("a1", "Found the root cause.")));
     act(() => pushBlock(t.status("idle")));
-    await waitFor(() => expect(toggle).toHaveTextContent("Ran 2 tools"));
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Ran 2 tools/ })).toBeInTheDocument());
+    const settled = screen.getByRole("button", { name: /Ran 2 tools/ });
+    expect(settled).toHaveAttribute("aria-expanded", "false");
 
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(settled);
+    expect(settled).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("read_file")).toBeInTheDocument();
     expect(screen.getByText("grep")).toBeInTheDocument();
   });
@@ -316,10 +330,10 @@ describe("Thread chat view", () => {
     await screen.findByText("check css");
 
     act(() => pushBlock(t.thoughtDelta("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
-    const toggle = await screen.findByRole("button", { name: /Thinking/ });
+    const toggle = await screen.findByRole("button", { name: /Inspecting tool CSS/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Inspecting tool CSS");
     expect(screen.getByRole("status")).toHaveTextContent("Inspecting tool CSS");
+    expect(view.container.querySelector(".chat-working")).toBeNull();
 
     act(() => pushBlock(t.thought("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "styles/features.css" }))));
@@ -357,7 +371,8 @@ describe("Thread chat view", () => {
     expect(screen.queryByText("Considering the simplest answer.")).not.toBeInTheDocument();
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Considering the simplest answer.")).toHaveClass("thought-body");
+    const thoughtText = await screen.findByText("Considering the simplest answer.");
+    expect(thoughtText.closest(".thought-body")).not.toBeNull();
   });
 
   it("shows a subagent's report as text without an after-report warning label", async () => {
@@ -1565,5 +1580,127 @@ describe("Thread markdown", () => {
     expect(safeLinkTarget("/ui/threads")).toBeUndefined();
     expect(safeLinkTarget("#fn-1")).toBeUndefined();
     expect(safeLinkTarget(undefined)).toBeUndefined();
+  });
+
+  it("parses safe workspace file targets and rejects traversal or app routes", () => {
+    expect(safeWorkspaceFileTarget("frontend/src/App.tsx:42")).toEqual({
+      path: "frontend/src/App.tsx",
+      line: 42,
+    });
+    expect(safeWorkspaceFileTarget("file:///workspace/internal/app/threads.go#L10-L20")).toEqual({
+      path: "internal/app/threads.go",
+      line: 10,
+    });
+    expect(safeWorkspaceFileTarget("README.md")).toEqual({
+      path: "README.md",
+      line: undefined,
+    });
+    expect(safeWorkspaceFileTarget("../etc/passwd")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("file:///etc/passwd")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("/ui/threads")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("/api/v1/threads")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("javascript:alert(1)")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("#fn-1")).toBeUndefined();
+    expect(safeWorkspaceFileTarget("notes")).toBeUndefined();
+  });
+
+  it("opens clickable workspace file links in the Capsule Files pane", async () => {
+    const openFile = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <CapsuleToolsContext.Provider value={{ openChanges: vi.fn(), openFile }}>
+        <ThreadMarkdown text="Check [App.tsx](frontend/src/App.tsx:42) and [threads.go](file:///workspace/internal/app/threads.go#L18)." />
+      </CapsuleToolsContext.Provider>,
+    );
+
+    const appLink = await screen.findByRole("button", { name: "App.tsx" });
+    await user.click(appLink);
+    expect(openFile).toHaveBeenCalledWith("frontend/src/App.tsx", 42);
+
+    const goLink = screen.getByRole("button", { name: "threads.go" });
+    await user.click(goLink);
+    expect(openFile).toHaveBeenCalledWith("internal/app/threads.go", 18);
+  });
+
+  it("shows a one-click copy button and timestamp on messages", async () => {
+    const t = transcript();
+    t.user("ping");
+    t.status("running");
+    t.final("a1", "Use `make test` to verify.");
+    t.status("idle");
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    renderThread(t.blocks);
+
+    await screen.findByText("make test");
+    const copyButtons = screen.getAllByRole("button", { name: "Copy message" });
+    expect(copyButtons.length).toBeGreaterThanOrEqual(2);
+    expect(document.querySelectorAll(".chat-message-time").length).toBeGreaterThanOrEqual(2);
+
+    await user.click(copyButtons[1]);
+    expect(writeText).toHaveBeenCalledWith("Use `make test` to verify.");
+    expect(await screen.findByRole("button", { name: "Copied message" })).toBeInTheDocument();
+  });
+
+  it("renders markdown inside expanded thought blocks", async () => {
+    const t = transcript();
+    t.user("explain");
+    t.status("running");
+    t.thought("th-1", "Check **ThreadMarkdown** and `safeLinkTarget`.");
+    t.final("a1", "Done.");
+    t.status("idle");
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+
+    const toggle = await screen.findByRole("button", { name: /^Thought/ });
+    await user.click(toggle);
+    const strong = await screen.findByText("ThreadMarkdown");
+    expect(strong.tagName).toBe("STRONG");
+    expect(strong.closest(".thought-body")).not.toBeNull();
+    expect(screen.getByText("safeLinkTarget").tagName).toBe("CODE");
+  });
+
+  it("humanizes tool rows, shows mini-diffs and input/output drawers, and offers a turn file-change chip", async () => {
+    const t = transcript();
+    t.user("fix greeting");
+    t.status("running");
+    t.tool(
+      "t1",
+      "edit_file",
+      JSON.stringify({
+        file_path: "frontend/src/App.tsx",
+        old_string: "const title = 'old';",
+        new_string: "const title = 'new';\nconst subtitle = 'ready';",
+      }),
+    );
+    t.result("t1", "Updated frontend/src/App.tsx");
+    t.tool("t2", "bash", JSON.stringify({ command: "go test ./internal/webui" }));
+    t.result("t2", "ok  github.com/OrlojHQ/meridian/internal/webui");
+    t.final("a1", "Updated the greeting.");
+    t.status("idle");
+
+    const openChanges = vi.fn();
+    const user = userEvent.setup();
+    renderThread(t.blocks, thread, { openChanges, openFile: vi.fn() });
+
+    const changesChip = await screen.findByRole("button", { name: /1 file changed/ });
+    expect(changesChip).toHaveTextContent("+2");
+    expect(changesChip).toHaveTextContent("−1");
+    await user.click(changesChip);
+    expect(openChanges).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Ran 2 tools/ }));
+    const editRow = screen.getByRole("button", { name: /edit_file.*frontend\/src\/App\.tsx/ });
+    await user.click(editRow);
+    const diff = screen.getByLabelText("Diff for frontend/src/App.tsx");
+    expect(diff).toHaveTextContent("- const title = 'old';");
+    expect(diff).toHaveTextContent("+ const title = 'new';");
+    expect(diff).toHaveTextContent("+ const subtitle = 'ready';");
+    expect(screen.getByText("Updated frontend/src/App.tsx")).toBeInTheDocument();
+
+    const bashRow = screen.getByRole("button", { name: /bash.*go test \.\/internal\/webui/ });
+    await user.click(bashRow);
+    expect(screen.getByText("Input")).toBeInTheDocument();
+    expect(screen.getByText(/ok\s+github\.com\/OrlojHQ\/meridian\/internal\/webui/)).toBeInTheDocument();
   });
 });

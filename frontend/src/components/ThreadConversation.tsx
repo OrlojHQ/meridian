@@ -47,6 +47,7 @@ import {
   type WorkStep,
 } from "./threadChat";
 import { harnessName } from "../shell/capsuleActivity";
+import { useCapsuleTools } from "../shell/capsuleToolsContext";
 import { ActivityDot, ProgressBar } from "./ui/loading";
 import {
   filterSlashEntries,
@@ -64,12 +65,18 @@ import { ThreadModelPicker } from "./ThreadModelPicker";
 import { latestThreadModels, type ThreadModels } from "./threadModels";
 import { ThreadPlanCard } from "./ThreadPlanCard";
 import {
-  extractThoughtHeading,
   formatElapsed,
   formatToolFocus,
   thoughtPreview,
 } from "./threadPlan";
 import {
+  formatToolRowSummary,
+  parseToolDetails,
+  summarizeTurnFileChanges,
+} from "./toolPresentation";
+import {
+  ArrowDownIcon,
+  ChangesIcon,
   CheckIcon,
   ChevronIcon,
   CloseIcon,
@@ -100,11 +107,21 @@ function toolIcon(name: string) {
 function ToolRow({ call }: { call: ToolCall }) {
   const [open, setOpen] = useState(false);
   const outputId = useId();
+  const displaySummary = useMemo(
+    () => formatToolRowSummary(call.name, call.summary),
+    [call.name, call.summary],
+  );
+  const details = useMemo(
+    () => parseToolDetails(call.name, call.summary),
+    [call.name, call.summary],
+  );
+  const expandable = Boolean(call.output || details.diff || details.input);
+  const showOutputLabel = Boolean((details.diff || details.input) && call.output);
   const label = (
     <>
       <span className="tool-icon">{toolIcon(call.name)}</span>
       <span className="tool-name">{call.name}</span>
-      {call.summary && <span className="tool-summary">{call.summary}</span>}
+      {displaySummary && <span className="tool-summary">{displaySummary}</span>}
       <span className={`tool-state ${call.state}`}>
         {call.state === "running" && <span className="spinner" aria-hidden="true" />}
         {call.state === "done" && <CheckIcon />}
@@ -117,7 +134,7 @@ function ToolRow({ call }: { call: ToolCall }) {
   );
   return (
     <li className="tool-row">
-      {call.output ? (
+      {expandable ? (
         <>
           <button
             type="button"
@@ -130,9 +147,43 @@ function ToolRow({ call }: { call: ToolCall }) {
             <ChevronIcon className="tool-chevron" />
           </button>
           {open && (
-            <pre id={outputId} className="tool-output">
-              {call.output}
-            </pre>
+            <div id={outputId} className="tool-detail-drawer">
+              {details.diff && (
+                <div className="tool-mini-diff" aria-label={details.diff.path ? `Diff for ${details.diff.path}` : "Tool edit diff"}>
+                  {details.diff.path && (
+                    <div className="tool-mini-diff-path">{details.diff.path}</div>
+                  )}
+                  <pre className="tool-mini-diff-lines">
+                    {details.diff.lines.map((line, index) => (
+                      <span key={index} className={`tool-diff-line is-${line.kind}`}>
+                        {line.kind === "add" ? "+ " : line.kind === "del" ? "- " : ""}
+                        {line.text}
+                        {"\n"}
+                      </span>
+                    ))}
+                    {details.diff.truncated && (
+                      <span className="tool-diff-line is-ctx">… diff truncated …</span>
+                    )}
+                  </pre>
+                </div>
+              )}
+              {!details.diff && details.input && (
+                <div className="tool-detail-section">
+                  <span className="tool-detail-label">Input</span>
+                  <pre className="tool-output tool-input">{details.input}</pre>
+                </div>
+              )}
+              {call.output && (
+                showOutputLabel ? (
+                  <div className="tool-detail-section">
+                    <span className="tool-detail-label">Output</span>
+                    <pre className="tool-output">{call.output}</pre>
+                  </div>
+                ) : (
+                  <pre className="tool-output">{call.output}</pre>
+                )
+              )}
+            </div>
           )}
         </>
       ) : (
@@ -264,48 +315,39 @@ function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
       </button>
       {open && (
         <div id={bodyId} className="thought-body">
-          {entry.text}
+          <Suspense fallback={<div className="markdown plain">{entry.text}</div>}>
+            <ThreadMarkdown text={entry.text} />
+          </Suspense>
         </div>
       )}
     </li>
   );
 }
 
-function activeGroupDetail(calls: ToolCall[], steps: WorkStep[], active: boolean) {
-  if (active) {
-    for (let index = calls.length - 1; index >= 0; index -= 1) {
-      if (calls[index].state === "running") {
-        return formatToolFocus(calls[index].name, calls[index].summary);
-      }
-    }
-    for (let index = steps.length - 1; index >= 0; index -= 1) {
-      const step = steps[index];
-      if (step.kind === "thought" && step.streaming) {
-        const heading = extractThoughtHeading(step.text);
-        if (heading) return heading;
-        return calls.length > 0 ? "Thinking…" : undefined;
-      }
-    }
-    return calls.length > 0 ? "Thinking…" : undefined;
-  }
-  if (calls.length === 1) {
-    return formatToolFocus(calls[0].name, calls[0].summary);
-  }
-  return undefined;
-}
+type LiveToolStatus = {
+  label: string;
+  elapsed: string;
+};
 
 function ToolGroup({
   calls,
   steps,
   active,
+  liveStatus,
 }: {
   calls: ToolCall[];
   steps: WorkStep[];
   active: boolean;
+  liveStatus?: LiveToolStatus;
 }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
+  const capsuleTools = useCapsuleTools();
   const duration = active ? "" : workGroupDuration(steps);
+  const fileChanges = useMemo(
+    () => (active ? undefined : summarizeTurnFileChanges(calls)),
+    [active, calls],
+  );
   const thoughtOnly = calls.length === 0;
   const label = thoughtOnly
     ? active
@@ -313,41 +355,65 @@ function ToolGroup({
       : "Thought"
     : active
       ? calls.length === 1
-        ? "Running 1 tool"
-        : `Running ${calls.length} tools`
+        ? "1 tool"
+        : `${calls.length} tools`
       : calls.length === 1
         ? "Ran 1 tool"
         : `Ran ${calls.length} tools`;
-  const detail = activeGroupDetail(calls, steps, active);
+  const detail = !active && calls.length === 1 ? formatToolFocus(calls[0].name, calls[0].summary) : undefined;
   const singleThought = steps.length === 1 && steps[0].kind === "thought" ? steps[0] : undefined;
 
   return (
     <div className={`tool-group${active ? " active" : ""}`}>
-      <button
-        type="button"
-        className="tool-line tool-group-toggle"
-        aria-expanded={expanded}
-        aria-controls={panelId}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="tool-icon">
-          {thoughtOnly ? <ThoughtIcon /> : <ToolIcon />}
-        </span>
-        <span className="tool-name">{label}</span>
-        {detail && <span className="tool-group-detail">{detail}</span>}
-        <span className="tool-group-meta">
-          {active ? (
-            <span className="spinner" aria-hidden="true" />
-          ) : (
-            duration && <span className="chat-elapsed">{duration}</span>
+      {liveStatus ? (
+        <button
+          type="button"
+          className="tool-line tool-group-toggle tool-group-live"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className="tool-icon">
+            <ActivityDot />
+          </span>
+          <span className="tool-live-label" role="status">
+            <span className="shimmer">{liveStatus.label}</span>
+          </span>
+          {calls.length > 0 && (
+            <span className="tool-group-count">
+              · {calls.length === 1 ? "1 tool" : `${calls.length} tools`}
+            </span>
           )}
-          <ChevronIcon className="tool-chevron" />
-        </span>
-      </button>
+          <span className="tool-group-meta">
+            {liveStatus.elapsed && <span className="chat-elapsed">{liveStatus.elapsed}</span>}
+            <ChevronIcon className="tool-chevron" />
+          </span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="tool-line tool-group-toggle"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className="tool-icon">
+            {thoughtOnly ? <ThoughtIcon /> : <ToolIcon />}
+          </span>
+          <span className="tool-name">{label}</span>
+          {detail && <span className="tool-group-detail">{detail}</span>}
+          <span className="tool-group-meta">
+            {duration && <span className="chat-elapsed">{duration}</span>}
+            <ChevronIcon className="tool-chevron" />
+          </span>
+        </button>
+      )}
       {expanded &&
         (singleThought ? (
           <div id={panelId} className="thought-body thought-body-root">
-            {singleThought.text}
+            <Suspense fallback={<div className="markdown plain">{singleThought.text}</div>}>
+              <ThreadMarkdown text={singleThought.text} />
+            </Suspense>
           </div>
         ) : (
           <ul id={panelId} className="tool-rows">
@@ -360,6 +426,45 @@ function ToolGroup({
             )}
           </ul>
         ))}
+      {fileChanges && (
+        capsuleTools ? (
+          <button
+            type="button"
+            className="turn-changes-chip"
+            title={fileChanges.files.join(", ")}
+            onClick={capsuleTools.openChanges}
+          >
+            <ChangesIcon />
+            <span>
+              {fileChanges.files.length === 1
+                ? "1 file changed"
+                : `${fileChanges.files.length} files changed`}
+            </span>
+            {(fileChanges.additions > 0 || fileChanges.deletions > 0) && (
+              <span className="diff-file-stats">
+                {fileChanges.additions > 0 && <i className="additions">+{fileChanges.additions}</i>}
+                {fileChanges.deletions > 0 && <i className="deletions">−{fileChanges.deletions}</i>}
+              </span>
+            )}
+            <ChevronIcon className="tool-chevron" />
+          </button>
+        ) : (
+          <div className="turn-changes-chip" title={fileChanges.files.join(", ")}>
+            <ChangesIcon />
+            <span>
+              {fileChanges.files.length === 1
+                ? "1 file changed"
+                : `${fileChanges.files.length} files changed`}
+            </span>
+            {(fileChanges.additions > 0 || fileChanges.deletions > 0) && (
+              <span className="diff-file-stats">
+                {fileChanges.additions > 0 && <i className="additions">+{fileChanges.additions}</i>}
+                {fileChanges.deletions > 0 && <i className="deletions">−{fileChanges.deletions}</i>}
+              </span>
+            )}
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -517,12 +622,14 @@ export function ChatEntry({
   item,
   thread,
   links,
+  liveToolStatus,
   onAnswered,
   onConflict,
 }: {
   item: ChatItem;
   thread: Thread;
   links: readonly ThreadLink[];
+  liveToolStatus?: LiveToolStatus;
   onAnswered: (id: string, answer: string) => void;
   onConflict: () => Promise<void>;
 }) {
@@ -554,7 +661,7 @@ export function ChatEntry({
             )}
             {item.text}
           </div>
-          <MessageNoteActions thread={thread} text={item.text} />
+          <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
         </li>
       );
     case "subagent_reports":
@@ -569,13 +676,20 @@ export function ChatEntry({
           <Suspense fallback={<div className="markdown plain">{item.text}</div>}>
             <ThreadMarkdown text={item.text} />
           </Suspense>
-          {!item.streaming && <MessageNoteActions thread={thread} text={item.text} />}
+          {!item.streaming && (
+            <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
+          )}
         </li>
       );
     case "tools":
       return (
         <li className="chat-tools">
-          <ToolGroup calls={item.calls} steps={item.steps} active={item.active} />
+          <ToolGroup
+            calls={item.calls}
+            steps={item.steps}
+            active={item.active}
+            liveStatus={liveToolStatus}
+          />
         </li>
       );
     case "plan":
@@ -1328,6 +1442,14 @@ export function ThreadConversation({
         ? "Thinking…"
         : label;
   const elapsedText = formatElapsed(elapsedSeconds);
+  const mergedLiveKey =
+    chat.activity === "working" &&
+    !chat.livePlan &&
+    focusLabel &&
+    lastItem?.kind === "tools" &&
+    lastItem.active
+      ? lastItem.key
+      : undefined;
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
   const addFilesRef = useRef<(files: File[]) => void>(() => undefined);
   const [dropOver, setDropOver] = useState(false);
@@ -1368,6 +1490,11 @@ export function ThreadConversation({
                     item={item}
                     thread={thread}
                     links={subagents}
+                    liveToolStatus={
+                      mergedLiveKey === item.key && focusLabel
+                        ? { label: focusLabel, elapsed: elapsedText }
+                        : undefined
+                    }
                     onAnswered={onAnswered}
                     onConflict={onRefresh}
                   />
@@ -1377,7 +1504,7 @@ export function ThreadConversation({
                     <ThreadPlanCard plan={chat.livePlan} active />
                   </li>
                 )}
-                {focusLabel && (
+                {focusLabel && !mergedLiveKey && (
                   <li className="chat-working" role="status">
                     <span className="chat-working-label">
                       <ActivityDot />
@@ -1395,8 +1522,14 @@ export function ThreadConversation({
           </div>
         </div>
         {scroll.away && (
-          <button type="button" className="chat-jump" onClick={scroll.jump}>
-            Jump to latest
+          <button
+            type="button"
+            className="chat-jump"
+            aria-label="Jump to latest"
+            title="Jump to latest"
+            onClick={scroll.jump}
+          >
+            <ArrowDownIcon />
           </button>
         )}
       </div>

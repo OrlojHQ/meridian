@@ -1,9 +1,10 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { normalizeAPIError } from "../api/client";
 import type { WorkspaceFileEntry } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
+import type { RequestedWorkspaceFile } from "../shell/capsuleToolsContext";
 import { CodeViewer } from "./SyntaxCode";
 import { ChevronIcon } from "./ui/Icons";
 
@@ -58,13 +59,24 @@ const ordered = (items: WorkspaceFileEntry[]) => [
 export function WorkspaceFileTree({
   capsuleId,
   selected,
+  initialExpanded,
   onOpen,
 }: {
   capsuleId: string;
   selected: string;
+  initialExpanded?: string[];
   onOpen: (path: string) => void;
 }) {
-  const [expanded, setExpanded] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>(() => initialExpanded ?? []);
+  const expandedKey = (initialExpanded ?? []).join("\n");
+  useEffect(() => {
+    if (!expandedKey) return;
+    const needed = expandedKey.split("\n");
+    setExpanded((current) => {
+      const missing = needed.filter((dir) => !current.includes(dir));
+      return missing.length > 0 ? [...current, ...missing] : current;
+    });
+  }, [expandedKey]);
   const [active, setActive] = useState("");
   const items = useRef(new Map<string, HTMLLIElement>());
   const directories = useMemo(() => ["", ...expanded], [expanded]);
@@ -236,10 +248,34 @@ export function WorkspaceFileTree({
   );
 }
 
-export function WorkspaceFiles({ capsuleId }: { capsuleId: string }) {
+function ancestorDirectories(path: string): string[] {
+  const parts = path.split("/").filter(Boolean);
+  const dirs: string[] = [];
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    dirs.push(parts.slice(0, index + 1).join("/"));
+  }
+  return dirs;
+}
+
+export function WorkspaceFiles({
+  capsuleId,
+  requestedFile,
+}: {
+  capsuleId: string;
+  requestedFile?: RequestedWorkspaceFile;
+}) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState("");
-  const content = useQuery(queries.workspaceFile(capsuleId, selected));
+  const [selected, setSelected] = useState(() => requestedFile?.path ?? "");
+  const [handledNonce, setHandledNonce] = useState(() => requestedFile?.nonce ?? 0);
+  if (requestedFile && requestedFile.nonce !== handledNonce) {
+    setHandledNonce(requestedFile.nonce);
+    setSelected(requestedFile.path);
+  }
+  const activeSelected =
+    requestedFile && requestedFile.nonce !== handledNonce ? requestedFile.path : selected;
+  const highlightLine =
+    requestedFile && requestedFile.path === activeSelected ? requestedFile.line : undefined;
+  const content = useQuery(queries.workspaceFile(capsuleId, activeSelected));
   const text = content.data
     ? decodeWorkspaceText(content.data.content)
     : undefined;
@@ -251,7 +287,7 @@ export function WorkspaceFiles({ capsuleId }: { capsuleId: string }) {
   return (
     <div className="context-files">
       <div className="context-file-toolbar">
-        <span className="mono">/{selected}</span>
+        <span className="mono">/{activeSelected}</span>
         <button type="button" className="text-button" onClick={() => void refresh()}>
           Refresh
         </button>
@@ -260,12 +296,13 @@ export function WorkspaceFiles({ capsuleId }: { capsuleId: string }) {
         <div className="context-file-tree">
           <WorkspaceFileTree
             capsuleId={capsuleId}
-            selected={selected}
+            selected={activeSelected}
+            initialExpanded={ancestorDirectories(activeSelected)}
             onOpen={setSelected}
           />
         </div>
         <div className="context-file-viewer" aria-live="polite">
-          {!selected ? (
+          {!activeSelected ? (
             <p className="tool-empty">Select a text file.</p>
           ) : content.isPending ? (
             <p className="tool-loading" role="status">Loading file…</p>
@@ -274,7 +311,7 @@ export function WorkspaceFiles({ capsuleId }: { capsuleId: string }) {
           ) : text === undefined ? (
             <p className="tool-empty">Binary content is unsupported.</p>
           ) : (
-            <CodeViewer content={text} path={selected} />
+            <CodeViewer content={text} path={activeSelected} highlightLine={highlightLine} />
           )}
         </div>
       </div>

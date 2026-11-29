@@ -257,13 +257,16 @@ export function formatToolFocus(name: string, summary: string): string | undefin
   if (!cleanName) return undefined;
   const cleanSummary = safeInline(summary).trim();
   if (!cleanSummary) return `Running ${cleanName}`;
-  if (cleanSummary.startsWith("{")) {
+  if (cleanSummary.includes("{")) {
     const parsed = extractJSONObject(summary);
     if (parsed) {
       const human = summarizeToolJSON(cleanName, parsed);
       if (human) return human.length > 88 ? `${human.slice(0, 87)}…` : human;
+      const beforeBrace = cleanSummary.slice(0, cleanSummary.indexOf("{")).trim();
+      if (beforeBrace) return beforeBrace.length > 88 ? `${beforeBrace.slice(0, 87)}…` : beforeBrace;
+      return `Running ${cleanName}`;
     }
-    return `Running ${cleanName}`;
+    if (cleanSummary.startsWith("{")) return `Running ${cleanName}`;
   }
   if (cleanSummary.startsWith("[")) {
     return `Running ${cleanName}`;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useDarkTheme } from "./ui/theme";
 
@@ -56,6 +56,52 @@ export function syntaxHighlighter() {
     return highlighter as SyntaxHighlighter;
   });
   return highlighterPromise;
+}
+
+export function languageForFence(fence?: string): string | undefined {
+  if (!fence) return undefined;
+  const normalized = fence.trim().toLowerCase();
+  const byFence: Record<string, string> = {
+    js: "javascript",
+    javascript: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    ts: "typescript",
+    typescript: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    jsx: "jsx",
+    tsx: "tsx",
+    json: "json",
+    jsonc: "json",
+    yaml: "yaml",
+    yml: "yaml",
+    md: "markdown",
+    markdown: "markdown",
+    mdx: "markdown",
+    html: "html",
+    htm: "html",
+    css: "css",
+    scss: "scss",
+    go: "go",
+    golang: "go",
+    rs: "rust",
+    rust: "rust",
+    py: "python",
+    python: "python",
+    sh: "shellscript",
+    bash: "shellscript",
+    zsh: "shellscript",
+    shell: "shellscript",
+    shellscript: "shellscript",
+    sql: "sql",
+    docker: "docker",
+    dockerfile: "docker",
+    toml: "toml",
+    xml: "xml",
+    svg: "xml",
+  };
+  return byFence[normalized];
 }
 
 export function languageForPath(path: string): string | undefined {
@@ -127,10 +173,12 @@ export function SyntaxTokenLine({
 export function CodeViewer({
   content,
   path,
+  highlightLine,
   maxHighlightedLines = 2_000,
 }: {
   content: string;
   path: string;
+  highlightLine?: number;
   maxHighlightedLines?: number;
 }) {
   const lines = useMemo(
@@ -140,6 +188,13 @@ export function CodeViewer({
   const language = languageForPath(path);
   const dark = useDarkTheme();
   const [tokens, setTokens] = useState<HighlightToken[][]>();
+  const highlightedRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (highlightLine && highlightedRef.current) {
+      highlightedRef.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [highlightLine, path]);
 
   useEffect(() => {
     let active = true;
@@ -173,16 +228,25 @@ export function CodeViewer({
         </small>
       </header>
       <div className="code-rows" role="table" aria-label={`Source of ${path}`}>
-        {lines.map((line, index) => (
-          <div className="code-row" role="row" key={index}>
-            <span className="code-gutter" aria-hidden="true">
-              {index + 1}
-            </span>
-            <code>
-              <SyntaxTokenLine tokens={tokens?.[index]} fallback={line} />
-            </code>
-          </div>
-        ))}
+        {lines.map((line, index) => {
+          const lineNumber = index + 1;
+          const isHighlighted = highlightLine === lineNumber;
+          return (
+            <div
+              className={`code-row${isHighlighted ? " is-highlighted" : ""}`}
+              role="row"
+              key={index}
+              ref={isHighlighted ? highlightedRef : undefined}
+            >
+              <span className="code-gutter" aria-hidden="true">
+                {lineNumber}
+              </span>
+              <code>
+                <SyntaxTokenLine tokens={tokens?.[index]} fallback={line} />
+              </code>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

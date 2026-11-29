@@ -31,6 +31,7 @@ import {
 } from "../components/ui/Icons";
 import { WorkQueuePane } from "../components/WorkQueuePane";
 import { WorkspaceFiles } from "../components/WorkspaceFiles";
+import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
 
 const TerminalView = lazy(() =>
   import("../components/Terminal").then((module) => ({
@@ -174,9 +175,11 @@ function ChangesPane({
 function FilesPane({
   capsule,
   supported,
+  requestedFile,
 }: {
   capsule: Capsule;
   supported: boolean;
+  requestedFile?: RequestedWorkspaceFile;
 }) {
   if (!supported) {
     return <p className="tool-empty">Workspace browsing is unsupported.</p>;
@@ -184,7 +187,7 @@ function FilesPane({
   if (capsule.state !== "Ready") {
     return <p className="tool-empty">Files are available while the Capsule is Ready.</p>;
   }
-  return <WorkspaceFiles capsuleId={capsule.id} />;
+  return <WorkspaceFiles capsuleId={capsule.id} requestedFile={requestedFile} />;
 }
 
 function PreviewPane({
@@ -403,6 +406,8 @@ export function WorkspaceContext({
   session = "",
   capabilities,
   initialTab,
+  requestedTab,
+  requestedFile,
   scope,
   leadThreadId,
 }: {
@@ -412,6 +417,10 @@ export function WorkspaceContext({
   capabilities?: Capabilities;
   /** Tab to open on mount, such as the one chosen from the collapsed rail. */
   initialTab?: ContextTab;
+  /** Explicit tab switch requested while the panel may already be open. */
+  requestedTab?: { tab: ContextTab; nonce: number };
+  /** Specific workspace file requested from a transcript link. */
+  requestedFile?: RequestedWorkspaceFile;
   /** Names whose Capsule the tools show when it is not the page's own. */
   scope?: string;
   /** Present only when viewing a standing lead Thread; enables the Queue tab. */
@@ -421,14 +430,23 @@ export function WorkspaceContext({
   // render, rather than in an effect, keeps initialTab on the first render.
   const [selection, setSelection] = useState(() => ({
     pathname,
-    tab: initialTab ?? tabFromPath(pathname),
+    tab: requestedTab?.tab ?? initialTab ?? tabFromPath(pathname),
+    nonce: requestedTab?.nonce ?? 0,
   }));
-  if (selection.pathname !== pathname) {
-    setSelection({ pathname, tab: tabFromPath(pathname) });
+  if (requestedTab && requestedTab.nonce !== selection.nonce) {
+    setSelection({ pathname, tab: requestedTab.tab, nonce: requestedTab.nonce });
+  } else if (selection.pathname !== pathname) {
+    setSelection({ pathname, tab: tabFromPath(pathname), nonce: selection.nonce });
   }
-  const rawTab = selection.pathname === pathname ? selection.tab : tabFromPath(pathname);
+  const rawTab =
+    requestedTab && requestedTab.nonce !== selection.nonce
+      ? requestedTab.tab
+      : selection.pathname === pathname
+        ? selection.tab
+        : tabFromPath(pathname);
   const tab = rawTab === "queue" && !leadThreadId ? "changes" : rawTab;
-  const setTab = (next: ContextTab) => setSelection({ pathname, tab: next });
+  const setTab = (next: ContextTab) =>
+    setSelection((current) => ({ pathname, tab: next, nonce: current.nonce }));
   const capsule = useQuery(queries.capsule(capsuleId));
   const runs = useQuery(queries.runs(capsuleId));
   const loadedDiff = useLoadedDiff(capsuleId, false);
@@ -543,6 +561,7 @@ export function WorkspaceContext({
             key={capsule.data.id}
             capsule={capsule.data}
             supported={capabilities?.browse === true}
+            requestedFile={requestedFile}
           />
         )}
         {!isStarting(capsule.data) && tab === "terminal" && (
