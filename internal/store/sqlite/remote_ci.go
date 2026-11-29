@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -9,7 +10,10 @@ import (
 
 const remoteCISelect = `
 	SELECT id, capsule_id, project_id, owner_user_id, delivery_id, repository_owner,
-		repository_name, pull_number, pull_url, pull_state, git_head, git_tree, state, epoch, attempt,
+		repository_name, pull_number, pull_url, pull_state, base_ref, base_sha,
+		mergeable_state, conflict_rework_base_sha, conflict_rework_count,
+		review_wake_count, ci_lead_notified_head, terminal_notified_state,
+		git_head, git_tree, state, epoch, attempt,
 		counted, passed_count, failed_count, pending_count, poll_count, next_poll_at,
 		rework_sent, push_review, superseded, error_code, resource_version, created_at,
 		updated_at, finished_at
@@ -36,6 +40,7 @@ func (r *repository) ListDueRemoteCI(ctx context.Context, now time.Time, limit i
 				state IN ('waiting', 'connect', 'reconnect', 'unreadable')
 				OR (state = 'failing' AND error_code = 'rework_due')
 				OR pull_state IN ('open', 'draft')
+				OR (pull_state IN ('merged', 'closed') AND terminal_notified_state = '')
 			)
 		ORDER BY next_poll_at LIMIT ?`, pollTime(now), limit)
 	if err != nil {
@@ -61,6 +66,43 @@ func (r *repository) CountRemoteCIFailures(ctx context.Context, id domain.Capsul
 	return count, mapError(err)
 }
 
+func (r *repository) ListProcessedPRFeedback(
+	ctx context.Context, id domain.CapsuleID, pullNumber int64,
+) (map[string]domain.PRFeedbackOutcome, error) {
+	rows, err := r.q.QueryContext(ctx, `
+		SELECT feedback_id, outcome
+		FROM remote_ci_pr_feedback
+		WHERE capsule_id = ? AND pull_number = ?`, id, pullNumber)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defer rows.Close()
+	result := make(map[string]domain.PRFeedbackOutcome)
+	for rows.Next() {
+		var feedbackID string
+		var outcome string
+		if err := rows.Scan(&feedbackID, &outcome); err != nil {
+			return nil, err
+		}
+		result[feedbackID] = domain.PRFeedbackOutcome(outcome)
+	}
+	return result, mapError(rows.Err())
+}
+
+func (r *repository) RecordPRFeedback(
+	ctx context.Context, id domain.CapsuleID, pullNumber int64, feedbackID string, outcome domain.PRFeedbackOutcome, at time.Time,
+) error {
+	if id == "" || pullNumber <= 0 || feedbackID == "" || len(feedbackID) > 128 || !outcome.Valid() || at.IsZero() {
+		return fmt.Errorf("%w: invalid PR feedback record", domain.ErrInvalid)
+	}
+	_, err := r.q.ExecContext(ctx, `
+		INSERT INTO remote_ci_pr_feedback(capsule_id, pull_number, feedback_id, outcome, processed_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(capsule_id, pull_number, feedback_id) DO NOTHING`,
+		id, pullNumber, feedbackID, string(outcome), formatTime(at))
+	return mapError(err)
+}
+
 func (r *repository) InsertRemoteCI(ctx context.Context, watch domain.RemoteCIWatch) error {
 	if watch.PullState == "" {
 		watch.PullState = domain.PullRequestOpen
@@ -71,13 +113,19 @@ func (r *repository) InsertRemoteCI(ctx context.Context, watch domain.RemoteCIWa
 	_, err := r.q.ExecContext(ctx, `
 		INSERT INTO remote_ci_watches(
 			id, capsule_id, project_id, owner_user_id, delivery_id, repository_owner,
-			repository_name, pull_number, pull_url, pull_state, git_head, git_tree, state, epoch, attempt,
+			repository_name, pull_number, pull_url, pull_state, base_ref, base_sha,
+			mergeable_state, conflict_rework_base_sha, conflict_rework_count,
+			review_wake_count, ci_lead_notified_head, terminal_notified_state,
+			git_head, git_tree, state, epoch, attempt,
 			counted, passed_count, failed_count, pending_count, poll_count, next_poll_at,
 			rework_sent, push_review, superseded, error_code, resource_version, created_at,
 			updated_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		watch.ID, watch.CapsuleID, watch.ProjectID, watch.OwnerUserID, watch.DeliveryID,
 		watch.RepositoryOwner, watch.RepositoryName, watch.PullNumber, watch.PullURL, watch.PullState,
+		watch.BaseRef, watch.BaseSHA, watch.MergeableState, watch.ConflictReworkBaseSHA,
+		watch.ConflictReworkCount, watch.ReviewWakeCount, watch.CILeadNotifiedHead,
+		string(watch.TerminalNotifiedState),
 		watch.GitHead, watch.GitTree, watch.State, watch.Epoch, watch.Attempt,
 		boolInt(watch.Counted), watch.Passed, watch.Failed, watch.Pending, watch.PollCount,
 		pollTime(watch.NextPollAt), boolInt(watch.ReworkSent), boolInt(watch.PushReview),
@@ -96,12 +144,16 @@ func (r *repository) UpdateRemoteCI(ctx context.Context, watch domain.RemoteCIWa
 	}
 	result, err := r.q.ExecContext(ctx, `
 		UPDATE remote_ci_watches SET
-			pull_url = ?, pull_state = ?, git_head = ?,
+			pull_url = ?, pull_state = ?, base_ref = ?, base_sha = ?, mergeable_state = ?,
+			conflict_rework_base_sha = ?, conflict_rework_count = ?, review_wake_count = ?,
+			ci_lead_notified_head = ?, terminal_notified_state = ?, git_head = ?,
 			state = ?, epoch = ?, attempt = ?, counted = ?, passed_count = ?, failed_count = ?,
 			pending_count = ?, poll_count = ?, next_poll_at = ?, rework_sent = ?, push_review = ?,
 			superseded = ?, error_code = ?, resource_version = ?, updated_at = ?, finished_at = ?
 		WHERE id = ? AND resource_version = ?`,
-		watch.PullURL, watch.PullState, watch.GitHead,
+		watch.PullURL, watch.PullState, watch.BaseRef, watch.BaseSHA, watch.MergeableState,
+		watch.ConflictReworkBaseSHA, watch.ConflictReworkCount, watch.ReviewWakeCount,
+		watch.CILeadNotifiedHead, string(watch.TerminalNotifiedState), watch.GitHead,
 		watch.State, watch.Epoch, watch.Attempt, boolInt(watch.Counted), watch.Passed, watch.Failed,
 		watch.Pending, watch.PollCount, pollTime(watch.NextPollAt), boolInt(watch.ReworkSent),
 		boolInt(watch.PushReview), boolInt(watch.Superseded), watch.ErrorCode, watch.ResourceVersion,
@@ -179,9 +231,12 @@ func scanRemoteCI(row checkScanner) (domain.RemoteCIWatch, error) {
 	var watch domain.RemoteCIWatch
 	var counted, rework, review, superseded int
 	var next, created, updated, finished string
+	var terminalNotified string
 	err := row.Scan(
 		&watch.ID, &watch.CapsuleID, &watch.ProjectID, &watch.OwnerUserID, &watch.DeliveryID,
 		&watch.RepositoryOwner, &watch.RepositoryName, &watch.PullNumber, &watch.PullURL, &watch.PullState,
+		&watch.BaseRef, &watch.BaseSHA, &watch.MergeableState, &watch.ConflictReworkBaseSHA,
+		&watch.ConflictReworkCount, &watch.ReviewWakeCount, &watch.CILeadNotifiedHead, &terminalNotified,
 		&watch.GitHead, &watch.GitTree, &watch.State, &watch.Epoch, &watch.Attempt,
 		&counted, &watch.Passed, &watch.Failed, &watch.Pending, &watch.PollCount, &next,
 		&rework, &review, &superseded, &watch.ErrorCode, &watch.ResourceVersion,
@@ -190,6 +245,7 @@ func scanRemoteCI(row checkScanner) (domain.RemoteCIWatch, error) {
 	if err != nil {
 		return domain.RemoteCIWatch{}, mapError(err)
 	}
+	watch.TerminalNotifiedState = domain.PullRequestState(terminalNotified)
 	watch.Counted = counted == 1
 	watch.ReworkSent = rework == 1
 	watch.PushReview = review == 1

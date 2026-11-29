@@ -127,6 +127,10 @@ const (
 	// originFromHelpers is stored in transcripts encrypted while subagents
 	// were still called helpers. It reads as OriginFromSubagents.
 	originFromHelpers = "from_helpers"
+	// Closed-loop subagent PR wakes (ADR 0070).
+	OriginRemoteCI     = "remote_ci"
+	OriginFromPRReview = "from_pr_review"
+	OriginFromPREvent  = "from_pr_event"
 )
 
 func (o *ThreadOrigin) UnmarshalJSON(data []byte) error {
