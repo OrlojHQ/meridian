@@ -160,6 +160,9 @@ func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, int64, 
 		return nil, 0, fmt.Errorf("%w: artifact is not a regular file", domain.ErrCorrupt)
 	}
 	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0, domain.ErrNotFound
+	}
 	if err != nil {
 		return nil, 0, err
 	}
