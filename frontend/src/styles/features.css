@@ -736,6 +736,7 @@ button.blocker-peek-toggle {
 .markdown ul,
 .markdown ol,
 .markdown pre,
+.markdown .markdown-code,
 .markdown blockquote,
 .markdown .markdown-table {
   margin: 0 0 0.7rem;
@@ -770,10 +771,14 @@ button.blocker-peek-toggle {
 
 .markdown code {
   border-radius: var(--radius-sm);
-  padding: 0.08rem 0.3rem;
+  padding: 0.08rem 0.34rem;
   background: var(--surface-subtle);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.86em;
+}
+
+.markdown :not(pre) > code {
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
 .markdown pre {
@@ -785,7 +790,7 @@ button.blocker-peek-toggle {
   border-radius: var(--radius-md);
   padding: 0.65rem 0.8rem;
   background: var(--surface-subtle);
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre;
   overflow-wrap: normal;
 }
@@ -794,6 +799,77 @@ button.blocker-peek-toggle {
   padding: 0;
   background: transparent;
   font-size: 0.78rem;
+}
+
+.markdown-code {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-subtle);
+}
+
+.markdown-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem 0.1rem 0.85rem;
+}
+
+.markdown-code-lang {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  user-select: none;
+}
+
+.markdown-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.markdown-code-action {
+  display: inline-grid;
+  width: 1.65rem;
+  height: 1.65rem;
+  min-height: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  color: var(--faint);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.markdown-code-action svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.markdown-code-action:hover,
+.markdown-code-action[aria-pressed="true"] {
+  border-color: transparent;
+  color: var(--text);
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.markdown-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0.5rem 0.85rem 0.8rem;
+  background: transparent;
+}
+
+.markdown-code.is-wrapped pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .markdown blockquote {

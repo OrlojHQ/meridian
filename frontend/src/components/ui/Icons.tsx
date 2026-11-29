@@ -303,3 +303,20 @@ export function ThoughtIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="7.5" y="7.5" width="8.5" height="8.5" rx="1.5" />
+      <path d="M5.5 12.5H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h6A1.5 1.5 0 0 1 12.5 5v.5" />
+    </Icon>
+  );
+}
+
+export function WrapIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 5.5v9M16 5.5v9M7 10h6M10.75 7.75 13 10l-2.25 2.25" />
+    </Icon>
+  );
+}

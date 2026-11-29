@@ -58,6 +58,52 @@ export function syntaxHighlighter() {
   return highlighterPromise;
 }
 
+export function languageForFence(fence?: string): string | undefined {
+  if (!fence) return undefined;
+  const normalized = fence.trim().toLowerCase();
+  const byFence: Record<string, string> = {
+    js: "javascript",
+    javascript: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    ts: "typescript",
+    typescript: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    jsx: "jsx",
+    tsx: "tsx",
+    json: "json",
+    jsonc: "json",
+    yaml: "yaml",
+    yml: "yaml",
+    md: "markdown",
+    markdown: "markdown",
+    mdx: "markdown",
+    html: "html",
+    htm: "html",
+    css: "css",
+    scss: "scss",
+    go: "go",
+    golang: "go",
+    rs: "rust",
+    rust: "rust",
+    py: "python",
+    python: "python",
+    sh: "shellscript",
+    bash: "shellscript",
+    zsh: "shellscript",
+    shell: "shellscript",
+    shellscript: "shellscript",
+    sql: "sql",
+    docker: "docker",
+    dockerfile: "docker",
+    toml: "toml",
+    xml: "xml",
+    svg: "xml",
+  };
+  return byFence[normalized];
+}
+
 export function languageForPath(path: string): string | undefined {
   const name = path.toLowerCase().split("/").at(-1) ?? "";
   if (name === "dockerfile" || name.startsWith("dockerfile.")) return "docker";

@@ -1,4 +1,5 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("shiki/core", () => ({
@@ -17,8 +18,10 @@ vi.mock("shiki/engine/javascript", () => ({
 
 import {
   CodeViewer,
+  languageForFence,
   languageForPath,
 } from "../components/SyntaxCode";
+import { ThreadMarkdown } from "../components/ThreadMarkdown";
 
 afterEach(cleanup);
 
@@ -54,5 +57,46 @@ describe("workspace source viewer", () => {
 
     expect(screen.getByText("Plain text")).toBeInTheDocument();
     expect(container.querySelector(".syntax-token")).toBeNull();
+  });
+});
+
+describe("markdown code blocks", () => {
+  it("maps common markdown fence languages to Shiki grammars", () => {
+    expect(languageForFence("yaml")).toBe("yaml");
+    expect(languageForFence("yml")).toBe("yaml");
+    expect(languageForFence("bash")).toBe("shellscript");
+    expect(languageForFence("golang")).toBe("go");
+    expect(languageForFence("unknown-lang")).toBeUndefined();
+  });
+
+  it("highlights fenced code with language header, wrap toggle, and copy button", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const { container } = render(
+      <ThreadMarkdown
+        text={"```yaml\nmodels:\n  - id: demo\n  - bad: <script>alert(1)</script>\n```"}
+      />,
+    );
+
+    expect(screen.getByText("yaml")).toBeInTheDocument();
+    expect(container.querySelector("script")).toBeNull();
+    await waitFor(() =>
+      expect(container.querySelectorAll(".syntax-token").length).toBeGreaterThanOrEqual(3),
+    );
+
+    const wrap = screen.getByRole("button", { name: "Wrap lines" });
+    expect(wrap).toHaveAttribute("aria-pressed", "false");
+    await user.click(wrap);
+    expect(screen.getByRole("button", { name: "Disable line wrap" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(container.querySelector(".markdown-code")).toHaveClass("is-wrapped");
+
+    await user.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "models:\n  - id: demo\n  - bad: <script>alert(1)</script>",
+    );
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
   });
 });
