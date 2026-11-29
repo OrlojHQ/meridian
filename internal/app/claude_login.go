@@ -175,7 +175,7 @@ func (s *Service) finishClaudeLogin(ctx context.Context, loginID, state, code st
 	claimed.verifier = ""
 	if err != nil {
 		s.finishClaude(claimed.id, claudeFailed, "")
-		return ClaudeLoginStatus{}, fmt.Errorf("%w: Claude sign-in failed", domain.ErrInvalid)
+		return ClaudeLoginStatus{}, claudeExchangeError(err)
 	}
 	saved, err := s.saveClaudeCredential(ctx, claimed.connectionID, cred)
 	if err != nil {
@@ -215,7 +215,7 @@ func (s *Service) claimClaude(ctx context.Context, loginID, state string, callba
 	case claudeComplete:
 		return *item, true, nil
 	case claudeFailed:
-		return claudeCeremony{}, false, fmt.Errorf("%w: Claude sign-in failed", domain.ErrInvalid)
+		return claudeCeremony{}, false, fmt.Errorf("%w: this Claude sign-in already failed; start it again", domain.ErrInvalid)
 	case claudeExchanging:
 		return claudeCeremony{}, false, fmt.Errorf("%w: Claude sign-in is already finishing", domain.ErrConflict)
 	}
@@ -228,6 +228,25 @@ func (s *Service) claimClaude(ctx context.Context, loginID, state string, callba
 	item.verifier = ""
 	item.status = claudeExchanging
 	return claimed, false, nil
+}
+
+// claudeExchangeError says why Claude refused a code without repeating the
+// code, the verifier, or the token response. Every attempt is single-use, so
+// each message ends by asking for a new sign-in.
+func claudeExchangeError(err error) error {
+	var refused *claudelogin.TokenError
+	switch {
+	case errors.Is(err, claudelogin.ErrMalformedCode):
+		return fmt.Errorf("%w: that is not a complete Claude sign-in code; start the sign-in again and copy the whole code Claude shows", domain.ErrInvalid)
+	case errors.Is(err, claudelogin.ErrUnreachable):
+		return fmt.Errorf("%w: Meridian could not reach Claude to finish the sign-in; check the daemon's network access and start the sign-in again", domain.ErrInvalid)
+	case errors.As(err, &refused) && refused.Code == "invalid_grant":
+		return fmt.Errorf("%w: Claude rejected the code (%s); a code works once and expires within minutes, so start the sign-in again", domain.ErrInvalid, refused.Code)
+	case errors.As(err, &refused):
+		return fmt.Errorf("%w: Claude sign-in failed (%v); start the sign-in again", domain.ErrInvalid, refused)
+	default:
+		return fmt.Errorf("%w: Claude sign-in failed; start the sign-in again", domain.ErrInvalid)
+	}
 }
 
 func (s *Service) finishClaude(loginID, status, connectionID string) {

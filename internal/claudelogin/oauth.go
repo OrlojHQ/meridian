@@ -45,6 +45,14 @@ const (
 	maxTokenLen = 1900
 )
 
+var (
+	// ErrMalformedCode is a code with characters an authorization code
+	// cannot have, usually a partial or wrong paste. It is not sent.
+	ErrMalformedCode = errors.New("claude sign-in code was rejected")
+	// ErrUnreachable is a token request that got no HTTP response.
+	ErrUnreachable = errors.New("claude token endpoint was unreachable")
+)
+
 // Credential is an OAuth login. Formatting it never prints the tokens.
 type Credential struct {
 	access  string
@@ -163,7 +171,7 @@ func Begin(redirectURI string, manual bool) (Challenge, error) {
 // includes the code, the verifier, or the response body.
 func Exchange(ctx context.Context, tokenURL, redirectURI, verifier, code, state string, now time.Time) (Credential, error) {
 	if !validSecret(code) || !validSecret(state) || !validSecret(verifier) {
-		return Credential{}, errors.New("claude sign-in code was rejected")
+		return Credential{}, ErrMalformedCode
 	}
 	body, err := postToken(ctx, tokenURL, map[string]string{
 		"grant_type":    "authorization_code",
@@ -258,21 +266,57 @@ func postToken(ctx context.Context, endpoint string, payload map[string]string, 
 	}
 	response, err := tokenClient.Do(request)
 	if err != nil {
-		return nil, errors.New("claude token endpoint was unreachable")
+		return nil, ErrUnreachable
 	}
 	defer response.Body.Close()
-	// Discard the body on failure so a reflected code or token cannot land in
-	// an error string. Do not follow redirects: the code and refresh token
-	// are in this request.
+	// On failure keep only the status and a standard OAuth error code, so a
+	// reflected code or token cannot land in an error string. Do not follow
+	// redirects: the code and refresh token are in this request.
 	if response.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-		return nil, fmt.Errorf("claude token endpoint returned HTTP %d", response.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<16))
+		return nil, &TokenError{Status: response.StatusCode, Code: oauthErrorCode(body)}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<16))
 	if err != nil {
 		return nil, errors.New("claude token response was unreadable")
 	}
 	return body, nil
+}
+
+// TokenError is a refusal from the token endpoint. It carries the HTTP status
+// and, when the body names one, a standard OAuth error code. It never carries
+// the response body or error_description, which can reflect request values.
+type TokenError struct {
+	Status int
+	Code   string
+}
+
+func (e *TokenError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("claude token endpoint returned HTTP %d (%s)", e.Status, e.Code)
+	}
+	return fmt.Sprintf("claude token endpoint returned HTTP %d", e.Status)
+}
+
+// oauthErrors are the RFC 6749 section 5.2 error codes. Anything else in the
+// body is dropped.
+var oauthErrors = map[string]bool{
+	"invalid_request":        true,
+	"invalid_client":         true,
+	"invalid_grant":          true,
+	"unauthorized_client":    true,
+	"unsupported_grant_type": true,
+	"invalid_scope":          true,
+}
+
+func oauthErrorCode(body []byte) string {
+	var envelope struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || !oauthErrors[envelope.Error] {
+		return ""
+	}
+	return envelope.Error
 }
 
 // AllowedEndpoint is the official token URL, or an HTTP loopback URL used by tests.

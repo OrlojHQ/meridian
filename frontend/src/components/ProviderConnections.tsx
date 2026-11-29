@@ -307,7 +307,14 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
    setActive(undefined);setWantCode(false);setContinueURL("");
    setMessage("Signed in. Meridian stored the login encrypted and will not show it.");
    await cache.invalidateQueries({queryKey:["provider-connections"]});
-  }catch(error){if(generation===polls.current)setMessage(normalizeAPIError(error).message);}
+  }catch(error){
+   if(generation!==polls.current)return;
+   // The daemon spends a sign-in on its first exchange, so a retry needs a
+   // new one. Drop the code form instead of inviting another paste.
+   popupRef.current?.close();popupRef.current=null;
+   setActive(undefined);setWantCode(false);setContinueURL("");
+   setMessage(normalizeAPIError(error).message);
+  }
   finally{if(generation===polls.current)setFinishing(false);}
  }
  const savedKind=loginKind==="oauth"?"setup token":"API key";
