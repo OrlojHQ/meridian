@@ -211,7 +211,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const [reauthorizing,setReauthorizing]=useState<string>();const [removing,setRemoving]=useState<string>();
  const [baseUrl,setBaseUrl]=useState("");const [model,setModel]=useState("");const [catalog,setCatalog]=useState<{id:string;name:string}[]>([]);const [loadingModels,setLoadingModels]=useState(false);const [modelError,setModelError]=useState("");const [privateHttp,setPrivateHttp]=useState(false);
  const [loginKind,setLoginKind]=useState<"api_key"|"oauth">("api_key");
- const [fallback,setFallback]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState("");const [continueURL,setContinueURL]=useState("");
+ const [fallback,setFallback]=useState(false);const [starting,setStarting]=useState(false);const [finishing,setFinishing]=useState(false);const [message,setMessage]=useState("");const [continueURL,setContinueURL]=useState("");
  const [active,setActive]=useState<{id:string,manual:boolean}|undefined>();const [wantCode,setWantCode]=useState(false);const [code,setCode]=useState("");
  const [attempt,setAttempt]=useState(0);const [googleAttempt,setGoogleAttempt]=useState(0);
  // signedIn is set once a sign-in from the add form finishes, so the form
@@ -219,7 +219,9 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const [signedIn,setSignedIn]=useState(false);
  const anotherAccount=<div className="connection-form-actions"><button type="button" className="secondary" onClick={()=>setSignedIn(false)}>Sign in with another account</button></div>;
  const polls=useRef(0);
+ const popupRef=useRef<Window|null>(null);
  useEffect(()=>()=>{polls.current++;},[]);
+ const busy=starting||finishing;
  const gatewayEnabled=!!connections.data?.enabled;
  const canAdd=gatewayEnabled||!!connections.data?.antigravityAvailable;
  const activeProvider:ProviderConnectionType=!gatewayEnabled&&connections.data?.antigravityAvailable&&!editing?"antigravity":provider;
@@ -242,41 +244,71 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const body=():ProviderConnectionRequestWritable=>({name:name||(custom?providerLabels[provider]:claude?"Claude":`${provider} API`),provider,apiKey:key,expectedResourceVersion:editing?.resourceVersion??0,...(claude&&loginKind==="oauth"?{credentialKind:"oauth"}:{}),...(custom?{baseUrl,defaultModel:model||undefined,allowPrivateHttp:privateHttp,...(keptEfforts?{reasoningEfforts:keptEfforts}:{})}:{})});
  async function signIn(connectionId?:string){
   const generation=++polls.current;
+  popupRef.current?.close();
   const popup=window.open("about:blank","meridian-claude-login","popup,width=520,height=760");
-  setBusy(true);setMessage("");setWantCode(false);setContinueURL("");
+  popupRef.current=popup;
+  if(connectionId){
+   if(editing&&editing.id!==connectionId)setEditing(undefined);
+   setProvider("anthropic");
+  }
+  setStarting(true);setFinishing(false);setMessage("");setWantCode(false);setContinueURL("");setActive(undefined);setCode("");
+  let started;
   try{
-   const started=await api.beginClaudeLogin(connectionId?{connectionId}:{});
-   if(generation!==polls.current){popup?.close();return;}
-   if(popup&&!popup.closed)popup.location.href=started.authorizeUrl;
-   else setContinueURL(started.authorizeUrl);
-   setActive({id:started.loginId,manual:started.manual});
+   started=await api.beginClaudeLogin(connectionId?{connectionId}:{});
+  }catch(error){
+   popup?.close();
+   if(popupRef.current===popup)popupRef.current=null;
+   if(generation===polls.current)setMessage(normalizeAPIError(error).message);
+   return;
+  }finally{
+   if(generation===polls.current)setStarting(false);
+  }
+  if(generation!==polls.current){popup?.close();return;}
+  if(popup&&!popup.closed)popup.location.href=started.authorizeUrl;
+  else setContinueURL(started.authorizeUrl);
+  setActive({id:started.loginId,manual:started.manual});
+  if(started.manual)return;
+  try{
    const deadline=Date.now()+10*60*1000;
    while(Date.now()<deadline&&generation===polls.current){
     const status=await api.getClaudeLogin(started.loginId);
     if(generation!==polls.current)return;
     if(status.status==="complete"){
-     popup?.close();setContinueURL("");setActive(undefined);setCode("");
+     popup?.close();if(popupRef.current===popup)popupRef.current=null;
+     setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
      setMessage("Signed in. Meridian stored the login encrypted and will not show it.");
      await cache.invalidateQueries({queryKey:["provider-connections"]});
      return;
     }
-    if(status.status==="failed"){setMessage("Claude sign-in failed. Try again.");return;}
+    if(status.status==="failed"){
+     setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
+     setMessage("Claude sign-in failed. Try again.");
+     return;
+    }
     await new Promise(resolve=>setTimeout(resolve,1000));
    }
+   if(generation===polls.current){
+    setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
+    setMessage("Claude sign-in expired. Try again.");
+   }
   }catch(error){if(generation===polls.current)setMessage(normalizeAPIError(error).message);}
-  finally{if(generation===polls.current)setBusy(false);}
  }
  async function finish(){
-  if(!active)return;
+  if(!active||finishing)return;
+  const loginId=active.id;
   const value=code.trim();
-  setCode("");setBusy(true);
+  if(!value)return;
+  const generation=++polls.current;
+  setCode("");setFinishing(true);setMessage("");
   try{
-   await api.finishClaudeLogin(active.id,value);
+   await api.finishClaudeLogin(loginId,value);
+   if(generation!==polls.current)return;
+   popupRef.current?.close();popupRef.current=null;
    setActive(undefined);setWantCode(false);setContinueURL("");
    setMessage("Signed in. Meridian stored the login encrypted and will not show it.");
    await cache.invalidateQueries({queryKey:["provider-connections"]});
-  }catch(error){setMessage(normalizeAPIError(error).message);}
-  finally{setBusy(false);}
+  }catch(error){if(generation===polls.current)setMessage(normalizeAPIError(error).message);}
+  finally{if(generation===polls.current)setFinishing(false);}
  }
  const savedKind=loginKind==="oauth"?"setup token":"API key";
  const items=connections.data?.items??[];
@@ -345,7 +377,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  <p>Sign in with your Claude account.</p>
  <button type="button" className="primary-button claude-sign-in" disabled={busy} onClick={()=>void signIn(editing?.provider==="anthropic"?editing.id:undefined)}><img src={claudeMark} alt="" />{editing?"Sign in again":"Sign in with Claude"}</button>
  {continueURL && <p><a href={continueURL} target="_blank" rel="noopener noreferrer">Continue to Claude</a></p>}
- {active&&(active.manual||wantCode) && <><p>{active.manual?"This browser cannot return here automatically. Paste the code Claude shows. Meridian exchanges it and does not keep the code.":"Paste the code Claude shows if the window did not return. Meridian exchanges it and does not keep the code."}</p><label>Authorization code<input type="password" autoComplete="off" value={code} maxLength={2048} onChange={event=>setCode(event.target.value)}/></label><button type="button" disabled={busy||!code.trim()} onClick={()=>void finish()}>Finish sign-in</button></>}
+ {active&&(active.manual||wantCode) && <><p>{active.manual?"This browser cannot return here automatically. Paste the code Claude shows. Meridian exchanges it and does not keep the code.":"Paste the code Claude shows if the window did not return. Meridian exchanges it and does not keep the code."}</p><label>Authorization code<input type="password" autoComplete="off" value={code} maxLength={2048} disabled={finishing} onChange={event=>setCode(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();if(!busy&&code.trim())void finish();}}}/></label><button type="button" disabled={busy||!code.trim()} onClick={()=>void finish()}>Finish sign-in</button></>}
  {active&&!active.manual&&!wantCode && <button type="button" className="secondary" onClick={()=>setWantCode(true)}>Enter the code from Claude</button>}
  {message && <p role="status">{message}</p>}
  {!fallback && <button type="button" className="secondary" onClick={()=>setFallback(true)}>Use an API key or a setup token instead</button>}
