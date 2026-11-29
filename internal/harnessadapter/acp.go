@@ -1119,12 +1119,16 @@ func (s *acpSession) reportPlan(entries []struct {
 	done := 0
 	for index, entry := range entries {
 		mark := "[ ]"
-		switch entry.Status {
-		case "completed":
+		switch strings.ToLower(strings.TrimSpace(entry.Status)) {
+		case "completed", "done":
 			mark = "[x]"
 			done++
-		case "in_progress":
+		case "in_progress", "inprogress":
 			mark = "[~]"
+		case "skipped", "cancelled", "canceled":
+			mark = "[-]"
+		case "failed":
+			mark = "[!]"
 		}
 		if index < acpMaxPlanEntries {
 			checklist.WriteString(mark + " " + acpLine(entry.Content, adapterproto.MaxCommandDescriptionBytes) + "\n")

@@ -239,6 +239,44 @@ func TestCodexAppServerListsAConfiguredModelOutsideItsCatalog(t *testing.T) {
 	}
 }
 
+func TestCodexAppServerReportsPlanUpdates(t *testing.T) {
+	decoder, encoder, _, _ := runCodexFixture(t, CodexConfig{
+		ApprovalPolicy: "on-request", Sandbox: "workspace-write",
+	}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusStarting)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	sendTestMessage(t, encoder, "message-plan", "plan")
+	frames := readUntil(t, decoder, adapterproto.KindAssistantMessage)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	var starts, results []adapterproto.Frame
+	for _, frame := range frames {
+		switch frame.Type {
+		case adapterproto.KindToolStart:
+			if strings.HasPrefix(frame.ToolCallID, "codex-plan-") {
+				starts = append(starts, frame)
+			}
+		case adapterproto.KindToolResult:
+			if strings.HasPrefix(frame.ToolCallID, "codex-plan-") {
+				results = append(results, frame)
+			}
+		}
+	}
+	if len(starts) != 2 || len(results) != 2 {
+		t.Fatalf("plan starts=%d results=%d, want 2/2", len(starts), len(results))
+	}
+	if starts[0].ToolName != "plan" || starts[0].Summary != "1 of 3 done" {
+		t.Fatalf("first plan start = %#v", starts[0])
+	}
+	if results[0].Result != "[x] Read the code\n[~] Fix the bug\n[ ] Ship it\n" {
+		t.Fatalf("first plan result = %q", results[0].Result)
+	}
+	if starts[1].Summary != "2 of 3 done" || results[1].Result != "[x] Read the code\n[x] Fix the bug\n[ ] Ship it\n" {
+		t.Fatalf("second plan = %#v / %q", starts[1], results[1].Result)
+	}
+}
+
 func TestCodexAppServerContract(t *testing.T) {
 	decoder, encoder, argumentsPath, done := runCodexFixture(t, CodexConfig{
 		Command:        []string{"-c", "model=\"gpt-fixture\""},
@@ -664,6 +702,28 @@ func TestCodexAppServerHelper(t *testing.T) {
 				notify("thread/tokenUsage/updated", codexUsage(codexFixtureThread, turnID, 48210, 272000))
 				notify("thread/tokenUsage/updated", codexUsage("019a-other-thread", turnID, 9, 100))
 				message("msg_usage", "counted")
+				complete("completed", nil)
+			case "plan":
+				plan := func(second string) map[string]any {
+					return map[string]any{
+						"threadId": codexFixtureThread,
+						"turnId":   turnID,
+						"plan": []map[string]any{
+							{"step": "Read the code", "status": "completed"},
+							{"step": "Fix the bug", "status": second},
+							{"step": "Ship it", "status": "pending"},
+						},
+					}
+				}
+				notify("turn/plan/updated", plan("inProgress"))
+				notify("turn/plan/updated", plan("inProgress"))
+				notify("turn/plan/updated", map[string]any{
+					"threadId": "019a-other-thread",
+					"turnId":   turnID,
+					"plan":     []map[string]any{{"step": "Ignore other thread", "status": "pending"}},
+				})
+				notify("turn/plan/updated", plan("completed"))
+				message("msg_plan", "planned")
 				complete("completed", nil)
 			case "tool":
 				notify("item/started", map[string]any{"item": map[string]any{
