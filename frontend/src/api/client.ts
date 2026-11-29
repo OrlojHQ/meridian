@@ -107,6 +107,7 @@ import {
   listWorkingNoteRevisions, shredWorkingNotes, promoteWorkingNote,
   setProjectNotesDelivery, listProjectNoteProposals, listPendingNoteProposals,
   getNoteProposal, approveNoteProposal, rejectNoteProposal, getThreadNotes,
+  getThreadWorkQueue, updateThreadWorkQueue, addWorkQueueItem, updateWorkQueueItem, reorderWorkQueue,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -118,6 +119,8 @@ import type { Profile, UpdateProfileRequest, ProfileDiagnostic, EndpointModelLis
 import type {
   CheckAutoReworkRequest, CheckRun, CheckRunPage, CheckRunRequest, CheckSuggestion,
   ProjectChecks, ProjectChecksUpdate, RemoteCi,
+  WorkQueue, WorkQueueItem, UpdateWorkQueueRequest, AddWorkQueueItemRequest,
+  UpdateWorkQueueItemRequest, ReorderWorkQueueRequest,
   Routine, RoutineList, RoutineFire, RoutineFirePage, CreateRoutineRequest, UpdateRoutineRequest,
   ReportedModels,
   GitHubConnection, HostGitHubLogin, GitHubDevice, GitHubDeviceStatus, GitHubRepoPage,
@@ -1096,6 +1099,16 @@ export const api = {
     call<NoteProposalSummary>(rejectNoteProposal({ ...generatedOptions(), path: { proposalId }, headers: idempotencyHeaders() })),
   threadNotes: (threadId: string, signal?: AbortSignal) =>
     call<ThreadNotes>(getThreadNotes({ ...generatedOptions(signal), path: { threadId } })),
+  workQueue: (threadId: string, signal?: AbortSignal) =>
+    call<WorkQueue>(getThreadWorkQueue({ ...generatedOptions(signal), path: { threadId } })),
+  updateWorkQueue: (threadId: string, body: UpdateWorkQueueRequest) =>
+    call<WorkQueue>(updateThreadWorkQueue({ ...generatedOptions(), path: { threadId }, headers: idempotencyHeaders(), body })),
+  addWorkQueueItem: (threadId: string, body: AddWorkQueueItemRequest) =>
+    call<WorkQueueItem>(addWorkQueueItem({ ...generatedOptions(), path: { threadId }, headers: idempotencyHeaders(), body })),
+  updateWorkQueueItem: (threadId: string, itemId: string, body: UpdateWorkQueueItemRequest) =>
+    call<WorkQueueItem>(updateWorkQueueItem({ ...generatedOptions(), path: { threadId, itemId }, headers: idempotencyHeaders(), body })),
+  reorderWorkQueue: (threadId: string, body: ReorderWorkQueueRequest) =>
+    call<WorkQueue>(reorderWorkQueue({ ...generatedOptions(), path: { threadId }, headers: idempotencyHeaders(), body })),
   previewTicket: (
     capsuleId: string,
     port: number,

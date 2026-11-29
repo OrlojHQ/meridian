@@ -162,6 +162,10 @@ func coordinationToolsFor(self *coordproto.Self) []tool {
 					"description": "Notes to attach, as paths relative to $HOME/.meridian/notes/ (for example " +
 						"\"conventions.md\"). Each file is appended to the prompt, which must still fit its limit.",
 				},
+				"queueItem": map[string]any{
+					"type": "string", "maxLength": coordproto.MaxIDBytes,
+					"description": "Optional work queue item ID to bind this subagent to so Meridian tracks its PR and advances the queue when the PR merges.",
+				},
 			}, "name", "prompt"),
 		},
 		{
@@ -221,6 +225,27 @@ func coordinationToolsFor(self *coordproto.Self) []tool {
 		{
 			Name:        "meridian_whoami",
 			Description: "Show your coordination role, limits, allowed subagent harnesses, available models, current worker default, and deadline.",
+			InputSchema: object(map[string]any{}),
+		},
+		{
+			Name: "meridian_queue_add",
+			Description: "Add a coding task to this lead's merge-driven work queue. Use this when the operator " +
+				"asks to line up an ordered backlog or break a feature/ticket into smaller sequential PRs. " +
+				"Pass afterItemId to wait until an earlier queued item's PR merges before starting this task. " +
+				"Write a self-contained prompt (or provide issueRef) just like meridian_spawn.",
+			InputSchema: object(map[string]any{
+				"title":       map[string]any{"type": "string", "maxLength": coordproto.MaxQueueTitleBytes, "description": "Short single-line task title."},
+				"prompt":      map[string]any{"type": "string", "maxLength": coordproto.MaxQueuePromptBytes, "description": "Self-contained task prompt (required unless issueRef is set)."},
+				"issueRef":    map[string]any{"type": "string", "maxLength": coordproto.MaxQueueIssueRefBytes, "description": "Optional GitHub issue reference (e.g. #123 or URL)."},
+				"afterItemId": map[string]any{"type": "string", "maxLength": coordproto.MaxIDBytes, "description": "Optional ID of an earlier item in this queue whose PR must merge first."},
+				"harness":     map[string]any{"type": "string", "maxLength": coordproto.MaxHarnessBytes, "description": "Optional structured harness override."},
+				"model":       map[string]any{"type": "string", "maxLength": coordproto.MaxModelBytes, "description": "Optional model override."},
+				"key":         keyProperty,
+			}, "title"),
+		},
+		{
+			Name:        "meridian_queue_list",
+			Description: "List this lead's work queue settings, pause state, and ordered tasks with their IDs, states, dependencies, and PRs.",
 			InputSchema: object(map[string]any{}),
 		},
 		proposeDeliveryTool(),
@@ -334,6 +359,9 @@ type toolArguments struct {
 	FromFile       string   `json:"fromFile,omitempty"`
 	FromWorking    string   `json:"fromWorkingNote,omitempty"`
 	Delete         bool     `json:"delete,omitempty"`
+	QueueItem      string   `json:"queueItem,omitempty"`
+	AfterItemID    string   `json:"afterItemId,omitempty"`
+	IssueRef       string   `json:"issueRef,omitempty"`
 }
 
 var toolKinds = map[string]coordproto.Kind{
@@ -345,6 +373,7 @@ var toolKinds = map[string]coordproto.Kind{
 	"meridian_propose_delivery": coordproto.KindProposeDelivery,
 	"meridian_write_note":       coordproto.KindWriteNote, "meridian_sync_notes": coordproto.KindSyncNotes,
 	"meridian_propose_note": coordproto.KindProposeNote,
+	"meridian_queue_add":    coordproto.KindQueueAdd, "meridian_queue_list": coordproto.KindQueueList,
 }
 
 // Serve reads newline-delimited JSON-RPC messages until input ends.
@@ -505,6 +534,7 @@ func (s *MCPServer) callTool(ctx context.Context, name string, kind coordproto.K
 		MaxBytes: arguments.MaxBytes, Title: arguments.Title, Body: arguments.Body, Branch: arguments.Branch,
 		ToFile: arguments.ToFile, BaseRevision: arguments.BaseRevision, Content: arguments.Content,
 		FromFile: arguments.FromFile, FromWorkingNote: arguments.FromWorking, Delete: arguments.Delete,
+		QueueItem: arguments.QueueItem, AfterItemID: arguments.AfterItemID, IssueRef: arguments.IssueRef,
 	}
 	if len(arguments.ContextFiles) > 0 {
 		request.ContextFiles = arguments.ContextFiles

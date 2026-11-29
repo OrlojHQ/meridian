@@ -239,6 +239,23 @@ func TestStructuredContextUsageRequiresNegotiation(t *testing.T) {
 	}
 }
 
+func TestStructuredThoughtsRequireNegotiation(t *testing.T) {
+	client := structuredTestClient(t, "thoughts", 16)
+	startStructuredTestRun(t, client, "thoughts-run")
+	events := waitStructuredEvents(t, client, "thoughts-run", 0, 2)
+	if frame := events.Events[1].Frame; frame.Type != adapterproto.KindThoughtMessage || frame.Content != "checking state" {
+		t.Fatalf("thought event = %#v", events.Events)
+	}
+	_, _ = client.CancelStructured(context.Background(), "thoughts-run")
+	waitStructuredTerminal(t, client, "thoughts-run")
+
+	unnegotiated := structuredTestClient(t, "unnegotiated-thoughts", 16)
+	startStructuredTestRun(t, unnegotiated, "unnegotiated-thoughts-run")
+	if status := waitStructuredTerminal(t, unnegotiated, "unnegotiated-thoughts-run"); status.State != RunFailed {
+		t.Fatalf("unnegotiated thoughts status = %#v", status)
+	}
+}
+
 func TestStructuredModelsRequireNegotiation(t *testing.T) {
 	client := structuredTestClient(t, "models", 16)
 	startStructuredTestRun(t, client, "models-run")
@@ -436,6 +453,7 @@ func TestStructuredAdapterHelper(t *testing.T) {
 			Commands:     mode == "commands",
 			Models:       mode == "models" || mode == "unnegotiated-effort" || mode == "unnegotiated-resolved",
 			ContextUsage: mode == "usage",
+			Thoughts:     mode == "thoughts",
 		},
 	}); err != nil {
 		os.Exit(21)
@@ -472,6 +490,12 @@ func TestStructuredAdapterHelper(t *testing.T) {
 		_ = encoder.Encode(adapterproto.Frame{
 			Protocol: adapterproto.Version, Type: adapterproto.KindContextUsage,
 			ContextUsage: &adapterproto.ContextUsage{Tokens: 1200, Window: 200000},
+		})
+	}
+	if mode == "thoughts" || mode == "unnegotiated-thoughts" {
+		_ = encoder.Encode(adapterproto.Frame{
+			Protocol: adapterproto.Version, Type: adapterproto.KindThoughtMessage,
+			Role: adapterproto.RoleAssistant, MessageID: "t-1", Content: "checking state",
 		})
 	}
 	if mode == "unnegotiated-resolved" {

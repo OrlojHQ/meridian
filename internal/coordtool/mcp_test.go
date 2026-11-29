@@ -138,7 +138,7 @@ func TestMCPServerExposesToolsOnlyToLeads(t *testing.T) {
 		t.Fatalf("initialize = %v", initialize)
 	}
 	tools := byID(responses, 2)["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 13 {
+	if len(tools) != 15 {
 		t.Fatalf("tools = %d", len(tools))
 	}
 	spawn := byID(responses, 3)["result"].(map[string]any)

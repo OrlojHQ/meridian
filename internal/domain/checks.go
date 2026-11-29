@@ -208,6 +208,20 @@ func ShouldAutoRework(auto bool, stopped bool, trigger CheckTrigger, role Capsul
 	return attempt+1 < CheckBudget(maxReworkAttempts)
 }
 
+// ShouldAutoReworkRemoteCI reports whether a failing GitHub CI check on a pull
+// request should send a bounded rework prompt back to the agent. Unlike local
+// check runs, autonomous subagent pull requests (ADR 0069, ADR 0070) also
+// participate in bounded CI rework.
+func ShouldAutoReworkRemoteCI(auto, stopped bool, role CapsuleRole, attempt, maxReworkAttempts int) bool {
+	if !auto || stopped {
+		return false
+	}
+	if role != CapsuleMain && role != CapsuleSub {
+		return false
+	}
+	return attempt+1 < CheckBudget(maxReworkAttempts)
+}
+
 // CheckRun is one execution of the Project's suite inside one Capsule.
 // Attempt is zero-based within an operator epoch. Output lives on the child
 // results, encrypted, and is never copied onto this row.

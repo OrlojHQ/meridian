@@ -124,6 +124,10 @@ type codexSession struct {
 	// identical plan updates within a session.
 	plans int
 	plan  [32]byte
+
+	// reasoningSummary tracks reasoning items that already streamed summary
+	// deltas in the current turn so raw text deltas do not interleave with them.
+	reasoningSummary map[string]bool
 }
 
 type codexEfforts struct {
@@ -151,7 +155,7 @@ func RunCodexAppServer(
 	if err := stream.Handshake(adapterproto.Capabilities{
 		Resume: true, ToolEvents: true, Permissions: config.ApprovalPolicy != "never",
 		InputRequests: config.ApprovalPolicy != "never", Heartbeat: false, OpaqueMetadata: true,
-		Commands: true, Models: true, Effort: true, Images: true, ContextUsage: true, Notes: true,
+		Commands: true, Models: true, Effort: true, Images: true, ContextUsage: true, Thoughts: true, Notes: true,
 	}); err != nil {
 		return err
 	}
@@ -183,6 +187,7 @@ func RunCodexAppServer(
 		pending: map[string]string{},
 		started: map[string]bool{}, prompts: map[string]*codexPrompt{}, byFrame: map[string]string{},
 		retired: retiredPrompts{}, skills: map[string]string{},
+		reasoningSummary: map[string]bool{},
 	}
 	records, recordErrors := readUpstream(ctx, session.rpc)
 	frames, frameErrors := readController(ctx, stream)
@@ -499,6 +504,7 @@ func (s *codexSession) finishTurn() error {
 	s.turnID = ""
 	s.reviewing = false
 	s.reviewTurn = ""
+	clear(s.reasoningSummary)
 	s.queue = append(s.steers, s.queue...)
 	s.steers = nil
 	if err := s.idle(); err != nil {
@@ -888,6 +894,29 @@ func (s *codexSession) notification(method string, raw json.RawMessage) error {
 			MessageID: safeID(params.ItemID, "codex-message"),
 			Content:   bounded(params.Delta, adapterproto.MaxContentBytes),
 		})
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		var params struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(raw, &params) != nil || params.ItemID == "" || params.Delta == "" {
+			return nil
+		}
+		if method == "item/reasoning/summaryTextDelta" {
+			s.reasoningSummary[params.ItemID] = true
+		} else if s.reasoningSummary[params.ItemID] {
+			return nil
+		}
+		return s.stream.WriteThoughtDelta(safeID(params.ItemID, "codex-thought"), params.Delta)
+	case "item/reasoning/summaryPartAdded":
+		var params struct {
+			ItemID       string `json:"itemId"`
+			SummaryIndex int    `json:"summaryIndex"`
+		}
+		if json.Unmarshal(raw, &params) != nil || params.ItemID == "" || params.SummaryIndex <= 0 {
+			return nil
+		}
+		return s.stream.WriteThoughtDelta(safeID(params.ItemID, "codex-thought"), "\n\n")
 	case "item/started", "item/completed":
 		var params struct {
 			Item json.RawMessage `json:"item"`
@@ -1058,6 +1087,8 @@ func (s *codexSession) item(raw json.RawMessage, completed bool) error {
 		} `json:"changes"`
 		ContentItems json.RawMessage `json:"contentItems"`
 		Review       string          `json:"review"`
+		Summary      []string        `json:"summary"`
+		Content      []string        `json:"content"`
 	}
 	if json.Unmarshal(raw, &item) != nil || item.Type == "" {
 		return s.fail("codex_item_invalid", errors.New("Codex item is malformed"))
@@ -1074,6 +1105,24 @@ func (s *codexSession) item(raw json.RawMessage, completed bool) error {
 			Type: adapterproto.KindAssistantMessage, Role: adapterproto.RoleAssistant,
 			MessageID: id, Content: bounded(item.Text, adapterproto.MaxContentBytes),
 		})
+	case "reasoning":
+		if !completed {
+			return nil
+		}
+		parts := item.Summary
+		if len(parts) == 0 {
+			parts = item.Content
+		}
+		var nonEmpty []string
+		for _, part := range parts {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				nonEmpty = append(nonEmpty, trimmed)
+			}
+		}
+		if len(nonEmpty) == 0 {
+			return nil
+		}
+		return s.stream.WriteThoughtMessage(id, strings.Join(nonEmpty, "\n\n"))
 	case "commandExecution":
 		name, summary = "shell", item.Command
 		if item.AggregatedOutput != nil {

@@ -10,6 +10,20 @@ import (
 	ht "github.com/ogen-go/ogen/http"
 )
 
+func encodeAddWorkQueueItemRequest(
+	req *AddWorkQueueItemRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeApproveCoordinationRequestRequest(
 	req *DecideCoordinationRequest,
 	r *http.Request,
@@ -780,6 +794,20 @@ func encodeRenameCapsuleRequest(
 	return nil
 }
 
+func encodeReorderWorkQueueRequest(
+	req *ReorderWorkQueueRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeRespondThreadRequest(
 	req *ThreadResponseRequest,
 	r *http.Request,
@@ -1174,6 +1202,34 @@ func encodeUpdateProviderConnectionRequest(
 
 func encodeUpdateRoutineRequest(
 	req *UpdateRoutineRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeUpdateThreadWorkQueueRequest(
+	req *UpdateWorkQueueRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeUpdateWorkQueueItemRequest(
+	req *UpdateWorkQueueItemRequest,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"

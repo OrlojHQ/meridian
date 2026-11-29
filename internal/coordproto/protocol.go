@@ -97,6 +97,15 @@ const (
 	KindWriteNote   Kind = "write-note"
 	KindSyncNotes   Kind = "sync-notes"
 	KindProposeNote Kind = "propose-note"
+	// Standing lead work queues (ADR 0071).
+	KindQueueAdd  Kind = "queue-add"
+	KindQueueList Kind = "queue-list"
+)
+
+const (
+	MaxQueueTitleBytes    = 160
+	MaxQueuePromptBytes   = 64 << 10
+	MaxQueueIssueRefBytes = 256
 )
 
 // Notes bounds (ADR 0060). meridiand enforces the full content grammar.
@@ -156,19 +165,24 @@ type Request struct {
 	FromWorkingNote string `json:"fromWorkingNote,omitempty"`
 	// Delete removes the note (write-note) or proposes its removal.
 	Delete bool `json:"delete,omitempty"`
+	// Work queue fields (ADR 0070).
+	QueueItem   string `json:"queueItem,omitempty"`
+	AfterItemID string `json:"afterItemId,omitempty"`
+	IssueRef    string `json:"issueRef,omitempty"`
 }
 
 // Mutating requests carry an idempotency key and are recorded by meridiand.
 func (r Request) Mutating() bool {
 	return r.Type == KindSpawn || r.Type == KindSend || r.Type == KindCancel ||
 		r.Type == KindReport || r.Type == KindProposeDelivery ||
-		r.Type == KindWriteNote || r.Type == KindProposeNote
+		r.Type == KindWriteNote || r.Type == KindProposeNote ||
+		r.Type == KindQueueAdd
 }
 
 // Remote requests are relayed to meridiand. The rest are served by capsuled.
 func (r Request) Remote() bool {
 	return r.Mutating() || r.Type == KindStatus || r.Type == KindList || r.Type == KindPatch ||
-		r.Type == KindSyncNotes
+		r.Type == KindSyncNotes || r.Type == KindQueueList
 }
 
 // Digest binds an idempotency key to the exact request it first named.
@@ -186,11 +200,12 @@ func (r Request) Validate() error {
 	type fields struct {
 		key, name, harness, model, prompt, link, links, all, timeout, status, summary, maxBytes, title, body, branch, toFile, contextFiles bool
 		baseRevision, content, fromFile, fromWorkingNote, delete                                                                           bool
+		queueItem, afterItemId, issueRef                                                                                                   bool
 	}
 	var allowed fields
 	switch r.Type {
 	case KindSpawn:
-		allowed = fields{key: true, name: true, harness: true, model: true, prompt: true, contextFiles: true}
+		allowed = fields{key: true, name: true, harness: true, model: true, prompt: true, contextFiles: true, queueItem: true}
 	case KindSend:
 		allowed = fields{key: true, link: true, prompt: true}
 	case KindCancel:
@@ -212,7 +227,9 @@ func (r Request) Validate() error {
 	case KindProposeNote:
 		allowed = fields{key: true, name: true, baseRevision: true, content: true, fromFile: true,
 			fromWorkingNote: true, delete: true}
-	case KindList, KindWhoAmI, KindSyncNotes:
+	case KindQueueAdd:
+		allowed = fields{key: true, title: true, prompt: true, issueRef: true, harness: true, model: true, afterItemId: true}
+	case KindList, KindWhoAmI, KindSyncNotes, KindQueueList:
 	default:
 		return fmt.Errorf("%w: unknown request type", ErrInvalidRecord)
 	}
@@ -225,6 +242,7 @@ func (r Request) Validate() error {
 		contextFiles: r.ContextFiles != nil,
 		baseRevision: r.BaseRevision != 0, content: r.Content != "", fromFile: r.FromFile != "",
 		fromWorkingNote: r.FromWorkingNote != "", delete: r.Delete,
+		queueItem: r.QueueItem != "", afterItemId: r.AfterItemID != "", issueRef: r.IssueRef != "",
 	}
 	if (present.key && !allowed.key) || (present.name && !allowed.name) ||
 		(present.harness && !allowed.harness) || (present.model && !allowed.model) ||
@@ -237,7 +255,9 @@ func (r Request) Validate() error {
 		(present.toFile && !allowed.toFile) || (present.contextFiles && !allowed.contextFiles) ||
 		(present.baseRevision && !allowed.baseRevision) || (present.content && !allowed.content) ||
 		(present.fromFile && !allowed.fromFile) || (present.fromWorkingNote && !allowed.fromWorkingNote) ||
-		(present.delete && !allowed.delete) {
+		(present.delete && !allowed.delete) ||
+		(present.queueItem && !allowed.queueItem) || (present.afterItemId && !allowed.afterItemId) ||
+		(present.issueRef && !allowed.issueRef) {
 		return fmt.Errorf("%w: field not allowed for %s", ErrInvalidRecord, r.Type)
 	}
 	if allowed.key && !validToken(r.Key, MaxKeyBytes) {
@@ -256,8 +276,32 @@ func (r Request) Validate() error {
 	if present.model && !ValidModel(r.Model) {
 		return fmt.Errorf("%w: invalid model", ErrInvalidRecord)
 	}
-	if allowed.prompt && !validText(r.Prompt, MaxPromptBytes) {
-		return fmt.Errorf("%w: prompt must be 1-%d bytes of UTF-8", ErrInvalidRecord, MaxPromptBytes)
+	if r.Type == KindQueueAdd {
+		if !validText(r.Title, MaxQueueTitleBytes) || strings.ContainsAny(r.Title, "\r\n") {
+			return fmt.Errorf("%w: title must be 1-%d bytes of UTF-8 without newlines", ErrInvalidRecord, MaxQueueTitleBytes)
+		}
+		if r.Prompt == "" && strings.TrimSpace(r.IssueRef) == "" {
+			return fmt.Errorf("%w: queue-add requires prompt or issueRef", ErrInvalidRecord)
+		}
+		if r.Prompt != "" && !validText(r.Prompt, MaxQueuePromptBytes) {
+			return fmt.Errorf("%w: prompt must be at most %d bytes of UTF-8", ErrInvalidRecord, MaxQueuePromptBytes)
+		}
+		if r.IssueRef != "" && !validLine(r.IssueRef, MaxQueueIssueRefBytes) {
+			return fmt.Errorf("%w: invalid issueRef", ErrInvalidRecord)
+		}
+		if present.afterItemId && !validToken(r.AfterItemID, MaxIDBytes) {
+			return fmt.Errorf("%w: invalid afterItemId", ErrInvalidRecord)
+		}
+	} else {
+		if allowed.prompt && !validText(r.Prompt, MaxPromptBytes) {
+			return fmt.Errorf("%w: prompt must be 1-%d bytes of UTF-8", ErrInvalidRecord, MaxPromptBytes)
+		}
+		if allowed.title && !validTitle(r.Title) {
+			return fmt.Errorf("%w: title must be 1-%d bytes of UTF-8 without newlines", ErrInvalidRecord, MaxTitleBytes)
+		}
+	}
+	if present.queueItem && !validToken(r.QueueItem, MaxIDBytes) {
+		return fmt.Errorf("%w: invalid queueItem", ErrInvalidRecord)
 	}
 	if allowed.link && !validToken(r.Link, MaxIDBytes) {
 		return fmt.Errorf("%w: invalid link", ErrInvalidRecord)
@@ -284,9 +328,6 @@ func (r Request) Validate() error {
 	}
 	if r.MaxBytes < 0 || r.MaxBytes > MaxPatchBytes {
 		return fmt.Errorf("%w: maxBytes must be between 1 and %d", ErrInvalidRecord, MaxPatchBytes)
-	}
-	if allowed.title && !validTitle(r.Title) {
-		return fmt.Errorf("%w: title must be 1-%d bytes of UTF-8 without newlines", ErrInvalidRecord, MaxTitleBytes)
 	}
 	if r.Body != "" && (!utf8.ValidString(r.Body) || strings.ContainsRune(r.Body, 0) || len(r.Body) > MaxBodyBytes) {
 		return fmt.Errorf("%w: body must be at most %d bytes of UTF-8", ErrInvalidRecord, MaxBodyBytes)
@@ -523,6 +564,35 @@ type Response struct {
 	NoteFiles []NoteFile `json:"noteFiles,omitempty"`
 	// Proposal answers a propose-note: content-free.
 	Proposal *NoteProposalRef `json:"proposal,omitempty"`
+	// QueueItem answers queue-add; Queue answers queue-list (ADR 0070).
+	QueueItem *QueueItem  `json:"queueItem,omitempty"`
+	Queue     *QueueState `json:"queue,omitempty"`
+}
+
+// QueueItem is one standing lead work queue item as returned to the lead.
+type QueueItem struct {
+	ID            string `json:"id"`
+	Position      int    `json:"position"`
+	Title         string `json:"title"`
+	AfterItemID   string `json:"afterItemId,omitempty"`
+	State         string `json:"state"`
+	CreatedBy     string `json:"createdBy"`
+	LinkID        string `json:"linkId,omitempty"`
+	PullNumber    int64  `json:"pullNumber,omitempty"`
+	PullURL       string `json:"pullUrl,omitempty"`
+	FailureReason string `json:"failureReason,omitempty"`
+	IssueRef      string `json:"issueRef,omitempty"`
+}
+
+// QueueState answers queue-list.
+type QueueState struct {
+	MaxConcurrent          int         `json:"maxConcurrent"`
+	EffectiveMaxConcurrent int         `json:"effectiveMaxConcurrent"`
+	FailurePauseThreshold  int         `json:"failurePauseThreshold"`
+	Paused                 bool        `json:"paused"`
+	PauseReason            string      `json:"pauseReason,omitempty"`
+	ConsecutiveFailures    int         `json:"consecutiveFailures"`
+	Items                  []QueueItem `json:"items"`
 }
 
 // NoteRef is a content-free view of one note.

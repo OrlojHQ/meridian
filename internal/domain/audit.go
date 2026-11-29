@@ -77,6 +77,13 @@ const (
 	AuditNoteApprove        AuditAction = "note_proposal.approve"
 	AuditNoteReject         AuditAction = "note_proposal.reject"
 	AuditNoteDeliveryUpdate AuditAction = "project.notes_delivery"
+
+	// Closed-loop subagent pull requests (ADR 0070). Records carry ids only,
+	// never PR comments, reviewer logins, or CI logs.
+	AuditSubagentPRReviewWake   AuditAction = "subagent_pr.review_wake"
+	AuditSubagentPRConflictWake AuditAction = "subagent_pr.conflict_wake"
+	AuditSubagentPRTerminalWake AuditAction = "subagent_pr.terminal_wake"
+	AuditSubagentPRCleanup      AuditAction = "subagent_pr.cleanup"
 )
 
 // AuditRecord is one append-only audit line. It holds ids only: no secret

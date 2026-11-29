@@ -525,6 +525,10 @@ func (s *Service) dispatchCoordinationRequest(
 			}
 			response.Links = append(response.Links, s.linkView(ctx, link))
 		}
+	case coordproto.KindQueueAdd:
+		response = s.coordQueueAdd(ctx, grant, capsule, request)
+	case coordproto.KindQueueList:
+		response = s.coordQueueList(ctx, grant)
 	}
 	return response
 }
@@ -698,6 +702,17 @@ func (s *Service) coordSpawn(
 			CreatedAt:       now, UpdatedAt: now, ResourceVersion: 1,
 		}
 		if err := tx.InsertThreadLink(ctx, link); err != nil {
+			return err
+		}
+		if err := s.bindWorkQueueItemOnSpawnTx(
+			ctx, tx, current.ID, domain.WorkQueueItemID(request.QueueItem), linkID, intent.CapsuleID, now,
+		); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return reject(coordproto.CodeNotFound, err.Error())
+			}
+			if errors.Is(err, domain.ErrIllegalTransition) {
+				return reject(coordproto.CodeInvalidRequest, err.Error())
+			}
 			return err
 		}
 		previous := current.ResourceVersion

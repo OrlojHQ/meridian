@@ -46,7 +46,9 @@ func runACPFixture(
 	done := make(chan error, 1)
 	go func() { done <- RunACP(context.Background(), adapter, adapter, config) }()
 	models := mode == "models" || mode == "images" || mode == "no-images"
-	decoder, encoder := negotiateTestAdapterCaps(t, controller, initial, resume, testCapabilities(models, mode == "usage"))
+	caps := testCapabilities(models, mode == "usage")
+	caps.Thoughts = mode == "thoughts"
+	decoder, encoder := negotiateTestAdapterCaps(t, controller, initial, resume, caps)
 	return decoder, encoder, log, done
 }
 
@@ -70,6 +72,29 @@ func TestACPWithoutContextUsageCapabilityReportsNothing(t *testing.T) {
 	sendTestMessage(t, encoder, "message-1", "usage")
 	if usage := readContextUntilIdle(t, decoder); len(usage) != 0 {
 		t.Fatalf("un-negotiated usage = %#v", usage)
+	}
+}
+
+func TestACPReportsThoughtsWhenNegotiated(t *testing.T) {
+	decoder, encoder, _, _ := runACPFixture(t, "thoughts", ACPConfig{Permissions: true}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+	sendTestMessage(t, encoder, "message-1", "hello")
+	var deltas, finals []string
+	for {
+		frame := readFrame(t, decoder)
+		switch frame.Type {
+		case adapterproto.KindThoughtDelta:
+			deltas = append(deltas, frame.Content)
+		case adapterproto.KindThoughtMessage:
+			finals = append(finals, frame.Content)
+		case adapterproto.KindStatus:
+			if frame.Status == adapterproto.StatusIdle {
+				if len(deltas) != 1 || deltas[0] != "secret thoughts" || len(finals) != 1 || finals[0] != "secret thoughts" {
+					t.Fatalf("thoughts = deltas:%#v finals:%#v", deltas, finals)
+				}
+				return
+			}
+		}
 	}
 }
 

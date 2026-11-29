@@ -536,7 +536,7 @@ func (s *structuredSession) execute() {
 			Resume: true, ToolEvents: true, Permissions: true,
 			InputRequests: true, Heartbeat: true, OpaqueMetadata: true,
 			Commands: true, Models: true, Effort: true, ResolvedModel: true, Images: true,
-			ContextUsage: true, Notes: true,
+			ContextUsage: true, Thoughts: true, Notes: true,
 		},
 	}
 	handshakeContext, handshakeCancel := context.WithTimeout(ctx, structuredHandshakeTimeout)
@@ -747,7 +747,8 @@ func (s *structuredSession) readerLoop(
 			(frame.Type == adapterproto.KindModels && !capabilities.Models) ||
 			(frame.Type == adapterproto.KindModels && frame.Models.Effort != nil && !capabilities.Effort) ||
 			(frame.Type == adapterproto.KindModels && frame.Models.Resolved != "" && !capabilities.ResolvedModel) ||
-			(frame.Type == adapterproto.KindContextUsage && !capabilities.ContextUsage) {
+			(frame.Type == adapterproto.KindContextUsage && !capabilities.ContextUsage) ||
+			((frame.Type == adapterproto.KindThoughtDelta || frame.Type == adapterproto.KindThoughtMessage) && !capabilities.Thoughts) {
 			return adapterproto.ErrInvalidFrame
 		}
 		s.addEvent(redactFrameTokens(frame, s.tokens.snapshot()))
@@ -768,6 +769,7 @@ func (s *structuredSession) readerLoop(
 func adapterFrame(kind adapterproto.Kind) bool {
 	switch kind {
 	case adapterproto.KindAssistantDelta, adapterproto.KindAssistantMessage,
+		adapterproto.KindThoughtDelta, adapterproto.KindThoughtMessage,
 		adapterproto.KindToolStart, adapterproto.KindToolResult,
 		adapterproto.KindStatus, adapterproto.KindError,
 		adapterproto.KindPermissionRequest, adapterproto.KindInputRequest,

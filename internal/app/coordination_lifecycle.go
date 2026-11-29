@@ -176,7 +176,18 @@ func (s *Service) cleanupArchivedSubagents(ctx context.Context) {
 			continue
 		}
 		item, err := s.boardItem(ctx, capsule)
-		if err != nil || !subagentWorkSaved(link, item.LatestDelivery) {
+		if err != nil {
+			continue
+		}
+		var latestCI *domain.RemoteCIWatch
+		_ = s.store.View(ctx, func(reader ports.Reader) error {
+			if watch, err := reader.LatestRemoteCI(ctx, capsule.ID); err == nil {
+				copyWatch := watch
+				latestCI = &copyWatch
+			}
+			return nil
+		})
+		if !subagentWorkSaved(link, item.LatestDelivery, latestCI) {
 			continue
 		}
 		// The archive sweep asked the session to end. Pull the runtime's
@@ -192,6 +203,11 @@ func (s *Service) cleanupArchivedSubagents(ctx context.Context) {
 			"subagent-cleanup-"+string(link.ID)); err != nil {
 			continue
 		}
+		if latestCI != nil && latestCI.PullState == domain.PullRequestMerged {
+			_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
+				return s.audit(ctx, tx, domain.AuditSubagentPRCleanup, "capsule", string(capsule.ID))
+			})
+		}
 		s.coordMu.Lock()
 		if s.coordStopped == nil {
 			s.coordStopped = make(map[domain.ThreadLinkID]bool)
@@ -203,9 +219,102 @@ func (s *Service) cleanupArchivedSubagents(ctx context.Context) {
 }
 
 // subagentWorkSaved reports whether deleting the subagent's workspace loses
-// nothing: its last report changed no files, or its latest Delivery shipped.
-func subagentWorkSaved(link domain.ThreadLink, delivery *domain.Delivery) bool {
-	return link.FilesChanged == 0 || (delivery != nil && delivery.State == domain.DeliverySucceeded)
+// nothing: its last report changed no files, its latest Delivery shipped, or
+// its watched pull request was merged (ADR 0070).
+func subagentWorkSaved(link domain.ThreadLink, delivery *domain.Delivery, remoteCI *domain.RemoteCIWatch) bool {
+	return link.FilesChanged == 0 ||
+		(delivery != nil && delivery.State == domain.DeliverySucceeded) ||
+		(remoteCI != nil && remoteCI.PullState == domain.PullRequestMerged)
+}
+
+// archiveMergedSubagent marks an unpromoted, idle subagent archived once its
+// pull request has merged (ADR 0070), ending its idle session and invoking
+// cleanup so the Capsule and workspace are reclaimed while its encrypted
+// transcript is kept.
+func (s *Service) archiveMergedSubagent(ctx context.Context, capsuleID domain.CapsuleID) {
+	var capsule domain.Capsule
+	var link domain.ThreadLink
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		capsule, err = reader.GetCapsule(ctx, capsuleID)
+		if err != nil {
+			return err
+		}
+		if capsule.Role != domain.CapsuleSub || capsule.LinkID == "" {
+			return domain.ErrNotFound
+		}
+		link, err = reader.GetThreadLink(ctx, capsule.LinkID)
+		return err
+	}); err != nil || capsuleRemoved(capsule) || !link.PromotedAt.IsZero() {
+		return
+	}
+	if !link.ArchivedAt.IsZero() {
+		s.cleanupArchivedSubagents(ctx)
+		return
+	}
+	item, err := s.boardItem(ctx, capsule)
+	if err != nil || item.Thread == nil || item.Thread.ID != link.ChildThreadID {
+		return
+	}
+	thread := *item.Thread
+	if thread.CurrentRunID != "" {
+		_ = s.SyncThread(ctx, thread.ID)
+		if refreshed, err := s.GetThread(ctx, thread.ID); err == nil {
+			thread = refreshed
+		}
+	}
+	attention, err := s.ThreadAttention(ctx, thread)
+	if err != nil || attention.Awaiting != nil || attention.Turn == ThreadTurnWorking {
+		return
+	}
+	live := thread.State == domain.ThreadActive && item.Run != nil &&
+		item.Run.ID == thread.CurrentRunID && !item.Run.State.Terminal()
+	if live && (capsule.State != domain.CapsuleReady || capsule.DesiredState != domain.IntentReady ||
+		capsule.Maintenance != "") {
+		return
+	}
+	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
+		current, err := tx.GetThreadLink(ctx, link.ID)
+		if err != nil {
+			return err
+		}
+		if !current.ArchivedAt.IsZero() || !current.PromotedAt.IsZero() ||
+			current.ResourceVersion != link.ResourceVersion {
+			return errArchiveRaced
+		}
+		thread, err := tx.GetThread(ctx, link.ChildThreadID)
+		if err != nil {
+			return err
+		}
+		now := s.clock.Now().UTC()
+		if thread.State == domain.ThreadActive && !live {
+			previous := thread.ResourceVersion
+			if err := thread.Transition(domain.ThreadPaused, now); err != nil {
+				return err
+			}
+			if err := tx.UpdateThread(ctx, thread, previous); err != nil {
+				return err
+			}
+		}
+		previous := current.ResourceVersion
+		current.ArchivedAt = now
+		current.UpdatedAt = now
+		current.ResourceVersion++
+		if err := tx.UpdateThreadLink(ctx, current, previous); err != nil {
+			return err
+		}
+		return s.appendEvent(ctx, tx, "thread_link", string(current.ID), "thread_link.archived",
+			current.ResourceVersion, nil)
+	})
+	if err != nil {
+		return
+	}
+	s.invalidateCoordinationPush(link.ParentThreadID)
+	if live {
+		_, _ = s.CancelThread(ctx, thread.ID, thread.ResourceVersion,
+			"pr-merged-archive-"+string(link.ID)+"-"+strconv.FormatInt(int64(thread.ResourceVersion), 10))
+	}
+	s.cleanupArchivedSubagents(ctx)
 }
 
 func (s *Service) archiveSubagent(ctx context.Context, link domain.ThreadLink) {

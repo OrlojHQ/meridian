@@ -927,6 +927,53 @@ func TestThreadContextUsageStaysInMemoryAndMarksCompactions(t *testing.T) {
 	}
 }
 
+func TestThreadThoughtsPersistAsStatusBlocks(t *testing.T) {
+	ctx := operatorContext()
+	store, service, runtime, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "think",
+		Start: true, IdempotencyKey: "create-thoughts",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.events = ports.RuntimeStructuredEvents{
+		Items: []ports.RuntimeStructuredEvent{
+			{Sequence: 1, Frame: adapterproto.Frame{
+				Protocol: adapterproto.Version, Type: adapterproto.KindThoughtDelta,
+				Role: adapterproto.RoleAssistant, MessageID: "th-1", Content: "checking ",
+			}},
+			{Sequence: 2, Frame: adapterproto.Frame{
+				Protocol: adapterproto.Version, Type: adapterproto.KindThoughtMessage,
+				Role: adapterproto.RoleAssistant, MessageID: "th-1", Content: "checking files",
+			}},
+		},
+		NextCursor: 2,
+	}
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.ThreadBlocks(ctx, created.Thread.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) < 2 {
+		t.Fatalf("blocks = %#v", page.Items)
+	}
+	delta := page.Items[len(page.Items)-2]
+	final := page.Items[len(page.Items)-1]
+	if delta.MessageKind != domain.ThreadMessageStatus || delta.Event == nil ||
+		delta.Event.Type != adapterproto.KindThoughtDelta || delta.Event.Summary != "checking " {
+		t.Fatalf("thought delta block = %#v", delta)
+	}
+	if final.MessageKind != domain.ThreadMessageStatus || final.Event == nil ||
+		final.Event.Type != adapterproto.KindThoughtMessage || final.Content != "checking files" {
+		t.Fatalf("thought final block = %#v", final)
+	}
+}
+
 func TestThreadCommandsPersistEncryptedAsStatusEvent(t *testing.T) {
 	ctx := operatorContext()
 	store, service, runtime, key, capsuleID := threadService(t, ctx)

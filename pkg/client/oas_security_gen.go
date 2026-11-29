@@ -17,6 +17,7 @@ type SecuritySource interface {
 
 // operationRolesBearerAuth is a private map storing roles per operation.
 var operationRolesBearerAuth = map[string][]string{
+	AddWorkQueueItemOperation:               []string{},
 	ApproveCoordinationRequestOperation:     []string{},
 	ApproveDeliveryOperation:                []string{},
 	ApproveNoteProposalOperation:            []string{},
@@ -100,6 +101,7 @@ var operationRolesBearerAuth = map[string][]string{
 	GetThreadOperation:                      []string{},
 	GetThreadLinkOperation:                  []string{},
 	GetThreadNotesOperation:                 []string{},
+	GetThreadWorkQueueOperation:             []string{},
 	GetTimelineOperation:                    []string{},
 	GetWorkingNoteOperation:                 []string{},
 	GrantProjectProviderConnectionOperation: []string{},
@@ -156,6 +158,7 @@ var operationRolesBearerAuth = map[string][]string{
 	RejectNoteProposalOperation:             []string{},
 	RemoveSubagentOperation:                 []string{},
 	RenameCapsuleOperation:                  []string{},
+	ReorderWorkQueueOperation:               []string{},
 	RespondThreadOperation:                  []string{},
 	RestoreProjectNoteOperation:             []string{},
 	RestoreWorkingNoteOperation:             []string{},
@@ -198,6 +201,8 @@ var operationRolesBearerAuth = map[string][]string{
 	UpdateProjectEnvironmentOperation:       []string{},
 	UpdateProviderConnectionOperation:       []string{},
 	UpdateRoutineOperation:                  []string{},
+	UpdateThreadWorkQueueOperation:          []string{},
+	UpdateWorkQueueItemOperation:            []string{},
 	UpgradeCapsuleOperation:                 []string{},
 	UseHostGitHubLoginOperation:             []string{},
 }

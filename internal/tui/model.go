@@ -2600,7 +2600,8 @@ func renderThreadBlocks(blocks []client.ThreadBlock) []string {
 				appendTurn(transcriptError, "Needs input: "+safeBlock(boundedText(prompt, 4096)))
 			case client.ThreadAdapterEventTypePermissionResponse, client.ThreadAdapterEventTypeInputResponse,
 				client.ThreadAdapterEventTypeGap, client.ThreadAdapterEventTypeEnd,
-				client.ThreadAdapterEventTypeCommands:
+				client.ThreadAdapterEventTypeCommands,
+				client.ThreadAdapterEventTypeThoughtDelta, client.ThreadAdapterEventTypeThoughtMessage:
 				continue
 			default:
 				appendTurn(transcriptError, "unknown event "+safeInline(string(event.Type))+": "+safeBlock(content))

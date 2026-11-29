@@ -42,6 +42,88 @@ func (s *APIError) SetMessage(val string) {
 	s.Message = val
 }
 
+type AddWorkQueueItemBadRequest ErrorEnvelope
+
+func (*AddWorkQueueItemBadRequest) addWorkQueueItemRes() {}
+
+type AddWorkQueueItemConflict ErrorEnvelope
+
+func (*AddWorkQueueItemConflict) addWorkQueueItemRes() {}
+
+type AddWorkQueueItemNotFound ErrorEnvelope
+
+func (*AddWorkQueueItemNotFound) addWorkQueueItemRes() {}
+
+// Ref: #/components/schemas/AddWorkQueueItemRequest
+type AddWorkQueueItemRequest struct {
+	Title       string    `json:"title"`
+	Prompt      OptString `json:"prompt"`
+	IssueRef    OptString `json:"issueRef"`
+	Harness     OptString `json:"harness"`
+	Model       OptString `json:"model"`
+	AfterItemId OptString `json:"afterItemId"`
+}
+
+// GetTitle returns the value of Title.
+func (s *AddWorkQueueItemRequest) GetTitle() string {
+	return s.Title
+}
+
+// GetPrompt returns the value of Prompt.
+func (s *AddWorkQueueItemRequest) GetPrompt() OptString {
+	return s.Prompt
+}
+
+// GetIssueRef returns the value of IssueRef.
+func (s *AddWorkQueueItemRequest) GetIssueRef() OptString {
+	return s.IssueRef
+}
+
+// GetHarness returns the value of Harness.
+func (s *AddWorkQueueItemRequest) GetHarness() OptString {
+	return s.Harness
+}
+
+// GetModel returns the value of Model.
+func (s *AddWorkQueueItemRequest) GetModel() OptString {
+	return s.Model
+}
+
+// GetAfterItemId returns the value of AfterItemId.
+func (s *AddWorkQueueItemRequest) GetAfterItemId() OptString {
+	return s.AfterItemId
+}
+
+// SetTitle sets the value of Title.
+func (s *AddWorkQueueItemRequest) SetTitle(val string) {
+	s.Title = val
+}
+
+// SetPrompt sets the value of Prompt.
+func (s *AddWorkQueueItemRequest) SetPrompt(val OptString) {
+	s.Prompt = val
+}
+
+// SetIssueRef sets the value of IssueRef.
+func (s *AddWorkQueueItemRequest) SetIssueRef(val OptString) {
+	s.IssueRef = val
+}
+
+// SetHarness sets the value of Harness.
+func (s *AddWorkQueueItemRequest) SetHarness(val OptString) {
+	s.Harness = val
+}
+
+// SetModel sets the value of Model.
+func (s *AddWorkQueueItemRequest) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetAfterItemId sets the value of AfterItemId.
+func (s *AddWorkQueueItemRequest) SetAfterItemId(val OptString) {
+	s.AfterItemId = val
+}
+
 // How the provider gateway attaches an official Anthropic Claude login. api_key sends X-Api-Key. oauth
 // sends Authorization: Bearer for the access token from in-UI sign-in, or for a setup token. Omitted
 // means api_key. This value is not the secret. Only the anthropic provider accepts oauth.
@@ -1044,6 +1126,7 @@ const (
 	BoardItemNeedsYouCiReconnect      BoardItemNeedsYou = "ci_reconnect"
 	BoardItemNeedsYouCiConnect        BoardItemNeedsYou = "ci_connect"
 	BoardItemNeedsYouCiUnreadable     BoardItemNeedsYou = "ci_unreadable"
+	BoardItemNeedsYouQueuePaused      BoardItemNeedsYou = "queue_paused"
 )
 
 // AllValues returns all BoardItemNeedsYou values.
@@ -1062,6 +1145,7 @@ func (BoardItemNeedsYou) AllValues() []BoardItemNeedsYou {
 		BoardItemNeedsYouCiReconnect,
 		BoardItemNeedsYouCiConnect,
 		BoardItemNeedsYouCiUnreadable,
+		BoardItemNeedsYouQueuePaused,
 	}
 }
 
@@ -1093,6 +1177,8 @@ func (s BoardItemNeedsYou) MarshalText() ([]byte, error) {
 	case BoardItemNeedsYouCiConnect:
 		return []byte(s), nil
 	case BoardItemNeedsYouCiUnreadable:
+		return []byte(s), nil
+	case BoardItemNeedsYouQueuePaused:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -1140,6 +1226,9 @@ func (s *BoardItemNeedsYou) UnmarshalText(data []byte) error {
 		return nil
 	case BoardItemNeedsYouCiUnreadable:
 		*s = BoardItemNeedsYouCiUnreadable
+		return nil
+	case BoardItemNeedsYouQueuePaused:
+		*s = BoardItemNeedsYouQueuePaused
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -7311,6 +7400,7 @@ func (*ErrorEnvelope) getRunRes()                      {}
 func (*ErrorEnvelope) getThreadLinkRes()               {}
 func (*ErrorEnvelope) getThreadNotesRes()              {}
 func (*ErrorEnvelope) getThreadRes()                   {}
+func (*ErrorEnvelope) getThreadWorkQueueRes()          {}
 func (*ErrorEnvelope) getTimelineRes()                 {}
 func (*ErrorEnvelope) getWorkingNoteRes()              {}
 func (*ErrorEnvelope) listAuditRecordsRes()            {}
@@ -15125,6 +15215,98 @@ func (o OptUpdateProfileRequestDefaultConnections) Or(d UpdateProfileRequestDefa
 	return d
 }
 
+// NewOptUpdateWorkQueueItemRequestState returns new OptUpdateWorkQueueItemRequestState with value set to v.
+func NewOptUpdateWorkQueueItemRequestState(v UpdateWorkQueueItemRequestState) OptUpdateWorkQueueItemRequestState {
+	return OptUpdateWorkQueueItemRequestState{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUpdateWorkQueueItemRequestState is optional UpdateWorkQueueItemRequestState.
+type OptUpdateWorkQueueItemRequestState struct {
+	Value UpdateWorkQueueItemRequestState
+	Set   bool
+}
+
+// IsSet returns true if OptUpdateWorkQueueItemRequestState was set.
+func (o OptUpdateWorkQueueItemRequestState) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUpdateWorkQueueItemRequestState) Reset() {
+	var v UpdateWorkQueueItemRequestState
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUpdateWorkQueueItemRequestState) SetTo(v UpdateWorkQueueItemRequestState) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUpdateWorkQueueItemRequestState) Get() (v UpdateWorkQueueItemRequestState, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUpdateWorkQueueItemRequestState) Or(d UpdateWorkQueueItemRequestState) UpdateWorkQueueItemRequestState {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptWorkQueuePauseReason returns new OptWorkQueuePauseReason with value set to v.
+func NewOptWorkQueuePauseReason(v WorkQueuePauseReason) OptWorkQueuePauseReason {
+	return OptWorkQueuePauseReason{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptWorkQueuePauseReason is optional WorkQueuePauseReason.
+type OptWorkQueuePauseReason struct {
+	Value WorkQueuePauseReason
+	Set   bool
+}
+
+// IsSet returns true if OptWorkQueuePauseReason was set.
+func (o OptWorkQueuePauseReason) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptWorkQueuePauseReason) Reset() {
+	var v WorkQueuePauseReason
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptWorkQueuePauseReason) SetTo(v WorkQueuePauseReason) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptWorkQueuePauseReason) Get() (v WorkQueuePauseReason, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptWorkQueuePauseReason) Or(d WorkQueuePauseReason) WorkQueuePauseReason {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptWorkerModelSetting returns new OptWorkerModelSetting with value set to v.
 func NewOptWorkerModelSetting(v WorkerModelSetting) OptWorkerModelSetting {
 	return OptWorkerModelSetting{
@@ -18638,6 +18820,44 @@ type RenameCapsuleUnprocessableEntity ErrorEnvelope
 
 func (*RenameCapsuleUnprocessableEntity) renameCapsuleRes() {}
 
+type ReorderWorkQueueBadRequest ErrorEnvelope
+
+func (*ReorderWorkQueueBadRequest) reorderWorkQueueRes() {}
+
+type ReorderWorkQueueConflict ErrorEnvelope
+
+func (*ReorderWorkQueueConflict) reorderWorkQueueRes() {}
+
+type ReorderWorkQueueNotFound ErrorEnvelope
+
+func (*ReorderWorkQueueNotFound) reorderWorkQueueRes() {}
+
+// Ref: #/components/schemas/ReorderWorkQueueRequest
+type ReorderWorkQueueRequest struct {
+	ItemIds                 []string `json:"itemIds"`
+	ExpectedResourceVersion int64    `json:"expectedResourceVersion"`
+}
+
+// GetItemIds returns the value of ItemIds.
+func (s *ReorderWorkQueueRequest) GetItemIds() []string {
+	return s.ItemIds
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *ReorderWorkQueueRequest) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetItemIds sets the value of ItemIds.
+func (s *ReorderWorkQueueRequest) SetItemIds(val []string) {
+	s.ItemIds = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *ReorderWorkQueueRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
 // Ref: #/components/schemas/ReportedModelOption
 type ReportedModelOption struct {
 	ID          string    `json:"id"`
@@ -21345,6 +21565,8 @@ type ThreadAdapterEventType string
 const (
 	ThreadAdapterEventTypeAssistantDelta     ThreadAdapterEventType = "assistant_delta"
 	ThreadAdapterEventTypeAssistantMessage   ThreadAdapterEventType = "assistant_message"
+	ThreadAdapterEventTypeThoughtDelta       ThreadAdapterEventType = "thought_delta"
+	ThreadAdapterEventTypeThoughtMessage     ThreadAdapterEventType = "thought_message"
 	ThreadAdapterEventTypeToolStart          ThreadAdapterEventType = "tool_start"
 	ThreadAdapterEventTypeToolResult         ThreadAdapterEventType = "tool_result"
 	ThreadAdapterEventTypeStatus             ThreadAdapterEventType = "status"
@@ -21368,6 +21590,8 @@ func (ThreadAdapterEventType) AllValues() []ThreadAdapterEventType {
 	return []ThreadAdapterEventType{
 		ThreadAdapterEventTypeAssistantDelta,
 		ThreadAdapterEventTypeAssistantMessage,
+		ThreadAdapterEventTypeThoughtDelta,
+		ThreadAdapterEventTypeThoughtMessage,
 		ThreadAdapterEventTypeToolStart,
 		ThreadAdapterEventTypeToolResult,
 		ThreadAdapterEventTypeStatus,
@@ -21393,6 +21617,10 @@ func (s ThreadAdapterEventType) MarshalText() ([]byte, error) {
 	case ThreadAdapterEventTypeAssistantDelta:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeAssistantMessage:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		return []byte(s), nil
+	case ThreadAdapterEventTypeThoughtMessage:
 		return []byte(s), nil
 	case ThreadAdapterEventTypeToolStart:
 		return []byte(s), nil
@@ -21439,6 +21667,12 @@ func (s *ThreadAdapterEventType) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadAdapterEventTypeAssistantMessage:
 		*s = ThreadAdapterEventTypeAssistantMessage
+		return nil
+	case ThreadAdapterEventTypeThoughtDelta:
+		*s = ThreadAdapterEventTypeThoughtDelta
+		return nil
+	case ThreadAdapterEventTypeThoughtMessage:
+		*s = ThreadAdapterEventTypeThoughtMessage
 		return nil
 	case ThreadAdapterEventTypeToolStart:
 		*s = ThreadAdapterEventTypeToolStart
@@ -23619,7 +23853,9 @@ func (s *ThreadNotesChoice) UnmarshalText(data []byte) error {
 }
 
 // Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a
-// subagent, from_subagents on a lead, and from_routine for the prompt a routine saved (ADR 0057).
+// subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057),
+// from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070), and from_queue for a
+// task dispatched from a standing lead's work queue (ADR 0071).
 // Ref: #/components/schemas/ThreadOrigin
 type ThreadOrigin struct {
 	Source  ThreadOriginSource `json:"source"`
@@ -23663,6 +23899,9 @@ const (
 	ThreadOriginKindFromLead      ThreadOriginKind = "from_lead"
 	ThreadOriginKindFromSubagents ThreadOriginKind = "from_subagents"
 	ThreadOriginKindFromRoutine   ThreadOriginKind = "from_routine"
+	ThreadOriginKindFromPrReview  ThreadOriginKind = "from_pr_review"
+	ThreadOriginKindFromPrEvent   ThreadOriginKind = "from_pr_event"
+	ThreadOriginKindFromQueue     ThreadOriginKind = "from_queue"
 )
 
 // AllValues returns all ThreadOriginKind values.
@@ -23671,6 +23910,9 @@ func (ThreadOriginKind) AllValues() []ThreadOriginKind {
 		ThreadOriginKindFromLead,
 		ThreadOriginKindFromSubagents,
 		ThreadOriginKindFromRoutine,
+		ThreadOriginKindFromPrReview,
+		ThreadOriginKindFromPrEvent,
+		ThreadOriginKindFromQueue,
 	}
 }
 
@@ -23682,6 +23924,12 @@ func (s ThreadOriginKind) MarshalText() ([]byte, error) {
 	case ThreadOriginKindFromSubagents:
 		return []byte(s), nil
 	case ThreadOriginKindFromRoutine:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrReview:
+		return []byte(s), nil
+	case ThreadOriginKindFromPrEvent:
+		return []byte(s), nil
+	case ThreadOriginKindFromQueue:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -23700,6 +23948,15 @@ func (s *ThreadOriginKind) UnmarshalText(data []byte) error {
 	case ThreadOriginKindFromRoutine:
 		*s = ThreadOriginKindFromRoutine
 		return nil
+	case ThreadOriginKindFromPrReview:
+		*s = ThreadOriginKindFromPrReview
+		return nil
+	case ThreadOriginKindFromPrEvent:
+		*s = ThreadOriginKindFromPrEvent
+		return nil
+	case ThreadOriginKindFromQueue:
+		*s = ThreadOriginKindFromQueue
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -23710,6 +23967,8 @@ type ThreadOriginSource string
 const (
 	ThreadOriginSourceCoordination ThreadOriginSource = "coordination"
 	ThreadOriginSourceRoutine      ThreadOriginSource = "routine"
+	ThreadOriginSourceRemoteCi     ThreadOriginSource = "remote_ci"
+	ThreadOriginSourceWorkQueue    ThreadOriginSource = "work_queue"
 )
 
 // AllValues returns all ThreadOriginSource values.
@@ -23717,6 +23976,8 @@ func (ThreadOriginSource) AllValues() []ThreadOriginSource {
 	return []ThreadOriginSource{
 		ThreadOriginSourceCoordination,
 		ThreadOriginSourceRoutine,
+		ThreadOriginSourceRemoteCi,
+		ThreadOriginSourceWorkQueue,
 	}
 }
 
@@ -23726,6 +23987,10 @@ func (s ThreadOriginSource) MarshalText() ([]byte, error) {
 	case ThreadOriginSourceCoordination:
 		return []byte(s), nil
 	case ThreadOriginSourceRoutine:
+		return []byte(s), nil
+	case ThreadOriginSourceRemoteCi:
+		return []byte(s), nil
+	case ThreadOriginSourceWorkQueue:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -23740,6 +24005,12 @@ func (s *ThreadOriginSource) UnmarshalText(data []byte) error {
 		return nil
 	case ThreadOriginSourceRoutine:
 		*s = ThreadOriginSourceRoutine
+		return nil
+	case ThreadOriginSourceRemoteCi:
+		*s = ThreadOriginSourceRemoteCi
+		return nil
+	case ThreadOriginSourceWorkQueue:
+		*s = ThreadOriginSourceWorkQueue
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -24829,6 +25100,239 @@ func (s *UpdateRoutineRequest) SetExpectedResourceVersion(val int64) {
 	s.ExpectedResourceVersion = val
 }
 
+type UpdateThreadWorkQueueBadRequest ErrorEnvelope
+
+func (*UpdateThreadWorkQueueBadRequest) updateThreadWorkQueueRes() {}
+
+type UpdateThreadWorkQueueConflict ErrorEnvelope
+
+func (*UpdateThreadWorkQueueConflict) updateThreadWorkQueueRes() {}
+
+type UpdateThreadWorkQueueNotFound ErrorEnvelope
+
+func (*UpdateThreadWorkQueueNotFound) updateThreadWorkQueueRes() {}
+
+type UpdateWorkQueueItemBadRequest ErrorEnvelope
+
+func (*UpdateWorkQueueItemBadRequest) updateWorkQueueItemRes() {}
+
+type UpdateWorkQueueItemConflict ErrorEnvelope
+
+func (*UpdateWorkQueueItemConflict) updateWorkQueueItemRes() {}
+
+type UpdateWorkQueueItemNotFound ErrorEnvelope
+
+func (*UpdateWorkQueueItemNotFound) updateWorkQueueItemRes() {}
+
+// Ref: #/components/schemas/UpdateWorkQueueItemRequest
+type UpdateWorkQueueItemRequest struct {
+	Title                   OptString                          `json:"title"`
+	Prompt                  OptString                          `json:"prompt"`
+	IssueRef                OptString                          `json:"issueRef"`
+	Harness                 OptString                          `json:"harness"`
+	Model                   OptString                          `json:"model"`
+	AfterItemId             OptString                          `json:"afterItemId"`
+	State                   OptUpdateWorkQueueItemRequestState `json:"state"`
+	ExpectedResourceVersion int64                              `json:"expectedResourceVersion"`
+}
+
+// GetTitle returns the value of Title.
+func (s *UpdateWorkQueueItemRequest) GetTitle() OptString {
+	return s.Title
+}
+
+// GetPrompt returns the value of Prompt.
+func (s *UpdateWorkQueueItemRequest) GetPrompt() OptString {
+	return s.Prompt
+}
+
+// GetIssueRef returns the value of IssueRef.
+func (s *UpdateWorkQueueItemRequest) GetIssueRef() OptString {
+	return s.IssueRef
+}
+
+// GetHarness returns the value of Harness.
+func (s *UpdateWorkQueueItemRequest) GetHarness() OptString {
+	return s.Harness
+}
+
+// GetModel returns the value of Model.
+func (s *UpdateWorkQueueItemRequest) GetModel() OptString {
+	return s.Model
+}
+
+// GetAfterItemId returns the value of AfterItemId.
+func (s *UpdateWorkQueueItemRequest) GetAfterItemId() OptString {
+	return s.AfterItemId
+}
+
+// GetState returns the value of State.
+func (s *UpdateWorkQueueItemRequest) GetState() OptUpdateWorkQueueItemRequestState {
+	return s.State
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *UpdateWorkQueueItemRequest) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetTitle sets the value of Title.
+func (s *UpdateWorkQueueItemRequest) SetTitle(val OptString) {
+	s.Title = val
+}
+
+// SetPrompt sets the value of Prompt.
+func (s *UpdateWorkQueueItemRequest) SetPrompt(val OptString) {
+	s.Prompt = val
+}
+
+// SetIssueRef sets the value of IssueRef.
+func (s *UpdateWorkQueueItemRequest) SetIssueRef(val OptString) {
+	s.IssueRef = val
+}
+
+// SetHarness sets the value of Harness.
+func (s *UpdateWorkQueueItemRequest) SetHarness(val OptString) {
+	s.Harness = val
+}
+
+// SetModel sets the value of Model.
+func (s *UpdateWorkQueueItemRequest) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetAfterItemId sets the value of AfterItemId.
+func (s *UpdateWorkQueueItemRequest) SetAfterItemId(val OptString) {
+	s.AfterItemId = val
+}
+
+// SetState sets the value of State.
+func (s *UpdateWorkQueueItemRequest) SetState(val OptUpdateWorkQueueItemRequestState) {
+	s.State = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *UpdateWorkQueueItemRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
+type UpdateWorkQueueItemRequestState string
+
+const (
+	UpdateWorkQueueItemRequestStateQueued     UpdateWorkQueueItemRequestState = "queued"
+	UpdateWorkQueueItemRequestStateInProgress UpdateWorkQueueItemRequestState = "in_progress"
+	UpdateWorkQueueItemRequestStatePrOpen     UpdateWorkQueueItemRequestState = "pr_open"
+	UpdateWorkQueueItemRequestStateDone       UpdateWorkQueueItemRequestState = "done"
+	UpdateWorkQueueItemRequestStateFailed     UpdateWorkQueueItemRequestState = "failed"
+	UpdateWorkQueueItemRequestStateSkipped    UpdateWorkQueueItemRequestState = "skipped"
+)
+
+// AllValues returns all UpdateWorkQueueItemRequestState values.
+func (UpdateWorkQueueItemRequestState) AllValues() []UpdateWorkQueueItemRequestState {
+	return []UpdateWorkQueueItemRequestState{
+		UpdateWorkQueueItemRequestStateQueued,
+		UpdateWorkQueueItemRequestStateInProgress,
+		UpdateWorkQueueItemRequestStatePrOpen,
+		UpdateWorkQueueItemRequestStateDone,
+		UpdateWorkQueueItemRequestStateFailed,
+		UpdateWorkQueueItemRequestStateSkipped,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s UpdateWorkQueueItemRequestState) MarshalText() ([]byte, error) {
+	switch s {
+	case UpdateWorkQueueItemRequestStateQueued:
+		return []byte(s), nil
+	case UpdateWorkQueueItemRequestStateInProgress:
+		return []byte(s), nil
+	case UpdateWorkQueueItemRequestStatePrOpen:
+		return []byte(s), nil
+	case UpdateWorkQueueItemRequestStateDone:
+		return []byte(s), nil
+	case UpdateWorkQueueItemRequestStateFailed:
+		return []byte(s), nil
+	case UpdateWorkQueueItemRequestStateSkipped:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *UpdateWorkQueueItemRequestState) UnmarshalText(data []byte) error {
+	switch UpdateWorkQueueItemRequestState(data) {
+	case UpdateWorkQueueItemRequestStateQueued:
+		*s = UpdateWorkQueueItemRequestStateQueued
+		return nil
+	case UpdateWorkQueueItemRequestStateInProgress:
+		*s = UpdateWorkQueueItemRequestStateInProgress
+		return nil
+	case UpdateWorkQueueItemRequestStatePrOpen:
+		*s = UpdateWorkQueueItemRequestStatePrOpen
+		return nil
+	case UpdateWorkQueueItemRequestStateDone:
+		*s = UpdateWorkQueueItemRequestStateDone
+		return nil
+	case UpdateWorkQueueItemRequestStateFailed:
+		*s = UpdateWorkQueueItemRequestStateFailed
+		return nil
+	case UpdateWorkQueueItemRequestStateSkipped:
+		*s = UpdateWorkQueueItemRequestStateSkipped
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/UpdateWorkQueueRequest
+type UpdateWorkQueueRequest struct {
+	MaxConcurrent           OptInt   `json:"maxConcurrent"`
+	FailurePauseThreshold   OptInt   `json:"failurePauseThreshold"`
+	Paused                  OptBool  `json:"paused"`
+	ExpectedResourceVersion OptInt64 `json:"expectedResourceVersion"`
+}
+
+// GetMaxConcurrent returns the value of MaxConcurrent.
+func (s *UpdateWorkQueueRequest) GetMaxConcurrent() OptInt {
+	return s.MaxConcurrent
+}
+
+// GetFailurePauseThreshold returns the value of FailurePauseThreshold.
+func (s *UpdateWorkQueueRequest) GetFailurePauseThreshold() OptInt {
+	return s.FailurePauseThreshold
+}
+
+// GetPaused returns the value of Paused.
+func (s *UpdateWorkQueueRequest) GetPaused() OptBool {
+	return s.Paused
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *UpdateWorkQueueRequest) GetExpectedResourceVersion() OptInt64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetMaxConcurrent sets the value of MaxConcurrent.
+func (s *UpdateWorkQueueRequest) SetMaxConcurrent(val OptInt) {
+	s.MaxConcurrent = val
+}
+
+// SetFailurePauseThreshold sets the value of FailurePauseThreshold.
+func (s *UpdateWorkQueueRequest) SetFailurePauseThreshold(val OptInt) {
+	s.FailurePauseThreshold = val
+}
+
+// SetPaused sets the value of Paused.
+func (s *UpdateWorkQueueRequest) SetPaused(val OptBool) {
+	s.Paused = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *UpdateWorkQueueRequest) SetExpectedResourceVersion(val OptInt64) {
+	s.ExpectedResourceVersion = val
+}
+
 type UpgradeCapsuleBadRequest ErrorEnvelope
 
 func (*UpgradeCapsuleBadRequest) upgradeCapsuleRes() {}
@@ -24870,6 +25374,638 @@ func (s *UseHostGitHubRequest) GetExpectedResourceVersion() int64 {
 // SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
 func (s *UseHostGitHubRequest) SetExpectedResourceVersion(val int64) {
 	s.ExpectedResourceVersion = val
+}
+
+// Ref: #/components/schemas/WorkQueue
+type WorkQueue struct {
+	GrantId                string                  `json:"grantId"`
+	ThreadId               string                  `json:"threadId"`
+	ProjectId              string                  `json:"projectId"`
+	MaxConcurrent          int                     `json:"maxConcurrent"`
+	EffectiveMaxConcurrent int                     `json:"effectiveMaxConcurrent"`
+	FailurePauseThreshold  int                     `json:"failurePauseThreshold"`
+	Paused                 bool                    `json:"paused"`
+	PauseReason            OptWorkQueuePauseReason `json:"pauseReason"`
+	ConsecutiveFailures    int                     `json:"consecutiveFailures"`
+	Summary                WorkQueueSummary        `json:"summary"`
+	Items                  []WorkQueueItem         `json:"items"`
+	ResourceVersion        int64                   `json:"resourceVersion"`
+	CreatedAt              OptDateTime             `json:"createdAt"`
+	UpdatedAt              OptDateTime             `json:"updatedAt"`
+}
+
+// GetGrantId returns the value of GrantId.
+func (s *WorkQueue) GetGrantId() string {
+	return s.GrantId
+}
+
+// GetThreadId returns the value of ThreadId.
+func (s *WorkQueue) GetThreadId() string {
+	return s.ThreadId
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *WorkQueue) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetMaxConcurrent returns the value of MaxConcurrent.
+func (s *WorkQueue) GetMaxConcurrent() int {
+	return s.MaxConcurrent
+}
+
+// GetEffectiveMaxConcurrent returns the value of EffectiveMaxConcurrent.
+func (s *WorkQueue) GetEffectiveMaxConcurrent() int {
+	return s.EffectiveMaxConcurrent
+}
+
+// GetFailurePauseThreshold returns the value of FailurePauseThreshold.
+func (s *WorkQueue) GetFailurePauseThreshold() int {
+	return s.FailurePauseThreshold
+}
+
+// GetPaused returns the value of Paused.
+func (s *WorkQueue) GetPaused() bool {
+	return s.Paused
+}
+
+// GetPauseReason returns the value of PauseReason.
+func (s *WorkQueue) GetPauseReason() OptWorkQueuePauseReason {
+	return s.PauseReason
+}
+
+// GetConsecutiveFailures returns the value of ConsecutiveFailures.
+func (s *WorkQueue) GetConsecutiveFailures() int {
+	return s.ConsecutiveFailures
+}
+
+// GetSummary returns the value of Summary.
+func (s *WorkQueue) GetSummary() WorkQueueSummary {
+	return s.Summary
+}
+
+// GetItems returns the value of Items.
+func (s *WorkQueue) GetItems() []WorkQueueItem {
+	return s.Items
+}
+
+// GetResourceVersion returns the value of ResourceVersion.
+func (s *WorkQueue) GetResourceVersion() int64 {
+	return s.ResourceVersion
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *WorkQueue) GetCreatedAt() OptDateTime {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *WorkQueue) GetUpdatedAt() OptDateTime {
+	return s.UpdatedAt
+}
+
+// SetGrantId sets the value of GrantId.
+func (s *WorkQueue) SetGrantId(val string) {
+	s.GrantId = val
+}
+
+// SetThreadId sets the value of ThreadId.
+func (s *WorkQueue) SetThreadId(val string) {
+	s.ThreadId = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *WorkQueue) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetMaxConcurrent sets the value of MaxConcurrent.
+func (s *WorkQueue) SetMaxConcurrent(val int) {
+	s.MaxConcurrent = val
+}
+
+// SetEffectiveMaxConcurrent sets the value of EffectiveMaxConcurrent.
+func (s *WorkQueue) SetEffectiveMaxConcurrent(val int) {
+	s.EffectiveMaxConcurrent = val
+}
+
+// SetFailurePauseThreshold sets the value of FailurePauseThreshold.
+func (s *WorkQueue) SetFailurePauseThreshold(val int) {
+	s.FailurePauseThreshold = val
+}
+
+// SetPaused sets the value of Paused.
+func (s *WorkQueue) SetPaused(val bool) {
+	s.Paused = val
+}
+
+// SetPauseReason sets the value of PauseReason.
+func (s *WorkQueue) SetPauseReason(val OptWorkQueuePauseReason) {
+	s.PauseReason = val
+}
+
+// SetConsecutiveFailures sets the value of ConsecutiveFailures.
+func (s *WorkQueue) SetConsecutiveFailures(val int) {
+	s.ConsecutiveFailures = val
+}
+
+// SetSummary sets the value of Summary.
+func (s *WorkQueue) SetSummary(val WorkQueueSummary) {
+	s.Summary = val
+}
+
+// SetItems sets the value of Items.
+func (s *WorkQueue) SetItems(val []WorkQueueItem) {
+	s.Items = val
+}
+
+// SetResourceVersion sets the value of ResourceVersion.
+func (s *WorkQueue) SetResourceVersion(val int64) {
+	s.ResourceVersion = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *WorkQueue) SetCreatedAt(val OptDateTime) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *WorkQueue) SetUpdatedAt(val OptDateTime) {
+	s.UpdatedAt = val
+}
+
+func (*WorkQueue) getThreadWorkQueueRes()    {}
+func (*WorkQueue) reorderWorkQueueRes()      {}
+func (*WorkQueue) updateThreadWorkQueueRes() {}
+
+// Ref: #/components/schemas/WorkQueueItem
+type WorkQueueItem struct {
+	ID              string                 `json:"id"`
+	GrantId         string                 `json:"grantId"`
+	Position        int                    `json:"position"`
+	Title           string                 `json:"title"`
+	Prompt          string                 `json:"prompt"`
+	IssueRef        OptString              `json:"issueRef"`
+	Harness         OptString              `json:"harness"`
+	Model           OptString              `json:"model"`
+	AfterItemId     OptString              `json:"afterItemId"`
+	State           WorkQueueItemState     `json:"state"`
+	CreatedBy       WorkQueueItemCreatedBy `json:"createdBy"`
+	LinkId          OptString              `json:"linkId"`
+	CapsuleId       OptString              `json:"capsuleId"`
+	PullNumber      OptInt                 `json:"pullNumber"`
+	PullUrl         OptString              `json:"pullUrl"`
+	FailureReason   OptString              `json:"failureReason"`
+	DispatchedAt    OptDateTime            `json:"dispatchedAt"`
+	CompletedAt     OptDateTime            `json:"completedAt"`
+	ResourceVersion int64                  `json:"resourceVersion"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	UpdatedAt       time.Time              `json:"updatedAt"`
+}
+
+// GetID returns the value of ID.
+func (s *WorkQueueItem) GetID() string {
+	return s.ID
+}
+
+// GetGrantId returns the value of GrantId.
+func (s *WorkQueueItem) GetGrantId() string {
+	return s.GrantId
+}
+
+// GetPosition returns the value of Position.
+func (s *WorkQueueItem) GetPosition() int {
+	return s.Position
+}
+
+// GetTitle returns the value of Title.
+func (s *WorkQueueItem) GetTitle() string {
+	return s.Title
+}
+
+// GetPrompt returns the value of Prompt.
+func (s *WorkQueueItem) GetPrompt() string {
+	return s.Prompt
+}
+
+// GetIssueRef returns the value of IssueRef.
+func (s *WorkQueueItem) GetIssueRef() OptString {
+	return s.IssueRef
+}
+
+// GetHarness returns the value of Harness.
+func (s *WorkQueueItem) GetHarness() OptString {
+	return s.Harness
+}
+
+// GetModel returns the value of Model.
+func (s *WorkQueueItem) GetModel() OptString {
+	return s.Model
+}
+
+// GetAfterItemId returns the value of AfterItemId.
+func (s *WorkQueueItem) GetAfterItemId() OptString {
+	return s.AfterItemId
+}
+
+// GetState returns the value of State.
+func (s *WorkQueueItem) GetState() WorkQueueItemState {
+	return s.State
+}
+
+// GetCreatedBy returns the value of CreatedBy.
+func (s *WorkQueueItem) GetCreatedBy() WorkQueueItemCreatedBy {
+	return s.CreatedBy
+}
+
+// GetLinkId returns the value of LinkId.
+func (s *WorkQueueItem) GetLinkId() OptString {
+	return s.LinkId
+}
+
+// GetCapsuleId returns the value of CapsuleId.
+func (s *WorkQueueItem) GetCapsuleId() OptString {
+	return s.CapsuleId
+}
+
+// GetPullNumber returns the value of PullNumber.
+func (s *WorkQueueItem) GetPullNumber() OptInt {
+	return s.PullNumber
+}
+
+// GetPullUrl returns the value of PullUrl.
+func (s *WorkQueueItem) GetPullUrl() OptString {
+	return s.PullUrl
+}
+
+// GetFailureReason returns the value of FailureReason.
+func (s *WorkQueueItem) GetFailureReason() OptString {
+	return s.FailureReason
+}
+
+// GetDispatchedAt returns the value of DispatchedAt.
+func (s *WorkQueueItem) GetDispatchedAt() OptDateTime {
+	return s.DispatchedAt
+}
+
+// GetCompletedAt returns the value of CompletedAt.
+func (s *WorkQueueItem) GetCompletedAt() OptDateTime {
+	return s.CompletedAt
+}
+
+// GetResourceVersion returns the value of ResourceVersion.
+func (s *WorkQueueItem) GetResourceVersion() int64 {
+	return s.ResourceVersion
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *WorkQueueItem) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *WorkQueueItem) GetUpdatedAt() time.Time {
+	return s.UpdatedAt
+}
+
+// SetID sets the value of ID.
+func (s *WorkQueueItem) SetID(val string) {
+	s.ID = val
+}
+
+// SetGrantId sets the value of GrantId.
+func (s *WorkQueueItem) SetGrantId(val string) {
+	s.GrantId = val
+}
+
+// SetPosition sets the value of Position.
+func (s *WorkQueueItem) SetPosition(val int) {
+	s.Position = val
+}
+
+// SetTitle sets the value of Title.
+func (s *WorkQueueItem) SetTitle(val string) {
+	s.Title = val
+}
+
+// SetPrompt sets the value of Prompt.
+func (s *WorkQueueItem) SetPrompt(val string) {
+	s.Prompt = val
+}
+
+// SetIssueRef sets the value of IssueRef.
+func (s *WorkQueueItem) SetIssueRef(val OptString) {
+	s.IssueRef = val
+}
+
+// SetHarness sets the value of Harness.
+func (s *WorkQueueItem) SetHarness(val OptString) {
+	s.Harness = val
+}
+
+// SetModel sets the value of Model.
+func (s *WorkQueueItem) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetAfterItemId sets the value of AfterItemId.
+func (s *WorkQueueItem) SetAfterItemId(val OptString) {
+	s.AfterItemId = val
+}
+
+// SetState sets the value of State.
+func (s *WorkQueueItem) SetState(val WorkQueueItemState) {
+	s.State = val
+}
+
+// SetCreatedBy sets the value of CreatedBy.
+func (s *WorkQueueItem) SetCreatedBy(val WorkQueueItemCreatedBy) {
+	s.CreatedBy = val
+}
+
+// SetLinkId sets the value of LinkId.
+func (s *WorkQueueItem) SetLinkId(val OptString) {
+	s.LinkId = val
+}
+
+// SetCapsuleId sets the value of CapsuleId.
+func (s *WorkQueueItem) SetCapsuleId(val OptString) {
+	s.CapsuleId = val
+}
+
+// SetPullNumber sets the value of PullNumber.
+func (s *WorkQueueItem) SetPullNumber(val OptInt) {
+	s.PullNumber = val
+}
+
+// SetPullUrl sets the value of PullUrl.
+func (s *WorkQueueItem) SetPullUrl(val OptString) {
+	s.PullUrl = val
+}
+
+// SetFailureReason sets the value of FailureReason.
+func (s *WorkQueueItem) SetFailureReason(val OptString) {
+	s.FailureReason = val
+}
+
+// SetDispatchedAt sets the value of DispatchedAt.
+func (s *WorkQueueItem) SetDispatchedAt(val OptDateTime) {
+	s.DispatchedAt = val
+}
+
+// SetCompletedAt sets the value of CompletedAt.
+func (s *WorkQueueItem) SetCompletedAt(val OptDateTime) {
+	s.CompletedAt = val
+}
+
+// SetResourceVersion sets the value of ResourceVersion.
+func (s *WorkQueueItem) SetResourceVersion(val int64) {
+	s.ResourceVersion = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *WorkQueueItem) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *WorkQueueItem) SetUpdatedAt(val time.Time) {
+	s.UpdatedAt = val
+}
+
+func (*WorkQueueItem) addWorkQueueItemRes()    {}
+func (*WorkQueueItem) updateWorkQueueItemRes() {}
+
+type WorkQueueItemCreatedBy string
+
+const (
+	WorkQueueItemCreatedByOperator WorkQueueItemCreatedBy = "operator"
+	WorkQueueItemCreatedByLead     WorkQueueItemCreatedBy = "lead"
+)
+
+// AllValues returns all WorkQueueItemCreatedBy values.
+func (WorkQueueItemCreatedBy) AllValues() []WorkQueueItemCreatedBy {
+	return []WorkQueueItemCreatedBy{
+		WorkQueueItemCreatedByOperator,
+		WorkQueueItemCreatedByLead,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s WorkQueueItemCreatedBy) MarshalText() ([]byte, error) {
+	switch s {
+	case WorkQueueItemCreatedByOperator:
+		return []byte(s), nil
+	case WorkQueueItemCreatedByLead:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *WorkQueueItemCreatedBy) UnmarshalText(data []byte) error {
+	switch WorkQueueItemCreatedBy(data) {
+	case WorkQueueItemCreatedByOperator:
+		*s = WorkQueueItemCreatedByOperator
+		return nil
+	case WorkQueueItemCreatedByLead:
+		*s = WorkQueueItemCreatedByLead
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type WorkQueueItemState string
+
+const (
+	WorkQueueItemStateQueued     WorkQueueItemState = "queued"
+	WorkQueueItemStateInProgress WorkQueueItemState = "in_progress"
+	WorkQueueItemStatePrOpen     WorkQueueItemState = "pr_open"
+	WorkQueueItemStateDone       WorkQueueItemState = "done"
+	WorkQueueItemStateFailed     WorkQueueItemState = "failed"
+	WorkQueueItemStateSkipped    WorkQueueItemState = "skipped"
+)
+
+// AllValues returns all WorkQueueItemState values.
+func (WorkQueueItemState) AllValues() []WorkQueueItemState {
+	return []WorkQueueItemState{
+		WorkQueueItemStateQueued,
+		WorkQueueItemStateInProgress,
+		WorkQueueItemStatePrOpen,
+		WorkQueueItemStateDone,
+		WorkQueueItemStateFailed,
+		WorkQueueItemStateSkipped,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s WorkQueueItemState) MarshalText() ([]byte, error) {
+	switch s {
+	case WorkQueueItemStateQueued:
+		return []byte(s), nil
+	case WorkQueueItemStateInProgress:
+		return []byte(s), nil
+	case WorkQueueItemStatePrOpen:
+		return []byte(s), nil
+	case WorkQueueItemStateDone:
+		return []byte(s), nil
+	case WorkQueueItemStateFailed:
+		return []byte(s), nil
+	case WorkQueueItemStateSkipped:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *WorkQueueItemState) UnmarshalText(data []byte) error {
+	switch WorkQueueItemState(data) {
+	case WorkQueueItemStateQueued:
+		*s = WorkQueueItemStateQueued
+		return nil
+	case WorkQueueItemStateInProgress:
+		*s = WorkQueueItemStateInProgress
+		return nil
+	case WorkQueueItemStatePrOpen:
+		*s = WorkQueueItemStatePrOpen
+		return nil
+	case WorkQueueItemStateDone:
+		*s = WorkQueueItemStateDone
+		return nil
+	case WorkQueueItemStateFailed:
+		*s = WorkQueueItemStateFailed
+		return nil
+	case WorkQueueItemStateSkipped:
+		*s = WorkQueueItemStateSkipped
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type WorkQueuePauseReason string
+
+const (
+	WorkQueuePauseReasonOperator         WorkQueuePauseReason = "operator"
+	WorkQueuePauseReasonFailureThreshold WorkQueuePauseReason = "failure_threshold"
+)
+
+// AllValues returns all WorkQueuePauseReason values.
+func (WorkQueuePauseReason) AllValues() []WorkQueuePauseReason {
+	return []WorkQueuePauseReason{
+		WorkQueuePauseReasonOperator,
+		WorkQueuePauseReasonFailureThreshold,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s WorkQueuePauseReason) MarshalText() ([]byte, error) {
+	switch s {
+	case WorkQueuePauseReasonOperator:
+		return []byte(s), nil
+	case WorkQueuePauseReasonFailureThreshold:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *WorkQueuePauseReason) UnmarshalText(data []byte) error {
+	switch WorkQueuePauseReason(data) {
+	case WorkQueuePauseReasonOperator:
+		*s = WorkQueuePauseReasonOperator
+		return nil
+	case WorkQueuePauseReasonFailureThreshold:
+		*s = WorkQueuePauseReasonFailureThreshold
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/WorkQueueSummary
+type WorkQueueSummary struct {
+	Total      int `json:"total"`
+	Queued     int `json:"queued"`
+	InProgress int `json:"inProgress"`
+	PrOpen     int `json:"prOpen"`
+	Done       int `json:"done"`
+	Failed     int `json:"failed"`
+	Skipped    int `json:"skipped"`
+}
+
+// GetTotal returns the value of Total.
+func (s *WorkQueueSummary) GetTotal() int {
+	return s.Total
+}
+
+// GetQueued returns the value of Queued.
+func (s *WorkQueueSummary) GetQueued() int {
+	return s.Queued
+}
+
+// GetInProgress returns the value of InProgress.
+func (s *WorkQueueSummary) GetInProgress() int {
+	return s.InProgress
+}
+
+// GetPrOpen returns the value of PrOpen.
+func (s *WorkQueueSummary) GetPrOpen() int {
+	return s.PrOpen
+}
+
+// GetDone returns the value of Done.
+func (s *WorkQueueSummary) GetDone() int {
+	return s.Done
+}
+
+// GetFailed returns the value of Failed.
+func (s *WorkQueueSummary) GetFailed() int {
+	return s.Failed
+}
+
+// GetSkipped returns the value of Skipped.
+func (s *WorkQueueSummary) GetSkipped() int {
+	return s.Skipped
+}
+
+// SetTotal sets the value of Total.
+func (s *WorkQueueSummary) SetTotal(val int) {
+	s.Total = val
+}
+
+// SetQueued sets the value of Queued.
+func (s *WorkQueueSummary) SetQueued(val int) {
+	s.Queued = val
+}
+
+// SetInProgress sets the value of InProgress.
+func (s *WorkQueueSummary) SetInProgress(val int) {
+	s.InProgress = val
+}
+
+// SetPrOpen sets the value of PrOpen.
+func (s *WorkQueueSummary) SetPrOpen(val int) {
+	s.PrOpen = val
+}
+
+// SetDone sets the value of Done.
+func (s *WorkQueueSummary) SetDone(val int) {
+	s.Done = val
+}
+
+// SetFailed sets the value of Failed.
+func (s *WorkQueueSummary) SetFailed(val int) {
+	s.Failed = val
+}
+
+// SetSkipped sets the value of Skipped.
+func (s *WorkQueueSummary) SetSkipped(val int) {
+	s.Skipped = val
 }
 
 // Ref: #/components/schemas/WorkerModelMode

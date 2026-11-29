@@ -16,6 +16,7 @@ import { HarnessMark } from "./ui/HarnessMark";
 import { SettingsIcon, StopIcon } from "./ui/Icons";
 import { Tabs } from "./ui/Tabs";
 import { WorkingNotes } from "./WorkingNotes";
+import { workQueueProgressText } from "./WorkQueuePane";
 
 // subagentModel names the model (and effort) the subagent's live session last
 // reported, or the requested model while provisioning.
@@ -295,6 +296,7 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
   const root = useRef<HTMLDivElement>(null);
   const links = useQuery({ ...queries.threadLinks(thread.id), enabled: lead });
   const pending = useQuery({ ...queries.coordinationRequests(), enabled: lead });
+  const workQueue = useQuery({ ...queries.workQueue(thread.id), enabled: lead });
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
@@ -312,9 +314,13 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
   }, [open]);
   if (!lead) return null;
   const current = (links.data?.items ?? []).filter((link) => !link.archivedAt && !link.capsuleRemoved);
+  const queuePausedFailures = Boolean(
+    workQueue.data?.paused && workQueue.data.pauseReason === "failure_threshold",
+  );
   const waiting =
     current.filter((link) => link.phase === "awaiting_operator").length +
-    (pending.data?.items ?? []).filter((item) => item.grantId === grantId).length;
+    (pending.data?.items ?? []).filter((item) => item.grantId === grantId).length +
+    (queuePausedFailures ? 1 : 0);
   // Provisioning counts as working, matching the spinner on each row.
   const working = current.filter((link) => link.phase === "working" || link.phase === "provisioning").length;
   const label = [
@@ -481,6 +487,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
   const grant = useQuery(queries.coordinationGrant(grantId));
   const links = useQuery(queries.threadLinks(thread.id));
   const pending = useQuery(queries.coordinationRequests());
+  const workQueue = useQuery(queries.workQueue(thread.id));
   const projects = useQuery({
     ...queries.projects(),
     enabled: Boolean(settings && grant.data?.projectId),
@@ -621,6 +628,23 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
       {lapsed && (
         <p className="subagents-lapsed">
           Paused while you were away. Send the lead a message to let it start subagents again.
+        </p>
+      )}
+      {workQueue.data && workQueue.data.summary.total > 0 && (
+        <p
+          className={`subagents-queue-summary${
+            workQueue.data.paused && workQueue.data.pauseReason === "failure_threshold" ? " warning" : ""
+          }`}
+        >
+          <span>
+            Queue: {workQueueProgressText(workQueue.data)}
+            {workQueue.data.paused
+              ? workQueue.data.pauseReason === "failure_threshold"
+                ? " · paused on failures"
+                : " · paused"
+              : ""}
+          </span>
+          <Link to="#queue">Open queue</Link>
         </p>
       )}
       {settings && grant.data && (

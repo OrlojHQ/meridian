@@ -54,6 +54,15 @@ export function ActivityIcon(props: IconProps) {
   );
 }
 
+export function QueueIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8.5 5.5H16M8.5 10H16M8.5 14.5H16" />
+      <path d="m3.5 5.5 1.2 1.2 2-2.2M4 10h1.5M4 14.5h1.5" />
+    </Icon>
+  );
+}
+
 export function BoardIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -283,6 +292,14 @@ export function PinIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <path d="M7.5 3.5h5l-.8 4.5 2.8 3H5.5l2.8-3-.8-4.5zM10 11v5.5" />
+    </Icon>
+  );
+}
+
+export function ThoughtIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 3.5 11.5 8.5 16.5 10l-5 1.5L10 16.5l-1.5-5L3.5 10l5-1.5z" />
     </Icon>
   );
 }
