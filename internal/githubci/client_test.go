@@ -149,3 +149,96 @@ func TestReadPullRequestAndFindForCommit(t *testing.T) {
 		t.Fatalf("FindPullRequestForCommit = %+v, %v", found, err)
 	}
 }
+
+func TestReadPullRequestMergeabilityFeedbackAndCollaboratorPermission(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	base := strings.Repeat("b", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/orloj/meridian/pulls/77":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":          77,
+				"html_url":        "https://github.com/orloj/meridian/pull/77",
+				"state":           "open",
+				"mergeable":       false,
+				"mergeable_state": "dirty",
+				"user":            map[string]string{"login": "meridian-app[bot]"},
+				"head":            map[string]string{"sha": head},
+				"base":            map[string]string{"ref": "main", "sha": base},
+			})
+		case "/repos/orloj/meridian/pulls/77/reviews":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": 101, "state": "CHANGES_REQUESTED", "body": "Please fix error handling",
+					"submitted_at": "2026-11-28T10:00:00Z",
+					"user":         map[string]string{"login": "alice", "type": "User"},
+				},
+				{
+					"id": 102, "state": "PENDING", "body": "draft comment",
+					"submitted_at": "2026-11-28T10:01:00Z",
+					"user":         map[string]string{"login": "alice", "type": "User"},
+				},
+			})
+		case "/repos/orloj/meridian/pulls/77/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": 201, "path": "internal/app/remote_ci.go", "line": 42, "body": "Check nil here",
+					"created_at": "2026-11-28T09:59:00Z",
+					"user":       map[string]string{"login": "alice", "type": "User"},
+				},
+			})
+		case "/repos/orloj/meridian/issues/77/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": 301, "body": "automated status",
+					"created_at": "2026-11-28T10:02:00Z",
+					"user":       map[string]string{"login": "codecov[bot]", "type": "Bot"},
+				},
+			})
+		case "/repos/orloj/meridian/collaborators/alice/permission":
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": "write"})
+		case "/repos/orloj/meridian/collaborators/mallory/permission":
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": "read"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := New(server.Client())
+	client.APIBase = server.URL
+
+	pr, err := client.ReadPullRequest(context.Background(), "ghs_tok", "orloj", "meridian", 77)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.BaseRef != "main" || pr.BaseSHA != base || pr.Mergeable == nil || *pr.Mergeable || pr.MergeableState != "dirty" || pr.AuthorLogin != "meridian-app[bot]" {
+		t.Fatalf("pr = %+v", pr)
+	}
+
+	feedback, err := client.ListPullRequestFeedback(context.Background(), "ghs_tok", "orloj", "meridian", 77)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feedback) != 3 {
+		t.Fatalf("feedback len = %d, want 3: %+v", len(feedback), feedback)
+	}
+	// Chronological order: inline comment (09:59), review (10:00), bot issue comment (10:02).
+	if feedback[0].ID != "review_comment:201" || feedback[0].Path != "internal/app/remote_ci.go" || feedback[0].Line != 42 {
+		t.Fatalf("feedback[0] = %+v", feedback[0])
+	}
+	if feedback[1].ID != "review:101" || feedback[1].State != "CHANGES_REQUESTED" || feedback[1].AuthorBot {
+		t.Fatalf("feedback[1] = %+v", feedback[1])
+	}
+	if feedback[2].ID != "issue_comment:301" || !feedback[2].AuthorBot {
+		t.Fatalf("feedback[2] = %+v", feedback[2])
+	}
+
+	perm, err := client.CollaboratorPermission(context.Background(), "ghs_tok", "orloj", "meridian", "alice")
+	if err != nil || perm != "write" {
+		t.Fatalf("alice permission = %q, %v", perm, err)
+	}
+	perm, err = client.CollaboratorPermission(context.Background(), "ghs_tok", "orloj", "meridian", "mallory")
+	if err != nil || perm != "read" {
+		t.Fatalf("mallory permission = %q, %v", perm, err)
+	}
+}

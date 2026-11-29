@@ -157,6 +157,7 @@ type Reader interface {
 	ListRemoteCIChecks(context.Context, domain.RemoteCIWatchID) ([]domain.RemoteCICheck, error)
 	ListDueRemoteCI(context.Context, time.Time, int) ([]domain.RemoteCIWatch, error)
 	CountRemoteCIFailures(context.Context, domain.CapsuleID, int64) (int, error)
+	ListProcessedPRFeedback(context.Context, domain.CapsuleID, int64) (map[string]domain.PRFeedbackOutcome, error)
 	// Routines (ADR 0057).
 	GetRoutine(context.Context, domain.RoutineID) (domain.Routine, error)
 	ListRoutines(context.Context, domain.ProjectID) ([]domain.Routine, error)
@@ -321,6 +322,7 @@ type Transaction interface {
 	UpdateRemoteCI(context.Context, domain.RemoteCIWatch, domain.ResourceVersion) error
 	ReplaceRemoteCIChecks(context.Context, domain.RemoteCIWatchID, []domain.RemoteCICheck) error
 	SupersedeRemoteCI(context.Context, domain.CapsuleID, string) error
+	RecordPRFeedback(context.Context, domain.CapsuleID, int64, string, domain.PRFeedbackOutcome, time.Time) error
 	InsertRoutine(context.Context, domain.Routine) error
 	UpdateRoutine(context.Context, domain.Routine, domain.ResourceVersion) error
 	DeleteRoutine(context.Context, domain.RoutineID) error

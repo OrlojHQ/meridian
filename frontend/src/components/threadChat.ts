@@ -72,7 +72,7 @@ export type ChatItem =
       kind: "user";
       key: string;
       text: string;
-      origin?: "from_lead" | "from_subagents" | "from_routine";
+      origin?: "from_lead" | "from_subagents" | "from_routine" | "from_pr_review" | "from_pr_event";
       attachments?: ChatAttachment[];
     }
   | {

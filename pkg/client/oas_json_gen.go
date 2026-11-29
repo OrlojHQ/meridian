@@ -51117,6 +51117,10 @@ func (s *ThreadOriginKind) Decode(d *jx.Decoder) error {
 		*s = ThreadOriginKindFromSubagents
 	case ThreadOriginKindFromRoutine:
 		*s = ThreadOriginKindFromRoutine
+	case ThreadOriginKindFromPrReview:
+		*s = ThreadOriginKindFromPrReview
+	case ThreadOriginKindFromPrEvent:
+		*s = ThreadOriginKindFromPrEvent
 	default:
 		*s = ThreadOriginKind(v)
 	}
@@ -51157,6 +51161,8 @@ func (s *ThreadOriginSource) Decode(d *jx.Decoder) error {
 		*s = ThreadOriginSourceCoordination
 	case ThreadOriginSourceRoutine:
 		*s = ThreadOriginSourceRoutine
+	case ThreadOriginSourceRemoteCi:
+		*s = ThreadOriginSourceRemoteCi
 	default:
 		*s = ThreadOriginSource(v)
 	}

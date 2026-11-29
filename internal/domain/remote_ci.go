@@ -18,9 +18,35 @@ const (
 	RemoteCIQuietPolls  = 8
 	// RemoteCIWatchLifetime is how long one watch keeps polling GitHub.
 	RemoteCIWatchLifetime = 7 * 24 * time.Hour
-	maxRemoteCIName       = 128
-	maxRemoteCIURL        = 2048
+	// Closed-loop subagent PR wake bounds (ADR 0070).
+	RemoteCIMaxReviewWakes         = 5
+	RemoteCIMaxConflictWakes       = 3
+	RemoteCIMaxFeedbackItems       = 16
+	RemoteCIMaxFeedbackItemBytes   = 4 << 10
+	RemoteCIMaxFeedbackPromptBytes = 16 << 10
+	maxRemoteCIName                = 128
+	maxRemoteCIURL                 = 2048
 )
+
+// PRFeedbackOutcome records how meridiand handled one GitHub PR review or
+// comment ID. Plaintext bodies and logins are never stored.
+type PRFeedbackOutcome string
+
+const (
+	PRFeedbackDelivered           PRFeedbackOutcome = "delivered"
+	PRFeedbackIgnoredUnauthorized PRFeedbackOutcome = "ignored_unauthorized"
+	PRFeedbackIgnoredBot          PRFeedbackOutcome = "ignored_bot"
+	PRFeedbackIgnoredLimit        PRFeedbackOutcome = "ignored_limit"
+)
+
+func (o PRFeedbackOutcome) Valid() bool {
+	switch o {
+	case PRFeedbackDelivered, PRFeedbackIgnoredUnauthorized, PRFeedbackIgnoredBot, PRFeedbackIgnoredLimit:
+		return true
+	default:
+		return false
+	}
+}
 
 type RemoteCIWatchID string
 
@@ -112,40 +138,52 @@ func (s PullRequestState) Active() bool {
 
 // RemoteCIWatch is the CI reading for one pushed commit.
 type RemoteCIWatch struct {
-	ID              RemoteCIWatchID
-	CapsuleID       CapsuleID
-	ProjectID       ProjectID
-	OwnerUserID     UserID
-	DeliveryID      DeliveryID
-	RepositoryOwner string
-	RepositoryName  string
-	PullNumber      int64
-	PullURL         string
-	PullState       PullRequestState
-	GitHead         string
-	GitTree         string
-	State           RemoteCIState
-	Epoch           int64
-	Attempt         int
-	Counted         bool
-	Passed          int
-	Failed          int
-	Pending         int
-	PollCount       int
-	NextPollAt      time.Time
-	ReworkSent      bool
-	PushReview      bool
-	Superseded      bool
-	ErrorCode       string
-	ResourceVersion ResourceVersion
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	FinishedAt      time.Time
+	ID                    RemoteCIWatchID
+	CapsuleID             CapsuleID
+	ProjectID             ProjectID
+	OwnerUserID           UserID
+	DeliveryID            DeliveryID
+	RepositoryOwner       string
+	RepositoryName        string
+	PullNumber            int64
+	PullURL               string
+	PullState             PullRequestState
+	BaseRef               string
+	BaseSHA               string
+	MergeableState        string
+	ConflictReworkBaseSHA string
+	ConflictReworkCount   int
+	ReviewWakeCount       int
+	CILeadNotifiedHead    string
+	TerminalNotifiedState PullRequestState
+	GitHead               string
+	GitTree               string
+	State                 RemoteCIState
+	Epoch                 int64
+	Attempt               int
+	Counted               bool
+	Passed                int
+	Failed                int
+	Pending               int
+	PollCount             int
+	NextPollAt            time.Time
+	ReworkSent            bool
+	PushReview            bool
+	Superseded            bool
+	ErrorCode             string
+	ResourceVersion       ResourceVersion
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	FinishedAt            time.Time
 }
 
 func (w RemoteCIWatch) Validate() error {
 	if w.ID == "" || w.CapsuleID == "" || w.ProjectID == "" || !w.State.Valid() ||
 		(w.PullState != "" && !w.PullState.Valid()) ||
+		(w.TerminalNotifiedState != "" && w.TerminalNotifiedState != PullRequestMerged && w.TerminalNotifiedState != PullRequestClosed) ||
+		len(w.BaseRef) > 256 || len(w.BaseSHA) > 128 || len(w.MergeableState) > 32 ||
+		len(w.ConflictReworkBaseSHA) > 128 || len(w.CILeadNotifiedHead) > 128 ||
+		w.ConflictReworkCount < 0 || w.ReviewWakeCount < 0 ||
 		w.PullNumber <= 0 || w.GitHead == "" || len(w.GitHead) > 128 || len(w.GitTree) > 128 ||
 		w.RepositoryOwner == "" || w.RepositoryName == "" ||
 		w.Attempt < 0 || w.Attempt > MaxReworkAttemptSetting ||

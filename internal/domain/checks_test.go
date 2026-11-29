@@ -31,7 +31,22 @@ func TestCheckBudgetAndReworkStop(t *testing.T) {
 		t.Fatal("auto rework off")
 	}
 	if ShouldAutoRework(true, false, CheckTriggerTurnIdle, CapsuleSub, 0, 3) {
-		t.Fatal("subagent must not rework")
+		t.Fatal("subagent must not rework local checks")
+	}
+	if !ShouldAutoReworkRemoteCI(true, false, CapsuleSub, 0, 3) {
+		t.Fatal("subagent PR should rework remote CI on first failure")
+	}
+	if !ShouldAutoReworkRemoteCI(true, false, CapsuleSub, 1, 3) {
+		t.Fatal("subagent PR should rework remote CI on second failure")
+	}
+	if ShouldAutoReworkRemoteCI(true, false, CapsuleSub, 2, 3) {
+		t.Fatal("subagent PR must stop remote CI rework when budget is reached")
+	}
+	if ShouldAutoReworkRemoteCI(true, true, CapsuleSub, 0, 3) {
+		t.Fatal("stopped subagent must not rework remote CI")
+	}
+	if ShouldAutoReworkRemoteCI(false, false, CapsuleSub, 0, 3) {
+		t.Fatal("disabled auto rework must not rework remote CI")
 	}
 }
 

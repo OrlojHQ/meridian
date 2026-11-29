@@ -1756,12 +1756,12 @@ export type CoordinationCapability = {
 };
 
 /**
- * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, and from_routine for the prompt a routine saved (ADR 0057).
+ * Marks a user-role message Meridian wrote rather than the operator typing it now: from_lead on a subagent, from_subagents on a lead, from_routine for the prompt a routine saved (ADR 0057), and from_pr_review / from_pr_event for closed-loop subagent PR wakes (ADR 0070).
  *
  */
 export type ThreadOrigin = {
-    source: 'coordination' | 'routine';
-    kind: 'from_lead' | 'from_subagents' | 'from_routine';
+    source: 'coordination' | 'routine' | 'remote_ci';
+    kind: 'from_lead' | 'from_subagents' | 'from_routine' | 'from_pr_review' | 'from_pr_event';
     linkIds?: Array<string>;
 };
 
