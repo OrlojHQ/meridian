@@ -899,6 +899,10 @@ function ThreadComposer({
   adapterKind,
   commands,
   ended,
+  asleep = false,
+  capsuleAsleep = false,
+  waking = false,
+  onWakingChange,
   stopPending,
   onStop,
   onNewSession,
@@ -914,6 +918,10 @@ function ThreadComposer({
   adapterKind?: HarnessProfile["adapterKind"];
   commands?: SlashCommand[];
   ended: boolean;
+  asleep?: boolean;
+  capsuleAsleep?: boolean;
+  waking?: boolean;
+  onWakingChange?: (waking: boolean) => void;
   stopPending: boolean;
   onStop?: () => void;
   onNewSession?: () => void;
@@ -932,6 +940,7 @@ function ThreadComposer({
   const [message, setMessage] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string>();
+  const [wakingStage, setWakingStage] = useState<string>();
   const draftToken = useRef(Symbol("composer-draft"));
   const [queue, setQueue] = useState<QueuedFollowUp[]>([]);
   const [active, setActive] = useState(0);
@@ -955,21 +964,35 @@ function ThreadComposer({
   }, [message, attachments, queue]);
   const runningRef = useRef(false);
   const flushingRef = useRef(false);
+  const wokeOnSendRef = useRef(false);
   const menuId = useId();
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationFn: (input: { text: string; attachments: PendingAttachment[]; delivery?: "steer" }) => {
+    mutationFn: async (input: { text: string; attachments: PendingAttachment[]; delivery?: "steer" }) => {
+      let target = thread;
+      wokeOnSendRef.current = false;
+      if (target.state === "paused") {
+        onWakingChange?.(true);
+        setWakingStage(capsuleAsleep ? "Waking capsule…" : "Awakening session…");
+        const resumed = await api.threadSession("resume", target.id, target.resourceVersion);
+        target = resumed.thread;
+        wokeOnSendRef.current = true;
+        setWakingStage("Sending message…");
+      } else if (capsuleAsleep) {
+        onWakingChange?.(true);
+        setWakingStage("Waking capsule…");
+      }
       const payload = attachmentPayload(input.attachments);
       if (payload.length === 0) {
         return input.delivery
-          ? api.sendThreadMessage(thread.id, thread.resourceVersion, input.text, input.delivery)
-          : api.sendThreadMessage(thread.id, thread.resourceVersion, input.text);
+          ? api.sendThreadMessage(target.id, target.resourceVersion, input.text, input.delivery)
+          : api.sendThreadMessage(target.id, target.resourceVersion, input.text);
       }
       const options: SendMessageOptions = {
         attachments: payload,
         ...(input.delivery ? { delivery: input.delivery } : {}),
       };
-      return api.sendThreadMessage(thread.id, thread.resourceVersion, input.text, options);
+      return api.sendThreadMessage(target.id, target.resourceVersion, input.text, options);
     },
     onSuccess: (_result, input) => {
       if (firstMessage && input.text.trim()) {
@@ -985,7 +1008,13 @@ function ThreadComposer({
       onSent();
     },
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await onConflict();
+      if (wokeOnSendRef.current || normalizeAPIError(error).code === "conflict") {
+        await onConflict();
+      }
+    },
+    onSettled: () => {
+      setWakingStage(undefined);
+      onWakingChange?.(false);
     },
   });
   useLayoutEffect(() => {
@@ -1063,7 +1092,12 @@ function ThreadComposer({
   const removeQueued = (item: QueuedFollowUp) => {
     setQueue((current) => current.filter((entry) => entry.id !== item.id));
   };
-  const canSend = (message.trim().length > 0 || attachments.length > 0) && !mutation.isPending && !ended;
+  const isWaking = waking || Boolean(wakingStage);
+  const canSend =
+    (message.trim().length > 0 || attachments.length > 0) &&
+    !mutation.isPending &&
+    !ended &&
+    !isWaking;
   const submit = () => {
     if (!canSend) return;
     if (turnRunning) {
@@ -1147,16 +1181,22 @@ function ThreadComposer({
   };
   const placeholder = ended
     ? "This session has ended. Restart it to send a message."
+    : isWaking
+      ? wakingStage ?? "Waking up…"
+      : asleep
+        ? "Asleep — send a message to awaken and continue…"
+        : turnRunning
+          ? canSteer
+            ? "Queue a follow-up, or steer at the next tool boundary"
+            : "Queue a follow-up for after this turn"
+          : "Message the agent, or type / for commands";
+  const title = asleep
+    ? "Enter to awaken and send · Shift+Enter for a newline"
     : turnRunning
       ? canSteer
-        ? "Queue a follow-up, or steer at the next tool boundary"
-        : "Queue a follow-up for after this turn"
-      : "Message the agent, or type / for commands";
-  const title = turnRunning
-    ? canSteer
-      ? "Enter to queue · ⌘Enter to steer · Shift+Enter for a newline"
-      : "Enter to queue · Shift+Enter for a newline"
-    : "Enter to send · Shift+Enter for a newline · / for commands";
+        ? "Enter to queue · ⌘Enter to steer · Shift+Enter for a newline"
+        : "Enter to queue · Shift+Enter for a newline"
+      : "Enter to send · Shift+Enter for a newline · / for commands";
   return (
     <section className="thread-composer" aria-label="Thread message composer">
       <div className="composer-frame">
@@ -1298,7 +1338,7 @@ function ThreadComposer({
               <ThreadModelPicker
                 thread={thread}
                 models={models}
-                disabled={ended}
+                disabled={ended || asleep || isWaking}
                 onSwitched={onSent}
                 onConflict={onConflict}
               />
@@ -1349,7 +1389,13 @@ function ThreadComposer({
             )}
           </div>
         </form>
-        {turnRunning && !ended && (
+        {isWaking && !ended && (
+          <p className="composer-hint composer-waking" role="status">
+            <ActivityDot />
+            <span>{wakingStage ?? "Waking up…"}</span>
+          </p>
+        )}
+        {turnRunning && !ended && !isWaking && (
           <p className="composer-hint">{composerBusyHint(adapterKind, canSteer)}</p>
         )}
       </div>
@@ -1383,6 +1429,10 @@ export function ThreadConversation({
   earlier,
   endedNotice,
   canCompose,
+  asleep = false,
+  capsuleAsleep = false,
+  waking = false,
+  onWakingChange,
   stopPending,
   onStop,
   onNewSession,
@@ -1398,6 +1448,10 @@ export function ThreadConversation({
   // composer stays disabled until a new session starts.
   endedNotice?: ReactNode;
   canCompose: boolean;
+  asleep?: boolean;
+  capsuleAsleep?: boolean;
+  waking?: boolean;
+  onWakingChange?: (waking: boolean) => void;
   stopPending: boolean;
   onStop?: () => void;
   onNewSession?: () => void;
@@ -1550,6 +1604,10 @@ export function ThreadConversation({
           adapterKind={adapterKind}
           commands={commands}
           ended={Boolean(endedNotice)}
+          asleep={asleep}
+          capsuleAsleep={capsuleAsleep}
+          waking={waking}
+          onWakingChange={onWakingChange}
           stopPending={stopPending}
           onStop={onStop}
           onNewSession={onNewSession}

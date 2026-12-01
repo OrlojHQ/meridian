@@ -258,8 +258,19 @@ func (r *Reconciler) process(ctx context.Context, id domain.CapsuleID) {
 		if errors.As(err, &restart) {
 			break
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
 			return
+		}
+		select {
+		case <-r.done:
+			return
+		default:
+		}
+		if errors.Is(err, context.Canceled) {
+			if current, getErr := r.getCapsule(ctx, id); getErr == nil &&
+				current.DesiredState == domain.IntentDeleted {
+				return
+			}
 		}
 		if r.observer != nil {
 			r.observer.Retry("reconcile")

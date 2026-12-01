@@ -613,6 +613,30 @@ button.blocker-peek-toggle {
   text-transform: none;
 }
 
+.thread-toolbar .connection.asleep::before {
+  border: 1px solid var(--warning);
+  background: transparent;
+}
+
+.thread-toolbar .connection.waking {
+  color: var(--status-working);
+}
+
+.thread-toolbar .connection.waking::before {
+  background: var(--status-working);
+  animation: activity-pulse 1.6s ease-in-out infinite;
+}
+
+.thread-toolbar > .thread-awaken-button {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+}
+
+.thread-toolbar > .thread-awaken-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .thread-raw-toggle {
   display: inline-flex;
   align-items: center;
@@ -2132,6 +2156,13 @@ button.turn-changes-chip:hover {
   color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.35;
+}
+
+.composer-waking {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--status-working);
 }
 
 .composer-actions {

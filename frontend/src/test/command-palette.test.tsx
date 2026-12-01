@@ -390,7 +390,7 @@ describe("command palette", () => {
       expect(within(current).getByRole("option", { name: /Open full diff/ })).toBeInTheDocument(),
     );
     expect(within(current).getByRole("option", { name: /Pause/ })).toBeInTheDocument();
-    expect(within(current).queryByRole("option", { name: /Resume/ })).not.toBeInTheDocument();
+    expect(within(current).queryByRole("option", { name: /Awaken/ })).not.toBeInTheDocument();
     expect(within(current).getByRole("option", { name: /Seal…/ })).toBeInTheDocument();
     await userEvent.click(within(current).getByRole("option", { name: /Open full diff/ }));
     expect(screen.getByTestId("location")).toHaveTextContent("/ui/capsules/capsule-1/diff");

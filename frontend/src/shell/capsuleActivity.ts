@@ -28,7 +28,7 @@ export const activityGroups: { group: ActivityGroup; title: string }[] = [
   { group: "working", title: "Working" },
   { group: "finished", title: "Ready for review" },
   { group: "idle", title: "Idle" },
-  { group: "paused", title: "Paused" },
+  { group: "paused", title: "Asleep" },
   { group: "sealed", title: "Sealed" },
 ];
 
@@ -132,13 +132,13 @@ export function describeCapsule(
   if (capsule.state === "Paused") {
     return {
       group: capsule.desiredState === "Ready" ? "working" : "paused",
-      label: capsule.desiredState === "Ready" ? "Resuming" : "Paused",
+      label: capsule.desiredState === "Ready" ? "Waking…" : "Asleep",
       agent,
       since: capsule.updatedAt,
     };
   }
   if (capsule.desiredState === "Paused") {
-    return { group: "working", label: "Pausing", agent, since: capsule.updatedAt };
+    return { group: "paused", label: "Going to sleep", agent, since: capsule.updatedAt };
   }
   if (capsule.desiredState === "Sealed" || capsule.maintenance === "seal") {
     return { group: "working", label: "Sealing", agent, since: capsule.updatedAt };
@@ -175,6 +175,14 @@ export function describeCapsule(
     };
   }
 
+  const latestThread = currentThread(threads);
+  if (
+    latestThread?.state === "paused" &&
+    (!run || latestThread.currentRunId === run.id) &&
+    (!run || !activeRunStates.has(run.state))
+  ) {
+    return { group: "paused", label: "Asleep", agent, since: latestThread.updatedAt };
+  }
   if (!run) {
     return { group: "idle", label: "No agent running", agent, since: capsule.updatedAt };
   }
@@ -361,6 +369,8 @@ export function threadSession(thread: Thread): CapsuleSession {
       since: thread.awaiting.since,
     };
   }
+  if (thread.state === "paused") return { ...base, group: "paused", label: "Asleep" };
+  if (thread.state === "archived") return { ...base, group: "sealed", label: "Archived" };
   if (thread.currentRunState === "Failed") return { ...base, group: "attention", label: "Failed" };
   if (thread.currentRunState === "Running" && thread.turn === "idle") {
     return { ...base, group: "idle", label: "Idle" };
@@ -368,8 +378,6 @@ export function threadSession(thread: Thread): CapsuleSession {
   if (thread.currentRunState && activeRunStates.has(thread.currentRunState)) {
     return { ...base, group: "working", label: "Working" };
   }
-  if (thread.state === "paused") return { ...base, group: "paused", label: "Paused" };
-  if (thread.state === "archived") return { ...base, group: "sealed", label: "Archived" };
   const ended = endedSessionState(thread);
   if (ended) return { ...base, group: "idle", label: ended === "Cancelled" ? "Stopped" : "Ended" };
   return { ...base, group: "idle", label: "Idle" };
@@ -408,7 +416,16 @@ export function capsuleSessions(
   threads: Thread[] = [],
 ): CapsuleSession[] {
   const current = currentThread(threads);
-  const sessions = current ? [threadSession(current)] : [];
+  const currentSession = current ? threadSession(current) : undefined;
+  const threadTab =
+    currentSession && !currentSession.archived
+      ? capsule.state === "Paused" && capsule.desiredState === "Ready"
+        ? { ...currentSession, group: "working" as const, label: "Waking…" }
+        : capsule.state === "Paused" || capsule.desiredState === "Paused"
+          ? { ...currentSession, group: "paused" as const, label: "Asleep" }
+          : currentSession
+      : currentSession;
+  const sessions = threadTab ? [threadTab] : [];
   return capsule.harness ? [terminalSession(capsule.harness, runs), ...sessions] : sessions;
 }
 
@@ -420,17 +437,24 @@ export function sessionName(session: Pick<CapsuleSession, "kind">) {
 
 export type HeaderAttention = {
   tone: "working" | "attention";
-  label: "Working" | "Needs input" | "Failed";
+  label: "Working" | "Waking…" | "Needs input" | "Failed";
 };
 
-// The session tab already shows idle and finished. The header speaks only
-// when the open session is working, waiting, or failed.
+// The session tab already shows idle, asleep, and finished. The header speaks
+// only when the open session is working, waking, waiting, or failed.
 export function headerAttention(
   capsuleState: string,
   session?: { group: ActivityGroup; label: string },
+  capsuleDesiredState?: string,
 ): HeaderAttention | undefined {
   if (capsuleState === "Failed" || session?.label === "Failed") {
     return { tone: "attention", label: "Failed" };
+  }
+  if (
+    (capsuleState === "Paused" && capsuleDesiredState === "Ready") ||
+    session?.label === "Waking…"
+  ) {
+    return { tone: "working", label: "Waking…" };
   }
   if (
     session?.group === "attention" &&

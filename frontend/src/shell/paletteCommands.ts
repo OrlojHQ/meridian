@@ -123,17 +123,21 @@ export function buildPaletteCommands({
       keywords: "timeline moments",
       run: () => actions.navigate(`/ui/timelines/${encodeURIComponent(current.timelineId)}`),
     });
-    if (capabilities?.pause === true && current.state === "Ready") {
+    if (capabilities?.pause === true && current.state === "Ready" && current.desiredState !== "Paused") {
       push({
         id: `current:${id}:pause`,
         label: "Pause",
         run: () => actions.requestCapsuleAction(id, "pause"),
       });
     }
-    if (capabilities?.pause === true && current.state === "Paused") {
+    if (
+      capabilities?.pause === true &&
+      (current.state === "Paused" || (current.state === "Ready" && current.desiredState === "Paused"))
+    ) {
       push({
         id: `current:${id}:resume`,
-        label: "Resume",
+        label: "Awaken",
+        keywords: "resume wake",
         run: () => actions.requestCapsuleAction(id, "resume"),
       });
     }

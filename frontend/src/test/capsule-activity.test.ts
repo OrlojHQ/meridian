@@ -8,6 +8,7 @@ import {
   describeCapsule,
   destinationAfterCapsuleDelete,
   destinationAfterProjectDelete,
+  headerAttention,
   latestRun,
   pinnedSetupText,
   projectPath,
@@ -61,9 +62,9 @@ describe("Capsule activity", () => {
     ["stopped", {}, [run({ state: "Cancelled" })], "finished", "Codex stopped"],
     ["run failed", {}, [run({ state: "Failed", failure: "exit 1" })], "attention", "Codex failed"],
     ["capsule failed", { state: "Failed", failure: "clone failed" }, [], "attention", "Capsule failed"],
-    ["pausing", { desiredState: "Paused" }, [run({ state: "Running" })], "working", "Pausing"],
-    ["paused", { state: "Paused", desiredState: "Paused" }, [], "paused", "Paused"],
-    ["resuming", { state: "Paused", desiredState: "Ready" }, [], "working", "Resuming"],
+    ["pausing", { desiredState: "Paused" }, [run({ state: "Running" })], "paused", "Going to sleep"],
+    ["paused", { state: "Paused", desiredState: "Paused" }, [], "paused", "Asleep"],
+    ["resuming", { state: "Paused", desiredState: "Ready" }, [], "working", "Waking…"],
     ["capturing", { maintenance: "capture" }, [run({ state: "Running" })], "working", "Capturing workspace"],
     ["sealing", { maintenance: "seal" }, [], "working", "Sealing"],
     ["sealed", { state: "Sealed", desiredState: "Sealed" }, [run({ state: "Failed" })], "sealed", "Sealed"],
@@ -234,6 +235,7 @@ describe("Capsule activity", () => {
       { ...base, id: "stopped", currentRunState: "Cancelled" as const },
       { ...base, id: "exited", currentRunState: "Succeeded" as const },
       { ...base, id: "paused", state: "paused" as const, currentRunState: "Cancelled" as const },
+      { ...base, id: "paused-after-failure", state: "paused" as const, currentRunState: "Failed" as const },
     ]
       .map(threadSession)
       .map((session) => [session.id, session.group, session.label]);
@@ -241,8 +243,30 @@ describe("Capsule activity", () => {
       ["failed", "attention", "Failed"],
       ["stopped", "idle", "Stopped"],
       ["exited", "idle", "Ended"],
-      ["paused", "paused", "Paused"],
+      ["paused", "paused", "Asleep"],
+      ["paused-after-failure", "paused", "Asleep"],
     ]);
+
+    const pausedThread: Thread = {
+      ...base,
+      state: "paused",
+      currentRunId: "run-1",
+      currentRunState: "Failed",
+    };
+    const [tab] = capsuleSessions({ ...capsule, harness: undefined }, [run({ state: "Failed" })], [pausedThread]);
+    expect(tab).toMatchObject({ group: "paused", label: "Asleep" });
+    expect(headerAttention("Ready", tab, "Ready")).toBeUndefined();
+    expect(
+      describeCapsule({ ...capsule, harness: undefined }, [run({ state: "Failed" })], [pausedThread]),
+    ).toMatchObject({ group: "paused", label: "Asleep" });
+
+    const [wakingTab] = capsuleSessions(
+      { ...capsule, harness: undefined, state: "Paused", desiredState: "Ready" },
+      [],
+      [pausedThread],
+    );
+    expect(wakingTab).toMatchObject({ group: "working", label: "Waking…" });
+    expect(headerAttention("Paused", wakingTab, "Ready")).toEqual({ tone: "working", label: "Waking…" });
 
     const hostile = `\u202eboom\u001b[31m ${"x".repeat(2_000)}`;
     const detail = describeCapsule(capsule, [run({ state: "Failed", failure: hostile })]).detail!;

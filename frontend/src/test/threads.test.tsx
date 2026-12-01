@@ -726,7 +726,7 @@ describe("Thread detail transcript and controls", () => {
     );
   });
 
-  it("shows the failure reason and resumes a Thread paused after a runtime stop without reconnecting", async () => {
+  it("treats a Thread paused after a runtime stop as asleep and awakens without reconnecting", async () => {
     const pausedFailed: Thread = {
       ...thread,
       state: "paused",
@@ -735,24 +735,8 @@ describe("Thread detail transcript and controls", () => {
     };
     vi.spyOn(api, "thread").mockResolvedValue(pausedFailed);
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
-    const finishedAt = new Date(Date.now() - 24 * 60_000).toISOString();
-    const run = vi.spyOn(api, "run").mockResolvedValue({
-      id: "run-1",
-      capsuleId: capsule.id,
-      harness: "mock",
-      state: "Failed",
-      failure: "Capsule runtime stopped while this Run was active",
-      createdAt: "2026-08-23T00:00:00Z",
-      finishedAt,
-      updatedAt: finishedAt,
-      resourceVersion: 3,
-    });
     vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
-    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockImplementation(
-      async (_id, _cursor, _signal, _onBlock, onStatus) => {
-        onStatus("reconnecting");
-      },
-    );
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
     const session = vi.spyOn(api, "threadSession").mockResolvedValue({ thread: pausedFailed });
     const user = userEvent.setup();
     const view = wrapper(
@@ -761,29 +745,21 @@ describe("Thread detail transcript and controls", () => {
       </Routes>,
     );
 
-    const banner = await screen.findByRole("region", { name: "Session ended" });
-    expect(within(banner).getByText(/The agent's session failed/)).toHaveTextContent(
-      "Resume it to keep working in this Thread; messages can't be sent until then.",
-    );
-    expect(
-      await within(banner).findByText(/Capsule runtime stopped while this Run was active/),
-    ).toBeInTheDocument();
-    expect(run).toHaveBeenCalledWith("run-1", expect.anything());
+    const awaken = await screen.findByRole("button", { name: "Awaken" });
+    expect(screen.queryByRole("region", { name: "Session ended" })).not.toBeInTheDocument();
     expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
-    expect(screen.getByText("Session ended", { selector: ".connection" })).toBeInTheDocument();
-    expect(follow.mock.calls[0][6]?.()).toBe(true);
+    expect(screen.getByText("Asleep", { selector: ".connection" })).toBeInTheDocument();
+    expect(follow).not.toHaveBeenCalled();
     expect(view.container.querySelector(".workspace-view-header .thread-status-chip")).toHaveTextContent(
-      "Failed",
+      "Asleep",
     );
-    const resumeButtons = screen.getAllByRole("button", { name: "Resume session" });
-    expect(resumeButtons).toHaveLength(1);
-    await user.click(resumeButtons[0]);
+    await user.click(awaken);
     await waitFor(() =>
       expect(session).toHaveBeenCalledWith("resume", thread.id, thread.resourceVersion),
     );
   });
 
-  it("stops following an archived Thread without showing a stream warning", async () => {
+  it("does not follow an archived Thread or show a stream warning", async () => {
     const archived: Thread = {
       ...thread,
       state: "archived",
@@ -793,11 +769,7 @@ describe("Thread detail transcript and controls", () => {
     vi.spyOn(api, "thread").mockResolvedValue(archived);
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
     vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
-    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockImplementation(
-      async (_id, _cursor, _signal, _onBlock, onStatus) => {
-        onStatus("closed");
-      },
-    );
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
     const view = wrapper(
       <Routes>
         <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
@@ -805,7 +777,7 @@ describe("Thread detail transcript and controls", () => {
     );
 
     expect(await screen.findByRole("heading", { level: 1, name: "Workspace" })).toBeInTheDocument();
-    expect(follow.mock.calls[0][6]?.()).toBe(true);
+    expect(follow).not.toHaveBeenCalled();
     expect(view.container.querySelector(".connection")).toBeNull();
     expect(screen.queryByRole("region", { name: "Session ended" })).not.toBeInTheDocument();
   });
@@ -881,35 +853,93 @@ describe("Thread detail transcript and controls", () => {
         <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
       </Routes>,
     );
-    expect(await screen.findByRole("button", { name: "Resume session" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Awaken" })).toBeInTheDocument();
     await waitFor(() => expect(api.capsule).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Start fresh" })).not.toBeInTheDocument();
   });
 
-  it("resumes a paused retained Thread", async () => {
+  it("awakens a paused retained Thread via button and automatically on message send", async () => {
     const paused = {
       ...thread,
       state: "paused" as const,
-      currentRunId: undefined,
-      currentRunState: undefined,
+      currentRunId: "run-old",
+      currentRunState: "Failed" as const,
     };
+    const resumed = {
+      ...thread,
+      state: "active" as const,
+      currentRunId: "run-new",
+      currentRunState: "Running" as const,
+      resourceVersion: thread.resourceVersion + 1,
+    };
+    vi.spyOn(api, "capsule").mockResolvedValue({ ...capsule, state: "Paused", desiredState: "Paused" });
     vi.spyOn(api, "thread").mockResolvedValue(paused);
     vi.spyOn(api, "threadBlocks").mockResolvedValue({
       items: [],
       nextCursor: 0,
       more: false,
     });
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
+    const session = vi.spyOn(api, "threadSession").mockResolvedValue({ thread: resumed });
+    const send = vi.spyOn(api, "sendThreadMessage").mockResolvedValue({ thread: resumed });
+    const user = userEvent.setup();
+    const view = wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+    expect(await screen.findByRole("button", { name: "Awaken" })).toBeInTheDocument();
+    expect(view.container.querySelector(".workspace-view-header .thread-status-chip")).toHaveTextContent(
+      "Asleep",
+    );
+    expect(screen.getByText("Asleep", { selector: ".connection" })).toBeInTheDocument();
+    expect(screen.queryByText("Disconnected")).not.toBeInTheDocument();
+    expect(follow).not.toHaveBeenCalled();
+
+    const composer = screen.getByLabelText("Message");
+    expect(composer).toBeEnabled();
+    expect(composer).toHaveAttribute(
+      "placeholder",
+      "Asleep — send a message to awaken and continue…",
+    );
+    await user.type(composer, "pick up where we left off");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(session).toHaveBeenCalledWith("resume", paused.id, paused.resourceVersion),
+    );
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        resumed.id,
+        resumed.resourceVersion,
+        "pick up where we left off",
+      ),
+    );
+  });
+
+  it("awakens a paused Capsule when clicked from an active Thread", async () => {
+    const pausedCapsule = { ...capsule, state: "Paused" as const, desiredState: "Paused" as const };
+    vi.spyOn(api, "capsule").mockResolvedValue(pausedCapsule);
+    vi.spyOn(api, "thread").mockResolvedValue(thread);
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({
+      items: [],
+      nextCursor: 0,
+      more: false,
+    });
     vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
-    const session = vi.spyOn(api, "threadSession").mockResolvedValue({ thread: paused });
+    const lifecycle = vi.spyOn(api, "lifecycle").mockResolvedValue({
+      ...pausedCapsule,
+      desiredState: "Ready",
+    });
     const user = userEvent.setup();
     wrapper(
       <Routes>
         <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
       </Routes>,
     );
-    await user.click(await screen.findByRole("button", { name: "Resume session" }));
+    await user.click(await screen.findByRole("button", { name: "Awaken" }));
     await waitFor(() =>
-      expect(session).toHaveBeenCalledWith("resume", thread.id, thread.resourceVersion),
+      expect(lifecycle).toHaveBeenCalledWith("resume", pausedCapsule.id, pausedCapsule.resourceVersion),
     );
   });
 
