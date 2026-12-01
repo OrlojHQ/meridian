@@ -925,7 +925,12 @@ func (s *Service) mutateCapsule(
 				return fmt.Errorf("%w: cancel the active Run or Thread before deleting the Capsule", domain.ErrConflict)
 			}
 		}
-		if len(allowedStates) > 0 {
+		if operation == "resume" {
+			if current.State != domain.CapsulePaused &&
+				!(current.State == domain.CapsuleReady && current.DesiredState == domain.IntentPaused) {
+				return fmt.Errorf("%w: cannot %s capsule in %s", domain.ErrIllegalTransition, operation, current.State)
+			}
+		} else if len(allowedStates) > 0 {
 			allowed := false
 			for _, state := range allowedStates {
 				allowed = allowed || current.State == state

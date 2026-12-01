@@ -353,8 +353,10 @@ function CapsuleMenu({
       ]);
     },
   });
-  const canPause = pauseSupported && capsule.state === "Ready";
-  const canResume = pauseSupported && capsule.state === "Paused";
+  const canPause = pauseSupported && capsule.state === "Ready" && capsule.desiredState !== "Paused";
+  const canResume =
+    pauseSupported &&
+    (capsule.state === "Paused" || (capsule.state === "Ready" && capsule.desiredState === "Paused"));
   const canSeal = snapshotSupported && ["Ready", "Paused"].includes(capsule.state);
   const canDelete = !["Sealed", "Deleting", "Deleted"].includes(capsule.state);
   // Deleting a lead deletes the subagents it started (ADR 0029).
@@ -398,7 +400,7 @@ function CapsuleMenu({
     items.push({ label: "Pause", onSelect: () => mutation.mutate("pause") });
   }
   if (canResume) {
-    items.push({ label: "Resume", onSelect: () => mutation.mutate("resume") });
+    items.push({ label: "Awaken", onSelect: () => mutation.mutate("resume") });
   }
   items.push({
     label: "Open lineage",
@@ -949,7 +951,7 @@ export function CapsuleDetail() {
     (selected !== "" || awaitingSubagent) && selected !== TERMINAL_SESSION && selected !== NEW_SESSION;
   const cliSelected = selected === TERMINAL_SESSION;
   const selectedSession = sessions.find((session) => session.id === selected);
-  const attention = headerAttention(value.state, selectedSession);
+  const attention = headerAttention(value.state, selectedSession, value.desiredState);
   const pullRequest = deliveries.data?.items.find((item) => item.resultPullRequestUrl);
   const threadTarget = threads.data?.items.find(
     (item) => item.state !== "deleted" && item.state !== "archived",

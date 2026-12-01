@@ -553,6 +553,12 @@ func (s *Service) beginThreadSession(
 				return result, nil
 			}
 		}
+		if existing.ResourceVersion == expected &&
+			(existing.State == domain.ThreadActive || (resume && existing.State == domain.ThreadPaused)) {
+			if wakeErr := s.ensureCapsuleAwake(ctx, existing.CapsuleID); wakeErr != nil {
+				return ThreadMutationResult{}, wakeErr
+			}
+		}
 	}
 	operation := "start"
 	if resume {
@@ -974,6 +980,12 @@ func (s *Service) appendAndSendHook(
 		// An upgrade that stopped and resumed this Thread's session changed
 		// its version; a send made before it still applies (ADR 0064).
 		expected = s.rebaseAfterUpgrade(existing.CapsuleID, id, expected)
+		if makeFrame != nil && existing.State == domain.ThreadActive &&
+			(expected == 0 || existing.ResourceVersion == expected) {
+			if wakeErr := s.ensureCapsuleAwake(ctx, existing.CapsuleID); wakeErr != nil {
+				return ThreadMutationResult{}, wakeErr
+			}
+		}
 	}
 	scope := "thread:" + string(id) + ":" + operation
 	if makeFrame != nil {
@@ -2153,6 +2165,113 @@ func (s *Service) lockThreadSync(id domain.ThreadID) func() {
 	lock := &s.threadSync[hash%uint64(len(s.threadSync))]
 	lock.Lock()
 	return lock.Unlock
+}
+
+const (
+	capsuleWakeWait = 2 * time.Minute
+	capsuleWakePoll = 100 * time.Millisecond
+)
+
+// ensureCapsuleAwake wakes a Paused (or pausing) Capsule on demand and waits
+// until the reconciler reports it Ready (ADR 0019). Non-wakeable Capsules are
+// left for the caller's transaction to reject with its usual state error.
+func (s *Service) ensureCapsuleAwake(ctx context.Context, capsuleID domain.CapsuleID) error {
+	capsule, err := s.GetCapsule(ctx, capsuleID)
+	if err != nil {
+		return err
+	}
+	if capsule.State == domain.CapsuleReady && capsule.DesiredState == domain.IntentReady {
+		return nil
+	}
+	wakeable := capsule.State == domain.CapsulePaused ||
+		(capsule.State == domain.CapsuleReady && capsule.DesiredState == domain.IntentPaused)
+	if !wakeable || s.queue == nil {
+		return nil
+	}
+	if capsule.DesiredState != domain.IntentReady {
+		var enqueued bool
+		if err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+			current, err := tx.GetCapsule(ctx, capsuleID)
+			if err != nil {
+				return err
+			}
+			if current.State == domain.CapsuleReady && current.DesiredState == domain.IntentReady {
+				return nil
+			}
+			if err := current.CanMutate(); err != nil {
+				return nil
+			}
+			if current.State != domain.CapsulePaused &&
+				!(current.State == domain.CapsuleReady && current.DesiredState == domain.IntentPaused) {
+				return nil
+			}
+			if current.DesiredState == domain.IntentReady {
+				enqueued = true
+				return nil
+			}
+			previous := current.ResourceVersion
+			now := s.clock.Now().UTC()
+			current.DesiredState = domain.IntentReady
+			current.UpdatedAt = now
+			current.LastActivityAt = now
+			current.ResourceVersion++
+			if err := tx.UpdateCapsule(ctx, current, previous); err != nil {
+				return err
+			}
+			if err := s.appendEvent(
+				ctx, tx, "capsule", string(capsuleID), "capsule.resume_requested",
+				current.ResourceVersion, nil,
+			); err != nil {
+				return err
+			}
+			enqueued = true
+			return nil
+		}); err != nil && !errors.Is(err, domain.ErrConflict) {
+			return err
+		}
+		if enqueued {
+			if err := s.queue.Enqueue(ctx, capsuleID); err != nil {
+				return err
+			}
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, capsuleWakeWait)
+	defer cancel()
+	ticker := time.NewTicker(capsuleWakePoll)
+	defer ticker.Stop()
+	for {
+		current, err := s.GetCapsule(waitCtx, capsuleID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("%w: Capsule did not finish waking in time", domain.ErrConflict)
+			}
+			return err
+		}
+		if current.State == domain.CapsuleReady && current.DesiredState == domain.IntentReady {
+			return nil
+		}
+		if current.State == domain.CapsuleFailed {
+			if current.Failure != "" {
+				return fmt.Errorf("%w: Capsule failed to wake: %s", domain.ErrIllegalTransition, current.Failure)
+			}
+			return fmt.Errorf("%w: Capsule failed to wake", domain.ErrIllegalTransition)
+		}
+		if (current.State != domain.CapsulePaused && current.State != domain.CapsuleReady) ||
+			current.DesiredState != domain.IntentReady {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("%w: Capsule did not finish waking in time", domain.ErrConflict)
+		}
+	}
 }
 
 func (s *Service) pauseCompletedThread(

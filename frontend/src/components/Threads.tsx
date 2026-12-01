@@ -418,12 +418,17 @@ export function ThreadDetail({
   const [showDetails, setShowDetails] = useState(false);
   const [makingLead, setMakingLead] = useState(false);
   const [rawEvents, setRawEvents] = useState(false);
+  const [composerWaking, setComposerWaking] = useState(false);
   const ended = threadQuery.data ? endedSessionState(threadQuery.data) : undefined;
   const endedRef = useRef(ended !== undefined);
   endedRef.current = ended !== undefined;
-  // Following stops once an ended session's stream closes; a new session
-  // follows again.
-  const sessionLive = ended === undefined;
+  // Following stops once an ended session's stream closes; paused, archived,
+  // and deleted Threads render from replay without opening a live stream.
+  const followAllowed =
+    threadQuery.data?.state !== "paused" &&
+    threadQuery.data?.state !== "archived" &&
+    threadQuery.data?.state !== "deleted";
+  const sessionLive = ended === undefined && followAllowed;
   // A terminal Run no longer changes, so its failure text is read once.
   const endedRun = useQuery({
     ...queries.run(threadQuery.data?.currentRunId ?? ""),
@@ -445,14 +450,24 @@ export function ThreadDetail({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["thread", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["thread-blocks", threadId] }),
+      ...(capsuleId
+        ? [
+            queryClient.invalidateQueries({ queryKey: ["capsule", capsuleId] }),
+            queryClient.invalidateQueries({ queryKey: ["capsules"] }),
+          ]
+        : []),
       refreshSummaries(),
     ]);
-  }, [queryClient, refreshSummaries, threadId]);
+  }, [capsuleId, queryClient, refreshSummaries, threadId]);
 
   useEffect(() => {
     if (!replay.data) return;
     setBlocks(mergeThreadBlocks([], replay.data.items));
     setGap(undefined);
+    if (!followAllowed) {
+      setStatus("connecting");
+      return;
+    }
     const controller = new AbortController();
     let busy = replay.data.items.reduce<boolean | undefined>(
       (current, block) =>
@@ -482,7 +497,7 @@ export function ThreadDetail({
       () => endedRef.current,
     );
     return () => controller.abort();
-  }, [refreshSummaries, replay.data, threadId, sessionLive]);
+  }, [followAllowed, refreshSummaries, replay.data, threadId, sessionLive]);
 
   const session = useMutation({
     mutationFn: (action: "start" | "resume" | "cancel") => {
@@ -502,6 +517,16 @@ export function ThreadDetail({
   // Shared with the Capsule page; says whether this is a CLI Capsule.
   const home = useQuery(queries.capsule(threadQuery.data?.capsuleId ?? ""));
   const capabilities = useQuery(queries.capabilities());
+  const wakeCapsule = useMutation({
+    mutationFn: () => {
+      if (!home.data) throw new Error("Capsule is not loaded");
+      return api.lifecycle("resume", home.data.id, home.data.resourceVersion);
+    },
+    onSuccess: refresh,
+    onError: async (error) => {
+      if (normalizeAPIError(error).code === "conflict") await refresh();
+    },
+  });
   const fresh = useMutation({
     mutationFn: () => {
       if (!threadQuery.data) throw new Error("Thread is not loaded");
@@ -559,7 +584,20 @@ export function ThreadDetail({
   // details when the harness reports it.
   const contextMeter = contextMeterUsage(thread);
   const contextFill = contextUsage(thread);
-  const canCompose = thread.state === "active" && thread.structuredSupported !== false;
+  const capsuleState = home.data?.state;
+  const capsuleDesiredState = home.data?.desiredState;
+  const capsuleWaking = capsuleState === "Paused" && capsuleDesiredState === "Ready";
+  const capsuleAsleep =
+    capsuleState === "Paused" || (capsuleState === "Ready" && capsuleDesiredState === "Paused");
+  const capsuleUnavailable =
+    capsuleState !== undefined &&
+    ["Failed", "Sealed", "Deleting", "Deleted"].includes(capsuleState);
+  const threadPaused = thread.state === "paused";
+  const isAsleep = (threadPaused || capsuleAsleep) && !capsuleUnavailable;
+  const isWaking = session.isPending || wakeCapsule.isPending || capsuleWaking || composerWaking;
+  const canCompose =
+    (thread.state === "active" || (threadPaused && !capsuleUnavailable)) &&
+    thread.structuredSupported !== false;
   // Start fresh replaces this Thread's session with a new Thread in the same
   // Thread Capsule. A CLI Capsule runs its terminal and never starts a Thread.
   // A lead and its subagents keep their coordination, so they do not offer it.
@@ -684,6 +722,14 @@ export function ThreadDetail({
           <span className="connection closed ended" role="status">
             Session ended
           </span>
+        ) : isWaking ? (
+          <span className="connection waking" role="status">
+            Waking…
+          </span>
+        ) : isAsleep ? (
+          <span className="connection asleep" role="status">
+            Asleep
+          </span>
         ) : (
           streamProblems[status] && (
             <span
@@ -703,14 +749,29 @@ export function ThreadDetail({
           />
           Raw events
         </label>
-        {thread.state === "active" && !activeSession && !ended && thread.structuredSupported !== false && (
+        {thread.state === "active" && !activeSession && !ended && !capsuleAsleep && thread.structuredSupported !== false && (
           <button disabled={session.isPending} onClick={() => session.mutate("start")}>
             Start session
           </button>
         )}
-        {thread.state === "paused" && (
-          <button disabled={session.isPending} onClick={() => session.mutate("resume")}>
-            Resume session
+        {threadPaused && !capsuleUnavailable && thread.structuredSupported !== false && (
+          <button
+            type="button"
+            className="thread-awaken-button"
+            disabled={isWaking}
+            onClick={() => session.mutate("resume")}
+          >
+            {isWaking ? "Waking…" : "Awaken"}
+          </button>
+        )}
+        {!threadPaused && capsuleAsleep && !capsuleUnavailable && thread.state === "active" && (
+          <button
+            type="button"
+            className="thread-awaken-button"
+            disabled={isWaking}
+            onClick={() => wakeCapsule.mutate()}
+          >
+            {isWaking ? "Waking…" : "Awaken"}
           </button>
         )}
         {thread.state === "paused" && newSession && (
@@ -739,8 +800,8 @@ export function ThreadDetail({
           instead.
         </p>
       )}
-      {(session.isError || archive.isError || fresh.isError || pin.isError) && (
-        <ThreadError error={session.error ?? archive.error ?? fresh.error ?? pin.error} />
+      {(session.isError || wakeCapsule.isError || archive.isError || fresh.isError || pin.isError) && (
+        <ThreadError error={session.error ?? wakeCapsule.error ?? archive.error ?? fresh.error ?? pin.error} />
       )}
       {fresh.isPending && <p className="notice" role="status">Starting a fresh session…</p>}
       {confirmAction && (
@@ -820,6 +881,10 @@ export function ThreadDetail({
         blocks={blocks}
         raw={rawEvents}
         canCompose={canCompose}
+        asleep={isAsleep}
+        capsuleAsleep={capsuleAsleep}
+        waking={isWaking}
+        onWakingChange={setComposerWaking}
         stopPending={session.isPending}
         onStop={activeSession ? () => session.mutate("cancel") : undefined}
         onNewSession={newSession}

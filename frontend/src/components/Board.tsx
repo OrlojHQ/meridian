@@ -30,7 +30,7 @@ export const boardGroups: { status: BoardStatus; title: string; activity: Activi
   { status: "pr_open", title: "PR open", activity: "finished" },
   { status: "ready_for_review", title: "Ready for review", activity: "finished" },
   { status: "idle", title: "Idle", activity: "idle" },
-  { status: "paused", title: "Paused", activity: "paused" },
+  { status: "paused", title: "Asleep", activity: "paused" },
   { status: "sealed", title: "Sealed", activity: "sealed" },
 ];
 
