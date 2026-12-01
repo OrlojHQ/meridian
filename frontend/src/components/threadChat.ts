@@ -154,13 +154,14 @@ export const isActiveRunState = (state?: RunState) =>
 
 export type EndedRunState = Extract<RunState, "Failed" | "Cancelled" | "Succeeded">;
 
-// An active Thread whose current Run is terminal accepts no messages until a
-// new session starts. Paused and archived Threads have their own controls.
+// An active or paused Thread whose current Run is terminal has no live session
+// until a new one starts or resumes. Archived and deleted Threads are terminal
+// themselves and carry their own state.
 export const endedSessionState = (
   thread: Pick<Thread, "state" | "currentRunState">,
 ): EndedRunState | undefined => {
   const state = thread.currentRunState;
-  return thread.state === "active" &&
+  return (thread.state === "active" || thread.state === "paused") &&
     (state === "Failed" || state === "Cancelled" || state === "Succeeded")
     ? state
     : undefined;
