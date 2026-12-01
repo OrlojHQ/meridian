@@ -419,11 +419,15 @@ export function ThreadDetail({
   const [makingLead, setMakingLead] = useState(false);
   const [rawEvents, setRawEvents] = useState(false);
   const ended = threadQuery.data ? endedSessionState(threadQuery.data) : undefined;
-  const endedRef = useRef(ended !== undefined);
-  endedRef.current = ended !== undefined;
+  const streamClosed =
+    ended !== undefined ||
+    threadQuery.data?.state === "archived" ||
+    threadQuery.data?.state === "deleted";
+  const endedRef = useRef(streamClosed);
+  endedRef.current = streamClosed;
   // Following stops once an ended session's stream closes; a new session
   // follows again.
-  const sessionLive = ended === undefined;
+  const sessionLive = !streamClosed;
   // A terminal Run no longer changes, so its failure text is read once.
   const endedRun = useQuery({
     ...queries.run(threadQuery.data?.currentRunId ?? ""),
@@ -684,7 +688,7 @@ export function ThreadDetail({
           <span className="connection closed ended" role="status">
             Session ended
           </span>
-        ) : (
+        ) : thread.state === "archived" || thread.state === "deleted" ? null : (
           streamProblems[status] && (
             <span
               className={`connection ${status}`}
@@ -708,12 +712,12 @@ export function ThreadDetail({
             Start session
           </button>
         )}
-        {thread.state === "paused" && (
+        {thread.state === "paused" && !ended && thread.structuredSupported !== false && (
           <button disabled={session.isPending} onClick={() => session.mutate("resume")}>
             Resume session
           </button>
         )}
-        {thread.state === "paused" && newSession && (
+        {thread.state === "paused" && !ended && newSession && (
           <button disabled={fresh.isPending} onClick={newSession}>
             Start fresh
           </button>
@@ -835,12 +839,13 @@ export function ThreadDetail({
           ended && (
             <SessionEnded
               state={ended}
+              resume={thread.state === "paused"}
               run={endedRun.data?.id === thread.currentRunId ? endedRun.data : undefined}
               lastPrompt={lastPrompt}
               restartPending={session.isPending}
               onRestart={
                 thread.structuredSupported !== false
-                  ? () => session.mutate("start")
+                  ? () => session.mutate(thread.state === "paused" ? "resume" : "start")
                   : undefined
               }
               onNewSession={newSession}
