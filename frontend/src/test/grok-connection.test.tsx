@@ -114,4 +114,5 @@ it("pairs Grok account connections only with Grok Build and renders account labe
   show();
   expect(await screen.findByText(/Grok did not confirm the sign-out/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "your xAI account settings" })).toHaveAttribute("href", "https://accounts.x.ai");
+  expect(document.querySelector(".provider-mark-grok svg path")).not.toBeNull();
 });

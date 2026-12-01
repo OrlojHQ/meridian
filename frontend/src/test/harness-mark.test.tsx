@@ -25,6 +25,12 @@ it("draws published harness marks and falls back to a monogram", () => {
   expect(agy?.querySelector("img.harness-logo")).not.toBeNull();
   expect(agy?.querySelector("svg")).toBeNull();
 
+  const grok = render(<HarnessMark harness="grok" />).container.firstElementChild;
+  expect(grok).toHaveAttribute("title", "Grok Build");
+  expect(grok).toHaveClass("harness-mark-grok");
+  expect(grok?.querySelector("svg")).toHaveAttribute("viewBox", "0 -1 34 34");
+  expect(grok?.querySelector("svg path")).not.toBeNull();
+
   const unknown = render(<HarnessMark harness="mock" />).container.firstElementChild;
   expect(unknown).toHaveClass("harness-mark-other");
   expect(unknown).toHaveTextContent("Mo");

@@ -1521,7 +1521,8 @@
   height: 78%;
 }
 
-.rich-select-button > .provider-mark-endpoint svg {
+.rich-select-button > .provider-mark-endpoint svg,
+.rich-select-button > .provider-mark-grok svg {
   width: 80%;
   height: 80%;
 }
@@ -1567,6 +1568,15 @@
 .provider-mark-openai svg {
   width: 100%;
   height: 100%;
+}
+
+.provider-mark-grok {
+  color: var(--harness-grok);
+}
+
+.provider-mark-grok svg {
+  width: 64%;
+  height: 64%;
 }
 
 .provider-mark-endpoint {

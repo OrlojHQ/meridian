@@ -38,6 +38,16 @@ export function ProviderMark({
       </span>
     );
   }
+  if (provider === "grok" || provider === "xai") {
+    const grok = harnessLogos.grok;
+    return (
+      <span className={`${className} provider-mark-grok`} aria-hidden="true">
+        <svg viewBox={grok.viewBox} focusable="false">
+          <path d={grok.path} fill="currentColor" />
+        </svg>
+      </span>
+    );
+  }
   if (provider === "antigravity") {
     return (
       <span className={`${className} provider-mark-antigravity`} aria-hidden="true">
