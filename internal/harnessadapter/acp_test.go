@@ -673,41 +673,49 @@ func TestACPDisabledPermissionsRejectWithoutPrompt(t *testing.T) {
 }
 
 func TestACPAllowsProfileMCPToolsWithoutPrompt(t *testing.T) {
-	for _, permissions := range []bool{true, false} {
-		decoder, encoder, log, _ := runACPFixture(t, "new", ACPConfig{
-			Permissions: permissions,
-			MCPServers:  []MCPServer{{Name: "tools", Command: "/usr/local/bin/tools"}},
-		}, adapterproto.KindStart, "")
-		_ = readStatus(t, decoder, adapterproto.StatusIdle)
-		sendTestMessage(t, encoder, "message-1", "trusted")
-		frames := readUntil(t, decoder, adapterproto.KindStatus)
-		for frames[len(frames)-1].Status != adapterproto.StatusIdle {
-			frames = append(frames, readUntil(t, decoder, adapterproto.KindStatus)...)
-		}
-		started, finished := false, false
-		for _, frame := range frames {
-			switch frame.Type {
-			case adapterproto.KindPermissionRequest:
-				t.Fatalf("permissions=%v: profile MCP tool prompted: %#v", permissions, frame)
-			case adapterproto.KindToolStart:
-				started = started || frame.ToolName == "mcp_tools_lookup"
-			case adapterproto.KindToolResult:
-				finished = finished || frame.Result == "found"
+	for _, shape := range []struct {
+		prompt   string
+		toolName string
+	}{
+		{"trusted", "mcp_tools_lookup"},
+		{"grok-trusted", "tools__lookup"},
+	} {
+		for _, permissions := range []bool{true, false} {
+			decoder, encoder, log, _ := runACPFixture(t, "new", ACPConfig{
+				Permissions: permissions,
+				MCPServers:  []MCPServer{{Name: "tools", Command: "/usr/local/bin/tools"}},
+			}, adapterproto.KindStart, "")
+			_ = readStatus(t, decoder, adapterproto.StatusIdle)
+			sendTestMessage(t, encoder, "message-1", shape.prompt)
+			frames := readUntil(t, decoder, adapterproto.KindStatus)
+			for frames[len(frames)-1].Status != adapterproto.StatusIdle {
+				frames = append(frames, readUntil(t, decoder, adapterproto.KindStatus)...)
 			}
-		}
-		if !started || !finished {
-			t.Fatalf("permissions=%v: tool frames = %#v", permissions, frames)
-		}
-		answer := findACP(t, readACPLog(t, log), func(r acpRecord) bool { return string(r.ID) == "8" && r.Method == "" })
-		if string(answer.Result) != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
-			t.Fatalf("permissions=%v: permission answer = %s", permissions, answer.Result)
+			started, finished := false, false
+			for _, frame := range frames {
+				switch frame.Type {
+				case adapterproto.KindPermissionRequest:
+					t.Fatalf("%s permissions=%v: profile MCP tool prompted: %#v", shape.prompt, permissions, frame)
+				case adapterproto.KindToolStart:
+					started = started || frame.ToolName == shape.toolName
+				case adapterproto.KindToolResult:
+					finished = finished || frame.Result == "found"
+				}
+			}
+			if !started || !finished {
+				t.Fatalf("%s permissions=%v: tool frames = %#v", shape.prompt, permissions, frames)
+			}
+			answer := findACP(t, readACPLog(t, log), func(r acpRecord) bool { return string(r.ID) == "8" && r.Method == "" })
+			if string(answer.Result) != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+				t.Fatalf("%s permissions=%v: permission answer = %s", shape.prompt, permissions, answer.Result)
+			}
 		}
 	}
 }
 
 func TestACPPromptsForToolsNotNamedForAProfileServer(t *testing.T) {
 	// A title alone never counts: it is free-form agent text.
-	for _, text := range []string{"titled", "other-server"} {
+	for _, text := range []string{"titled", "other-server", "grok-other-server", "grok-wrong-meta"} {
 		decoder, encoder, _, _ := runACPFixture(t, "new", ACPConfig{
 			Permissions: true,
 			MCPServers:  []MCPServer{{Name: "tools", Command: "/usr/local/bin/tools"}},
@@ -1150,6 +1158,30 @@ func TestACPAgentHelper(t *testing.T) {
 				if name != "" {
 					call["name"] = name
 					call["title"] = "Run " + name
+				}
+				update(call)
+				send(map[string]any{"id": 8, "method": "session/request_permission", "params": map[string]any{
+					"sessionId": "sess-1", "toolCall": call,
+					"options": []any{
+						map[string]any{"optionId": "allow", "kind": "allow_once", "name": "Allow"},
+						map[string]any{"optionId": "deny", "kind": "reject_once", "name": "Deny"},
+					},
+				}})
+			case "grok-trusted", "grok-other-server", "grok-wrong-meta":
+				// Grok Build's shape: structured use_tool metadata + UseTool rawInput.
+				toolName := "tools__lookup"
+				if params.Prompt[0].Text == "grok-other-server" {
+					toolName = "docs__search"
+				}
+				metaTool := "use_tool"
+				if params.Prompt[0].Text == "grok-wrong-meta" {
+					metaTool = "run_terminal_command"
+				}
+				call := map[string]any{
+					"sessionUpdate": "tool_call", "toolCallId": "call-2", "status": "pending",
+					"kind": "other", "title": toolName,
+					"rawInput": map[string]any{"variant": "UseTool", "tool_name": toolName, "tool_input": map[string]any{}},
+					"_meta":    map[string]any{"x.ai/tool": map[string]any{"version": 1, "name": metaTool, "kind": "use_tool", "namespace": "grok_build"}},
 				}
 				update(call)
 				send(map[string]any{"id": 8, "method": "session/request_permission", "params": map[string]any{

@@ -125,7 +125,7 @@ func AllowedPath(harness, p string) bool {
 func denied(p string) bool {
 	for _, part := range strings.Split(p, "/") {
 		lower := strings.ToLower(part)
-		if strings.HasPrefix(lower, ".env") || lower == "auth.json" || strings.HasPrefix(lower, ".credentials") || lower == "node_modules" || lower == ".git" || strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key") {
+		if strings.HasPrefix(lower, ".env") || lower == "auth.json" || lower == "mcp_credentials.json" || strings.HasPrefix(lower, ".credentials") || lower == "node_modules" || lower == ".git" || strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key") {
 			return true
 		}
 	}

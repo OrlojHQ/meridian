@@ -48,6 +48,19 @@ it("lists DeepSeek Harness and maps its local config files",async()=>{
  expect(selected.included.map(item=>item.path)).toEqual([".dsh/skills/review/SKILL.md",".dsh/cordis.patch.yml",".dsh/settings.yaml"]);
  expect(selected.excluded).toHaveLength(1);expect(creds.arrayBuffer).not.toHaveBeenCalled();
 });
+it("lists Grok Build and excludes auth and MCP credential files",async()=>{
+ show(<HarnessSetupImport setups={[]}/>);
+ expect(await optionLabels(screen.getByLabelText("Harness"))).toContain("Grok Build");
+ const skill=file("SKILL.md","instructions","grok/skills/review/SKILL.md");
+ const cfg=file("config.toml","[ui]\nvim_mode = true\n","grok/config.toml");
+ const auth=file("auth.json","{}","grok/auth.json");
+ const mcpCreds=file("mcp_credentials.json","{}","grok/mcp_credentials.json");
+ const selected=selectLocalFiles("grok",[skill,cfg,auth,mcpCreds]);
+ expect(selected.included.map(item=>item.path)).toEqual([".grok/skills/review/SKILL.md",".grok/config.toml"]);
+ expect(selected.excluded).toHaveLength(2);
+ expect(auth.arrayBuffer).not.toHaveBeenCalled();
+ expect(mcpCreds.arrayBuffer).not.toHaveBeenCalled();
+});
 it("preserves nested folder paths and rejects credential files before reading",()=>{
  const skill=file("SKILL.md","instructions","opencode/skills/tool/SKILL.md");
  const key=file("private.key","private","opencode/skills/tool/private.key");

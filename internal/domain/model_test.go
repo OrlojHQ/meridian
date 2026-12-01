@@ -208,7 +208,7 @@ func TestImageForHarnessAllowlist(t *testing.T) {
 	for _, item := range catalog {
 		order = append(order, item.Name)
 	}
-	if strings.Join(order, ",") != "opencode,pi,claude,codex,dsh,agy" {
+	if strings.Join(order, ",") != "opencode,pi,claude,codex,dsh,agy,grok" {
 		t.Fatalf("catalog order = %v; clients preselect the first entry", order)
 	}
 	if _, ok := byName(catalog)["mock"]; ok {
@@ -216,14 +216,15 @@ func TestImageForHarnessAllowlist(t *testing.T) {
 	}
 	if got := byName(catalog); got["opencode"] != "meridian-capsule-opencode:dev" || got["pi"] != "meridian-capsule-pi:dev" ||
 		got["claude"] != "meridian-capsule-claude:dev" || got["codex"] != "meridian-capsule-codex:dev" ||
-		got["dsh"] != "meridian-capsule-dsh:dev" {
+		got["dsh"] != "meridian-capsule-dsh:dev" || got["grok"] != "meridian-capsule-grok:dev" {
 		t.Fatalf("catalog = %#v", catalog)
 	}
 	if got := byName(InstallationHarnessImages("ghcr.io/orlojhq/meridian-capsule:v1.2.3", "")); got["opencode"] != "ghcr.io/orlojhq/meridian-capsule-opencode:v1.2.3" ||
 		got["pi"] != "ghcr.io/orlojhq/meridian-capsule-pi:v1.2.3" ||
 		got["claude"] != "ghcr.io/orlojhq/meridian-capsule-claude:v1.2.3" ||
 		got["codex"] != "ghcr.io/orlojhq/meridian-capsule-codex:v1.2.3" ||
-		got["dsh"] != "ghcr.io/orlojhq/meridian-capsule-dsh:v1.2.3" {
+		got["dsh"] != "ghcr.io/orlojhq/meridian-capsule-dsh:v1.2.3" ||
+		got["grok"] != "ghcr.io/orlojhq/meridian-capsule-grok:v1.2.3" {
 		t.Fatalf("published catalog = %#v", got)
 	}
 	const pinnedCapsule = "ghcr.io/orlojhq/meridian-capsule@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

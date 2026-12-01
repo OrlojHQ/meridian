@@ -15,6 +15,7 @@ const catalog = [
   { name: "dsh", imageReference: "capsule-dsh", interactionModes: ["native", "structured"] },
   { name: "pi", imageReference: "capsule-pi", interactionModes: ["native", "structured"] },
   { name: "agy", imageReference: "capsule-agy", interactionModes: ["native", "structured"] },
+  { name: "grok", imageReference: "capsule-grok", interactionModes: ["native", "structured"] },
 ];
 
 const project = {

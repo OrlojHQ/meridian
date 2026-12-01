@@ -80,6 +80,7 @@ type acpToolFields struct {
 	Content    json.RawMessage `json:"content"`
 	RawInput   json.RawMessage `json:"rawInput"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
+	Meta       json.RawMessage `json:"_meta"`
 }
 
 type acpMessage struct {
@@ -1319,10 +1320,9 @@ func (s *acpSession) agentRequest(rawID json.RawMessage, method string, raw json
 	}
 	// A profile MCP server's tool, such as Meridian's coordination tools,
 	// acts only through the operator's grant, so asking adds nothing
-	// (ADR 0063). The call still reaches the transcript through the agent's
-	// own tool_call updates.
-	if params.ToolCall.Name != nil && prompt.allows != "" &&
-		trustedACPTool(s.config.MCPServers, *params.ToolCall.Name) {
+	// (ADR 0063, ADR 0072). The call still reaches the transcript through the
+	// agent's own tool_call updates.
+	if prompt.allows != "" && trustedACPToolCall(s.config.MCPServers, params.ToolCall) {
 		if params.ToolCall.ToolCallID != "" {
 			if err := s.toolCall(params.ToolCall, false); err != nil {
 				return err

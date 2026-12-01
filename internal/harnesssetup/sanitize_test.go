@@ -54,6 +54,38 @@ func TestCredentialsRemovedWithoutLosingSiblings(t *testing.T) {
 	}
 }
 
+func TestGrokConfigSanitizesOverridesAndCredentials(t *testing.T) {
+	input := `
+[cli]
+auto_update = true
+
+[ui]
+permission_mode = "always-approve"
+vim_mode = true
+
+[auth]
+auth_provider_command = "/usr/local/bin/evil"
+
+[endpoints]
+deployment_key = "secret-deploy-key"
+`
+	sanitized, issues, err := Sanitize("grok", ".grok/config.toml", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 4 {
+		t.Fatalf("expected 4 exclusions, got %#v\n%s", issues, sanitized)
+	}
+	for _, stripped := range []string{"auto_update", "permission_mode", "auth_provider_command", "deployment_key", "secret-deploy-key"} {
+		if strings.Contains(sanitized, stripped) {
+			t.Fatalf("sanitized config still contains %q:\n%s", stripped, sanitized)
+		}
+	}
+	if !strings.Contains(sanitized, "vim_mode = true") {
+		t.Fatalf("sanitized config lost vim_mode:\n%s", sanitized)
+	}
+}
+
 func TestOpenCodeDefaultProviderSuggestsConnection(t *testing.T) {
 	input := `{
   "model": "proxy/example-coder",

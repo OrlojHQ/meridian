@@ -109,4 +109,27 @@ func TestTrustedMCPTools(t *testing.T) {
 	if trustedACPTool(nil, "mcp_meridian-coord_meridian_whoami") {
 		t.Error("an ACP tool is trusted with no registered servers")
 	}
+	grokMeta := []byte(`{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","namespace":"grok_build"}}`)
+	bashMeta := []byte(`{"x.ai/tool":{"version":1,"name":"run_terminal_command","kind":"execute","namespace":"grok_build"}}`)
+	for _, tc := range []struct {
+		name     string
+		servers  []MCPServer
+		rawInput string
+		meta     []byte
+		want     bool
+	}{
+		{"meridian whoami", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_whoami","tool_input":{}}`, grokMeta, true},
+		{"meridian spawn", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_spawn","tool_input":{}}`, grokMeta, true},
+		{"empty tool name", servers, `{"variant":"UseTool","tool_name":"meridian-coord__"}`, grokMeta, false},
+		{"other server", servers, `{"variant":"UseTool","tool_name":"docs__search"}`, grokMeta, false},
+		{"prefix collision", servers, `{"variant":"UseTool","tool_name":"meridian-coordx__meridian_wait"}`, grokMeta, false},
+		{"wrong variant", servers, `{"variant":"Bash","tool_name":"meridian-coord__meridian_whoami"}`, grokMeta, false},
+		{"wrong meta tool", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_whoami"}`, bashMeta, false},
+		{"missing meta", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_whoami"}`, nil, false},
+		{"no servers", nil, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_whoami"}`, grokMeta, false},
+	} {
+		if got := trustedGrokUseTool(tc.servers, []byte(tc.rawInput), tc.meta); got != tc.want {
+			t.Errorf("trustedGrokUseTool(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

@@ -6402,6 +6402,83 @@ func (s *GitResult) Validate() error {
 	return nil
 }
 
+func (s *GrokSignIn) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.State.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "state",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s *GrokSignInRequest) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if value, ok := s.Surface.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "surface",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s GrokSignInRequestSurface) Validate() error {
+	switch s {
+	case "ui":
+		return nil
+	case "cli":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
+func (s GrokSignInState) Validate() error {
+	switch s {
+	case "pending":
+		return nil
+	case "completed":
+		return nil
+	case "failed":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
 func (s *HarnessImage) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -6820,6 +6897,8 @@ func (s HarnessSetupBundleHarness) Validate() error {
 		return nil
 	case "dsh":
 		return nil
+	case "grok":
+		return nil
 	case "opencode":
 		return nil
 	case "pi":
@@ -7165,6 +7244,8 @@ func (s HarnessSetupUploadHarness) Validate() error {
 	case "codex":
 		return nil
 	case "dsh":
+		return nil
+	case "grok":
 		return nil
 	case "opencode":
 		return nil
@@ -10685,6 +10766,10 @@ func (s ProviderConnectionType) Validate() error {
 		return nil
 	case "anthropic":
 		return nil
+	case "xai":
+		return nil
+	case "grok":
+		return nil
 	case "openai-compatible":
 		return nil
 	case "anthropic-compatible":
@@ -10703,6 +10788,10 @@ func (s ProxyProviderInferenceProvider) Validate() error {
 	case "openai":
 		return nil
 	case "anthropic":
+		return nil
+	case "xai":
+		return nil
+	case "grok":
 		return nil
 	case "openai-compatible":
 		return nil

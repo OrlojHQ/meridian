@@ -19,6 +19,7 @@ func (s *Server) listProviderConnections(w http.ResponseWriter, r *http.Request)
 		"items": items, "enabled": s.service.ProviderGatewayEnabled(),
 		"privateHttpAllowed":   s.service.ProviderGatewayAllowsPrivateHTTP(),
 		"chatgptAvailable":     s.service.ChatGPTAvailable(),
+		"grokAvailable":        s.service.GrokAvailable(),
 		"antigravityAvailable": s.service.AntigravityAvailable(),
 	})
 }
@@ -103,6 +104,41 @@ func (s *Server) completeChatGPTSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, view)
+}
+
+// Grok sign-in responses carry the device-code verification link and user code
+// but never device_code or OAuth tokens, and are not cached (ADR 0072).
+func (s *Server) startGrokSignIn(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ConnectionID string `json:"connectionId"`
+		Surface      string `json:"surface"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	view, err := s.service.StartGrokSignIn(r.Context(), input.ConnectionID, input.Surface)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, view)
+}
+func (s *Server) grokSignIn(w http.ResponseWriter, r *http.Request) {
+	view, err := s.service.GrokSignInStatus(r.Context(), r.PathValue("signInId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, view)
+}
+func (s *Server) cancelGrokSignIn(w http.ResponseWriter, r *http.Request) {
+	if err := s.service.CancelGrokSignIn(r.Context(), r.PathValue("signInId")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Antigravity sign-in responses carry Google's sign-in page address but

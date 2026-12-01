@@ -122,6 +122,7 @@ and troubleshooting, see the [install guide](docs/install.md).
 | <img src="docs/assets/harnesses/pi.svg" width="20" alt=""> Pi | ✓ | ✓ | ✓ |
 | <img src="docs/assets/harnesses/dsh.svg" width="20" alt=""> DeepSeek Harness (preview) | | ✓ | ✓ |
 | <img src="docs/assets/harnesses/agy.svg" width="20" alt=""> Antigravity CLI (preview) | ✓ | ✓ | ✓ |
+| Grok Build (`grok`) | ✓ | ✓ | ✓ |
 
 Official images are pinned by checksum, built for `amd64` and `arm64`, and
 signed on every release. Any other agent can run as a

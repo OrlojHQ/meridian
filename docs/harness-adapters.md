@@ -8,8 +8,8 @@ same. Credentials remain external to repository YAML.
 
 `make try-opencode` is the first-run path: it builds the OpenCode pack, starts
 the local Docker daemon if needed, and opens the dashboard on New Project with
-OpenCode selected. `make try-pi`, `make try-claude`, `make try-codex`, and
-`make try-agy` do the same for those packs.
+OpenCode selected. `make try-pi`, `make try-claude`, `make try-codex`,
+`make try-agy`, and `make try-grok` do the same for those packs.
 
 Official pack images start from the thin supervisor (`CAPSULE_BASE`) and add
 one pinned harness binary plus trusted native PTY and structured profiles under
@@ -24,6 +24,8 @@ a directory `images/capsule-<pack>/` holding:
   version, and a layout. The `file` and `tree` layouts take an HTTPS
   `.tar.gz` URL with `{version}` and `{arch}` placeholders, per-architecture
   tokens and SHA-256 checksums, and the executable inside the archive. The
+  `gzip` layout takes an HTTPS `.gz` URL for a single compressed binary with
+  per-architecture tokens and SHA-256 checksums. The
   `npm` layout takes a package name and an entry file inside it instead (see
   below). `PACK_IDENTITY`, when set, is text the binary's `--help` must
   contain;
@@ -69,6 +71,7 @@ and no package script runs. Nothing is downloaded when a Capsule starts.
 | `pi` | `meridian-capsule-pi:dev` | tree | Bun temp |
 | `dsh` | `meridian-capsule-dsh:dev` | npm | Node, telemetry disabled, native addons loaded in place |
 | `agy` | `meridian-capsule-agy:dev` | file | auto-update disabled |
+| `grok` | `meridian-capsule-grok:dev` | gzip | telemetry/sandbox off, device-code login default |
 
 A new official pack also needs its name in `InstallationHarnessImages`; a test
 fails until the catalog and the pack directories agree.
@@ -84,14 +87,15 @@ Each official pack installs a structured profile under its name, and all but
 | `pi` | `pi-rpc` | `pi-rpc --session-dir /home/capsule/.pi-sessions -- /usr/local/bin/pi --skill /usr/local/share/meridian/pi/skills/meridian-coord` |
 | `dsh` | `acp` | `acp --mcp-server meridian-coord=/usr/local/bin/meridian-coord,mcp -- /usr/local/bin/dsh --profile acp` |
 | `agy` | `acp` | `acp --mcp-server meridian-coord=/usr/local/bin/meridian-coord,mcp -- /usr/local/bin/agy acp --disable-telemetry` |
+| `grok` | `acp` | `acp --mcp-server meridian-coord=/usr/local/bin/meridian-coord,mcp -- /usr/local/bin/grok agent --no-leader stdio` |
 
 A lead Thread reaches the in-Capsule `meridian-coord` tool (ADR 0029) through
 its structured profile. Claude Code and Codex register it as a stdio MCP
-server with `--mcp-server` (shown in the profile files). OpenCode, `dsh`, and
-`agy` receive it in the `mcpServers` list of ACP `session/new` and of the resume
-call, so the registration is per session and Meridian writes no OpenCode or
-DeepSeek Harness configuration into the workspace; OpenCode names the tools `meridian-coord_meridian_spawn`
-and so on, and `agy` names them `mcp_meridian-coord_meridian_spawn`. Pi has no MCP client, so the Pi pack ships a `meridian-coord`
+server with `--mcp-server` (shown in the profile files). OpenCode, `dsh`,
+`agy`, and `grok` receive it in the `mcpServers` list of ACP `session/new` and of the resume
+call, so the registration is per session and Meridian writes no OpenCode,
+DeepSeek Harness, or Grok Build configuration into the workspace; OpenCode names the tools `meridian-coord_meridian_spawn`
+and so on, `agy` names them `mcp_meridian-coord_meridian_spawn`, and `grok` invokes them as `meridian-coord__meridian_spawn` through `use_tool`. Pi has no MCP client, so the Pi pack ships a `meridian-coord`
 skill that teaches the agent the CLI through its bash tool, and the profile
 loads it with `--skill` (Pi loads explicit `--skill` paths even when skill
 discovery is off). A subagent Capsule lists `meridian_report`,
@@ -295,6 +299,60 @@ user's own `agy` installs, which share Google's client.
 A sign-in made with `agy` in a terminal session lasts only as long as that
 Capsule's home tmpfs.
 
+### Grok Build
+
+`grok` installs SpaceXAI's Apache-2.0 Grok Build CLI/TUI (`xai-org/grok-build`,
+the unified successor to Cursor CLI, ADR 0072) from the per-architecture
+gzipped Linux release binaries (`gzip` layout, verified by SHA-256 before
+decompression). `PACK_IDENTITY` requires `grok --help` to include `Grok Build
+TUI`. The launcher sets `GROK_TELEMETRY_ENABLED=false`,
+`GROK_TELEMETRY_TRACE_UPLOAD=false`, `GROK_TELEMETRY_MIXPANEL_ENABLED=false`,
+`GROK_FEEDBACK_ENABLED=false`, `GROK_SANDBOX=off` (Meridian's Capsule is the
+isolation boundary), and `GROK_LOGIN_DEVICE_FLOW=1` so `grok login` in a
+headless Capsule terminal uses RFC 8628 device-code sign-in.
+
+Threads run `grok agent --no-leader stdio` through the `acp` driver. Tested
+against `grok 1.0.97` (`945b2101f8a1`, 2026-11-30): it supports `session/new`,
+`session/load`, `available_commands_update`, `model` and `thought_level`
+(`reasoning_effort`) config options, and stdio `mcpServers`. It invokes MCP
+tools via `use_tool` with structured `toolCall._meta["x.ai/tool"].name ==
+"use_tool"` and `toolCall.rawInput.variant == "UseTool"` naming
+`<server>__<tool>`; the `acp` driver auto-allows calls belonging to a
+`--mcp-server` server and relays all other permission prompts (ADR 0063,
+ADR 0072).
+
+`grok` supports four provider connection types through the provider gateway,
+keeping upstream API keys and OAuth2 refresh tokens off the Capsule:
+
+- `grok` (Sign in with Grok, RFC 8628 device-code OAuth2 against
+  `https://auth.x.ai`, ADR 0072): `meridiand` keeps the rotating single-use
+  refresh token encrypted in the connection envelope, serializes refreshes per
+  connection, and forwards `GET /v1/models` and `POST /v1/responses`,
+  `/v1/chat/completions`, and `/v1/messages` to `https://cli-chat-proxy.grok.com`
+  with a fresh bearer token. `capsuled` writes a mode-`0600` lease-only
+  `$GROK_HOME/auth.json` (carrying only the Capsule gateway lease, never a
+  `refresh_token`), sets `GROK_CLI_CHAT_PROXY_BASE_URL` and
+  `[endpoints] cli_chat_proxy_base_url` to `<gateway URL>/v1`, and disables
+  `auto_update` and `remote_fetch`. Sign in from **Settings → Provider
+  connections** or with `meridian harness connect grok`;
+- `xai` (official xAI API key against `https://api.x.ai`): `capsuled` sets
+  `XAI_API_KEY` to the gateway lease, sets `GROK_XAI_API_BASE_URL` and
+  `[endpoints] xai_api_base_url` to `<gateway URL>/v1`, removes any stale
+  lease-only `auth.json`, and writes `[cli] auto_update = false` and
+  `[remote_settings] remote_fetch = false` in `$GROK_HOME/config.toml`;
+- `openai-compatible` or `anthropic-compatible` (both require a default
+  model): `capsuled` writes `[model.meridian]` in `$GROK_HOME/config.toml`
+  reading `MERIDIAN_PROVIDER_TOKEN` with `api_backend = "chat_completions"` or
+  `"messages"`, pins `default = "meridian"` and `allowed_models = ["meridian"]`,
+  removes any stale lease-only `auth.json`, and disables `auto_update` and
+  `remote_fetch`.
+
+Personal setups import `~/.grok` (`$GROK_HOME`) (`config.toml`, `pager.toml`,
+`lsp.json`, `AGENTS.md`, `skills/`, `agents/`, and shared `~/.agents/skills`),
+never importing `auth.json` or `mcp_credentials.json`, and stripping
+`permission_mode`, `defaultmode`, `auto_update`, `auth_provider_command`, and
+`deployment_key`.
+
 ### DeepSeek Harness
 
 `dsh` installs `@deepseek-ai/dsh` (DeepSeek Harness, a developer preview)
@@ -423,7 +481,12 @@ to the Project and harness. `agy` has no provider connection yet (see
   `~/.codex/config.toml` that reads the lease from `MERIDIAN_PROVIDER_TOKEN`;
 - for OpenCode and Pi, it writes their native provider configuration the same
   way;
-- for `dsh`, it writes the route patch above and sets `DSH_HOME`.
+- for `dsh`, it writes the route patch above and sets `DSH_HOME`;
+- for `grok`, it writes a lease-only `$GROK_HOME/auth.json` and points
+  `GROK_CLI_CHAT_PROXY_BASE_URL` at the `grok` gateway lease for Sign in with
+  Grok, points `GROK_XAI_API_BASE_URL` and `XAI_API_KEY` at the `xai` gateway
+  lease for an API key, or writes `[model.meridian]` in `$GROK_HOME/config.toml`
+  for a custom endpoint, and sets `GROK_HOME`.
 
 Official structured profiles list no `secretReferences`, because listed
 references are mandatory. Images that prefer named API keys can define their

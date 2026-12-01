@@ -84,7 +84,7 @@ Station screen (Tray → Station…). It is on by default.
 ## CLI import of one harness
 
 Run `meridian harness import` on the computer containing your configuration.
-Choose all detected harnesses, or specify `agy`, `claude`, `codex`, `dsh`, `opencode`, or `pi`.
+Choose all detected harnesses, or specify `agy`, `claude`, `codex`, `dsh`, `grok`, `opencode`, or `pi`.
 For `agy`, only skills in `~/.gemini/antigravity-cli/skills` are imported.
 Meridian shows included files and excluded settings before asking to save.
 It never prints imported file contents or imports native login caches.
@@ -495,6 +495,16 @@ Harness behavior:
   model, makes it the only model for sessions and subagents, and turns off
   DeepSeek's own adapters, web search, and session-log upload. See
   [harness adapters](harness-adapters.md#deepseek-harness).
+- **Grok Build** (`grok`, terminals and Threads) accepts **Sign in with Grok**
+  (`grok` account connection via RFC 8628 device-code OAuth2 from **Settings →
+  Provider connections** or `meridian harness connect grok`, keeping the
+  rotating refresh token encrypted on `meridiand` and routing Capsules through
+  the provider gateway with a lease-only `auth.json`), an official `xai`
+  connection (API key from `console.x.ai`, routed through the provider gateway),
+  or an `openai-compatible` / `anthropic-compatible` connection with a default
+  model. In a native terminal session you can also run `grok login` (device-code
+  flow) to sign in for that Capsule. See
+  [harness adapters](harness-adapters.md#grok-build).
 
 **Reasoning effort.** Meridian detects whether a custom endpoint's model
 reasons, from the endpoint's model info and from an imported OpenCode

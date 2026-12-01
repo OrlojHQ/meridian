@@ -126,9 +126,18 @@ it("shows the account and how to end the sign-in everywhere", async () => {
 it("pairs Antigravity connections only with agy", () => {
   expect(connectionSupports("agy", google)).toBe(true);
   expect(connectionSupports("agy", claude)).toBe(false);
-  for (const harness of ["claude", "codex", "opencode", "pi", "dsh", "custom"]) {
+  for (const harness of ["claude", "codex", "opencode", "pi", "dsh", "grok", "custom"]) {
     expect(connectionSupports(harness, google)).toBe(false);
   }
+  const xai = { ...claude, id: "c-xai", name: "xAI", provider: "xai" as const };
+  const customWithModel = { ...claude, id: "c-custom", name: "Local", provider: "openai-compatible" as const, defaultModel: "qwen3" };
+  const customNoModel = { ...claude, id: "c-custom-none", name: "Local", provider: "openai-compatible" as const };
+  expect(connectionSupports("grok", xai)).toBe(true);
+  expect(connectionSupports("grok", customWithModel)).toBe(true);
+  expect(connectionSupports("grok", customNoModel)).toBe(false);
+  expect(connectionSupports("grok", claude)).toBe(false);
+  expect(connectionSupports("claude", xai)).toBe(false);
+  expect(connectionSupports("codex", xai)).toBe(false);
 });
 
 it("still offers Sign in with Google when the provider gateway is off", async () => {

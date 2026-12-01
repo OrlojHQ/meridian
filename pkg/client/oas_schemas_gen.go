@@ -1385,6 +1385,9 @@ type CancelAntigravitySignInNoContent struct{}
 // CancelGitHubDeviceNoContent is response for CancelGitHubDevice operation.
 type CancelGitHubDeviceNoContent struct{}
 
+// CancelGrokSignInNoContent is response for CancelGrokSignIn operation.
+type CancelGrokSignInNoContent struct{}
+
 type CancelRunBadRequest ErrorEnvelope
 
 func (*CancelRunBadRequest) cancelRunRes() {}
@@ -8436,6 +8439,231 @@ func (s *GitResult) SetTruncated(val bool) {
 func (*GitResult) getCapsuleGitDiffRes()   {}
 func (*GitResult) getCapsuleGitStatusRes() {}
 
+// Ref: #/components/schemas/GrokSignIn
+type GrokSignIn struct {
+	ID string `json:"id"`
+	// SpaceXAI device verification page to open in the user's browser.
+	VerificationUri string `json:"verificationUri"`
+	// Verification URL with the user code prefilled, when provided by auth.x.ai.
+	VerificationUriComplete OptString `json:"verificationUriComplete"`
+	// Short user code to confirm on SpaceXAI's verification page.
+	UserCode     string          `json:"userCode"`
+	ExpiresAt    time.Time       `json:"expiresAt"`
+	State        GrokSignInState `json:"state"`
+	ConnectionId OptString       `json:"connectionId"`
+	// The signed-in Grok account email or subject, once completed.
+	Account OptString `json:"account"`
+	Failure OptString `json:"failure"`
+}
+
+// GetID returns the value of ID.
+func (s *GrokSignIn) GetID() string {
+	return s.ID
+}
+
+// GetVerificationUri returns the value of VerificationUri.
+func (s *GrokSignIn) GetVerificationUri() string {
+	return s.VerificationUri
+}
+
+// GetVerificationUriComplete returns the value of VerificationUriComplete.
+func (s *GrokSignIn) GetVerificationUriComplete() OptString {
+	return s.VerificationUriComplete
+}
+
+// GetUserCode returns the value of UserCode.
+func (s *GrokSignIn) GetUserCode() string {
+	return s.UserCode
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *GrokSignIn) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetState returns the value of State.
+func (s *GrokSignIn) GetState() GrokSignInState {
+	return s.State
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *GrokSignIn) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// GetAccount returns the value of Account.
+func (s *GrokSignIn) GetAccount() OptString {
+	return s.Account
+}
+
+// GetFailure returns the value of Failure.
+func (s *GrokSignIn) GetFailure() OptString {
+	return s.Failure
+}
+
+// SetID sets the value of ID.
+func (s *GrokSignIn) SetID(val string) {
+	s.ID = val
+}
+
+// SetVerificationUri sets the value of VerificationUri.
+func (s *GrokSignIn) SetVerificationUri(val string) {
+	s.VerificationUri = val
+}
+
+// SetVerificationUriComplete sets the value of VerificationUriComplete.
+func (s *GrokSignIn) SetVerificationUriComplete(val OptString) {
+	s.VerificationUriComplete = val
+}
+
+// SetUserCode sets the value of UserCode.
+func (s *GrokSignIn) SetUserCode(val string) {
+	s.UserCode = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *GrokSignIn) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetState sets the value of State.
+func (s *GrokSignIn) SetState(val GrokSignInState) {
+	s.State = val
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *GrokSignIn) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+// SetAccount sets the value of Account.
+func (s *GrokSignIn) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetFailure sets the value of Failure.
+func (s *GrokSignIn) SetFailure(val OptString) {
+	s.Failure = val
+}
+
+// Ref: #/components/schemas/GrokSignInRequest
+type GrokSignInRequest struct {
+	// Existing Grok account connection to reauthorize; omit to create a new one.
+	ConnectionId OptString `json:"connectionId"`
+	// Client surface initiating the device-code flow.
+	Surface OptGrokSignInRequestSurface `json:"surface"`
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *GrokSignInRequest) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// GetSurface returns the value of Surface.
+func (s *GrokSignInRequest) GetSurface() OptGrokSignInRequestSurface {
+	return s.Surface
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *GrokSignInRequest) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+// SetSurface sets the value of Surface.
+func (s *GrokSignInRequest) SetSurface(val OptGrokSignInRequestSurface) {
+	s.Surface = val
+}
+
+// Client surface initiating the device-code flow.
+type GrokSignInRequestSurface string
+
+const (
+	GrokSignInRequestSurfaceUI  GrokSignInRequestSurface = "ui"
+	GrokSignInRequestSurfaceCli GrokSignInRequestSurface = "cli"
+)
+
+// AllValues returns all GrokSignInRequestSurface values.
+func (GrokSignInRequestSurface) AllValues() []GrokSignInRequestSurface {
+	return []GrokSignInRequestSurface{
+		GrokSignInRequestSurfaceUI,
+		GrokSignInRequestSurfaceCli,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GrokSignInRequestSurface) MarshalText() ([]byte, error) {
+	switch s {
+	case GrokSignInRequestSurfaceUI:
+		return []byte(s), nil
+	case GrokSignInRequestSurfaceCli:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GrokSignInRequestSurface) UnmarshalText(data []byte) error {
+	switch GrokSignInRequestSurface(data) {
+	case GrokSignInRequestSurfaceUI:
+		*s = GrokSignInRequestSurfaceUI
+		return nil
+	case GrokSignInRequestSurfaceCli:
+		*s = GrokSignInRequestSurfaceCli
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type GrokSignInState string
+
+const (
+	GrokSignInStatePending   GrokSignInState = "pending"
+	GrokSignInStateCompleted GrokSignInState = "completed"
+	GrokSignInStateFailed    GrokSignInState = "failed"
+)
+
+// AllValues returns all GrokSignInState values.
+func (GrokSignInState) AllValues() []GrokSignInState {
+	return []GrokSignInState{
+		GrokSignInStatePending,
+		GrokSignInStateCompleted,
+		GrokSignInStateFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s GrokSignInState) MarshalText() ([]byte, error) {
+	switch s {
+	case GrokSignInStatePending:
+		return []byte(s), nil
+	case GrokSignInStateCompleted:
+		return []byte(s), nil
+	case GrokSignInStateFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *GrokSignInState) UnmarshalText(data []byte) error {
+	switch GrokSignInState(data) {
+	case GrokSignInStatePending:
+		*s = GrokSignInStatePending
+		return nil
+	case GrokSignInStateCompleted:
+		*s = GrokSignInStateCompleted
+		return nil
+	case GrokSignInStateFailed:
+		*s = GrokSignInStateFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/HarnessImage
 type HarnessImage struct {
 	// Harness pack/profile name selected by Capsule creation or Thread spawn.
@@ -8962,6 +9190,7 @@ const (
 	HarnessSetupBundleHarnessClaude   HarnessSetupBundleHarness = "claude"
 	HarnessSetupBundleHarnessCodex    HarnessSetupBundleHarness = "codex"
 	HarnessSetupBundleHarnessDsh      HarnessSetupBundleHarness = "dsh"
+	HarnessSetupBundleHarnessGrok     HarnessSetupBundleHarness = "grok"
 	HarnessSetupBundleHarnessOpencode HarnessSetupBundleHarness = "opencode"
 	HarnessSetupBundleHarnessPi       HarnessSetupBundleHarness = "pi"
 )
@@ -8973,6 +9202,7 @@ func (HarnessSetupBundleHarness) AllValues() []HarnessSetupBundleHarness {
 		HarnessSetupBundleHarnessClaude,
 		HarnessSetupBundleHarnessCodex,
 		HarnessSetupBundleHarnessDsh,
+		HarnessSetupBundleHarnessGrok,
 		HarnessSetupBundleHarnessOpencode,
 		HarnessSetupBundleHarnessPi,
 	}
@@ -8988,6 +9218,8 @@ func (s HarnessSetupBundleHarness) MarshalText() ([]byte, error) {
 	case HarnessSetupBundleHarnessCodex:
 		return []byte(s), nil
 	case HarnessSetupBundleHarnessDsh:
+		return []byte(s), nil
+	case HarnessSetupBundleHarnessGrok:
 		return []byte(s), nil
 	case HarnessSetupBundleHarnessOpencode:
 		return []byte(s), nil
@@ -9012,6 +9244,9 @@ func (s *HarnessSetupBundleHarness) UnmarshalText(data []byte) error {
 		return nil
 	case HarnessSetupBundleHarnessDsh:
 		*s = HarnessSetupBundleHarnessDsh
+		return nil
+	case HarnessSetupBundleHarnessGrok:
+		*s = HarnessSetupBundleHarnessGrok
 		return nil
 	case HarnessSetupBundleHarnessOpencode:
 		*s = HarnessSetupBundleHarnessOpencode
@@ -9362,6 +9597,7 @@ const (
 	HarnessSetupUploadHarnessClaude   HarnessSetupUploadHarness = "claude"
 	HarnessSetupUploadHarnessCodex    HarnessSetupUploadHarness = "codex"
 	HarnessSetupUploadHarnessDsh      HarnessSetupUploadHarness = "dsh"
+	HarnessSetupUploadHarnessGrok     HarnessSetupUploadHarness = "grok"
 	HarnessSetupUploadHarnessOpencode HarnessSetupUploadHarness = "opencode"
 	HarnessSetupUploadHarnessPi       HarnessSetupUploadHarness = "pi"
 )
@@ -9373,6 +9609,7 @@ func (HarnessSetupUploadHarness) AllValues() []HarnessSetupUploadHarness {
 		HarnessSetupUploadHarnessClaude,
 		HarnessSetupUploadHarnessCodex,
 		HarnessSetupUploadHarnessDsh,
+		HarnessSetupUploadHarnessGrok,
 		HarnessSetupUploadHarnessOpencode,
 		HarnessSetupUploadHarnessPi,
 	}
@@ -9388,6 +9625,8 @@ func (s HarnessSetupUploadHarness) MarshalText() ([]byte, error) {
 	case HarnessSetupUploadHarnessCodex:
 		return []byte(s), nil
 	case HarnessSetupUploadHarnessDsh:
+		return []byte(s), nil
+	case HarnessSetupUploadHarnessGrok:
 		return []byte(s), nil
 	case HarnessSetupUploadHarnessOpencode:
 		return []byte(s), nil
@@ -9412,6 +9651,9 @@ func (s *HarnessSetupUploadHarness) UnmarshalText(data []byte) error {
 		return nil
 	case HarnessSetupUploadHarnessDsh:
 		*s = HarnessSetupUploadHarnessDsh
+		return nil
+	case HarnessSetupUploadHarnessGrok:
+		*s = HarnessSetupUploadHarnessGrok
 		return nil
 	case HarnessSetupUploadHarnessOpencode:
 		*s = HarnessSetupUploadHarnessOpencode
@@ -13139,6 +13381,52 @@ func (o OptGitIdentity) Get() (v GitIdentity, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptGitIdentity) Or(d GitIdentity) GitIdentity {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptGrokSignInRequestSurface returns new OptGrokSignInRequestSurface with value set to v.
+func NewOptGrokSignInRequestSurface(v GrokSignInRequestSurface) OptGrokSignInRequestSurface {
+	return OptGrokSignInRequestSurface{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptGrokSignInRequestSurface is optional GrokSignInRequestSurface.
+type OptGrokSignInRequestSurface struct {
+	Value GrokSignInRequestSurface
+	Set   bool
+}
+
+// IsSet returns true if OptGrokSignInRequestSurface was set.
+func (o OptGrokSignInRequestSurface) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptGrokSignInRequestSurface) Reset() {
+	var v GrokSignInRequestSurface
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptGrokSignInRequestSurface) SetTo(v GrokSignInRequestSurface) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptGrokSignInRequestSurface) Get() (v GrokSignInRequestSurface, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptGrokSignInRequestSurface) Or(d GrokSignInRequestSurface) GrokSignInRequestSurface {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -17425,6 +17713,8 @@ type ProviderConnectionPage struct {
 	PrivateHttpAllowed OptBool `json:"privateHttpAllowed"`
 	// Whether Sign in with ChatGPT can create plan connections on this installation.
 	ChatgptAvailable OptBool `json:"chatgptAvailable"`
+	// Whether Sign in with Grok can create account connections on this installation (ADR 0072).
+	GrokAvailable OptBool `json:"grokAvailable"`
 	// Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
 	AntigravityAvailable OptBool `json:"antigravityAvailable"`
 }
@@ -17447,6 +17737,11 @@ func (s *ProviderConnectionPage) GetPrivateHttpAllowed() OptBool {
 // GetChatgptAvailable returns the value of ChatgptAvailable.
 func (s *ProviderConnectionPage) GetChatgptAvailable() OptBool {
 	return s.ChatgptAvailable
+}
+
+// GetGrokAvailable returns the value of GrokAvailable.
+func (s *ProviderConnectionPage) GetGrokAvailable() OptBool {
+	return s.GrokAvailable
 }
 
 // GetAntigravityAvailable returns the value of AntigravityAvailable.
@@ -17472,6 +17767,11 @@ func (s *ProviderConnectionPage) SetPrivateHttpAllowed(val OptBool) {
 // SetChatgptAvailable sets the value of ChatgptAvailable.
 func (s *ProviderConnectionPage) SetChatgptAvailable(val OptBool) {
 	s.ChatgptAvailable = val
+}
+
+// SetGrokAvailable sets the value of GrokAvailable.
+func (s *ProviderConnectionPage) SetGrokAvailable(val OptBool) {
+	s.GrokAvailable = val
 }
 
 // SetAntigravityAvailable sets the value of AntigravityAvailable.
@@ -17604,17 +17904,21 @@ func (s *ProviderConnectionRequest) SetRevoked(val OptBool) {
 	s.Revoked = val
 }
 
-// Openai and anthropic use fixed official upstreams. openai-compatible and anthropic-compatible use an
-// operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by
-// Sign in with ChatGPT and accepts only rename and revocation here. antigravity holds Antigravity
-// CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a
-// gateway connection, and accepts only rename and removal here.
+// Openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible
+// use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created
+// only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in
+// user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only
+// rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR
+// 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only
+// rename and removal here.
 // Ref: #/components/schemas/ProviderConnectionType
 type ProviderConnectionType string
 
 const (
 	ProviderConnectionTypeOpenai              ProviderConnectionType = "openai"
 	ProviderConnectionTypeAnthropic           ProviderConnectionType = "anthropic"
+	ProviderConnectionTypeXai                 ProviderConnectionType = "xai"
+	ProviderConnectionTypeGrok                ProviderConnectionType = "grok"
 	ProviderConnectionTypeOpenaiCompatible    ProviderConnectionType = "openai-compatible"
 	ProviderConnectionTypeAnthropicCompatible ProviderConnectionType = "anthropic-compatible"
 	ProviderConnectionTypeChatgpt             ProviderConnectionType = "chatgpt"
@@ -17626,6 +17930,8 @@ func (ProviderConnectionType) AllValues() []ProviderConnectionType {
 	return []ProviderConnectionType{
 		ProviderConnectionTypeOpenai,
 		ProviderConnectionTypeAnthropic,
+		ProviderConnectionTypeXai,
+		ProviderConnectionTypeGrok,
 		ProviderConnectionTypeOpenaiCompatible,
 		ProviderConnectionTypeAnthropicCompatible,
 		ProviderConnectionTypeChatgpt,
@@ -17639,6 +17945,10 @@ func (s ProviderConnectionType) MarshalText() ([]byte, error) {
 	case ProviderConnectionTypeOpenai:
 		return []byte(s), nil
 	case ProviderConnectionTypeAnthropic:
+		return []byte(s), nil
+	case ProviderConnectionTypeXai:
+		return []byte(s), nil
+	case ProviderConnectionTypeGrok:
 		return []byte(s), nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		return []byte(s), nil
@@ -17661,6 +17971,12 @@ func (s *ProviderConnectionType) UnmarshalText(data []byte) error {
 		return nil
 	case ProviderConnectionTypeAnthropic:
 		*s = ProviderConnectionTypeAnthropic
+		return nil
+	case ProviderConnectionTypeXai:
+		*s = ProviderConnectionTypeXai
+		return nil
+	case ProviderConnectionTypeGrok:
+		*s = ProviderConnectionTypeGrok
 		return nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		*s = ProviderConnectionTypeOpenaiCompatible
@@ -17713,6 +18029,8 @@ type ProxyProviderInferenceProvider string
 const (
 	ProxyProviderInferenceProviderOpenai              ProxyProviderInferenceProvider = "openai"
 	ProxyProviderInferenceProviderAnthropic           ProxyProviderInferenceProvider = "anthropic"
+	ProxyProviderInferenceProviderXai                 ProxyProviderInferenceProvider = "xai"
+	ProxyProviderInferenceProviderGrok                ProxyProviderInferenceProvider = "grok"
 	ProxyProviderInferenceProviderOpenaiCompatible    ProxyProviderInferenceProvider = "openai-compatible"
 	ProxyProviderInferenceProviderAnthropicCompatible ProxyProviderInferenceProvider = "anthropic-compatible"
 )
@@ -17722,6 +18040,8 @@ func (ProxyProviderInferenceProvider) AllValues() []ProxyProviderInferenceProvid
 	return []ProxyProviderInferenceProvider{
 		ProxyProviderInferenceProviderOpenai,
 		ProxyProviderInferenceProviderAnthropic,
+		ProxyProviderInferenceProviderXai,
+		ProxyProviderInferenceProviderGrok,
 		ProxyProviderInferenceProviderOpenaiCompatible,
 		ProxyProviderInferenceProviderAnthropicCompatible,
 	}
@@ -17733,6 +18053,10 @@ func (s ProxyProviderInferenceProvider) MarshalText() ([]byte, error) {
 	case ProxyProviderInferenceProviderOpenai:
 		return []byte(s), nil
 	case ProxyProviderInferenceProviderAnthropic:
+		return []byte(s), nil
+	case ProxyProviderInferenceProviderXai:
+		return []byte(s), nil
+	case ProxyProviderInferenceProviderGrok:
 		return []byte(s), nil
 	case ProxyProviderInferenceProviderOpenaiCompatible:
 		return []byte(s), nil
@@ -17751,6 +18075,12 @@ func (s *ProxyProviderInferenceProvider) UnmarshalText(data []byte) error {
 		return nil
 	case ProxyProviderInferenceProviderAnthropic:
 		*s = ProxyProviderInferenceProviderAnthropic
+		return nil
+	case ProxyProviderInferenceProviderXai:
+		*s = ProxyProviderInferenceProviderXai
+		return nil
+	case ProxyProviderInferenceProviderGrok:
+		*s = ProxyProviderInferenceProviderGrok
 		return nil
 	case ProxyProviderInferenceProviderOpenaiCompatible:
 		*s = ProxyProviderInferenceProviderOpenaiCompatible

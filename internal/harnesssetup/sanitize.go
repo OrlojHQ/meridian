@@ -9,7 +9,7 @@ import (
 
 func credentialKey(key string) bool {
 	normalized := strings.NewReplacer("_", "", "-", "", ".", "").Replace(strings.ToLower(key))
-	for _, suffix := range []string{"apikey", "accesskey", "accesskeyid", "apitoken", "accesstoken", "refreshtoken", "authtoken", "password", "passwd", "clientsecret", "privatekey", "secretkey"} {
+	for _, suffix := range []string{"apikey", "accesskey", "accesskeyid", "apitoken", "accesstoken", "refreshtoken", "authtoken", "password", "passwd", "clientsecret", "privatekey", "secretkey", "deploymentkey"} {
 		if strings.HasSuffix(normalized, suffix) {
 			return true
 		}
@@ -37,7 +37,7 @@ func Sanitize(harness, p, content string) (string, []Issue, error) {
 		}
 		// Trust/approval decisions made on a laptop do not grant trust in a Capsule.
 		switch strings.ToLower(key) {
-		case "trust_level", "sandbox_mode", "approval_policy", "dangerouslyskippermissions", "bypasspermissions":
+		case "trust_level", "sandbox_mode", "approval_policy", "dangerouslyskippermissions", "bypasspermissions", "permission_mode", "defaultmode", "auto_update", "auth_provider_command":
 			reason = "Machine trust or approval override excluded"
 		}
 		if reason != "" {

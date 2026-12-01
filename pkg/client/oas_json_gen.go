@@ -20002,6 +20002,399 @@ func (s *GitResult) UnmarshalJSON(data []byte) error {
 }
 
 // Encode implements json.Marshaler.
+func (s *GrokSignIn) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *GrokSignIn) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("id")
+		e.Str(s.ID)
+	}
+	{
+		e.FieldStart("verificationUri")
+		e.Str(s.VerificationUri)
+	}
+	{
+		if s.VerificationUriComplete.Set {
+			e.FieldStart("verificationUriComplete")
+			s.VerificationUriComplete.Encode(e)
+		}
+	}
+	{
+		e.FieldStart("userCode")
+		e.Str(s.UserCode)
+	}
+	{
+		e.FieldStart("expiresAt")
+		json.EncodeDateTime(e, s.ExpiresAt)
+	}
+	{
+		e.FieldStart("state")
+		s.State.Encode(e)
+	}
+	{
+		if s.ConnectionId.Set {
+			e.FieldStart("connectionId")
+			s.ConnectionId.Encode(e)
+		}
+	}
+	{
+		if s.Account.Set {
+			e.FieldStart("account")
+			s.Account.Encode(e)
+		}
+	}
+	{
+		if s.Failure.Set {
+			e.FieldStart("failure")
+			s.Failure.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfGrokSignIn = [9]string{
+	0: "id",
+	1: "verificationUri",
+	2: "verificationUriComplete",
+	3: "userCode",
+	4: "expiresAt",
+	5: "state",
+	6: "connectionId",
+	7: "account",
+	8: "failure",
+}
+
+// Decode decodes GrokSignIn from json.
+func (s *GrokSignIn) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode GrokSignIn to nil")
+	}
+	var requiredBitSet [2]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "id":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Str()
+				s.ID = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"id\"")
+			}
+		case "verificationUri":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Str()
+				s.VerificationUri = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"verificationUri\"")
+			}
+		case "verificationUriComplete":
+			if err := func() error {
+				s.VerificationUriComplete.Reset()
+				if err := s.VerificationUriComplete.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"verificationUriComplete\"")
+			}
+		case "userCode":
+			requiredBitSet[0] |= 1 << 3
+			if err := func() error {
+				v, err := d.Str()
+				s.UserCode = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"userCode\"")
+			}
+		case "expiresAt":
+			requiredBitSet[0] |= 1 << 4
+			if err := func() error {
+				v, err := json.DecodeDateTime(d)
+				s.ExpiresAt = v
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"expiresAt\"")
+			}
+		case "state":
+			requiredBitSet[0] |= 1 << 5
+			if err := func() error {
+				if err := s.State.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"state\"")
+			}
+		case "connectionId":
+			if err := func() error {
+				s.ConnectionId.Reset()
+				if err := s.ConnectionId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"connectionId\"")
+			}
+		case "account":
+			if err := func() error {
+				s.Account.Reset()
+				if err := s.Account.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"account\"")
+			}
+		case "failure":
+			if err := func() error {
+				s.Failure.Reset()
+				if err := s.Failure.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"failure\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode GrokSignIn")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [2]uint8{
+		0b00111011,
+		0b00000000,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfGrokSignIn) {
+					name = jsonFieldsNameOfGrokSignIn[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *GrokSignIn) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *GrokSignIn) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *GrokSignInRequest) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *GrokSignInRequest) encodeFields(e *jx.Encoder) {
+	{
+		if s.ConnectionId.Set {
+			e.FieldStart("connectionId")
+			s.ConnectionId.Encode(e)
+		}
+	}
+	{
+		if s.Surface.Set {
+			e.FieldStart("surface")
+			s.Surface.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfGrokSignInRequest = [2]string{
+	0: "connectionId",
+	1: "surface",
+}
+
+// Decode decodes GrokSignInRequest from json.
+func (s *GrokSignInRequest) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode GrokSignInRequest to nil")
+	}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "connectionId":
+			if err := func() error {
+				s.ConnectionId.Reset()
+				if err := s.ConnectionId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"connectionId\"")
+			}
+		case "surface":
+			if err := func() error {
+				s.Surface.Reset()
+				if err := s.Surface.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"surface\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode GrokSignInRequest")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *GrokSignInRequest) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *GrokSignInRequest) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes GrokSignInRequestSurface as json.
+func (s GrokSignInRequestSurface) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes GrokSignInRequestSurface from json.
+func (s *GrokSignInRequestSurface) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode GrokSignInRequestSurface to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch GrokSignInRequestSurface(v) {
+	case GrokSignInRequestSurfaceUI:
+		*s = GrokSignInRequestSurfaceUI
+	case GrokSignInRequestSurfaceCli:
+		*s = GrokSignInRequestSurfaceCli
+	default:
+		*s = GrokSignInRequestSurface(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s GrokSignInRequestSurface) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *GrokSignInRequestSurface) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes GrokSignInState as json.
+func (s GrokSignInState) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes GrokSignInState from json.
+func (s *GrokSignInState) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode GrokSignInState to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch GrokSignInState(v) {
+	case GrokSignInStatePending:
+		*s = GrokSignInStatePending
+	case GrokSignInStateCompleted:
+		*s = GrokSignInStateCompleted
+	case GrokSignInStateFailed:
+		*s = GrokSignInStateFailed
+	default:
+		*s = GrokSignInState(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s GrokSignInState) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *GrokSignInState) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
 func (s *HarnessImage) Encode(e *jx.Encoder) {
 	e.ObjStart()
 	s.encodeFields(e)
@@ -21222,6 +21615,8 @@ func (s *HarnessSetupBundleHarness) Decode(d *jx.Decoder) error {
 		*s = HarnessSetupBundleHarnessCodex
 	case HarnessSetupBundleHarnessDsh:
 		*s = HarnessSetupBundleHarnessDsh
+	case HarnessSetupBundleHarnessGrok:
+		*s = HarnessSetupBundleHarnessGrok
 	case HarnessSetupBundleHarnessOpencode:
 		*s = HarnessSetupBundleHarnessOpencode
 	case HarnessSetupBundleHarnessPi:
@@ -22547,6 +22942,8 @@ func (s *HarnessSetupUploadHarness) Decode(d *jx.Decoder) error {
 		*s = HarnessSetupUploadHarnessCodex
 	case HarnessSetupUploadHarnessDsh:
 		*s = HarnessSetupUploadHarnessDsh
+	case HarnessSetupUploadHarnessGrok:
+		*s = HarnessSetupUploadHarnessGrok
 	case HarnessSetupUploadHarnessOpencode:
 		*s = HarnessSetupUploadHarnessOpencode
 	case HarnessSetupUploadHarnessPi:
@@ -29540,6 +29937,39 @@ func (s OptGitIdentity) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptGitIdentity) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes GrokSignInRequestSurface as json.
+func (o OptGrokSignInRequestSurface) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes GrokSignInRequestSurface from json.
+func (o *OptGrokSignInRequestSurface) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptGrokSignInRequestSurface to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptGrokSignInRequestSurface) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptGrokSignInRequestSurface) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -36650,6 +37080,12 @@ func (s *ProviderConnectionPage) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.GrokAvailable.Set {
+			e.FieldStart("grokAvailable")
+			s.GrokAvailable.Encode(e)
+		}
+	}
+	{
 		if s.AntigravityAvailable.Set {
 			e.FieldStart("antigravityAvailable")
 			s.AntigravityAvailable.Encode(e)
@@ -36657,12 +37093,13 @@ func (s *ProviderConnectionPage) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfProviderConnectionPage = [5]string{
+var jsonFieldsNameOfProviderConnectionPage = [6]string{
 	0: "items",
 	1: "enabled",
 	2: "privateHttpAllowed",
 	3: "chatgptAvailable",
-	4: "antigravityAvailable",
+	4: "grokAvailable",
+	5: "antigravityAvailable",
 }
 
 // Decode decodes ProviderConnectionPage from json.
@@ -36723,6 +37160,16 @@ func (s *ProviderConnectionPage) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"chatgptAvailable\"")
+			}
+		case "grokAvailable":
+			if err := func() error {
+				s.GrokAvailable.Reset()
+				if err := s.GrokAvailable.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"grokAvailable\"")
 			}
 		case "antigravityAvailable":
 			if err := func() error {
@@ -37069,6 +37516,10 @@ func (s *ProviderConnectionType) Decode(d *jx.Decoder) error {
 		*s = ProviderConnectionTypeOpenai
 	case ProviderConnectionTypeAnthropic:
 		*s = ProviderConnectionTypeAnthropic
+	case ProviderConnectionTypeXai:
+		*s = ProviderConnectionTypeXai
+	case ProviderConnectionTypeGrok:
+		*s = ProviderConnectionTypeGrok
 	case ProviderConnectionTypeOpenaiCompatible:
 		*s = ProviderConnectionTypeOpenaiCompatible
 	case ProviderConnectionTypeAnthropicCompatible:

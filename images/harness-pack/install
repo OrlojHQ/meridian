@@ -11,6 +11,8 @@
 # /usr/local/share/meridian/<pack>/skills.
 #
 # Layouts `file` and `tree` download one checksummed .tar.gz per architecture.
+# Layout `gzip` downloads one checksummed gzip-compressed binary (.gz) per
+# architecture.
 # Layout `npm` installs one npm package with `npm ci --ignore-scripts` from the
 # pack's committed package.json and package-lock.json, whose entries must all
 # be sha512-pinned registry.npmjs.org tarballs; it needs a launcher.
@@ -64,9 +66,13 @@ if [ -n "$identity" ]; then
 	matches "$identity" '[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}' || die "invalid PACK_IDENTITY"
 fi
 case $layout in
-file | tree)
+file | tree | gzip)
 	[ -z "$package" ] || die "PACK_PACKAGE is only for the npm layout"
-	matches "$url" 'https://[A-Za-z0-9./_{}+-]+\.tar\.gz' || die "PACK_URL must be an https .tar.gz URL"
+	if [ "$layout" = gzip ]; then
+		matches "$url" 'https://[A-Za-z0-9./_{}+-]+\.gz' || die "PACK_URL must be an https .gz URL"
+	else
+		matches "$url" 'https://[A-Za-z0-9./_{}+-]+\.tar\.gz' || die "PACK_URL must be an https .tar.gz URL"
+	fi
 	case $url in *'{arch}'*) ;; *) die "PACK_URL has no {arch} placeholder" ;; esac
 	# A token may span one directory level, for releases that spell the
 	# architecture differently in a directory and in the file name.
@@ -83,9 +89,10 @@ npm)
 	matches "$package" '(@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,63}' || die "invalid PACK_PACKAGE"
 	matches "$version" '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' || die "npm PACK_VERSION must be an exact version"
 	;;
-*) die "PACK_LAYOUT must be file, tree, or npm" ;;
+*) die "PACK_LAYOUT must be file, tree, gzip, or npm" ;;
 esac
 case $layout in
+gzip) [ -z "$entry" ] || die "gzip layout does not use PACK_ENTRY" ;;
 file) matches "$entry" '[A-Za-z0-9._*-]{1,64}' || die "file PACK_ENTRY must be a file-name pattern" ;;
 *) matches "$entry" '[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9._-]{1,64}){0,3}' || die "$layout PACK_ENTRY must be a relative path" ;;
 esac
@@ -154,11 +161,18 @@ if [ "$layout" != npm ]; then
 	case $url in *'{'* | *'}'*) die "PACK_URL has an unknown placeholder" ;; esac
 	apt-get update
 	apt-get install -y --no-install-recommends curl ca-certificates
-	curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-		"$url" -o "$work/pack.tar.gz"
-	printf '%s  %s\n' "$checksum" "$work/pack.tar.gz" | sha256sum -c -
-	mkdir "$work/x"
-	tar -xzf "$work/pack.tar.gz" -C "$work/x" --no-same-owner
+	if [ "$layout" = gzip ]; then
+		curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+			"$url" -o "$work/pack.gz"
+		printf '%s  %s\n' "$checksum" "$work/pack.gz" | sha256sum -c -
+		gzip -dc "$work/pack.gz" >"$work/binary"
+	else
+		curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+			"$url" -o "$work/pack.tar.gz"
+		printf '%s  %s\n' "$checksum" "$work/pack.tar.gz" | sha256sum -c -
+		mkdir "$work/x"
+		tar -xzf "$work/pack.tar.gz" -C "$work/x" --no-same-owner
+	fi
 	apt-get purge -y curl
 	apt-get autoremove -y
 	rm -rf /var/lib/apt/lists/*
@@ -178,6 +192,11 @@ npm)
 	chown -R root:root "$target"
 	chmod -R go-w "$target"
 	executable=$target/node_modules/$package/$entry
+	;;
+gzip)
+	[ -s "$work/binary" ] || die "decompressed binary is empty"
+	install -m 0755 "$work/binary" "$target"
+	executable=$target
 	;;
 file)
 	found=$(find "$work/x" -type f -name "$entry")

@@ -419,21 +419,51 @@ only the query `beta=true`, only on Anthropic routes, and does not forward it.
 Hostile code in the Capsule can rewrite the patch or re-enable those plugins,
 but it can only send what it could already send with the lease it holds or
 through the Capsule's egress; no upstream key enters the Capsule (ADR 0030).
+The Grok Build pack (`grok`, ADR 0072) pins SpaceXAI's Apache-2.0 Linux binary
+from Google Cloud Storage (`gzip` layout, verified by per-architecture SHA-256
+before decompression and checked with `--version` and `--help` identity). The
+launcher disables telemetry, trace uploads, Mixpanel, feedback, and Grok's
+nested OS sandbox (Meridian's Capsule remains the isolation boundary) and
+enables RFC 8628 device-code login for headless native terminals. Its model
+traffic uses the lease design: `xai` connections hold the upstream xAI API key
+on the control plane (`https://api.x.ai`, `POST /v1/responses` and
+`POST /v1/chat/completions`), giving the Capsule only a revocable lease in
+`XAI_API_KEY` with `GROK_XAI_API_BASE_URL` pointed at the provider gateway;
+`grok` account connections (Sign in with Grok, ADR 0072) run RFC 8628
+device-code OAuth2 against `https://auth.x.ai` on the control plane, hold and
+single-flight refresh the rotating refresh token encrypted under the credential
+KEK, front `https://cli-chat-proxy.grok.com` (`GET /v1/models` plus `POST`
+`/v1/responses`, `/v1/chat/completions`, `/v1/messages` with no query string),
+and place only a revocable lease (no refresh token) in `$GROK_HOME/auth.json`
+with `GROK_CLI_CHAT_PROXY_BASE_URL` pointed at the gateway; and
+`openai-compatible` / `anthropic-compatible` connections with a default
+model write a `[model.meridian]` route in `$GROK_HOME/config.toml` that reads
+the lease from `MERIDIAN_PROVIDER_TOKEN`, pins `allowed_models = ["meridian"]`,
+and disables `auto_update` and `remote_fetch`. Hostile code in the Capsule can
+edit `$GROK_HOME/config.toml` or re-enable telemetry, but it holds only the
+revocable gateway lease and remains bounded by Capsule egress; no upstream key
+or refresh token enters the Capsule. Personal setup import denies both `auth.json` and
+`mcp_credentials.json` and strips Grok approval, auto-update, and external-auth
+override keys (`permission_mode`, `defaultmode`, `auto_update`,
+`auth_provider_command`, `deployment_key`).
 Profile-registered MCP servers (`--mcp-server`) are trusted profile metadata.
 They take absolute executables and quote-free arguments and run with the
 harness's authority. The Claude Code and Codex adapters allow their tool calls
 without relaying a permission prompt to the operator (ADR 0045): the only such
 server, `meridian-coord`, acts solely through the operator's Coordination
 Grant, whose limits and spawn approval the daemon enforces. The `acp` driver
-does the same only when a permission request's structured `toolCall.name` is
-`mcp_<server>_<tool>` for a profile server, as Antigravity CLI sends it
-(ADR 0063); it never matches the free-form title. Tool calls for any other MCP
-server, and every other ACP permission request, still reach the operator.
+does the same only when a permission request carries a structured profile-server
+tool identity: Antigravity CLI's `toolCall.name` of `mcp_<server>_<tool>`
+(ADR 0063), or Grok Build's `toolCall._meta["x.ai/tool"].name == "use_tool"`
+together with `toolCall.rawInput.variant == "UseTool"` and
+`toolCall.rawInput.tool_name` of `<server>__<tool>` (ADR 0072); it never matches
+the free-form title. Tool calls for any other MCP server, and every other ACP
+permission request, still reach the operator.
 A repository that loads its own server under a profile server's name gains
-nothing it lacks already, since its `.claude/settings.json` can allow its own
-tools and any Capsule process can run `meridian-coord`. `agy` loads MCP
-servers only from the session, the runtime's home, and plugins there, never
-from the workspace.
+nothing it lacks already, since its `.claude/settings.json` or `.grok/config.toml`
+can allow its own tools and any Capsule process can run `meridian-coord`. `agy`
+loads MCP servers only from the session, the runtime's home, and plugins there,
+never from the workspace.
 Pack skills (`/usr/local/share/meridian/<pack>/skills/`) are trusted image
 content too: the pack installer accepts only bounded `SKILL.md` regular files,
 and a profile loads them by absolute path. The Pi pack's `meridian-coord`
@@ -1461,7 +1491,7 @@ OAuth access token (refreshed on the daemon when it is near expiry) or a
 setup token as `Authorization: Bearer` together with the `oauth-2025-04-20`
 beta marker. The refresh token is not sent upstream and never enters a
 Capsule environment, file, volume, image layer, or prompt. Native Codex,
-OpenCode, Pi, and DeepSeek Harness login caches, and MCP account tokens, are
+OpenCode, Pi, DeepSeek Harness, and Grok Build login caches, and MCP account tokens, are
 not imported; that state remains ephemeral and Capsule-local. ChatGPT plan
 usage is the managed Codex path below, not a copied Codex login file.
 Structured sessions cannot sign in interactively; official structured

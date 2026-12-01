@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -92,6 +93,10 @@ func TestHarnessConnectFlagRules(t *testing.T) {
 		{[]string{"ollama", "--stdin"}, false},
 		{[]string{"anthropic-compatible", "--base-url", "https://litellm.example", "--no-api-key"}, true},
 		{[]string{"openai", "--oauth", "--stdin"}, false},
+		{[]string{"xai", "--oauth", "--stdin"}, false},
+		{[]string{"xai", "--base-url", "https://x.example", "--stdin"}, false},
+		{[]string{"grok", "--stdin"}, false},
+		{[]string{"grok", "--name", "Work"}, false},
 		{[]string{"anthropic", "--oauth"}, false},
 	} {
 		config := &cliConfig{server: server.URL, tokenFile: testAPITokenFile(t), stdout: io.Discard, stdin: strings.NewReader("ignored")}
@@ -125,5 +130,50 @@ func TestHarnessDisconnectRemovesRevokedConnection(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "Removed the connection.") {
 		t.Fatal(output.String())
+	}
+}
+
+func TestHarnessConnectGrokDeviceFlow(t *testing.T) {
+	prevInterval := grokPollInterval
+	grokPollInterval = time.Millisecond
+	t.Cleanup(func() { grokPollInterval = prevInterval })
+
+	var startBody map[string]any
+	polls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/provider-connections/grok/sign-ins":
+			raw, _ := io.ReadAll(request.Body)
+			_ = json.Unmarshal(raw, &startBody)
+			_, _ = io.WriteString(writer, `{"id":"g1","verificationUri":"https://auth.x.ai/device","verificationUriComplete":"https://auth.x.ai/device?user_code=GRK-9001","userCode":"GRK-9001","expiresAt":"2026-11-30T13:00:00Z","state":"pending"}`)
+		case request.Method == http.MethodGet && request.URL.Path == "/provider-connections/grok/sign-ins/g1":
+			polls++
+			if polls == 1 {
+				_, _ = io.WriteString(writer, `{"id":"g1","verificationUri":"https://auth.x.ai/device","verificationUriComplete":"https://auth.x.ai/device?user_code=GRK-9001","userCode":"GRK-9001","expiresAt":"2026-11-30T13:00:00Z","state":"pending"}`)
+				return
+			}
+			_, _ = io.WriteString(writer, `{"id":"g1","verificationUri":"https://auth.x.ai/device","verificationUriComplete":"https://auth.x.ai/device?user_code=GRK-9001","userCode":"GRK-9001","expiresAt":"2026-11-30T13:00:00Z","state":"completed","connectionId":"conn_grok","account":"dev@example.com"}`)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	var output bytes.Buffer
+	config := &cliConfig{server: server.URL, tokenFile: testAPITokenFile(t), stdout: &output}
+	command := harnessTestRoot(config)
+	command.SetArgs([]string{"harness", "connect", "grok"})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if startBody["surface"] != "cli" {
+		t.Fatalf("startBody = %v", startBody)
+	}
+	text := output.String()
+	for _, want := range []string{"https://auth.x.ai/device?user_code=GRK-9001", "GRK-9001", "conn_grok", "dev@example.com"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("output missing %q:\n%s", want, text)
+		}
 	}
 }

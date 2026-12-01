@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+# The image pins Grok Build on a read-only root. Disable background telemetry,
+# trace uploads, Mixpanel, and feedback prompts by default, rely on Meridian's
+# Capsule boundary instead of Grok's nested sandbox, and default to device-code
+# login when a user runs `grok login` inside a headless terminal.
+export GROK_TELEMETRY_ENABLED="${GROK_TELEMETRY_ENABLED:-false}"
+export GROK_TELEMETRY_TRACE_UPLOAD="${GROK_TELEMETRY_TRACE_UPLOAD:-false}"
+export GROK_TELEMETRY_MIXPANEL_ENABLED="${GROK_TELEMETRY_MIXPANEL_ENABLED:-false}"
+export GROK_FEEDBACK_ENABLED="${GROK_FEEDBACK_ENABLED:-false}"
+export GROK_SANDBOX="${GROK_SANDBOX:-off}"
+export GROK_LOGIN_DEVICE_FLOW="${GROK_LOGIN_DEVICE_FLOW:-1}"
+
+exec /usr/local/libexec/grok "$@"

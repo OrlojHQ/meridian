@@ -70,6 +70,119 @@ func TestGatewayLimitsRoutesAndReplacesCredentials(t *testing.T) {
 		t.Fatal("revoked credential accepted")
 	}
 }
+
+func TestGatewayRoutesXAIOfficialUpstream(t *testing.T) {
+	seen := 0
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen++
+		if r.Header.Get("Authorization") != "Bearer xai-upstream-key" {
+			t.Errorf("unexpected auth header %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer upstream.Close()
+	g := New(func(context.Context, Lease) (Upstream, error) { return Upstream{Key: "xai-upstream-key"}, nil }, Options{})
+	defer g.Close()
+	g.client = upstream.Client()
+	if g.upstream[XAI] != "https://api.x.ai" {
+		t.Fatalf("default xai upstream = %q", g.upstream[XAI])
+	}
+	g.upstream[XAI] = upstream.URL
+	token, err := g.Issue(Lease{Provider: XAI, Connection: "c-xai", Project: "project", Capsule: "capsule"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, method string
+		status       int
+	}{
+		{"/provider-gateway/xai/v1/responses", "POST", 200},
+		{"/provider-gateway/xai/v1/chat/completions", "POST", 200},
+		{"/provider-gateway/xai/v1/models", "GET", 404},
+		{"/provider-gateway/xai/v1/messages", "POST", 404},
+		{"/provider-gateway/openai/v1/responses", "POST", 404},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%s %s: %d want %d", tc.method, tc.path, w.Code, tc.status)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("seen = %d, want 2", seen)
+	}
+}
+
+func TestGatewayRoutesGrokAccountAndRefreshesOn401(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") == "Bearer stale-access" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"expired"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh-access" {
+			t.Errorf("unexpected auth header %q on %s %s", r.Header.Get("Authorization"), r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	refreshes := 0
+	g := New(func(context.Context, Lease) (Upstream, error) {
+		return Upstream{
+			Key: "stale-access",
+			Refresh: func(context.Context) (string, error) {
+				refreshes++
+				return "fresh-access", nil
+			},
+		}, nil
+	}, Options{})
+	defer g.Close()
+	g.client = upstream.Client()
+	if g.upstream[Grok] != "https://cli-chat-proxy.grok.com" {
+		t.Fatalf("default grok upstream = %q", g.upstream[Grok])
+	}
+	g.upstream[Grok] = upstream.URL
+	token, err := g.Issue(Lease{Provider: Grok, Connection: "c-grok", Project: "project", Capsule: "capsule"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/provider-gateway/grok/v1/models", 200},
+		{"POST", "/provider-gateway/grok/v1/responses", 200},
+		{"POST", "/provider-gateway/grok/v1/chat/completions", 200},
+		{"POST", "/provider-gateway/grok/v1/messages", 200},
+		{"GET", "/provider-gateway/grok/v1/settings", 404},
+		{"GET", "/provider-gateway/grok/v1/responses", 404},
+		{"POST", "/provider-gateway/grok/v1/models", 404},
+		{"POST", "/provider-gateway/grok/v1/responses?foo=bar", 404},
+	} {
+		var body io.Reader
+		if tc.method == "POST" {
+			body = strings.NewReader(`{}`)
+		}
+		r := httptest.NewRequest(tc.method, tc.path, body)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%s %s: %d want %d (%s)", tc.method, tc.path, w.Code, tc.status, w.Body.String())
+		}
+	}
+	if refreshes != 4 || calls != 8 {
+		t.Fatalf("refreshes=%d calls=%d, want 4 and 8", refreshes, calls)
+	}
+}
 func TestGatewayAcceptsOnlyTheAnthropicBetaMarkerAndDropsIt(t *testing.T) {
 	seen := 0
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

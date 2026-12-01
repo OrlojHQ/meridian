@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import { ConnectionPlanUsage } from "./PlanUsageMeters";
-import type { AntigravitySignIn, ChatGptSignIn, ProviderConnection, ProviderConnectionRequestWritable, ProviderConnectionType } from "../api/generated/types.gen";
+import type { AntigravitySignIn, ChatGptSignIn, GrokSignIn, ProviderConnection, ProviderConnectionRequestWritable, ProviderConnectionType } from "../api/generated/types.gen";
 // Official Claude mark, unchanged, from https://claude.com/icon.svg.
 // It only identifies the sign-in. Anthropic's mark stays its own.
 import claudeMark from "../assets/claude-mark.svg";
@@ -10,15 +10,15 @@ import { ProviderMark } from "./ui/ProviderMark";
 import { RichSelect, type RichSelectOption } from "./ui/RichSelect";
 import { Spinner } from "./ui/loading";
 
-const providerLabels:Record<ProviderConnectionType,string>={openai:"OpenAI",anthropic:"Claude","openai-compatible":"OpenAI-compatible endpoint","anthropic-compatible":"Anthropic-compatible endpoint",chatgpt:"ChatGPT plan",antigravity:"Google account (Antigravity)"};
+const providerLabels:Record<ProviderConnectionType,string>={openai:"OpenAI",anthropic:"Claude",xai:"xAI",grok:"Grok account","openai-compatible":"OpenAI-compatible endpoint","anthropic-compatible":"Anthropic-compatible endpoint",chatgpt:"ChatGPT plan",antigravity:"Google account (Antigravity)"};
 // One line under each provider in the picker, saying how it connects.
-const providerDescriptions:Record<ProviderConnectionType,string>={openai:"OpenAI API key",anthropic:"Claude account, API key, or setup token","openai-compatible":"Your own server, Responses or Chat Completions API","anthropic-compatible":"Your own server, Anthropic Messages API",chatgpt:"Sign in so Codex uses your ChatGPT plan",antigravity:"Sign in with Google for Antigravity CLI"};
+const providerDescriptions:Record<ProviderConnectionType,string>={openai:"OpenAI API key",anthropic:"Claude account, API key, or setup token",xai:"xAI API key (Grok Build)",grok:"Sign in so Grok Build uses your Grok / Cursor plan","openai-compatible":"Your own server, Responses or Chat Completions API","anthropic-compatible":"Your own server, Anthropic Messages API",chatgpt:"Sign in so Codex uses your ChatGPT plan",antigravity:"Sign in with Google for Antigravity CLI"};
 // Connections made only by a sign-in ceremony, never by saving a key.
-const signInOnly=(provider:ProviderConnectionType)=>provider==="chatgpt"||provider==="antigravity";
+const signInOnly=(provider:ProviderConnectionType)=>provider==="chatgpt"||provider==="grok"||provider==="antigravity";
 const isCustom=(provider:ProviderConnectionType)=>provider==="openai-compatible"||provider==="anthropic-compatible";
 
 // Mirrors harnesssetup.ConnectionHarness: capsuled writes provider configuration only for these harnesses.
-export const connectableHarnesses=["opencode", "codex", "claude", "pi", "dsh", "agy"];
+export const connectableHarnesses=["opencode", "codex", "claude", "pi", "dsh", "agy", "grok"];
 
 // Mirrors harnesssetup.ConnectionSupported; the server enforces the same pairing.
 export function connectionSupports(harness:string,item:ProviderConnection){
@@ -29,6 +29,8 @@ export function connectionSupports(harness:string,item:ProviderConnection){
  case "dsh": return isCustom(item.provider)&&!!item.defaultModel;
  // ADR 0062: Antigravity CLI uses only its own Google sign-in profile.
  case "agy": return item.provider==="antigravity";
+ // ADR 0072: Grok Build uses a Grok account sign-in, an xAI API key, or a custom endpoint with a default model.
+ case "grok": return item.provider==="grok"||item.provider==="xai"||(isCustom(item.provider)&&!!item.defaultModel);
  default: return !isCustom(item.provider)&&!signInOnly(item.provider);
  }
 }
@@ -49,8 +51,10 @@ export function connectionKind(item:ProviderConnection){
  switch(item.provider){
  case "anthropic": return item.credentialKind==="oauth"?"Claude account":"Anthropic API key";
  case "chatgpt": return item.account?`ChatGPT plan · ${item.account}`:"ChatGPT plan";
+ case "grok": return item.account?`Grok account · ${item.account}`:"Grok account";
  case "antigravity": return item.account?`Google account · ${item.account}`:"Google account";
  case "openai": return "OpenAI API key";
+ case "xai": return "xAI API key";
  default: return item.baseUrl?`${providerLabels[item.provider]} · ${item.baseUrl}`:providerLabels[item.provider];
  }
 }
@@ -102,6 +106,51 @@ function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderC
   <label>{signIn.listening?"If the page after approving doesn't load, paste its address":"After approving, paste the address of the page that doesn't load"}<input value={callback} maxLength={8192} autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:1455/auth/callback?code=…" onChange={event=>setCallback(event.target.value)}/></label>
   <button type="button" disabled={!callback||complete.isPending} onClick={()=>complete.mutate(callback)}>Finish sign-in</button> <button type="button" onClick={()=>onDone()}>Cancel</button>
   {complete.isError && <p role="alert">{normalizeAPIError(complete.error).message}</p>}
+ </div>;
+}
+
+const grokAccountSettings="https://accounts.x.ai";
+
+// GrokSignInPanel runs one RFC 8628 device-code Sign in with Grok attempt
+// (ADR 0072). The daemon keeps the device_code and polls auth.x.ai; this page
+// shows SpaceXAI's verification link and user code and polls status until done.
+function GrokSignInPanel({connection,autoStart,onDone}:{connection?:ProviderConnection;autoStart?:boolean;onDone:(signedIn?:boolean)=>void}){
+ const cache=useQueryClient();
+ const [copied,setCopied]=useState(false);
+ const start=useMutation({mutationFn:()=>api.startGrokSignIn(connection?.id)});
+ const started=useRef(false);
+ useEffect(()=>{if(autoStart&&!started.current){started.current=true;start.mutate();}},[autoStart,start]);
+ const signIn=start.data;
+ const status=useQuery({queryKey:["grok-sign-in",signIn?.id],queryFn:({signal})=>api.grokSignIn(signIn!.id,signal),enabled:!!signIn,refetchInterval:query=>query.state.data?.state==="pending"||!query.state.data?2000:false,gcTime:0});
+ const cancel=useMutation({mutationFn:()=>signIn?api.cancelGrokSignIn(signIn.id):Promise.resolve(),onSettled:()=>onDone()});
+ const current:GrokSignIn|undefined=status.data??signIn;
+ const state=current?.state;
+ useEffect(()=>{if(state==="completed")void cache.invalidateQueries({queryKey:["provider-connections"]});},[state,cache]);
+ if(!signIn){
+  return <div className="grok-sign-in">
+   <button type="button" className="primary-button" disabled={start.isPending} onClick={()=>start.mutate()}>{connection?"Sign in to Grok again":"Continue with Grok"}</button>
+   {start.isPending && <p role="status" className="antigravity-progress"><Spinner/>Starting Grok sign-in…</p>}
+   {start.isError && <p role="alert">{normalizeAPIError(start.error).message}</p>}
+  </div>;
+ }
+ if(state==="completed"){
+  return <div className="grok-sign-in" role="status"><p>Signed in as <strong>{current?.account||"your Grok account"}</strong>. Grok Build Capsules in Projects you authorize now use your plan without signing in.</p><button type="button" onClick={()=>onDone(true)}>Done</button></div>;
+ }
+ if(state==="failed"){
+  return <div className="grok-sign-in"><p role="alert">{current?.failure||"Grok sign-in did not complete."}</p><div className="connection-form-actions"><button type="button" className="primary-button" onClick={()=>{start.mutate();}}>Start again</button><button type="button" className="secondary" onClick={()=>onDone()}>Cancel</button></div></div>;
+ }
+ const link=signIn.verificationUriComplete||signIn.verificationUri;
+ const canCopy=typeof navigator!=="undefined"&&typeof navigator.clipboard?.writeText==="function";
+ const copyCode=async()=>{
+  try{await navigator.clipboard.writeText(signIn.userCode);setCopied(true);}
+  catch{setCopied(false);}
+ };
+ return <div className="grok-sign-in">
+  <p><a className="button-link" href={link} target="_blank" rel="noopener noreferrer">Open Grok sign-in</a> and confirm code <code className="grok-user-code">{signIn.userCode}</code>.{canCopy && <> <button type="button" className="secondary" onClick={()=>void copyCode()}>{copied?"Copied":"Copy code"}</button></>}</p>
+  <p role="status" className="antigravity-progress"><Spinner/>Waiting for Grok sign-in…</p>
+  <div className="connection-form-actions">
+   <button type="button" className="secondary" disabled={cancel.isPending} onClick={()=>cancel.mutate()}>Cancel</button>
+  </div>
  </div>;
 }
 
@@ -213,7 +262,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const [loginKind,setLoginKind]=useState<"api_key"|"oauth">("api_key");
  const [fallback,setFallback]=useState(false);const [starting,setStarting]=useState(false);const [finishing,setFinishing]=useState(false);const [message,setMessage]=useState("");const [continueURL,setContinueURL]=useState("");
  const [active,setActive]=useState<{id:string,manual:boolean}|undefined>();const [wantCode,setWantCode]=useState(false);const [code,setCode]=useState("");
- const [attempt,setAttempt]=useState(0);const [googleAttempt,setGoogleAttempt]=useState(0);
+ const [attempt,setAttempt]=useState(0);const [grokAttempt,setGrokAttempt]=useState(0);const [googleAttempt,setGoogleAttempt]=useState(0);
  // signedIn is set once a sign-in from the add form finishes, so the form
  // offers another account instead of opening the same sign-in again.
  const [signedIn,setSignedIn]=useState(false);
@@ -225,7 +274,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const gatewayEnabled=!!connections.data?.enabled;
  const canAdd=gatewayEnabled||!!connections.data?.antigravityAvailable;
  const activeProvider:ProviderConnectionType=!gatewayEnabled&&connections.data?.antigravityAvailable&&!editing?"antigravity":provider;
- const custom=isCustom(activeProvider);const claude=activeProvider==="anthropic";const chatgpt=activeProvider==="chatgpt";const antigravity=activeProvider==="antigravity";const privateHttpAllowed=!!connections.data?.privateHttpAllowed;
+ const custom=isCustom(activeProvider);const claude=activeProvider==="anthropic";const chatgpt=activeProvider==="chatgpt";const grok=activeProvider==="grok";const antigravity=activeProvider==="antigravity";const privateHttpAllowed=!!connections.data?.privateHttpAllowed;
  const reset=()=>{setKey("");setEditing(undefined);setBaseUrl("");setModel("");setCatalog([]);setModelError("");setPrivateHttp(false);setLoginKind("api_key");setFallback(false);};
  async function loadModels(){
   setLoadingModels(true);setModelError("");
@@ -241,7 +290,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const save=useMutation({mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),onSuccess:()=>{reset();save.reset();return cache.invalidateQueries({queryKey:["provider-connections"]});}});
  const remove=useMutation({mutationFn:(id:string)=>api.deleteProviderConnection(id),onSuccess:()=>{setRemoving(undefined);return cache.invalidateQueries({queryKey:["provider-connections"]});}});
  const keptEfforts=editing?.reasoningEfforts?.length?(editing.defaultModel===model?editing.reasoningEfforts:[]):undefined;
- const body=():ProviderConnectionRequestWritable=>({name:name||(custom?providerLabels[provider]:claude?"Claude":`${provider} API`),provider,apiKey:key,expectedResourceVersion:editing?.resourceVersion??0,...(claude&&loginKind==="oauth"?{credentialKind:"oauth"}:{}),...(custom?{baseUrl,defaultModel:model||undefined,allowPrivateHttp:privateHttp,...(keptEfforts?{reasoningEfforts:keptEfforts}:{})}:{})});
+ const body=():ProviderConnectionRequestWritable=>({name:name||(custom?providerLabels[provider]:claude?"Claude":provider==="xai"?"xAI API":`${provider} API`),provider,apiKey:key,expectedResourceVersion:editing?.resourceVersion??0,...(claude&&loginKind==="oauth"?{credentialKind:"oauth"}:{}),...(custom?{baseUrl,defaultModel:model||undefined,allowPrivateHttp:privateHttp,...(keptEfforts?{reasoningEfforts:keptEfforts}:{})}:{})});
  async function signIn(connectionId?:string){
   const generation=++polls.current;
   popupRef.current?.close();
@@ -321,7 +370,9 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const items=connections.data?.items??[];
  const startEditing=(item:ProviderConnection)=>{setEditing(item);setProvider(item.provider);setName(item.name);setKey("");setBaseUrl(item.baseUrl??"");setModel(item.defaultModel??"");setPrivateHttp(!!item.allowPrivateHttp);setLoginKind(item.credentialKind==="oauth"?"oauth":"api_key");setFallback(item.provider==="anthropic");};
  const revoke=(item:ProviderConnection)=>save.mutate({id:item.id,body:{provider:item.provider,name:item.name,apiKey:"",expectedResourceVersion:item.resourceVersion,revoked:true}});
- return <section className={embedded ? "settings-embedded provider-connections" : "panel provider-connections"} id="provider-connections">{embedded ? null : <><h2>Provider connections</h2><p className="provider-connections-lede">Sign in with ChatGPT{connections.data?.antigravityAvailable?", Claude, or Google":" or Claude"}, or connect an API key or a self-hosted model server such as vLLM, Ollama, or a LiteLLM proxy, once. Then authorize it for each Project.</p></>}
+ const signInProviders=["ChatGPT","Claude",...(connections.data?.grokAvailable?["Grok"]:[]),...(connections.data?.antigravityAvailable?["Google"]:[])];
+ const signInLede=signInProviders.length<=2?signInProviders.join(" or "):`${signInProviders.slice(0,-1).join(", ")}, or ${signInProviders[signInProviders.length-1]}`;
+ return <section className={embedded ? "settings-embedded provider-connections" : "panel provider-connections"} id="provider-connections">{embedded ? null : <><h2>Provider connections</h2><p className="provider-connections-lede">Sign in with {signInLede}, or connect an API key or a self-hosted model server such as vLLM, Ollama, or a LiteLLM proxy, once. Then authorize it for each Project.</p></>}
  {connections.isPending && <p role="status">Loading connections…</p>}
  {connections.isError && <p role="alert">{normalizeAPIError(connections.error).message}</p>}
  {connections.data && !connections.data.enabled && <p>Reusable connections need the provider gateway, which is off on this installation. On Docker, meridiand starts it on its own unless the engine is remote or rootless; the daemon log says why it did not. Otherwise ask the installation administrator to set --provider-gateway-listen or --provider-gateway-url.</p>}
@@ -336,6 +387,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
     {details && <p className="connection-meta">{details}</p>}
     <ConnectionPlanUsage connection={item}/>
     {item.provider==="chatgpt" && item.revoked && item.revocationUnconfirmed && <p role="note" className="connection-note">OpenAI did not confirm the sign-out. Disconnect Meridian in ChatGPT's settings to be sure.</p>}
+    {item.provider==="grok" && item.revoked && item.revocationUnconfirmed && <p role="note" className="connection-note">Grok did not confirm the sign-out. Revoke Meridian in <a href={grokAccountSettings} target="_blank" rel="noopener noreferrer">your xAI account settings</a> to be sure.</p>}
     {item.provider==="antigravity" && !item.revoked && <p role="note" className="connection-note"><code>agy</code> Capsules in authorized Projects receive this sign-in, and running ones keep it after you sign out. <a href={googleAccountAccess} target="_blank" rel="noopener noreferrer">Remove Antigravity's access in your Google Account</a> to end it everywhere.</p>}
     {item.revoked && (removing===item.id ? <div className="connection-actions" role="group" aria-label={`Remove ${item.name}`}>
      <span>Remove {item.name}?</span>
@@ -345,7 +397,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
     </div> : <div className="connection-actions">
      <button type="button" className="connection-action danger" onClick={()=>setRemoving(item.id)}>Remove</button>
     </div>)}
-    {item.provider==="chatgpt" && !item.revoked && reauthorizing===item.id ? <ChatGPTSignInPanel connection={item} autoStart onDone={()=>setReauthorizing(undefined)}/> : item.provider==="antigravity" && !item.revoked && reauthorizing===item.id ? <AntigravitySignInPanel connection={item} onDone={()=>setReauthorizing(undefined)}/> : !item.revoked && <div className="connection-actions">
+    {item.provider==="chatgpt" && !item.revoked && reauthorizing===item.id ? <ChatGPTSignInPanel connection={item} autoStart onDone={()=>setReauthorizing(undefined)}/> : item.provider==="grok" && !item.revoked && reauthorizing===item.id ? <GrokSignInPanel connection={item} autoStart onDone={()=>setReauthorizing(undefined)}/> : item.provider==="antigravity" && !item.revoked && reauthorizing===item.id ? <AntigravitySignInPanel connection={item} onDone={()=>setReauthorizing(undefined)}/> : !item.revoked && <div className="connection-actions">
      {signInOnly(item.provider) ? <>
       <button type="button" className="connection-action" onClick={()=>setReauthorizing(item.id)}>{item.needsSignIn||item.provider==="antigravity"?"Sign in again":"Reconnect"}</button>
       <button type="button" className="connection-action danger" disabled={save.isPending} onClick={()=>revoke(item)}>Sign out</button>
@@ -358,12 +410,12 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
    </div>
   </li>;
  })}</ul>}
- {canAdd && <form className="connection-form" onSubmit={event=>{event.preventDefault();if(chatgpt||antigravity||(claude&&!fallback))return;if(!custom&&!key)return;save.mutate({id:editing?.id,body:body()});}}>
+ {canAdd && <form className="connection-form" onSubmit={event=>{event.preventDefault();if(chatgpt||grok||antigravity||(claude&&!fallback))return;if(!custom&&!key)return;save.mutate({id:editing?.id,body:body()});}}>
  <h3>{editing?`Update ${editing.name}`:items.length>0?"Add another connection":"Add a connection"}</h3>
  <div className="connection-form-field rich-select-field"><span id={providerLabelId}>Provider</span><RichSelect labelledBy={providerLabelId} value={activeProvider} disabled={!!editing} onChange={value=>{setProvider(value);setPrivateHttp(false);setLoginKind("api_key");setFallback(false);setSignedIn(false);}} options={(Object.keys(providerLabels) as ProviderConnectionType[]).filter(value=>(gatewayEnabled||value==="antigravity"||value===activeProvider)&&(value!=="antigravity"||connections.data?.antigravityAvailable||activeProvider==="antigravity")).map(value=>({value,label:providerLabels[value],description:providerDescriptions[value],icon:<ProviderMark provider={value} size="sm"/>}))}/></div>
- {!chatgpt && !antigravity && <label>Connection name<input value={name} maxLength={128} onChange={event=>setName(event.target.value)}/></label>}
+ {!chatgpt && !grok && !antigravity && <label>Connection name<input value={name} maxLength={128} onChange={event=>setName(event.target.value)}/></label>}
  {custom && <>
- <p>{activeProvider==="openai-compatible"?"Codex, OpenCode, and Pi use this endpoint. Codex needs the Responses API (/v1/responses); OpenCode and Pi use Chat Completions and need a default model.":"Claude Code uses this endpoint through the Anthropic Messages API."} Meridian sends requests from the server; Capsules never see this address or key.</p>
+ <p>{activeProvider==="openai-compatible"?"Codex, OpenCode, Pi, DeepSeek Harness, and Grok Build use this endpoint. Codex needs the Responses API (/v1/responses); the others use Chat Completions and need a default model.":"Claude Code, DeepSeek Harness, and Grok Build use this endpoint through the Anthropic Messages API."} Meridian sends requests from the server; Capsules never see this address or key.</p>
  <label>Base URL<input value={baseUrl} required maxLength={2048} placeholder={privateHttp?"http://192.168.1.20:8000":"https://models.example.com"} onChange={event=>{setBaseUrl(event.target.value);setCatalog([]);setModel("");}}/></label>
  {activeProvider==="openai-compatible" ? <>
   <div className="connection-form-actions">
@@ -378,6 +430,10 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  {chatgpt && (signedIn ? anotherAccount : <div className="chatgpt-sign-in">
  <p>Sign in once so Codex uses your ChatGPT plan in every Capsule, for terminals and Threads. Meridian keeps the login encrypted on this installation and gives Capsules only a short-lived gateway token. Use this only on a Meridian you alone control, and don't share it with other people.</p>
  {connections.data?.chatgptAvailable ? <ChatGPTSignInPanel key={attempt} onDone={done=>{setAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with ChatGPT is unavailable on this installation.</p>}
+ </div>)}
+ {grok && (signedIn ? anotherAccount : <div className="grok-sign-in">
+ <p>Sign in once so Grok Build uses your Grok or Cursor plan in every Capsule, for terminals and Threads. Meridian keeps the rotating refresh token encrypted on this installation and gives Capsules only a short-lived gateway lease.</p>
+ {connections.data?.grokAvailable ? <GrokSignInPanel key={grokAttempt} onDone={done=>{setGrokAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with Grok is unavailable on this installation.</p>}
  </div>)}
  {antigravity && (signedIn ? anotherAccount : connections.data?.antigravityAvailable ? <AntigravitySignInPanel key={googleAttempt} onDone={done=>{setGoogleAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with Google is unavailable on this installation.</p>)}
  {claude && <div className="claude-login">

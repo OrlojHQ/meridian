@@ -37,6 +37,7 @@ const harnessNames: Record<string, string> = {
   codex: "Codex",
   dsh: "DeepSeek Harness",
   agy: "Antigravity",
+  grok: "Grok Build",
   opencode: "OpenCode",
   pi: "Pi",
 };
