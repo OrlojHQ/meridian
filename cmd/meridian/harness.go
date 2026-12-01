@@ -216,7 +216,7 @@ func newHarnessConnectCommand(config *cliConfig) *cobra.Command {
 	var name, id, baseURL, model string
 	var efforts []string
 	var expected int64
-	cmd := &cobra.Command{Use: "connect chatgpt|openai|anthropic|openai-compatible|anthropic-compatible", Short: "Sign in with ChatGPT, or save a reusable API or self-hosted endpoint connection", Long: `Save a reusable provider connection for Capsule harnesses.
+	cmd := &cobra.Command{Use: "connect chatgpt|grok|openai|anthropic|xai|openai-compatible|anthropic-compatible", Short: "Sign in with ChatGPT or Grok, or save a reusable API or self-hosted endpoint connection", Long: `Save a reusable provider connection for Capsule harnesses.
 
 chatgpt signs in with your ChatGPT account once so Codex uses your plan in
 every Capsule without signing in again. Open the printed page in a browser on
@@ -224,9 +224,16 @@ this computer. Meridian's daemon keeps the login encrypted; Capsules and this
 command never receive the token. Pass --id to sign an existing ChatGPT
 connection in again.
 
-openai and anthropic use the official APIs. openai-compatible (vLLM, Ollama,
-LM Studio, SGLang, LiteLLM) and anthropic-compatible (LiteLLM and similar
-proxies for Claude Code) send requests through Meridian's gateway to
+grok signs in with your Grok / Cursor account once via device-code OAuth2 so
+Grok Build uses your plan in every Capsule without signing in again. Open the
+printed verification link in any browser and confirm the printed code.
+Meridian's daemon keeps the rotating refresh token encrypted and gives Capsules
+only a short-lived gateway lease. Pass --id to sign an existing Grok connection
+in again.
+
+openai, anthropic, and xai use the official APIs. openai-compatible (vLLM,
+Ollama, LM Studio, SGLang, LiteLLM) and anthropic-compatible (LiteLLM and
+similar proxies for Claude Code) send requests through Meridian's gateway to
 --base-url. Capsules never see the base URL or the key.
 
 Sign in to Claude from Harness settings. Meridian runs that login. For
@@ -237,8 +244,10 @@ Capsule.
 
 Keys are read only from stdin. Pass --no-api-key for a custom endpoint that
 needs no authentication.`, Example: `  meridian harness connect chatgpt
+  meridian harness connect grok
   meridian harness connect openai --stdin < key.txt
   meridian harness connect anthropic --stdin < key.txt
+  meridian harness connect xai --stdin < key.txt
   printf %s "$CLAUDE_SETUP_TOKEN" | meridian harness connect anthropic --oauth --stdin
   meridian harness connect openai-compatible --base-url https://vllm.example.com --model Qwen/Qwen3-Coder-30B-A3B-Instruct --stdin < key.txt
   meridian harness connect openai-compatible --base-url https://models.example.com --model glm-5.3-flash --effort low,high,max --stdin < key.txt
@@ -249,7 +258,7 @@ needs no authentication.`, Example: `  meridian harness connect chatgpt
 		}
 		provider := args[0]
 		if provider == "chatgpt" {
-			if stdin || noKey || baseURL != "" || model != "" || allowPrivateHTTP || len(efforts) != 0 || name != "" || expected != 0 {
+			if stdin || noKey || oauth || baseURL != "" || model != "" || allowPrivateHTTP || len(efforts) != 0 || name != "" || expected != 0 {
 				return errors.New("chatgpt takes no key, endpoint, name, or version flags; only --id to sign in again")
 			}
 			api, err := newAPI(config)
@@ -258,9 +267,19 @@ needs no authentication.`, Example: `  meridian harness connect chatgpt
 			}
 			return connectChatGPT(cmd.Context(), config, api, id)
 		}
+		if provider == "grok" {
+			if stdin || noKey || oauth || baseURL != "" || model != "" || allowPrivateHTTP || len(efforts) != 0 || name != "" || expected != 0 {
+				return errors.New("grok takes no key, endpoint, name, or version flags; only --id to sign in again")
+			}
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			return connectGrok(cmd.Context(), config, api, id)
+		}
 		custom := provider == "openai-compatible" || provider == "anthropic-compatible"
-		if !custom && provider != "openai" && provider != "anthropic" {
-			return errors.New("supported providers: chatgpt, openai, anthropic, openai-compatible, anthropic-compatible")
+		if !custom && provider != "openai" && provider != "anthropic" && provider != "xai" {
+			return errors.New("supported providers: chatgpt, grok, openai, anthropic, xai, openai-compatible, anthropic-compatible")
 		}
 		if oauth && provider != "anthropic" {
 			return errors.New("--oauth applies only to anthropic")

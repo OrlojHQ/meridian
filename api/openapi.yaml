@@ -37,7 +37,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [openai, anthropic, openai-compatible, anthropic-compatible]
+            enum: [openai, anthropic, xai, grok, openai-compatible, anthropic-compatible]
         - name: operation
           in: path
           required: true
@@ -315,6 +315,66 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChatGPTSignIn"
+        default:
+          $ref: "#/components/responses/DefaultError"
+  /provider-connections/grok/sign-ins:
+    post:
+      operationId: startGrokSignIn
+      summary: startGrokSignIn
+      description: >-
+        Starts Sign in with Grok (RFC 8628 device-code OAuth2, ADR 0072) for a
+        new connection or to reauthorize an existing one. The daemon keeps the
+        device_code and polls auth.x.ai in the background; open
+        verificationUriComplete (or verificationUri with userCode) in a browser
+        and poll getGrokSignIn until state is completed or failed. Responses
+        never contain device_code or OAuth tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrokSignInRequest"
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrokSignIn"
+        default:
+          $ref: "#/components/responses/DefaultError"
+  /provider-connections/grok/sign-ins/{signInId}:
+    get:
+      operationId: getGrokSignIn
+      summary: getGrokSignIn
+      parameters:
+        - name: signInId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrokSignIn"
+        default:
+          $ref: "#/components/responses/DefaultError"
+    delete:
+      operationId: cancelGrokSignIn
+      summary: cancelGrokSignIn
+      description: Stops a pending Grok sign-in attempt and clears its device code.
+      parameters:
+        - name: signInId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: The attempt ended
         default:
           $ref: "#/components/responses/DefaultError"
   /provider-connections/antigravity/sign-ins:
@@ -7883,7 +7943,7 @@ components:
       type: object
       required: [harness, files]
       properties:
-        harness: {type: string, enum: [agy, claude, codex, dsh, opencode, pi]}
+        harness: {type: string, enum: [agy, claude, codex, dsh, grok, opencode, pi]}
         files:
           type: array
           maxItems: 256
@@ -7923,7 +7983,7 @@ components:
           description: Exact npm package versions installed inside the Capsule before harness startup.
         harness:
           type: string
-          enum: [agy, claude, codex, dsh, opencode, pi]
+          enum: [agy, claude, codex, dsh, grok, opencode, pi]
         files:
           type: array
           maxItems: 256
@@ -8431,6 +8491,44 @@ components:
           type: string
         failure:
           type: string
+    GrokSignInRequest:
+      type: object
+      properties:
+        connectionId:
+          type: string
+          description: Existing Grok account connection to reauthorize; omit to create a new one.
+        surface:
+          type: string
+          enum: [ui, cli]
+          description: Client surface initiating the device-code flow.
+    GrokSignIn:
+      type: object
+      required: [id, verificationUri, userCode, expiresAt, state]
+      properties:
+        id:
+          type: string
+        verificationUri:
+          type: string
+          description: SpaceXAI device verification page to open in the user's browser.
+        verificationUriComplete:
+          type: string
+          description: Verification URL with the user code prefilled, when provided by auth.x.ai.
+        userCode:
+          type: string
+          description: Short user code to confirm on SpaceXAI's verification page.
+        expiresAt:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [pending, completed, failed]
+        connectionId:
+          type: string
+        account:
+          type: string
+          description: The signed-in Grok account email or subject, once completed.
+        failure:
+          type: string
     AntigravitySignInRequest:
       type: object
       properties:
@@ -8490,6 +8588,9 @@ components:
         chatgptAvailable:
           type: boolean
           description: Whether Sign in with ChatGPT can create plan connections on this installation.
+        grokAvailable:
+          type: boolean
+          description: Whether Sign in with Grok can create account connections on this installation (ADR 0072).
         antigravityAvailable:
           type: boolean
           description: Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
@@ -8501,14 +8602,16 @@ components:
         upstream as the request's reasoning effort.
     ProviderConnectionType:
       type: string
-      enum: [openai, anthropic, openai-compatible, anthropic-compatible, chatgpt, antigravity]
+      enum: [openai, anthropic, xai, grok, openai-compatible, anthropic-compatible, chatgpt, antigravity]
       description: >-
-        openai and anthropic use fixed official upstreams. openai-compatible
-        and anthropic-compatible use an operator-configured baseUrl. chatgpt
-        uses the signed-in user's ChatGPT plan; it is created only by Sign in
-        with ChatGPT and accepts only rename and revocation here.
-        antigravity holds Antigravity CLI's own Google sign-in profile
-        (ADR 0062); it is created only by Sign in with Google, is not a
+        openai, anthropic, and xai use fixed official upstreams.
+        openai-compatible and anthropic-compatible use an operator-configured
+        baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created
+        only by Sign in with ChatGPT and accepts only rename and revocation
+        here. grok uses the signed-in user's Grok / Cursor account (ADR 0072);
+        it is created only by Sign in with Grok and accepts only rename and
+        revocation here. antigravity holds Antigravity CLI's own Google sign-in
+        profile (ADR 0062); it is created only by Sign in with Google, is not a
         gateway connection, and accepts only rename and removal here.
     AnthropicCredentialKind:
       type: string

@@ -17,8 +17,8 @@ export type LeadReportCall = {
 
 // How each harness names the tool: Claude Code `mcp__meridian-coord__…`,
 // Antigravity `mcp_meridian-coord_…`, OpenCode `meridian-coord_…`, Codex
-// `meridian-coord.…`.
-const MCP_REPORT_TOOL = /^(?:mcp__meridian-coord__|mcp_meridian-coord_|meridian-coord[._])?meridian_report$/;
+// `meridian-coord.…`, Grok Build `meridian-coord__…` (or wrapped in `use_tool`).
+const MCP_REPORT_TOOL = /^(?:mcp__meridian-coord__|mcp_meridian-coord_|meridian-coord(?:__|[._]))?meridian_report$/;
 const CLI_REPORT = /(?:^|[\s|;&(])meridian-coord\s+report\b/;
 const CLI_STATUS = /--status(?:=|\s+)['"]?(done|blocked|failed)\b/;
 // printf '%s' '…' | meridian-coord report, or echo '…' | meridian-coord report.
@@ -56,10 +56,28 @@ function cliReport(command: string): LeadReportCall | undefined {
 export function leadReportCall(toolName: string, summary: string): LeadReportCall | undefined {
   if (MCP_REPORT_TOOL.test(toolName)) {
     const input = jsonObject(summary);
+    const payload =
+      input?.variant === "UseTool" && input.tool_input && typeof input.tool_input === "object" && !Array.isArray(input.tool_input)
+        ? (input.tool_input as Record<string, unknown>)
+        : input;
     return {
-      status: isStatus(input?.status) ? input.status : undefined,
-      summary: typeof input?.summary === "string" ? input.summary.trim() : "",
+      status: isStatus(payload?.status) ? payload.status : undefined,
+      summary: typeof payload?.summary === "string" ? payload.summary.trim() : "",
     };
+  }
+  if (toolName === "use_tool") {
+    const input = jsonObject(summary);
+    if (typeof input?.tool_name === "string" && MCP_REPORT_TOOL.test(input.tool_name)) {
+      const payload =
+        input.tool_input && typeof input.tool_input === "object" && !Array.isArray(input.tool_input)
+          ? (input.tool_input as Record<string, unknown>)
+          : undefined;
+      return {
+        status: isStatus(payload?.status) ? payload.status : undefined,
+        summary: typeof payload?.summary === "string" ? payload.summary.trim() : "",
+      };
+    }
+    return undefined;
   }
   if (/^(?:bash|shell)$/i.test(toolName)) {
     const command = jsonObject(summary)?.command;

@@ -17,10 +17,31 @@ describe("Lead report parsing", () => {
       "mcp__meridian-coord__meridian_report",
       "mcp_meridian-coord_meridian_report",
       "meridian-coord_meridian_report",
+      "meridian-coord__meridian_report",
       "meridian-coord.meridian_report",
     ]) {
       expect(leadReportCall(name, input)).toEqual({ status: "done", summary: "A Roman walks into a bar." });
     }
+    // Grok Build wraps MCP calls in use_tool with {variant:"UseTool", tool_name, tool_input}.
+    const grokInput = JSON.stringify({
+      variant: "UseTool",
+      tool_name: "meridian-coord__meridian_report",
+      tool_input: { status: "done", summary: "A Roman walks into a bar." },
+    });
+    expect(leadReportCall("meridian-coord__meridian_report", grokInput)).toEqual({
+      status: "done",
+      summary: "A Roman walks into a bar.",
+    });
+    expect(leadReportCall("use_tool", grokInput)).toEqual({
+      status: "done",
+      summary: "A Roman walks into a bar.",
+    });
+    expect(
+      leadReportCall(
+        "use_tool",
+        JSON.stringify({ variant: "UseTool", tool_name: "docs__search", tool_input: { summary: "nope" } }),
+      ),
+    ).toBeUndefined();
     // ACP harnesses put the tool title before the input.
     expect(leadReportCall("mcp_meridian-coord_meridian_report", `Run mcp_meridian-coord_meridian_report\n${input}`))
       .toMatchObject({ summary: "A Roman walks into a bar." });

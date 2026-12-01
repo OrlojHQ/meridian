@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"github.com/OrlojHQ/meridian/internal/antigravityauth"
+	"github.com/OrlojHQ/meridian/internal/grokauth"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/jsonc"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 func (s *Server) prepareProviderConnection(ctx context.Context, connection *harnesssetup.Connection, setup *harnesssetup.RuntimeSetup, harness string, env map[string]string) (map[string]string, error) {
@@ -203,6 +205,76 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 		patch, err = dshProviderPatch(connection, efforts, completions)
 		if err == nil {
 			err = writeSetupFile(root, ".dsh/cordis.patch.yml", patch)
+		}
+	case "grok":
+		err = editNativeConfig(root, ".grok/config.toml", func(config map[string]any) {
+			cli := object(config, "cli")
+			cli["auto_update"] = false
+			remoteSettings := object(config, "remote_settings")
+			remoteSettings["remote_fetch"] = false
+			endpoints := object(config, "endpoints")
+			delete(endpoints, "models_base_url")
+			delete(endpoints, "models_list_url")
+			if custom {
+				delete(endpoints, "cli_chat_proxy_base_url")
+				apiBackend := "chat_completions"
+				if connection.Provider == "anthropic-compatible" {
+					apiBackend = "messages"
+				}
+				models := object(config, "models")
+				models["default"] = "meridian"
+				models["allowed_models"] = []any{"meridian"}
+				customModels := object(config, "model")
+				customModels["meridian"] = map[string]any{
+					"model":       model,
+					"base_url":    connection.URL + "/v1",
+					"name":        model,
+					"env_key":     "MERIDIAN_PROVIDER_TOKEN",
+					"api_backend": apiBackend,
+				}
+				return
+			}
+			if connection.Provider == "grok" {
+				delete(endpoints, "xai_api_base_url")
+				endpoints["cli_chat_proxy_base_url"] = connection.URL + "/v1"
+				return
+			}
+			delete(endpoints, "cli_chat_proxy_base_url")
+			endpoints["xai_api_base_url"] = connection.URL + "/v1"
+		})
+		if err == nil {
+			if connection.Provider == "grok" {
+				// Lease-only auth.json (ADR 0072): contains only the Capsule
+				// gateway lease token and never a refresh_token.
+				now := time.Now().UTC()
+				authDoc := map[string]any{
+					grokauth.AuthScopeKey: map[string]any{
+						"key":            connection.Token,
+						"auth_mode":      "oidc",
+						"create_time":    now.Format(time.RFC3339),
+						"user_id":        "meridian-lease",
+						"expires_at":     now.Add(24 * time.Hour).Format(time.RFC3339),
+						"oidc_issuer":    grokauth.DefaultAuthBase,
+						"oidc_client_id": grokauth.ClientID,
+					},
+				}
+				var raw []byte
+				raw, err = json.MarshalIndent(authDoc, "", "  ")
+				if err == nil {
+					err = replaceSetupFile(root, ".grok/auth.json", raw)
+				}
+				if err == nil {
+					env["GROK_CLI_CHAT_PROXY_BASE_URL"] = connection.URL + "/v1"
+				}
+			} else {
+				// Remove any stale lease-only auth.json so XAI_API_KEY or a
+				// custom model route is not shadowed by an older OIDC entry.
+				_ = root.Remove(".grok/auth.json")
+				if !custom {
+					env["XAI_API_KEY"] = connection.Token
+					env["GROK_XAI_API_BASE_URL"] = connection.URL + "/v1"
+				}
+			}
 		}
 	}
 	return env, err

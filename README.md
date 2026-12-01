@@ -15,6 +15,7 @@ on your laptop, your server, or your cluster.
 <a href="#supported-agents"><img src="docs/assets/harnesses/pi.svg" width="40" alt="Pi" title="Pi"></a>
 <a href="#supported-agents"><img src="docs/assets/harnesses/dsh.svg" width="40" alt="DeepSeek Harness" title="DeepSeek Harness"></a>
 <a href="#supported-agents"><img src="docs/assets/harnesses/agy.svg" width="40" alt="Antigravity CLI" title="Antigravity CLI"></a>
+<a href="#supported-agents"><img src="docs/assets/harnesses/grok.svg" width="40" alt="Grok Build" title="Grok Build"></a>
 
 [![CI](https://github.com/OrlojHQ/meridian/actions/workflows/ci.yml/badge.svg)](https://github.com/OrlojHQ/meridian/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/OrlojHQ/meridian?include_prereleases&sort=semver)](https://github.com/OrlojHQ/meridian/releases)
@@ -122,6 +123,7 @@ and troubleshooting, see the [install guide](docs/install.md).
 | <img src="docs/assets/harnesses/pi.svg" width="20" alt=""> Pi | ✓ | ✓ | ✓ |
 | <img src="docs/assets/harnesses/dsh.svg" width="20" alt=""> DeepSeek Harness (preview) | | ✓ | ✓ |
 | <img src="docs/assets/harnesses/agy.svg" width="20" alt=""> Antigravity CLI (preview) | ✓ | ✓ | ✓ |
+| <img src="docs/assets/harnesses/grok.svg" width="20" alt=""> Grok Build | ✓ | ✓ | ✓ |
 
 Official images are pinned by checksum, built for `amd64` and `arm64`, and
 signed on every release. Any other agent can run as a

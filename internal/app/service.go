@@ -81,6 +81,7 @@ func ownerOf(ctx context.Context) (domain.UserID, error) {
 type Service struct {
 	gateway      *providergateway.Gateway
 	chatgpt      *chatGPTState
+	grok         *grokState
 	antigravity  *antigravityState
 	gatewayURL   string
 	privateHTTP  bool

@@ -2109,7 +2109,7 @@ export type HarnessSetupFile = {
 };
 
 export type HarnessSetupUpload = {
-    harness: 'agy' | 'claude' | 'codex' | 'dsh' | 'opencode' | 'pi';
+    harness: 'agy' | 'claude' | 'codex' | 'dsh' | 'grok' | 'opencode' | 'pi';
     files: Array<HarnessSetupFile>;
 };
 
@@ -2134,7 +2134,7 @@ export type HarnessSetupBundle = {
      * Exact npm package versions installed inside the Capsule before harness startup.
      */
     dependencies?: Array<string>;
-    harness: 'agy' | 'claude' | 'codex' | 'dsh' | 'opencode' | 'pi';
+    harness: 'agy' | 'claude' | 'codex' | 'dsh' | 'grok' | 'opencode' | 'pi';
     files: Array<HarnessSetupFile>;
 };
 
@@ -2504,6 +2504,41 @@ export type ChatGptSignIn = {
     failure?: string;
 };
 
+export type GrokSignInRequest = {
+    /**
+     * Existing Grok account connection to reauthorize; omit to create a new one.
+     */
+    connectionId?: string;
+    /**
+     * Client surface initiating the device-code flow.
+     */
+    surface?: 'ui' | 'cli';
+};
+
+export type GrokSignIn = {
+    id: string;
+    /**
+     * SpaceXAI device verification page to open in the user's browser.
+     */
+    verificationUri: string;
+    /**
+     * Verification URL with the user code prefilled, when provided by auth.x.ai.
+     */
+    verificationUriComplete?: string;
+    /**
+     * Short user code to confirm on SpaceXAI's verification page.
+     */
+    userCode: string;
+    expiresAt: string;
+    state: 'pending' | 'completed' | 'failed';
+    connectionId?: string;
+    /**
+     * The signed-in Grok account email or subject, once completed.
+     */
+    account?: string;
+    failure?: string;
+};
+
 export type AntigravitySignInRequest = {
     /**
      * Existing Antigravity connection whose sign-in to replace; omit to create a new one.
@@ -2549,6 +2584,10 @@ export type ProviderConnectionPage = {
      */
     chatgptAvailable?: boolean;
     /**
+     * Whether Sign in with Grok can create account connections on this installation (ADR 0072).
+     */
+    grokAvailable?: boolean;
+    /**
      * Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
      */
     antigravityAvailable?: boolean;
@@ -2560,9 +2599,9 @@ export type ProviderConnectionPage = {
 export type ReasoningEffortLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
- * openai and anthropic use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
+ * openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
  */
-export type ProviderConnectionType = 'openai' | 'anthropic' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
+export type ProviderConnectionType = 'openai' | 'anthropic' | 'xai' | 'grok' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
 
 /**
  * How the provider gateway attaches an official Anthropic Claude login. api_key sends X-Api-Key. oauth sends Authorization: Bearer for the access token from in-UI sign-in, or for a setup token. Omitted means api_key. This value is not the secret. Only the anthropic provider accepts oauth.
@@ -2946,7 +2985,7 @@ export type ProxyProviderInferenceData = {
         'Anthropic-Beta'?: string;
     };
     path: {
-        provider: 'openai' | 'anthropic' | 'openai-compatible' | 'anthropic-compatible';
+        provider: 'openai' | 'anthropic' | 'xai' | 'grok' | 'openai-compatible' | 'anthropic-compatible';
         /**
          * responses, chat/completions, messages, or messages/count_tokens.
          */
@@ -3262,6 +3301,85 @@ export type CompleteChatGptSignInResponses = {
 };
 
 export type CompleteChatGptSignInResponse = CompleteChatGptSignInResponses[keyof CompleteChatGptSignInResponses];
+
+export type StartGrokSignInData = {
+    body: GrokSignInRequest;
+    path?: never;
+    query?: never;
+    url: '/provider-connections/grok/sign-ins';
+};
+
+export type StartGrokSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StartGrokSignInError = StartGrokSignInErrors[keyof StartGrokSignInErrors];
+
+export type StartGrokSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: GrokSignIn;
+};
+
+export type StartGrokSignInResponse = StartGrokSignInResponses[keyof StartGrokSignInResponses];
+
+export type CancelGrokSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/grok/sign-ins/{signInId}';
+};
+
+export type CancelGrokSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CancelGrokSignInError = CancelGrokSignInErrors[keyof CancelGrokSignInErrors];
+
+export type CancelGrokSignInResponses = {
+    /**
+     * The attempt ended
+     */
+    204: void;
+};
+
+export type CancelGrokSignInResponse = CancelGrokSignInResponses[keyof CancelGrokSignInResponses];
+
+export type GetGrokSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/grok/sign-ins/{signInId}';
+};
+
+export type GetGrokSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetGrokSignInError = GetGrokSignInErrors[keyof GetGrokSignInErrors];
+
+export type GetGrokSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: GrokSignIn;
+};
+
+export type GetGrokSignInResponse = GetGrokSignInResponses[keyof GetGrokSignInResponses];
 
 export type StartAntigravitySignInData = {
     body: AntigravitySignInRequest;

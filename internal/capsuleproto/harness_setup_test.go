@@ -267,6 +267,101 @@ func TestCustomEndpointHarnessConfiguration(t *testing.T) {
 	t.Run("dsh anthropic-compatible", func(t *testing.T) {
 		dsh(t, "anthropic-compatible", "anthropic-messages", "https://meridian.example/provider-gateway/anthropic-compatible")
 	})
+	t.Run("grok account", func(t *testing.T) {
+		env, err := prepare(t, "grok", "grok", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBase := "https://meridian.example/provider-gateway/grok/v1"
+		if env["GROK_CLI_CHAT_PROXY_BASE_URL"] != wantBase || env["XAI_API_KEY"] != "" || env["GROK_HOME"] == "" {
+			t.Fatalf("unexpected grok account env %v", env)
+		}
+		raw, err := os.ReadFile(filepath.Join(env["GROK_HOME"], "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "auto_update = false") || !strings.Contains(text, "remote_fetch = false") || !strings.Contains(text, wantBase) || strings.Contains(text, token) {
+			t.Fatalf("unexpected grok account config.toml:\n%s", text)
+		}
+		authPath := filepath.Join(env["GROK_HOME"], "auth.json")
+		info, err := os.Stat(authPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("auth.json mode = %v, want 0600", info.Mode().Perm())
+		}
+		authRaw, err := os.ReadFile(authPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(authRaw), "refresh_token") {
+			t.Fatalf("lease-only auth.json must not contain refresh_token:\n%s", authRaw)
+		}
+		var doc map[string]map[string]any
+		if err := json.Unmarshal(authRaw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		entry := doc["https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"]
+		if entry["key"] != token || entry["auth_mode"] != "oidc" || entry["user_id"] != "meridian-lease" {
+			t.Fatalf("unexpected auth.json entry %v", entry)
+		}
+	})
+	t.Run("grok xai", func(t *testing.T) {
+		env, err := prepare(t, "grok", "xai", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBase := "https://meridian.example/provider-gateway/xai/v1"
+		if env["XAI_API_KEY"] != token || env["GROK_XAI_API_BASE_URL"] != wantBase || env["GROK_HOME"] == "" {
+			t.Fatalf("unexpected grok xai env %v", env)
+		}
+		raw, err := os.ReadFile(filepath.Join(env["GROK_HOME"], "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "auto_update = false") || !strings.Contains(text, "remote_fetch = false") || !strings.Contains(text, wantBase) || strings.Contains(text, token) {
+			t.Fatalf("unexpected grok xai config.toml:\n%s", text)
+		}
+	})
+	t.Run("grok openai-compatible", func(t *testing.T) {
+		env, err := prepare(t, "grok", "openai-compatible", "qwen3-coder")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env["MERIDIAN_PROVIDER_TOKEN"] != token || env["XAI_API_KEY"] != "" {
+			t.Fatalf("unexpected grok custom env %v", env)
+		}
+		raw, err := os.ReadFile(filepath.Join(env["GROK_HOME"], "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, want := range []string{"auto_update = false", "remote_fetch = false", "default = 'meridian'", "api_backend = 'chat_completions'", "env_key = 'MERIDIAN_PROVIDER_TOKEN'", gateway, "qwen3-coder"} {
+			if !strings.Contains(text, want) && !strings.Contains(text, strings.ReplaceAll(want, "'", `"`)) {
+				t.Fatalf("grok custom config.toml missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, token) {
+			t.Fatalf("grok config.toml leaked lease token:\n%s", text)
+		}
+	})
+	t.Run("grok anthropic-compatible", func(t *testing.T) {
+		env, err := prepare(t, "grok", "anthropic-compatible", "claude-proxy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(env["GROK_HOME"], "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "api_backend = 'messages'") && !strings.Contains(text, `api_backend = "messages"`) {
+			t.Fatalf("grok anthropic-compatible config.toml missing messages backend:\n%s", text)
+		}
+	})
 	for _, tc := range []struct{ harness, provider, model string }{
 		{"claude", "openai-compatible", "m"},
 		{"codex", "anthropic-compatible", "m"},
@@ -278,6 +373,12 @@ func TestCustomEndpointHarnessConfiguration(t *testing.T) {
 		{"dsh", "anthropic", ""},
 		{"dsh", "openai-compatible", ""},
 		{"dsh", "openai-compatible", `m"`},
+		{"grok", "openai", ""},
+		{"grok", "anthropic", ""},
+		{"grok", "grok", "grok-4.6"},
+		{"grok", "xai", "grok-4.6"},
+		{"grok", "openai-compatible", ""},
+		{"grok", "anthropic-compatible", ""},
 	} {
 		if _, err := prepare(t, tc.harness, tc.provider, tc.model); err == nil {
 			t.Errorf("%s accepted %s with model %q", tc.harness, tc.provider, tc.model)

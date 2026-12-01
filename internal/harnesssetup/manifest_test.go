@@ -61,6 +61,12 @@ func TestManifestRules(t *testing.T) {
 		{"pi", ".pi/agent/models.json", true},
 		{"dsh", ".dsh/profiles/work/settings.yaml", true},
 		{"dsh", ".dsh/cache/x", false},
+		{"grok", ".grok/config.toml", true},
+		{"grok", ".grok/skills/review/SKILL.md", true},
+		{"grok", ".agents/skills/review/SKILL.md", true},
+		{"grok", ".grok/auth.json", false},
+		{"grok", ".grok/mcp_credentials.json", false},
+		{"grok", ".grok/sessions/s1.jsonl", false},
 		{"mock", ".codex/config.toml", false},
 	} {
 		if got := AllowedPath(tc.harness, tc.path); got != tc.allowed {
@@ -71,6 +77,8 @@ func TestManifestRules(t *testing.T) {
 		".codex/config.toml":               true,
 		".claude.json":                     true,
 		".dsh/profiles/work/settings.yaml": true,
+		".grok/config.toml":                true,
+		".grok/AGENTS.md":                  false,
 		".codex/AGENTS.md":                 false,
 		".pi/agent/settings.json":          true,
 	} {
@@ -78,14 +86,14 @@ func TestManifestRules(t *testing.T) {
 			t.Errorf("IsConfig(%s) = %v", p, !want)
 		}
 	}
-	if !ConnectionSupported("codex", "chatgpt", "") || ConnectionSupported("claude", "openai", "") {
+	if !ConnectionSupported("codex", "chatgpt", "") || !ConnectionSupported("grok", "grok", "") || !ConnectionSupported("grok", "xai", "") || ConnectionSupported("grok", "openai", "") || ConnectionSupported("claude", "openai", "") {
 		t.Fatal("connection providers do not follow the manifest")
 	}
 	if ConnectionSupported("pi", "openai-compatible", "") || !ConnectionSupported("pi", "openai-compatible", "m") {
 		t.Fatal("requiresModel is not enforced")
 	}
 	env := CapsuleEnvironment("/h")
-	if env["CODEX_HOME"] != "/h/.codex" || env["DSH_HOME"] != "/h/.dsh" || env["PI_CODING_AGENT_DIR"] != "/h/.pi/agent" {
+	if env["CODEX_HOME"] != "/h/.codex" || env["DSH_HOME"] != "/h/.dsh" || env["GROK_HOME"] != "/h/.grok" || env["PI_CODING_AGENT_DIR"] != "/h/.pi/agent" {
 		t.Fatalf("capsule environment: %v", env)
 	}
 	if _, set := env["OPENCODE_CONFIG_DIR"]; set {

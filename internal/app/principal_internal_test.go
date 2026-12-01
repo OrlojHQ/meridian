@@ -44,6 +44,7 @@ func asSystem(ctx context.Context) context.Context {
 var principalExempt = map[string]string{
 	// Daemon wiring, called once at startup before the API listens.
 	"ConfigureChatGPT":               "startup wiring",
+	"ConfigureGrok":                  "startup wiring",
 	"ConfigureAntigravity":           "startup wiring",
 	"ConfigureCoordination":          "startup wiring",
 	"ConfigureLocalProviderGateway":  "startup wiring",
@@ -76,6 +77,7 @@ var principalExempt = map[string]string{
 	"ConfigureDeliveryPushInCapsule": "startup wiring",
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",
+	"GrokAvailable":                    "capability flag",
 	"AntigravityAvailable":             "capability flag",
 	"CoordinationSupported":            "capability flag",
 	"ProviderGatewayEnabled":           "capability flag",
@@ -90,6 +92,7 @@ var principalExempt = map[string]string{
 	"GitGatewayHandler": "capability-authenticated handler",
 	// Daemon shutdown.
 	"CloseChatGPT":         "shutdown",
+	"CloseGrok":            "shutdown",
 	"CloseProviderGateway": "shutdown",
 	"CloseGitGateway":      "shutdown",
 	// The unauthenticated loopback callback. Its single-use state is what
@@ -131,8 +134,10 @@ func tripwireService(t *testing.T) *Service {
 	s.ConfigureTemporal(struct{ ports.WorkspaceSnapshotter }{}, struct{ ports.ArtifactStore }{})
 	s.ConfigureCoordination(struct{ ports.CoordinationRuntime }{}, 1)
 	s.ConfigureChatGPT(t.TempDir(), nil)
+	s.ConfigureGrok(nil)
 	s.ConfigureAntigravity(struct{ ports.CapsuleProvider }{}, struct{ ports.HarnessSignInRuntime }{})
 	t.Cleanup(s.CloseChatGPT)
+	t.Cleanup(s.CloseGrok)
 	return s
 }
 
@@ -327,6 +332,22 @@ func TestSignInsBelongToTheUserWhoBeganThem(t *testing.T) {
 	}
 	if view, err := s.ChatGPTSignInStatus(alice, "attempt"); err != nil || view.ID != "attempt" {
 		t.Fatalf("Alice's ChatGPT sign-in = %+v, %v", view, err)
+	}
+
+	s.ConfigureGrok(nil)
+	t.Cleanup(s.CloseGrok)
+	s.grok.attempts["grok-attempt"] = &grokAttempt{
+		view:    GrokSignIn{ID: "grok-attempt", State: GrokSignInPending, ExpiresAt: time.Date(2026, 11, 13, 1, 0, 0, 0, time.UTC)},
+		starter: principal.Owner(),
+	}
+	if _, err := s.GrokSignInStatus(bob, "grok-attempt"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Bob read Alice's Grok sign-in: %v", err)
+	}
+	if err := s.CancelGrokSignIn(bob, "grok-attempt"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Bob cancelled Alice's Grok sign-in: %v", err)
+	}
+	if view, err := s.GrokSignInStatus(alice, "grok-attempt"); err != nil || view.ID != "grok-attempt" {
+		t.Fatalf("Alice's Grok sign-in = %+v, %v", view, err)
 	}
 }
 

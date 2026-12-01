@@ -175,7 +175,7 @@ func packExecutable(t *testing.T, root, name string) string {
 func TestOfficialPacksInstallNativeAndStructuredProfiles(t *testing.T) {
 	drivers := map[string]string{
 		"claude": "claude-stream", "codex": "codex-app-server",
-		"opencode": "acp", "pi": "pi-rpc", "dsh": "acp", "agy": "acp",
+		"opencode": "acp", "pi": "pi-rpc", "dsh": "acp", "agy": "acp", "grok": "acp",
 	}
 	// The published DeepSeek Harness CLI has no terminal UI.
 	structuredOnly := map[string]bool{"dsh": true}
@@ -260,7 +260,7 @@ func TestOfficialPacksInstallNativeAndStructuredProfiles(t *testing.T) {
 // Packs whose harness has an MCP client register meridian-coord as an MCP
 // server; Pi has none, so its profile loads a skill describing the CLI.
 var (
-	coordinationMCP   = map[string]bool{"claude": true, "codex": true, "opencode": true, "dsh": true, "agy": true}
+	coordinationMCP   = map[string]bool{"claude": true, "codex": true, "opencode": true, "dsh": true, "agy": true, "grok": true}
 	coordinationSkill = map[string]bool{"pi": true}
 )
 

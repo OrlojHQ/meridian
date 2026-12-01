@@ -511,6 +511,8 @@ func run(ctx context.Context, config Config) error {
 	}
 	service.ConfigureChatGPT(config.DataDir, nil)
 	defer service.CloseChatGPT()
+	service.ConfigureGrok(nil)
+	defer service.CloseGrok()
 	service.ConfigureObserver(metrics, config.Provider)
 	harnessPacks := domain.InstallationHarnessImages(installationDefaultImage(config), config.OfficialPackTag)
 	service.ConfigureHarnessPacks(harnessPacks)

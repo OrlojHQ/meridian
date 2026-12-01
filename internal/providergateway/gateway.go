@@ -28,11 +28,15 @@ import (
 const (
 	OpenAI              = "openai"
 	Anthropic           = "anthropic"
+	XAI                 = "xai"
 	OpenAICompatible    = "openai-compatible"
 	AnthropicCompatible = "anthropic-compatible"
 	// ChatGPT uses a user's ChatGPT plan through Sign in with ChatGPT
 	// (ADR 0038). Its upstream credential is a refreshable OAuth token.
 	ChatGPT = "chatgpt"
+	// Grok uses a user's Grok / Cursor account through Sign in with Grok
+	// (ADR 0072). Its upstream credential is a refreshable OAuth token.
+	Grok = "grok"
 	// CredentialAPIKey is the default official Anthropic login: X-Api-Key.
 	CredentialAPIKey = "api_key"
 	// CredentialOAuth is a Claude Code setup token or in-UI sign-in. The
@@ -51,7 +55,7 @@ var ErrSignInRequired = errors.New("ChatGPT sign-in required")
 // for an unknown type.
 func API(provider string) string {
 	switch provider {
-	case OpenAI, OpenAICompatible, ChatGPT:
+	case OpenAI, OpenAICompatible, ChatGPT, XAI, Grok:
 		return OpenAI
 	case Anthropic, AnthropicCompatible:
 		return Anthropic
@@ -243,10 +247,16 @@ func New(authorize Authorize, options Options) *Gateway {
 	customHeaderTimeout := 5 * time.Minute
 	return &Gateway{
 		slots: make(chan struct{}, 64), leases: map[[32]byte]entry{}, authorize: authorize, allowPrivateHTTP: options.AllowPrivateHTTP,
-		client:   &http.Client{Transport: transport(nil, 30*time.Second), CheckRedirect: noRedirect},
-		custom:   &http.Client{Transport: transport(dialable, customHeaderTimeout), CheckRedirect: noRedirect},
-		private:  &http.Client{Transport: transport(PrivateNetwork, customHeaderTimeout), CheckRedirect: noRedirect},
-		upstream: map[string]string{OpenAI: "https://api.openai.com", ChatGPT: "https://api.openai.com", Anthropic: "https://api.anthropic.com"},
+		client:  &http.Client{Transport: transport(nil, 30*time.Second), CheckRedirect: noRedirect},
+		custom:  &http.Client{Transport: transport(dialable, customHeaderTimeout), CheckRedirect: noRedirect},
+		private: &http.Client{Transport: transport(PrivateNetwork, customHeaderTimeout), CheckRedirect: noRedirect},
+		upstream: map[string]string{
+			OpenAI:    "https://api.openai.com",
+			ChatGPT:   "https://api.openai.com",
+			Anthropic: "https://api.anthropic.com",
+			XAI:       "https://api.x.ai",
+			Grok:      "https://cli-chat-proxy.grok.com",
+		},
 	}
 }
 func (g *Gateway) Issue(lease Lease) (string, error) {
@@ -340,15 +350,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	provider, route, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/provider-gateway/"), "/")
 	route = "/" + route
 	api := API(provider)
+	method := r.Method == http.MethodPost
 	allowed := api == OpenAI && (route == "/v1/responses" || route == "/v1/chat/completions") || api == Anthropic && (route == "/v1/messages" || route == "/v1/messages/count_tokens")
 	if provider == ChatGPT {
 		// Plan usage covers only the Responses API (ADR 0038).
 		allowed = route == "/v1/responses"
 	}
+	if provider == Grok {
+		// Grok Build account sessions call cli-chat-proxy for model listing
+		// plus inference routes across Grok and third-party models (ADR 0072).
+		method = r.Method == http.MethodPost || (r.Method == http.MethodGet && route == "/v1/models")
+		allowed = (r.Method == http.MethodPost && (route == "/v1/responses" || route == "/v1/chat/completions" || route == "/v1/messages")) ||
+			(r.Method == http.MethodGet && route == "/v1/models")
+	}
 	// Anthropic SDK beta clients mark requests with ?beta=true. It selects
 	// nothing upstream, so it is accepted and not forwarded.
 	query := r.URL.RawQuery == "" || api == Anthropic && r.URL.RawQuery == "beta=true"
-	if !ok || provider != item.lease.Provider || !allowed || r.Method != http.MethodPost || !query {
+	if !ok || provider != item.lease.Provider || !allowed || !method || !query {
 		gatewayError(w, "unsupported provider operation", http.StatusNotFound)
 		return
 	}
@@ -358,7 +376,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resolved, err := g.authorize(r.Context(), item.lease)
 	if errors.Is(err, ErrSignInRequired) {
-		gatewayError(w, "ChatGPT sign-in expired; sign in to ChatGPT again in Meridian's Harness settings", http.StatusUnauthorized)
+		msg := "ChatGPT sign-in expired; sign in to ChatGPT again in Meridian's Harness settings"
+		if provider == Grok {
+			msg = "Grok sign-in expired; sign in to Grok again in Meridian's Harness settings"
+		}
+		gatewayError(w, msg, http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
@@ -384,11 +406,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	defer r.Body.Close()
-	// ChatGPT and custom-endpoint requests are buffered so they can be
-	// retried once. ChatGPT refreshes a credential. A custom endpoint can
-	// drop a reasoning effort the server rejected.
+	// ChatGPT, Grok, and custom-endpoint requests are buffered so they can be
+	// retried once. ChatGPT and Grok refresh a credential. A custom endpoint
+	// can drop a reasoning effort the server rejected.
 	var buffered []byte
-	if provider == ChatGPT || Custom(provider) {
+	if r.Method == http.MethodPost && (provider == ChatGPT || provider == Grok || Custom(provider)) {
 		buffered, err = io.ReadAll(r.Body)
 		if err != nil {
 			gatewayError(w, "provider request too large", http.StatusRequestEntityTooLarge)
@@ -411,6 +433,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(item.ctx, cancel)
 	defer stop()
 	newRequest := func() (*http.Request, error) {
+		if r.Method == http.MethodGet {
+			return http.NewRequestWithContext(ctx, http.MethodGet, target+route, nil)
+		}
 		var body io.Reader = r.Body
 		if buffered != nil {
 			body = bytes.NewReader(buffered)
@@ -422,7 +447,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gatewayError(w, "invalid provider request", 400)
 		return
 	}
-	upstream.Header.Set("Content-Type", "application/json")
+	if r.Method == http.MethodPost {
+		upstream.Header.Set("Content-Type", "application/json")
+	} else {
+		upstream.Header.Set("Accept", "application/json")
+	}
 	if api == OpenAI {
 		if resolved.Key != "" {
 			upstream.Header.Set("Authorization", "Bearer "+resolved.Key)
@@ -459,12 +488,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response, err := client.Do(upstream)
-	if err == nil && response.StatusCode == http.StatusUnauthorized && resolved.Refresh != nil && buffered != nil {
+	if err == nil && response.StatusCode == http.StatusUnauthorized && resolved.Refresh != nil && (buffered != nil || r.Method == http.MethodGet) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		_ = response.Body.Close()
 		key, refreshErr := resolved.Refresh(ctx)
 		if errors.Is(refreshErr, ErrSignInRequired) {
-			gatewayError(w, "ChatGPT sign-in expired; sign in to ChatGPT again in Meridian's Harness settings", http.StatusUnauthorized)
+			msg := "ChatGPT sign-in expired; sign in to ChatGPT again in Meridian's Harness settings"
+			if provider == Grok {
+				msg = "Grok sign-in expired; sign in to Grok again in Meridian's Harness settings"
+			}
+			gatewayError(w, msg, http.StatusUnauthorized)
 			return
 		}
 		if refreshErr != nil {
@@ -477,7 +510,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			gatewayError(w, "invalid provider request", 400)
 			return
 		}
-		retry.Header.Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			retry.Header.Set("Content-Type", "application/json")
+		} else {
+			retry.Header.Set("Accept", "application/json")
+		}
 		retry.Header.Set("Authorization", "Bearer "+key)
 		upstream = retry
 		response, err = client.Do(upstream)

@@ -59,6 +59,11 @@ type CancelCheckRunParams struct {
 	CheckRunId string
 }
 
+// CancelGrokSignInParams is parameters of cancelGrokSignIn operation.
+type CancelGrokSignInParams struct {
+	SignInId string
+}
+
 // CancelRunParams is parameters of cancelRun operation.
 type CancelRunParams struct {
 	RunId          string
@@ -318,6 +323,11 @@ type GetDeliveryParams struct {
 // GetGitHubAppAccessParams is parameters of getGitHubAppAccess operation.
 type GetGitHubAppAccessParams struct {
 	ProjectId string
+}
+
+// GetGrokSignInParams is parameters of getGrokSignIn operation.
+type GetGrokSignInParams struct {
+	SignInId string
 }
 
 // GetHarnessSetupContentsParams is parameters of getHarnessSetupContents operation.

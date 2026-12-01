@@ -83,6 +83,23 @@ func TestRealCodexAppServerSmoke(t *testing.T) {
 	})
 }
 
+func TestRealGrokACPSmoke(t *testing.T) {
+	if os.Getenv("MERIDIAN_GROK_SMOKE") != "1" {
+		t.Skip("MERIDIAN_GROK_SMOKE=1 is not set")
+	}
+	path, err := exec.LookPath(defaultString(os.Getenv("MERIDIAN_GROK_BINARY"), "grok"))
+	if err != nil {
+		t.Skip("Grok Build binary is unavailable")
+	}
+	prompt := os.Getenv("MERIDIAN_GROK_SMOKE_PROMPT")
+	if prompt == "" {
+		t.Skip("MERIDIAN_GROK_SMOKE_PROMPT is unset; provider credentials/model are not confirmed")
+	}
+	runRealSmoke(t, prompt, func(ctx context.Context, connection net.Conn) error {
+		return RunACP(ctx, connection, connection, ACPConfig{Command: []string{path, "agent", "--no-leader", "stdio"}})
+	})
+}
+
 func runRealSmoke(
 	t *testing.T,
 	prompt string,

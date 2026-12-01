@@ -588,6 +588,49 @@ func trustedClaudeTool(servers []MCPServer, tool string) bool {
 	return false
 }
 
+// trustedACPToolCall reports whether an ACP permission request's structured
+// tool call identifies a profile-registered MCP server's tool: Antigravity
+// CLI's structured toolCall.name (`mcp_<server>_<tool>`, ADR 0063), or Grok
+// Build's structured `use_tool` dispatcher (ADR 0072). Free-form titles are
+// never matched.
+func trustedACPToolCall(servers []MCPServer, tool acpToolFields) bool {
+	if tool.Name != nil && trustedACPTool(servers, *tool.Name) {
+		return true
+	}
+	return trustedGrokUseTool(servers, tool.RawInput, tool.Meta)
+}
+
+// trustedGrokUseTool reports whether Grok Build's ACP permission request is a
+// `use_tool` invocation for a profile-registered MCP server (`<server>__<tool>`).
+// Both `_meta["x.ai/tool"].name == "use_tool"` and `rawInput.variant == "UseTool"`
+// must match so another tool cannot spoof the shape.
+func trustedGrokUseTool(servers []MCPServer, rawInput, meta json.RawMessage) bool {
+	if len(servers) == 0 || len(rawInput) == 0 || len(meta) == 0 {
+		return false
+	}
+	var m struct {
+		Tool struct {
+			Name string `json:"name"`
+		} `json:"x.ai/tool"`
+	}
+	if json.Unmarshal(meta, &m) != nil || m.Tool.Name != "use_tool" {
+		return false
+	}
+	var input struct {
+		Variant  string `json:"variant"`
+		ToolName string `json:"tool_name"`
+	}
+	if json.Unmarshal(rawInput, &input) != nil || input.Variant != "UseTool" {
+		return false
+	}
+	for _, server := range servers {
+		if name, ok := strings.CutPrefix(input.ToolName, server.Name+"__"); ok && name != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // trustedACPTool reports whether an ACP tool name belongs to a
 // profile-registered MCP server. ACP has no server field, and a title is
 // free-form text, so only the structured tool name Antigravity CLI sends
