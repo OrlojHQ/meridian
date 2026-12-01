@@ -28,6 +28,7 @@ function endedAt(run?: Run) {
 
 export function SessionEnded({
   state,
+  resume = false,
   run,
   lastPrompt,
   restartPending,
@@ -35,6 +36,7 @@ export function SessionEnded({
   onNewSession,
 }: {
   state: EndedRunState;
+  resume?: boolean;
   run?: Run;
   lastPrompt?: string;
   restartPending: boolean;
@@ -66,7 +68,9 @@ export function SessionEnded({
         {endedCopy[state]}
         {endedAt(run)}.{" "}
         {onRestart
-          ? "Restart it to keep working in this Thread; messages can't be sent until then."
+          ? resume
+            ? "Resume it to keep working in this Thread; messages can't be sent until then."
+            : "Restart it to keep working in this Thread; messages can't be sent until then."
           : "Messages can't be sent until a new session starts."}
       </p>
       {state === "Failed" && run && (
@@ -82,7 +86,7 @@ export function SessionEnded({
             disabled={restartPending}
             onClick={onRestart}
           >
-            Restart session
+            {resume ? "Resume session" : "Restart session"}
           </button>
         )}
         {lastPrompt && (

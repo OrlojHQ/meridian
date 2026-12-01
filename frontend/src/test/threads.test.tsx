@@ -726,6 +726,62 @@ describe("Thread detail transcript and controls", () => {
     );
   });
 
+  it("treats a Thread paused after a runtime stop as asleep and awakens without reconnecting", async () => {
+    const pausedFailed: Thread = {
+      ...thread,
+      state: "paused",
+      currentRunId: "run-1",
+      currentRunState: "Failed",
+    };
+    vi.spyOn(api, "thread").mockResolvedValue(pausedFailed);
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
+    const session = vi.spyOn(api, "threadSession").mockResolvedValue({ thread: pausedFailed });
+    const user = userEvent.setup();
+    const view = wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    const awaken = await screen.findByRole("button", { name: "Awaken" });
+    expect(screen.queryByRole("region", { name: "Session ended" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
+    expect(screen.getByText("Asleep", { selector: ".connection" })).toBeInTheDocument();
+    expect(follow).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".workspace-view-header .thread-status-chip")).toHaveTextContent(
+      "Asleep",
+    );
+    await user.click(awaken);
+    await waitFor(() =>
+      expect(session).toHaveBeenCalledWith("resume", thread.id, thread.resourceVersion),
+    );
+  });
+
+  it("does not follow an archived Thread or show a stream warning", async () => {
+    const archived: Thread = {
+      ...thread,
+      state: "archived",
+      currentRunId: "run-1",
+      currentRunState: "Succeeded",
+    };
+    vi.spyOn(api, "thread").mockResolvedValue(archived);
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue();
+    const view = wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Workspace" })).toBeInTheDocument();
+    expect(follow).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".connection")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Session ended" })).not.toBeInTheDocument();
+  });
+
   it("titles the Thread by its agent until the Capsule loads", async () => {
     vi.spyOn(api, "thread").mockResolvedValue(thread);
     vi.spyOn(api, "capsule").mockImplementation(() => new Promise(() => {}));
