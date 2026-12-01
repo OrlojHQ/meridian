@@ -13,7 +13,7 @@ const cancel = document.querySelector("#cancel");
 const status = document.querySelector("#status");
 
 // The same names the web UI uses (frontend/src/shell/capsuleActivity.ts).
-const names = { codex: "Codex", claude: "Claude Code", opencode: "OpenCode", pi: "Pi", dsh: "DeepSeek Harness" };
+const names = { codex: "Codex", claude: "Claude Code", opencode: "OpenCode", pi: "Pi", dsh: "DeepSeek Harness", agy: "Antigravity", grok: "Grok Build" };
 const harnessName = (id) => names[id] || id;
 
 function invoke(command) {
