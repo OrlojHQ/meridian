@@ -41,6 +41,8 @@ import { ThreadPlanUsageWarning } from "./PlanUsageMeters";
 import { ContextMeter } from "./ContextMeter";
 import { MakeLeadDialog } from "./MakeLeadDialog";
 import { contextDetail, contextMeterUsage, contextUsage } from "./contextUsage";
+import { formatWhen } from "./routineText";
+import { latestThreadModels, threadModelSwitches, visibleModelLabel } from "./threadModels";
 import { ThreadNotesDetail } from "./ThreadNotesDetail";
 import { Menu as ActionsMenu, type MenuItem as ActionsMenuItem } from "./ui/Menu";
 import { ListSkeleton } from "./ui/loading";
@@ -441,6 +443,14 @@ export function ThreadDetail({
     () => (ended ? lastOperatorPrompt(blocks) : undefined),
     [blocks, ended],
   );
+  const threadModels = useMemo(
+    () => (showDetails ? latestThreadModels(blocks) : undefined),
+    [blocks, showDetails],
+  );
+  const modelSwitches = useMemo(
+    () => (showDetails ? threadModelSwitches(blocks) : []),
+    [blocks, showDetails],
+  );
 
   const capsuleId = threadQuery.data?.capsuleId;
   const refreshSummaries = useCallback(
@@ -585,6 +595,12 @@ export function ThreadDetail({
   // details when the harness reports it.
   const contextMeter = contextMeterUsage(thread);
   const contextFill = contextUsage(thread);
+  const currentModel = threadModels
+    ? visibleModelLabel(threadModels.resolved || threadModels.currentLabel)
+    : "";
+  const currentEffort = threadModels?.effort
+    ? threadModels.effort.currentLabel || "Default"
+    : "";
   const capsuleState = home.data?.state;
   const capsuleDesiredState = home.data?.desiredState;
   const capsuleWaking = capsuleState === "Paused" && capsuleDesiredState === "Ready";
@@ -785,6 +801,8 @@ export function ThreadDetail({
       {showDetails && (
         <dl className="facts thread-facts">
           <div><dt>Agent</dt><dd>{safeInline(harnessName(thread.harness))}</dd></div>
+          {currentModel && <div><dt>Model</dt><dd>{currentModel}</dd></div>}
+          {currentEffort && <div><dt>Effort</dt><dd>{currentEffort}</dd></div>}
           <div><dt>Adapter</dt><dd>{safeInline(profile?.adapterKind ?? (profile?.pty ? "Native PTY" : "Unknown"))}</dd></div>
           <div><dt>Protocol</dt><dd>{safeInline(thread.protocol ?? "Unsupported")}</dd></div>
           <div><dt>Session</dt><dd>{safeInline(thread.currentRunState ?? "Idle")}</dd></div>
@@ -793,6 +811,26 @@ export function ThreadDetail({
           <div><dt>Encryption</dt><dd>{thread.encryptedAtRest ? "Encrypted at rest" : "Unavailable"}</dd></div>
           <div><dt>Thread ID</dt><dd className="mono">{safeInline(thread.id)}</dd></div>
         </dl>
+      )}
+      {showDetails && modelSwitches.length > 0 && (
+        <section className="thread-model-switches" aria-label="Model and effort switches">
+          <h3>Switches</h3>
+          <ol className="thread-model-switch-list">
+            {modelSwitches.map((item) => (
+              <li key={item.id} className={item.refused ? "is-refused" : undefined}>
+                <span>
+                  {item.kind === "model" ? `Model → ${item.label}` : `Effort → ${item.label}`}
+                  {item.refused ? " (not applied)" : ""}
+                </span>
+                {item.createdAt && !Number.isNaN(Date.parse(item.createdAt)) && (
+                  <time className="thread-model-switch-time" dateTime={item.createdAt}>
+                    {formatWhen(item.createdAt)}
+                  </time>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       {showDetails && <ThreadNotesDetail threadId={thread.id} />}
       {thread.structuredSupported === false && (

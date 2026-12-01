@@ -266,9 +266,6 @@ export function buildThreadChat(
   const assistants = new Map<string, Extract<ChatItem, { kind: "assistant" }>>();
   const thoughts = new Map<string, ThoughtEntry>();
   const thoughtTurnOf = new Map<ThoughtEntry, number>();
-  // Labels from the models reports seen so far name an operator's switch.
-  const modelLabels = new Map<string, string>();
-  const effortLabels = new Map<string, string>();
   const tools = new Map<string, ToolCall>();
   const turnOf = new Map<ToolCall, number>();
   const planToolCalls = new Set<string>();
@@ -568,25 +565,11 @@ export function buildThreadChat(
         });
         break;
       case "models":
-        for (const option of event.models?.options ?? []) {
-          modelLabels.set(option.id, safeInline(option.label).slice(0, 128));
-        }
-        for (const option of event.models?.effort?.options ?? []) {
-          effortLabels.set(option.id, safeInline(option.label).slice(0, 128));
-        }
+      case "set_model":
+      case "set_effort":
+        // Model and effort switches live in Thread details and Raw events, not
+        // as permanent lines in the chat transcript.
         break;
-      case "set_model": {
-        const id = event.model ?? "";
-        const label = modelLabels.get(id) || safeInline(id).slice(0, 128);
-        items.push({ kind: "notice", key: block.id, text: `Model → ${label}` });
-        break;
-      }
-      case "set_effort": {
-        const id = event.effort ?? "";
-        const label = effortLabels.get(id) || safeInline(id).slice(0, 128);
-        items.push({ kind: "notice", key: block.id, text: `Effort → ${label}` });
-        break;
-      }
       case "permission_request":
       case "input_request": {
         const isInput = event.type === "input_request";

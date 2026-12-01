@@ -5,7 +5,14 @@ import { api, normalizeAPIError } from "../api/client";
 import type { Thread, WorkerModelSetting } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { harnessName } from "../shell/capsuleActivity";
-import type { ThreadModelOption, ThreadModels, ThreadOptionSet } from "./threadModels";
+import {
+  isMeridianProvider,
+  splitReportedModelLabel,
+  visibleModelLabel,
+  type ThreadModelOption,
+  type ThreadModels,
+  type ThreadOptionSet,
+} from "./threadModels";
 import { safeInline } from "./threadText";
 
 function ChevronIcon() {
@@ -64,47 +71,6 @@ type Request = { setting: Setting; id: string };
 function pendingLabel(set: ThreadOptionSet | undefined, requested: string | undefined) {
   if (!set || requested === undefined || requested === set.current) return undefined;
   return set.options.find((option) => option.id === requested)?.label ?? requested;
-}
-
-// A reported label may name its provider as "provider · model" or
-// "provider/model". The gateway id Meridian writes is not a provider the
-// operator chose, so that prefix is hidden. Other providers stay, as the
-// group title and on the selected-model button. Search still uses the
-// reported label.
-type ReportedModelLabel = { provider: string; name: string; separator: "dot" | "slash" };
-
-// A slash is a provider separator only at the start of the label. One inside
-// brackets, or with a space beside it, belongs to the model's own name, as in
-// "Model X (4bit/8bit)" or "Fast / cheap".
-function providerSlash(label: string) {
-  const slash = label.indexOf("/");
-  if (slash <= 0 || slash === label.length - 1) return -1;
-  if (/[([{]/.test(label.slice(0, slash))) return -1;
-  if (/\s/.test(label[slash - 1] ?? "") || /\s/.test(label[slash + 1] ?? "")) return -1;
-  return slash;
-}
-
-function splitReportedModelLabel(label: string): ReportedModelLabel | undefined {
-  const dot = label.indexOf(" · ");
-  const slash = providerSlash(label);
-  if (dot > 0 && (slash < 0 || dot < slash)) {
-    const name = label.slice(dot + " · ".length);
-    return name ? { provider: label.slice(0, dot), name, separator: "dot" } : undefined;
-  }
-  if (slash > 0) {
-    return { provider: label.slice(0, slash), name: label.slice(slash + 1), separator: "slash" };
-  }
-  return undefined;
-}
-
-function isMeridianProvider(provider: string) {
-  return provider.toLowerCase() === "meridian";
-}
-
-function visibleModelLabel(label: string) {
-  const split = splitReportedModelLabel(label);
-  if (!split || !isMeridianProvider(split.provider)) return label;
-  return split.name;
 }
 
 // "provider · model" always names a provider. "provider/model" groups only
