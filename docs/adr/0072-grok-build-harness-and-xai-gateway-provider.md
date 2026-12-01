@@ -1,6 +1,6 @@
 # ADR 0072: Grok Build harness pack and xAI provider gateway route
 
-- Status: Accepted
+- Status: Accepted; implemented in v0.25.0
 - Date: 2026-11-30
 - Extends: ADRs 0024, 0030, 0037, 0040, 0041, 0046, and 0063
 

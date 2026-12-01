@@ -7,6 +7,85 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-01
+
+### Added
+
+- Sending a message in a sleeping Thread, or choosing **Awaken**, wakes
+  the Capsule and the session, then delivers the message. The composer
+  stays open. While the Thread is asleep it reads **Asleep — send a
+  message to awaken and continue…**. While it wakes, the status reads
+  **Waking capsule…** or **Awakening session…**. A Capsule that is still
+  going to sleep can be woken the same way
+  ([#329](https://github.com/OrlojHQ/meridian/pull/329)).
+- An official `grok` harness pack runs Grok Build 1.0.97 in a native
+  terminal and in Threads, with the coordination tools for leads (ADR
+  0072). The launcher turns off telemetry, trace uploads, feedback, and
+  Grok Build's own sandbox, and a headless `grok login` uses a device
+  code. A Grok Build lead no longer stops for an approval on the
+  profile's own coordination tools, as Claude Code, Codex, and
+  Antigravity already do. **Approve each spawn** still holds each new
+  subagent. Other tool calls still ask. The README shows Grok Build's
+  mark with the other agents
+  ([#331](https://github.com/OrlojHQ/meridian/pull/331)).
+- **Sign in with Grok** (ADR 0072). **Settings → Provider connections**,
+  or `meridian harness connect grok`, starts a device-code sign-in.
+  Meridian keeps the account sealed on the Station. The refresh token
+  stays there and never enters a Capsule. Each authorized Grok Build
+  Capsule receives only a short-lived gateway lease, so one Capsule
+  cannot invalidate another's sign-in. **Sign out** revokes the
+  sign-in. When that revocation is not confirmed, the connection says
+  so and links to your xAI account settings
+  ([#331](https://github.com/OrlojHQ/meridian/pull/331)).
+- An `xai` provider connection holds an xAI API key on the Station and
+  sends Grok Build inference through the provider gateway. The key
+  never enters a Capsule. Grok Build can also use an OpenAI-compatible
+  or Anthropic-compatible endpoint that has a default model. Harness
+  import reads a personal setup from `~/.grok` (`config.toml`,
+  `pager.toml`, `lsp.json`, `AGENTS.md`, `skills/`, and `agents/`) and
+  shared skills, and leaves out `auth.json`, `mcp_credentials.json`,
+  and keys that override permissions, updates, or sign-in
+  ([#331](https://github.com/OrlojHQ/meridian/pull/331)).
+
+### Changed
+
+- A sleeping Capsule or Thread reads **Asleep**, **Going to sleep**,
+  **Waking…**, or **Awaken** in the sidebar, the tab, the header, the
+  Capsule menu, the board, and the command palette. A sleeping Thread
+  does not open a live stream, so it no longer sits on **Disconnected**
+  while it waits
+  ([#329](https://github.com/OrlojHQ/meridian/pull/329)).
+- Model and effort switches no longer appear as notice lines in the
+  Thread transcript. **Thread details** shows the current **Model** and
+  **Effort** when the harness has reported them, and a **Switches**
+  list of each change in order. A switch the harness refused is marked
+  **(not applied)**. A refusal still appears in the chat, and Raw
+  events still record the switch
+  ([#330](https://github.com/OrlojHQ/meridian/pull/330)).
+- The desktop import window names **Grok Build** and **Antigravity**.
+  Settings search finds **Provider connections** for grok and xai, and
+  **Default connection** for Antigravity and Grok Build
+  ([#332](https://github.com/OrlojHQ/meridian/pull/332)).
+
+### Fixed
+
+- The scheduled full-history secret scan no longer fails on a synthetic
+  Antigravity test token that remains only in git history. Its
+  fingerprint is listed in `.gitleaksignore`. The test and the history
+  are unchanged
+  ([#327](https://github.com/OrlojHQ/meridian/pull/327)).
+- A paused Thread whose Run has already ended now shows **Session
+  ended**, including the reason when the Run failed, and **Resume
+  session**. The transcript stops reconnecting. Before, that Thread hid
+  the ended session and the toolbar looped through **Reconnecting…**
+  and **Disconnected**
+  ([#328](https://github.com/OrlojHQ/meridian/pull/328)).
+- A Capsule that was going to sleep when the provider timed out could
+  stay stuck pausing until the daemon restarted. That timeout is
+  retried. A sleeping Thread no longer shows a red **Failed** badge
+  from a Run that already ended
+  ([#329](https://github.com/OrlojHQ/meridian/pull/329)).
+
 ## [0.24.1] - 2026-11-29
 
 ### Fixed
@@ -2475,7 +2554,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/OrlojHQ/meridian/compare/v0.22.0...v0.23.0
