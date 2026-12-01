@@ -25,7 +25,7 @@ import {
   profileAdapterKind,
 } from "../components/composerDelivery";
 import { buildThreadChat } from "../components/threadChat";
-import { latestThreadModels } from "../components/threadModels";
+import { latestThreadModels, threadModelSwitches } from "../components/threadModels";
 import { safeLinkTarget, safeWorkspaceFileTarget, ThreadMarkdown } from "../components/ThreadMarkdown";
 import { ThreadDetail } from "../components/Threads";
 import { CapsuleToolsContext, type CapsuleToolsActions } from "../shell/capsuleToolsContext";
@@ -897,14 +897,22 @@ describe("Model picker", () => {
     ]);
   });
 
-  it("names switches and refusals in the transcript", () => {
+  it("keeps model switches out of the transcript while showing refusals", () => {
     const t = transcript();
     t.models(reported);
     t.setModel("sonnet");
     t.modelError("Model not available");
     expect(buildThreadChat(t.blocks, "Running").items).toEqual([
-      { kind: "notice", key: "block-2", text: "Model → Sonnet" },
       { kind: "error", key: "block-3", text: "Model not switched: Model not available" },
+    ]);
+    expect(threadModelSwitches(t.blocks)).toEqual([
+      {
+        id: "block-2",
+        kind: "model",
+        label: "Sonnet",
+        createdAt: t.blocks[1].createdAt,
+        refused: true,
+      },
     ]);
   });
 
@@ -963,15 +971,69 @@ describe("Model picker", () => {
     });
   });
 
-  it("names effort changes and refusals in the transcript", () => {
+  it("keeps effort switches out of the transcript while showing refusals", () => {
     const t = transcript();
     t.models(withEffort);
     t.setEffort("max");
     t.effortError("high effort is disabled");
     expect(buildThreadChat(t.blocks, "Running").items).toEqual([
-      { kind: "notice", key: "block-2", text: "Effort → Max" },
       { kind: "error", key: "block-3", text: "Effort not changed: high effort is disabled" },
     ]);
+    expect(threadModelSwitches(t.blocks)).toEqual([
+      {
+        id: "block-2",
+        kind: "effort",
+        label: "Max",
+        createdAt: t.blocks[1].createdAt,
+        refused: true,
+      },
+    ]);
+  });
+
+  it("shows current model, effort, and switch history in Thread details instead of chat", async () => {
+    const t = transcript();
+    t.models(withEffort);
+    t.setEffort("low");
+    t.models({ ...withEffort, effort: { ...withEffort.effort, current: "low" } });
+    t.setModel("haiku");
+    t.models({
+      ...withEffort,
+      current: "haiku",
+      resolved: "Haiku 5.5",
+      effort: { ...withEffort.effort, current: "low" },
+    });
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    await screen.findByRole("button", { name: "Model: Haiku 5.5" });
+    expect(screen.queryByText(/Model →/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Effort →/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Thread details" }));
+    expect(screen.getByText("Model").nextElementSibling).toHaveTextContent("Haiku 5.5");
+    expect(screen.getByText("Effort").nextElementSibling).toHaveTextContent("Low");
+    const switches = screen.getByRole("region", { name: "Model and effort switches" });
+    const rows = within(switches).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Effort → Low");
+    expect(rows[1]).toHaveTextContent("Model → Haiku");
+
+    await user.click(screen.getByLabelText("Raw events"));
+    const rawList = screen.getByRole("list", { name: "Raw Thread events" });
+    expect(within(rawList).getByText("set_effort")).toBeInTheDocument();
+    expect(within(rawList).getByText("set_model")).toBeInTheDocument();
+  });
+
+  it("omits the switches section in Thread details when no switches happened", async () => {
+    const t = transcript();
+    t.models(withEffort);
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    await user.click(await screen.findByRole("button", { name: "Thread details" }));
+    expect(screen.getByText("Model").nextElementSibling).toHaveTextContent("Default (recommended)");
+    expect(screen.getByText("Effort").nextElementSibling).toHaveTextContent("High");
+    expect(
+      screen.queryByRole("region", { name: "Model and effort switches" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows effort on its own button and changes it from its own menu", async () => {

@@ -7,6 +7,55 @@ const MAX_ID = 256;
 
 export type ThreadModelOption = { id: string; label: string; description: string };
 
+export type ThreadModelSwitch = {
+  id: string;
+  kind: "model" | "effort";
+  label: string;
+  createdAt?: string;
+  refused?: boolean;
+};
+
+// A reported label may carry a provider prefix as "provider · model" or
+// "provider/model". The gateway id Meridian writes is not a provider the
+// operator chose, so that prefix is hidden. Other providers stay, as the
+// group title and on the selected-model button. Search still uses the
+// reported label.
+export type ReportedModelLabel = { provider: string; name: string; separator: "dot" | "slash" };
+
+// A slash is a provider separator only at the start of the label. One inside
+// brackets, or with a space beside it, belongs to the model's own name, as in
+// "Model X (4bit/8bit)" or "Fast / cheap".
+function providerSlash(label: string) {
+  const slash = label.indexOf("/");
+  if (slash <= 0 || slash === label.length - 1) return -1;
+  if (/[([{]/.test(label.slice(0, slash))) return -1;
+  if (/\s/.test(label[slash - 1] ?? "") || /\s/.test(label[slash + 1] ?? "")) return -1;
+  return slash;
+}
+
+export function splitReportedModelLabel(label: string): ReportedModelLabel | undefined {
+  const dot = label.indexOf(" · ");
+  const slash = providerSlash(label);
+  if (dot > 0 && (slash < 0 || dot < slash)) {
+    const name = label.slice(dot + " · ".length);
+    return name ? { provider: label.slice(0, dot), name, separator: "dot" } : undefined;
+  }
+  if (slash > 0) {
+    return { provider: label.slice(0, slash), name: label.slice(slash + 1), separator: "slash" };
+  }
+  return undefined;
+}
+
+export function isMeridianProvider(provider: string) {
+  return provider.toLowerCase() === "meridian";
+}
+
+export function visibleModelLabel(label: string) {
+  const split = splitReportedModelLabel(label);
+  if (!split || !isMeridianProvider(split.provider)) return label;
+  return split.name;
+}
+
 export type ThreadOptionSet = {
   current: string;
   // currentLabel is the matching option's label, or the raw ID when the
@@ -157,4 +206,72 @@ export function latestThreadModels(blocks: ThreadBlock[]): ThreadModels | undefi
     }
   }
   return models;
+}
+
+// threadModelSwitches collects the operator's model and effort switches from
+// the transcript in order, resolving each ID against the labels reported by
+// the harness up to that point.
+export function threadModelSwitches(blocks: ThreadBlock[]): ThreadModelSwitch[] {
+  const modelLabels = new Map<string, string>();
+  const effortLabels = new Map<string, string>();
+  const switches: ThreadModelSwitch[] = [];
+  let pendingModel: ThreadModelSwitch | undefined;
+  let pendingEffort: ThreadModelSwitch | undefined;
+
+  for (const block of blocks) {
+    const event = block.event;
+    if (!event) continue;
+    switch (event.type) {
+      case "models":
+        for (const option of event.models?.options ?? []) {
+          if (!option.id || option.id.length > MAX_ID) continue;
+          modelLabels.set(option.id, clean(option.label, 128) || clean(option.id, 128));
+        }
+        for (const option of event.models?.effort?.options ?? []) {
+          if (!option.id || option.id.length > MAX_ID) continue;
+          effortLabels.set(option.id, clean(option.label, 128) || clean(option.id, 128));
+        }
+        pendingModel = undefined;
+        if (event.models?.effort?.current) pendingEffort = undefined;
+        break;
+      case "set_model": {
+        const id = (event.model ?? "").slice(0, MAX_ID);
+        const label = visibleModelLabel(modelLabels.get(id) || clean(id, 128));
+        if (!label) break;
+        const entry: ThreadModelSwitch = {
+          id: block.id,
+          kind: "model",
+          label,
+          createdAt: block.createdAt,
+        };
+        switches.push(entry);
+        pendingModel = entry;
+        break;
+      }
+      case "set_effort": {
+        const id = (event.effort ?? "").slice(0, MAX_ID);
+        const label = effortLabels.get(id) || clean(id, 128);
+        if (!label) break;
+        const entry: ThreadModelSwitch = {
+          id: block.id,
+          kind: "effort",
+          label,
+          createdAt: block.createdAt,
+        };
+        switches.push(entry);
+        pendingEffort = entry;
+        break;
+      }
+      case "error":
+        if (event.code === "model_unavailable" && pendingModel) {
+          pendingModel.refused = true;
+          pendingModel = undefined;
+        } else if (event.code === "effort_unavailable" && pendingEffort) {
+          pendingEffort.refused = true;
+          pendingEffort = undefined;
+        }
+        break;
+    }
+  }
+  return switches;
 }
