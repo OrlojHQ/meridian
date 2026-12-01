@@ -57,9 +57,9 @@ func connectionEnvelopeID(item domain.ProviderConnection) string {
 // The custom upstream is bound into the envelope context, so a stored key
 // cannot be redirected to another endpoint by editing connection metadata.
 func legacyConnectionEnvelopeID(item domain.ProviderConnection) string {
-	if item.Provider == providergateway.ChatGPT || item.Provider == providergateway.Grok || item.Provider == antigravityauth.Provider {
+	if item.Provider == providergateway.ChatGPT || item.Provider == providergateway.Grok || item.Provider == providergateway.Cursor || item.Provider == antigravityauth.Provider {
 		// Token sets rotate without a resource version change, so they are
-		// bound to their credential generation instead (ADR 0038, ADR 0072). An
+		// bound to their credential generation instead (ADR 0038, ADR 0072, ADR 0073). An
 		// Antigravity profile is bound the same way (ADR 0062).
 		return fmt.Sprintf("connection:%s:%s:generation:%d:%t", item.ID, item.Provider, item.CredentialGeneration, item.Revoked)
 	}
@@ -171,6 +171,9 @@ func (s *Service) PutProviderConnection(ctx context.Context, id string, input Co
 	}
 	if input.Provider == providergateway.Grok {
 		return s.putGrokConnection(ctx, id, name, input)
+	}
+	if input.Provider == providergateway.Cursor {
+		return s.putCursorConnection(ctx, id, name, input)
 	}
 	if !input.Revoked {
 		if input, err = s.validateConnectionInput(input); err != nil {
@@ -468,7 +471,7 @@ func (s *Service) authorizeProviderLease(ctx context.Context, lease providergate
 		if connection.OwnerUserID != caller.UserID() {
 			return domain.ErrNotFound
 		}
-		if connection.Provider == providergateway.ChatGPT || connection.Provider == providergateway.Grok {
+		if connection.Provider == providergateway.ChatGPT || connection.Provider == providergateway.Grok || connection.Provider == providergateway.Cursor {
 			// Resolved below: a refresh may need the network and a write.
 			return nil
 		}
@@ -496,6 +499,10 @@ func (s *Service) authorizeProviderLease(ctx context.Context, lease providergate
 	if lease.Provider == providergateway.Grok {
 		wipe(raw)
 		return s.grokUpstream(ctx, lease.Connection)
+	}
+	if lease.Provider == providergateway.Cursor {
+		wipe(raw)
+		return s.cursorUpstream(ctx, lease.Connection)
 	}
 	defer wipe(raw)
 	key, err := s.claudeAccess(ctx, connection, raw)

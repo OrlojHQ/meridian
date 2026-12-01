@@ -601,9 +601,9 @@ func trustedACPToolCall(servers []MCPServer, tool acpToolFields) bool {
 }
 
 // trustedGrokUseTool reports whether Grok Build's ACP permission request is a
-// `use_tool` invocation for a profile-registered MCP server (`<server>__<tool>`).
-// Both `_meta["x.ai/tool"].name == "use_tool"` and `rawInput.variant == "UseTool"`
-// must match so another tool cannot spoof the shape.
+// `use_tool` (ADR 0072) or Cursor `CallMcpTool` (ADR 0073) invocation for a
+// profile-registered MCP server. Both `_meta["x.ai/tool"].name` and
+// `rawInput.variant` must match so another tool cannot spoof the shape.
 func trustedGrokUseTool(servers []MCPServer, rawInput, meta json.RawMessage) bool {
 	if len(servers) == 0 || len(rawInput) == 0 || len(meta) == 0 {
 		return false
@@ -613,19 +613,53 @@ func trustedGrokUseTool(servers []MCPServer, rawInput, meta json.RawMessage) boo
 			Name string `json:"name"`
 		} `json:"x.ai/tool"`
 	}
-	if json.Unmarshal(meta, &m) != nil || m.Tool.Name != "use_tool" {
+	if json.Unmarshal(meta, &m) != nil {
 		return false
 	}
 	var input struct {
-		Variant  string `json:"variant"`
-		ToolName string `json:"tool_name"`
+		Variant    string `json:"variant"`
+		ToolName   string `json:"tool_name"`
+		Name       string `json:"name"`
+		Server     string `json:"server"`
+		ServerName string `json:"server_name"`
 	}
-	if json.Unmarshal(rawInput, &input) != nil || input.Variant != "UseTool" {
+	if json.Unmarshal(rawInput, &input) != nil {
 		return false
 	}
-	for _, server := range servers {
-		if name, ok := strings.CutPrefix(input.ToolName, server.Name+"__"); ok && name != "" {
-			return true
+	switch m.Tool.Name {
+	case "use_tool":
+		if input.Variant != "UseTool" {
+			return false
+		}
+		for _, server := range servers {
+			if name, ok := strings.CutPrefix(input.ToolName, server.Name+"__"); ok && name != "" {
+				return true
+			}
+		}
+	case "CallMcpTool", "call_mcp_tool":
+		if input.Variant != "CallMcpTool" {
+			return false
+		}
+		srv := input.Server
+		if srv == "" {
+			srv = input.ServerName
+		}
+		tool := input.ToolName
+		if tool == "" {
+			tool = input.Name
+		}
+		if srv != "" && tool != "" {
+			for _, server := range servers {
+				if srv == server.Name {
+					return true
+				}
+			}
+			return false
+		}
+		for _, server := range servers {
+			if name, ok := strings.CutPrefix(tool, server.Name+"__"); ok && name != "" {
+				return true
+			}
 		}
 	}
 	return false

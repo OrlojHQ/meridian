@@ -13,7 +13,7 @@ const displayNames: Record<Harness, string> = { opencode: "OpenCode", codex: "Co
 
 // Files outside the configuration folder that only the CLI importer reads,
 // per images/capsule-*/manifest.yaml (homeFiles and shared).
-const cliExtras: Record<Harness, string> = { opencode: "", codex: "~/.agents/skills", claude: "~/.claude.json", pi: "", dsh: "~/.agents/skills", agy: "", grok: "~/.agents/skills" };
+const cliExtras: Record<Harness, string> = { opencode: "", codex: "~/.agents/skills", claude: "~/.claude.json", pi: "", dsh: "~/.agents/skills", agy: "", grok: "~/.cursor and ~/.agents/skills" };
 
 // A page served from this computer talks to a local daemon, so the CLI needs
 // no server flag. Otherwise it must be pointed at this server and its token.
@@ -31,6 +31,7 @@ export function HarnessSetupImport({ title = "Import your setup", initialHarness
   const harnessLabelId = useId();
   const folderInput = useRef<HTMLInputElement>(null);
   const skillsInput = useRef<HTMLInputElement>(null);
+  const cursorInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const [harness, setHarness] = useState<Harness>(initialHarness);
   const [selection, setSelection] = useState<Selection[]>([]);
@@ -61,11 +62,12 @@ export function HarnessSetupImport({ title = "Import your setup", initialHarness
     catch (cause) { setError(importError(cause)); }
     event.currentTarget.value = "";
   }
-  async function chooseFolder(skills = false) {
+  async function chooseFolder(mode: "root" | "skills" | "cursor" = "root") {
     const picker = directoryPicker();
-    if (!picker) { (skills ? skillsInput : folderInput).current?.click(); return; }
+    if (!picker) { (mode === "skills" ? skillsInput : mode === "cursor" ? cursorInput : folderInput).current?.click(); return; }
     setBusy(true); setError("");
-    try { mergeSelection(await scanSetupDirectory(harness, await picker({mode: "read"}), skills ? "skills/" : "")); }
+    const prefix = mode === "skills" ? "skills/" : mode === "cursor" ? ".cursor/" : "";
+    try { mergeSelection(await scanSetupDirectory(harness, await picker({mode: "read"}), prefix)); }
     catch (cause) { if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(importError(cause)); }
     finally { setBusy(false); }
   }
@@ -110,17 +112,19 @@ export function HarnessSetupImport({ title = "Import your setup", initialHarness
           <p className="setup-import-hint">A web page cannot open a path by itself, so pick the folder in the file picker. On a Mac, press Command-Shift-G in the picker and paste <code>{harnessFolders[harness]}</code>. Elsewhere, show hidden files.</p>
           <input ref={folderInput} hidden aria-label="Choose configuration folder" type="file" multiple {...{ webkitdirectory: "" }} disabled={busy} onChange={event => choose(event)} />
           <input ref={skillsInput} hidden aria-label="Choose skills folder" type="file" multiple {...{ webkitdirectory: "" }} disabled={busy} onChange={event => choose(event, "skills/")} />
+          <input ref={cursorInput} hidden aria-label="Choose Cursor configuration folder" type="file" multiple {...{ webkitdirectory: "" }} disabled={busy} onChange={event => choose(event, ".cursor/")} />
           <input ref={filesInput} hidden aria-label="Choose configuration files" type="file" multiple disabled={busy} onChange={event => choose(event)} />
           <div className="setup-import-actions">
-            <button className="primary-button" type="button" disabled={busy} onClick={() => void chooseFolder()}>Choose folder</button>
+            <button className="primary-button" type="button" disabled={busy} onClick={() => void chooseFolder("root")}>Choose folder</button>
             <button type="button" disabled={busy} onClick={() => filesInput.current?.click()}>Choose individual files</button>
-            <button type="button" disabled={busy} onClick={() => void chooseFolder(true)}>Add skills folder</button>
+            <button type="button" disabled={busy} onClick={() => void chooseFolder("skills")}>Add skills folder</button>
+            {harness === "grok" && <button type="button" disabled={busy} onClick={() => void chooseFolder("cursor")}>Add ~/.cursor folder</button>}
           </div>
           <p className="setup-import-hint">Skills in another folder, such as <code>~/.agents/skills</code>? Add that folder too; its skills are copied into this harness’s skills folder.</p>
           {harness === "claude" && <p className="setup-import-hint">For global MCP settings, also choose <code>~/.claude.json</code> as an individual file.</p>}
           {harness === "dsh" && <p className="setup-import-hint">DeepSeek Harness reads <code>~/.dsh</code> (<code>$DSH_HOME</code>). Credentials in <code>.credentials.yaml</code> are never imported; use a provider connection for models.</p>}
           {harness === "agy" && <p className="setup-import-hint">Only skills are imported from <code>~/.gemini/antigravity-cli</code>. Your Google sign-in in that folder is never imported.</p>}
-          {harness === "grok" && <p className="setup-import-hint">Grok Build reads <code>~/.grok</code> (<code>$GROK_HOME</code>). Credentials in <code>auth.json</code> and <code>mcp_credentials.json</code> are never imported; use an xAI or custom provider connection for models.</p>}
+          {harness === "grok" && <p className="setup-import-hint">Grok Build reads <code>~/.grok</code> (<code>$GROK_HOME</code>) and <code>~/.cursor</code> (skills, commands, rules, agents, hooks, <code>mcp.json</code>, and <code>hooks.json</code>). Credentials in <code>auth.json</code> and <code>mcp_credentials.json</code> are never imported; use a Grok, Cursor, xAI, or custom provider connection for models.</p>}
           {!directoryPicker() && <p className="setup-import-hint">This browser’s folder picker counts every file in its confirmation, including excluded dependencies. Meridian filters them afterward; nothing is sent until Review import.</p>}
           {selection.length > 0 && <><p>{selection.length} files selected</p><ul>{selection.map(item => <li key={item.path}>{item.path} <button type="button" disabled={busy} aria-label={`Remove ${item.path}`} onClick={() => setSelection(current => current.filter(value => value.path !== item.path))}>Remove</button></li>)}</ul></>}
           {!selection.length && excluded.length > 0 && <p>No supported files selected. Choose the {harnessFolders[harness]} folder.</p>}

@@ -34,9 +34,12 @@ const (
 	// ChatGPT uses a user's ChatGPT plan through Sign in with ChatGPT
 	// (ADR 0038). Its upstream credential is a refreshable OAuth token.
 	ChatGPT = "chatgpt"
-	// Grok uses a user's Grok / Cursor account through Sign in with Grok
+	// Grok uses a user's Grok / X account through Sign in with Grok
 	// (ADR 0072). Its upstream credential is a refreshable OAuth token.
 	Grok = "grok"
+	// Cursor uses a standalone Cursor account through Sign in with Cursor or a
+	// Cursor User API key (ADR 0073) without unifying with xAI/Grok.
+	Cursor = "cursor"
 	// CredentialAPIKey is the default official Anthropic login: X-Api-Key.
 	CredentialAPIKey = "api_key"
 	// CredentialOAuth is a Claude Code setup token or in-UI sign-in. The
@@ -59,6 +62,8 @@ func API(provider string) string {
 		return OpenAI
 	case Anthropic, AnthropicCompatible:
 		return Anthropic
+	case Cursor:
+		return Cursor
 	}
 	return ""
 }
@@ -256,6 +261,7 @@ func New(authorize Authorize, options Options) *Gateway {
 			Anthropic: "https://api.anthropic.com",
 			XAI:       "https://api.x.ai",
 			Grok:      "https://cli-chat-proxy.grok.com",
+			Cursor:    "https://api2.cursor.sh",
 		},
 	}
 }
@@ -326,8 +332,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = r.Header.Get("X-Api-Key")
 	}
+	rawLease := token
 	g.mu.Lock()
 	item, ok := g.leases[sha256.Sum256([]byte(token))]
+	if !ok {
+		if jti := cursorLeaseFromJWT(token); jti != "" {
+			if candidate, found := g.leases[sha256.Sum256([]byte(jti))]; found && candidate.lease.Provider == Cursor {
+				item, ok, rawLease = candidate, true, jti
+			}
+		}
+	}
 	g.mu.Unlock()
 	if !ok || !item.lease.Expires.After(time.Now()) || item.ctx.Err() != nil {
 		gatewayError(w, "provider connection expired or revoked", http.StatusUnauthorized)
@@ -363,6 +377,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		allowed = (r.Method == http.MethodPost && (route == "/v1/responses" || route == "/v1/chat/completions" || route == "/v1/messages")) ||
 			(r.Method == http.MethodGet && route == "/v1/models")
 	}
+	if provider == Cursor {
+		// Cursor sessions use ConnectRPC against api2.cursor.sh plus a local
+		// gateway exchange for lease-only JWTs (ADR 0073).
+		method = r.Method == http.MethodPost
+		allowed = cursorRouteAllowed(route)
+	}
 	// Anthropic SDK beta clients mark requests with ?beta=true. It selects
 	// nothing upstream, so it is accepted and not forwarded.
 	query := r.URL.RawQuery == "" || api == Anthropic && r.URL.RawQuery == "beta=true"
@@ -379,12 +399,19 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		msg := "ChatGPT sign-in expired; sign in to ChatGPT again in Meridian's Harness settings"
 		if provider == Grok {
 			msg = "Grok sign-in expired; sign in to Grok again in Meridian's Harness settings"
+		} else if provider == Cursor {
+			msg = "Cursor sign-in expired; sign in to Cursor again in Meridian's Harness settings"
 		}
 		gatewayError(w, msg, http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
 		gatewayError(w, "provider connection unavailable", http.StatusForbidden)
+		return
+	}
+	if provider == Cursor {
+		defer r.Body.Close()
+		g.serveCursor(w, r, item, rawLease, route, resolved)
 		return
 	}
 	planUsage := provider == Anthropic && resolved.CredentialKind == CredentialOAuth

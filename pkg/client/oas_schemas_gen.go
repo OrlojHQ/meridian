@@ -1382,6 +1382,9 @@ func (s *BuildInfo) SetDate(val string) {
 // CancelAntigravitySignInNoContent is response for CancelAntigravitySignIn operation.
 type CancelAntigravitySignInNoContent struct{}
 
+// CancelCursorSignInNoContent is response for CancelCursorSignIn operation.
+type CancelCursorSignInNoContent struct{}
+
 // CancelGitHubDeviceNoContent is response for CancelGitHubDevice operation.
 type CancelGitHubDeviceNoContent struct{}
 
@@ -5880,6 +5883,153 @@ func (s *CreateThreadRequest) SetIncludeProjectNotes(val OptBool) {
 type CreateThreadUnprocessableEntity ErrorEnvelope
 
 func (*CreateThreadUnprocessableEntity) createThreadRes() {}
+
+// Ref: #/components/schemas/CursorSignIn
+type CursorSignIn struct {
+	ID string `json:"id"`
+	// Standalone Cursor loginDeepControl page to open in the user's browser.
+	AuthorizationUrl string            `json:"authorizationUrl"`
+	ExpiresAt        time.Time         `json:"expiresAt"`
+	State            CursorSignInState `json:"state"`
+	ConnectionId     OptString         `json:"connectionId"`
+	// The signed-in Cursor account email or subject, once completed.
+	Account OptString `json:"account"`
+	Failure OptString `json:"failure"`
+}
+
+// GetID returns the value of ID.
+func (s *CursorSignIn) GetID() string {
+	return s.ID
+}
+
+// GetAuthorizationUrl returns the value of AuthorizationUrl.
+func (s *CursorSignIn) GetAuthorizationUrl() string {
+	return s.AuthorizationUrl
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *CursorSignIn) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetState returns the value of State.
+func (s *CursorSignIn) GetState() CursorSignInState {
+	return s.State
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *CursorSignIn) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// GetAccount returns the value of Account.
+func (s *CursorSignIn) GetAccount() OptString {
+	return s.Account
+}
+
+// GetFailure returns the value of Failure.
+func (s *CursorSignIn) GetFailure() OptString {
+	return s.Failure
+}
+
+// SetID sets the value of ID.
+func (s *CursorSignIn) SetID(val string) {
+	s.ID = val
+}
+
+// SetAuthorizationUrl sets the value of AuthorizationUrl.
+func (s *CursorSignIn) SetAuthorizationUrl(val string) {
+	s.AuthorizationUrl = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *CursorSignIn) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetState sets the value of State.
+func (s *CursorSignIn) SetState(val CursorSignInState) {
+	s.State = val
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *CursorSignIn) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+// SetAccount sets the value of Account.
+func (s *CursorSignIn) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetFailure sets the value of Failure.
+func (s *CursorSignIn) SetFailure(val OptString) {
+	s.Failure = val
+}
+
+// Ref: #/components/schemas/CursorSignInRequest
+type CursorSignInRequest struct {
+	// Existing Cursor connection to reauthorize; omit to create a new one.
+	ConnectionId OptString `json:"connectionId"`
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *CursorSignInRequest) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *CursorSignInRequest) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+type CursorSignInState string
+
+const (
+	CursorSignInStatePending   CursorSignInState = "pending"
+	CursorSignInStateCompleted CursorSignInState = "completed"
+	CursorSignInStateFailed    CursorSignInState = "failed"
+)
+
+// AllValues returns all CursorSignInState values.
+func (CursorSignInState) AllValues() []CursorSignInState {
+	return []CursorSignInState{
+		CursorSignInStatePending,
+		CursorSignInStateCompleted,
+		CursorSignInStateFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CursorSignInState) MarshalText() ([]byte, error) {
+	switch s {
+	case CursorSignInStatePending:
+		return []byte(s), nil
+	case CursorSignInStateCompleted:
+		return []byte(s), nil
+	case CursorSignInStateFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CursorSignInState) UnmarshalText(data []byte) error {
+	switch CursorSignInState(data) {
+	case CursorSignInStatePending:
+		*s = CursorSignInStatePending
+		return nil
+	case CursorSignInStateCompleted:
+		*s = CursorSignInStateCompleted
+		return nil
+	case CursorSignInStateFailed:
+		*s = CursorSignInStateFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/DecideCoordinationRequest
 type DecideCoordinationRequest struct {
@@ -17715,6 +17865,8 @@ type ProviderConnectionPage struct {
 	ChatgptAvailable OptBool `json:"chatgptAvailable"`
 	// Whether Sign in with Grok can create account connections on this installation (ADR 0072).
 	GrokAvailable OptBool `json:"grokAvailable"`
+	// Whether standalone Sign in with Cursor can create connections on this installation (ADR 0073).
+	CursorAvailable OptBool `json:"cursorAvailable"`
 	// Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
 	AntigravityAvailable OptBool `json:"antigravityAvailable"`
 }
@@ -17742,6 +17894,11 @@ func (s *ProviderConnectionPage) GetChatgptAvailable() OptBool {
 // GetGrokAvailable returns the value of GrokAvailable.
 func (s *ProviderConnectionPage) GetGrokAvailable() OptBool {
 	return s.GrokAvailable
+}
+
+// GetCursorAvailable returns the value of CursorAvailable.
+func (s *ProviderConnectionPage) GetCursorAvailable() OptBool {
+	return s.CursorAvailable
 }
 
 // GetAntigravityAvailable returns the value of AntigravityAvailable.
@@ -17772,6 +17929,11 @@ func (s *ProviderConnectionPage) SetChatgptAvailable(val OptBool) {
 // SetGrokAvailable sets the value of GrokAvailable.
 func (s *ProviderConnectionPage) SetGrokAvailable(val OptBool) {
 	s.GrokAvailable = val
+}
+
+// SetCursorAvailable sets the value of CursorAvailable.
+func (s *ProviderConnectionPage) SetCursorAvailable(val OptBool) {
+	s.CursorAvailable = val
 }
 
 // SetAntigravityAvailable sets the value of AntigravityAvailable.
@@ -17907,10 +18069,11 @@ func (s *ProviderConnectionRequest) SetRevoked(val OptBool) {
 // Openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible
 // use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created
 // only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in
-// user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only
-// rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR
-// 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only
-// rename and removal here.
+// user's Grok / X account (ADR 0072); it is created only by Sign in with Grok and accepts only rename
+// and revocation here. cursor uses a standalone Cursor account (Sign in with Cursor or Cursor User API
+// key, ADR 0073) without unifying with xAI/Grok. antigravity holds Antigravity CLI's own Google
+// sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection,
+// and accepts only rename and removal here.
 // Ref: #/components/schemas/ProviderConnectionType
 type ProviderConnectionType string
 
@@ -17919,6 +18082,7 @@ const (
 	ProviderConnectionTypeAnthropic           ProviderConnectionType = "anthropic"
 	ProviderConnectionTypeXai                 ProviderConnectionType = "xai"
 	ProviderConnectionTypeGrok                ProviderConnectionType = "grok"
+	ProviderConnectionTypeCursor              ProviderConnectionType = "cursor"
 	ProviderConnectionTypeOpenaiCompatible    ProviderConnectionType = "openai-compatible"
 	ProviderConnectionTypeAnthropicCompatible ProviderConnectionType = "anthropic-compatible"
 	ProviderConnectionTypeChatgpt             ProviderConnectionType = "chatgpt"
@@ -17932,6 +18096,7 @@ func (ProviderConnectionType) AllValues() []ProviderConnectionType {
 		ProviderConnectionTypeAnthropic,
 		ProviderConnectionTypeXai,
 		ProviderConnectionTypeGrok,
+		ProviderConnectionTypeCursor,
 		ProviderConnectionTypeOpenaiCompatible,
 		ProviderConnectionTypeAnthropicCompatible,
 		ProviderConnectionTypeChatgpt,
@@ -17949,6 +18114,8 @@ func (s ProviderConnectionType) MarshalText() ([]byte, error) {
 	case ProviderConnectionTypeXai:
 		return []byte(s), nil
 	case ProviderConnectionTypeGrok:
+		return []byte(s), nil
+	case ProviderConnectionTypeCursor:
 		return []byte(s), nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		return []byte(s), nil
@@ -17977,6 +18144,9 @@ func (s *ProviderConnectionType) UnmarshalText(data []byte) error {
 		return nil
 	case ProviderConnectionTypeGrok:
 		*s = ProviderConnectionTypeGrok
+		return nil
+	case ProviderConnectionTypeCursor:
+		*s = ProviderConnectionTypeCursor
 		return nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		*s = ProviderConnectionTypeOpenaiCompatible

@@ -2,6 +2,7 @@ package harnesssetup
 
 import (
 	"errors"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -53,6 +54,9 @@ func ReviewFiles(harness string, files []File) (Preview, error) {
 			// Only portable ~/ references are relocated; external paths are retained with warnings.
 			m, _ := LookupManifest(harness)
 			target := m.Root.Path
+			if dir := path.Dir(file.Path); dir != "." && !strings.HasPrefix(file.Path, m.Root.Path+"/") {
+				target = dir
+			}
 			relocated, err := RelocateConfig(harness, file.Path, file.Content, "/@meridian-browser-root", target)
 			if err != nil {
 				result.Issues = append(result.Issues, Issue{Path: file.Path, Reason: "Configuration could not be parsed"})

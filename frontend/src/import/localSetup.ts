@@ -14,6 +14,9 @@ const names: Record<Harness, string[]> = {
   agy: ["skills/"],
   grok: ["config.toml", "pager.toml", "lsp.json", "AGENTS.md", "skills/", "agents/"],
 };
+// Grok Build 2.0.6 [unified] also reads Cursor compatibility config from ~/.cursor
+// (skills, commands, rules, agents, hooks, mcp.json, hooks.json).
+const grokCursorNames = ["mcp.json", "hooks.json", "skills/", "commands/", "rules/", "agents/", "hooks/"];
 export function isImportableHarness(name: string): name is Harness {
   return Object.hasOwn(harnessFolders, name);
 }
@@ -34,16 +37,22 @@ export function selectLocalFiles(harness: Harness, files: File[], prefix = "") {
   const seen = new Set<string>();
   let bytes = 0;
   for (const file of files) {
-    const relative = prefix + (file.webkitRelativePath ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name);
+    const rawRelative = file.webkitRelativePath ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
+    const rootSegment = file.webkitRelativePath ? file.webkitRelativePath.split("/")[0] : "";
+    const cursorFolder = harness === "grok" && (prefix === ".cursor/" || (prefix === "" && rootSegment === ".cursor"));
+    const cursorFile = harness === "grok" && !file.webkitRelativePath && prefix === "" && (file.name === "mcp.json" || file.name === "hooks.json");
+    const relative = cursorFolder ? rawRelative : prefix + rawRelative;
     const parts = relative.split("/");
     const special = harness === "claude" && relative === ".claude.json";
-    const allowed = special || names[harness].some(name => name.endsWith("/") ? relative.startsWith(name) : relative === name);
+    const allowed = special || ((cursorFolder || cursorFile)
+      ? grokCursorNames.some(name => name.endsWith("/") ? relative.startsWith(name) : relative === name)
+      : names[harness].some(name => name.endsWith("/") ? relative.startsWith(name) : relative === name));
     const unsafe = !relative || relative.length > 1000 || /[\\\x00-\x1f\x7f]/.test(relative) || parts.some(part => {
       const name = part.toLowerCase();
       return ["", ".", "..", "auth.json", "mcp_credentials.json", "node_modules", ".git"].includes(name) || name.startsWith(".credentials") || name.startsWith(".env") || name.endsWith(".pem") || name.endsWith(".key");
     });
-    if (!allowed || unsafe) { excluded.push({ path: relative, reason: "Authentication, runtime state, or unsupported file; not uploaded" }); continue; }
-    const path = special ? ".claude.json" : `${roots[harness]}/${relative}`;
+    if (!allowed || unsafe) { excluded.push({ path: cursorFolder ? `.cursor/${relative}` : relative, reason: "Authentication, runtime state, or unsupported file; not uploaded" }); continue; }
+    const path = special ? ".claude.json" : (cursorFolder || cursorFile) ? `.cursor/${relative}` : `${roots[harness]}/${relative}`;
     if (seen.has(path)) throw new LocalSetupError(`More than one file maps to ${path}. Select each configuration file once.`);
     if (file.size > 128 * 1024) { excluded.push({ path: relative, reason: "File exceeds 128 KiB; not uploaded" }); continue; }
     seen.add(path); bytes += file.size;
@@ -72,24 +81,27 @@ export function directoryPicker() { return (window as FolderWindow).showDirector
 
 export async function scanSetupDirectory(harness: Harness, root: SetupDirectory, prefix = ""): Promise<{included: Selection[]; excluded: Exclusion[]}> {
   const included: Selection[] = [], excluded: Exclusion[] = [];
+  const cursorMode = harness === "grok" && (prefix === ".cursor/" || (prefix === "" && root.name === ".cursor"));
+  const selectPrefix = cursorMode ? ".cursor/" : "";
+  const initialPrefix = cursorMode ? "" : prefix;
   let entries = 0, bytes = 0;
-  async function walk(directory: SetupDirectory, prefix: string) {
+  async function walk(directory: SetupDirectory, currentPrefix: string) {
     for await (const entry of directory.values()) {
       if (++entries > 4096) throw new LocalSetupError("This folder has too many configuration entries. Select a smaller configuration folder.");
-      const relative = `${prefix}${entry.name}`;
+      const relative = `${currentPrefix}${entry.name}`;
       // Probe the existing allowlist before descending or requesting file contents.
       const probePath = entry.kind === "directory" ? `${relative}/__probe__` : relative;
       const probe = new File([], entry.name);
       Object.defineProperty(probe, "webkitRelativePath", {value: `${root.name}/${probePath}`});
-      const allowed = selectLocalFiles(harness, [probe]);
+      const allowed = selectLocalFiles(harness, [probe], selectPrefix);
       if (!allowed.included.length) {
-        excluded.push({path: relative, reason: entry.kind === "directory" ? "Unsupported or dependency folder skipped without scanning its contents" : "Authentication, runtime state, or unsupported file; not read"});
+        excluded.push({path: cursorMode ? `.cursor/${relative}` : relative, reason: entry.kind === "directory" ? "Unsupported or dependency folder skipped without scanning its contents" : "Authentication, runtime state, or unsupported file; not read"});
         continue;
       }
       if (entry.kind === "directory") { await walk(entry, `${relative}/`); continue; }
       const file = await entry.getFile();
       Object.defineProperty(file, "webkitRelativePath", {value: `${root.name}/${relative}`});
-      const selected = selectLocalFiles(harness, [file]);
+      const selected = selectLocalFiles(harness, [file], selectPrefix);
       excluded.push(...selected.excluded);
       for (const item of selected.included) {
         bytes += item.file.size;
@@ -98,6 +110,6 @@ export async function scanSetupDirectory(harness: Harness, root: SetupDirectory,
       }
     }
   }
-  await walk(root, prefix);
+  await walk(root, initialPrefix);
   return {included, excluded};
 }

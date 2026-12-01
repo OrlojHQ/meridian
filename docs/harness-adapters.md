@@ -321,9 +321,24 @@ tools via `use_tool` with structured `toolCall._meta["x.ai/tool"].name ==
 `--mcp-server` server and relays all other permission prompts (ADR 0063,
 ADR 0072).
 
-`grok` supports four provider connection types through the provider gateway,
+`grok` supports five provider connection types through the provider gateway,
 keeping upstream API keys and OAuth2 refresh tokens off the Capsule:
 
+- `cursor` (Sign in with Cursor or Cursor API key against `https://api2.cursor.sh`,
+  ADR 0073): keeps standalone Cursor subscriptions (including legacy Cursor Pro
+  and Ultra plans) separate from xAI/Grok accounts without triggering account
+  unification. `meridiand` runs PKCE browser polling against
+  `https://cursor.com/loginDeepControl` + `POST https://api2.cursor.sh/auth/poll`
+  (or exchanges a Cursor dashboard API key via `POST /auth/exchange_user_api_key`),
+  seals and single-flight refreshes the credential, handles
+  `POST /auth/exchange_user_api_key` locally to issue lease-only JWTs, and
+  forwards only allowlisted inference, agent, repository, and read-only
+  `GetMe`/`GetTeams` ConnectRPC calls to `https://api2.cursor.sh`. `capsuled`
+  sets `GROK_AGENT_HOST_BACKEND=1`, `CURSOR_API_KEY` to the revocable gateway
+  lease, and `CURSOR_API_ENDPOINT` / `CURSOR_BACKEND_URL` / `CURSOR_API_BASE_URL`
+  to `<gateway URL>`, removes any stale `.grok/auth.json`, and disables
+  `auto_update` and `remote_fetch`. Sign in from **Settings → Provider
+  connections** or with `meridian harness connect cursor`;
 - `grok` (Sign in with Grok, RFC 8628 device-code OAuth2 against
   `https://auth.x.ai`, ADR 0072): `meridiand` keeps the rotating single-use
   refresh token encrypted in the connection envelope, serializes refreshes per

@@ -65,7 +65,7 @@ var (
 	manifestName = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
 	manifestEnv  = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	// providerTypes are the provider connection types Meridian stores.
-	providerTypes = []string{"anthropic", "anthropic-compatible", "antigravity", "chatgpt", "grok", "openai", "openai-compatible", "xai"}
+	providerTypes = []string{"anthropic", "anthropic-compatible", "antigravity", "chatgpt", "cursor", "grok", "openai", "openai-compatible", "xai"}
 )
 
 type manifestSet struct {
@@ -194,8 +194,8 @@ func (m Manifest) validate() error {
 		}
 	}
 	for _, p := range m.HomeFiles {
-		if strings.Contains(p, "/") || !homePath(p) || !configExtension(p) || p == m.Root.Path {
-			return fmt.Errorf("home file %q must be a configuration file directly in the home", p)
+		if !homePath(p) || !configExtension(p) || p == m.Root.Path || strings.HasPrefix(p, m.Root.Path+"/") || strings.HasPrefix(m.Root.Path, p+"/") {
+			return fmt.Errorf("home file %q must be a configuration file outside the root", p)
 		}
 	}
 	for _, p := range m.Shared {

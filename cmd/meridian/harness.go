@@ -216,7 +216,7 @@ func newHarnessConnectCommand(config *cliConfig) *cobra.Command {
 	var name, id, baseURL, model string
 	var efforts []string
 	var expected int64
-	cmd := &cobra.Command{Use: "connect chatgpt|grok|openai|anthropic|xai|openai-compatible|anthropic-compatible", Short: "Sign in with ChatGPT or Grok, or save a reusable API or self-hosted endpoint connection", Long: `Save a reusable provider connection for Capsule harnesses.
+	cmd := &cobra.Command{Use: "connect chatgpt|grok|cursor|openai|anthropic|xai|openai-compatible|anthropic-compatible", Short: "Sign in with ChatGPT, Grok, or Cursor, or save a reusable API or self-hosted endpoint connection", Long: `Save a reusable provider connection for Capsule harnesses.
 
 chatgpt signs in with your ChatGPT account once so Codex uses your plan in
 every Capsule without signing in again. Open the printed page in a browser on
@@ -224,12 +224,19 @@ this computer. Meridian's daemon keeps the login encrypted; Capsules and this
 command never receive the token. Pass --id to sign an existing ChatGPT
 connection in again.
 
-grok signs in with your Grok / Cursor account once via device-code OAuth2 so
+grok signs in with your Grok / X account once via device-code OAuth2 so
 Grok Build uses your plan in every Capsule without signing in again. Open the
 printed verification link in any browser and confirm the printed code.
 Meridian's daemon keeps the rotating refresh token encrypted and gives Capsules
 only a short-lived gateway lease. Pass --id to sign an existing Grok connection
 in again.
+
+cursor connects a standalone Cursor account (without unifying with xAI/Grok) so
+Grok Build uses your Cursor plan and model catalog in every Capsule. Run
+without --stdin to sign in with your browser, or pass --stdin to save a Cursor
+User API key. Meridian's daemon keeps the credentials encrypted and gives
+Capsules only a short-lived gateway lease. Pass --id to reauthorize or replace
+an existing Cursor connection.
 
 openai, anthropic, and xai use the official APIs. openai-compatible (vLLM,
 Ollama, LM Studio, SGLang, LiteLLM) and anthropic-compatible (LiteLLM and
@@ -245,6 +252,8 @@ Capsule.
 Keys are read only from stdin. Pass --no-api-key for a custom endpoint that
 needs no authentication.`, Example: `  meridian harness connect chatgpt
   meridian harness connect grok
+  meridian harness connect cursor
+  meridian harness connect cursor --stdin < cursor-key.txt
   meridian harness connect openai --stdin < key.txt
   meridian harness connect anthropic --stdin < key.txt
   meridian harness connect xai --stdin < key.txt
@@ -277,9 +286,19 @@ needs no authentication.`, Example: `  meridian harness connect chatgpt
 			}
 			return connectGrok(cmd.Context(), config, api, id)
 		}
+		if provider == "cursor" && !stdin {
+			if noKey || oauth || baseURL != "" || model != "" || allowPrivateHTTP || len(efforts) != 0 || name != "" || expected != 0 {
+				return errors.New("cursor sign-in takes no endpoint, name, or version flags; pass --id to sign in again, or --stdin to save a Cursor API key")
+			}
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			return connectCursor(cmd.Context(), config, api, id)
+		}
 		custom := provider == "openai-compatible" || provider == "anthropic-compatible"
-		if !custom && provider != "openai" && provider != "anthropic" && provider != "xai" {
-			return errors.New("supported providers: chatgpt, grok, openai, anthropic, xai, openai-compatible, anthropic-compatible")
+		if !custom && provider != "openai" && provider != "anthropic" && provider != "xai" && provider != "cursor" {
+			return errors.New("supported providers: chatgpt, grok, cursor, openai, anthropic, xai, openai-compatible, anthropic-compatible")
 		}
 		if oauth && provider != "anthropic" {
 			return errors.New("--oauth applies only to anthropic")
