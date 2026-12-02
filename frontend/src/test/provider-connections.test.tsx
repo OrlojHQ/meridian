@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { ProviderConnection } from "../api/generated/types.gen";
-import { ProviderConnections, connectionKind, connectionStatus, defaultConnectionOptions } from "../components/ProviderConnections";
+import { ProviderConnections, connectionKind, connectionStatus, defaultConnectionOptions, preferredConnectionId } from "../components/ProviderConnections";
 
 const createdAt = "2026-11-09T00:00:00Z";
 const connection = (patch: Partial<ProviderConnection> & Pick<ProviderConnection, "id" | "provider" | "name">): ProviderConnection => ({
@@ -112,6 +112,26 @@ it("describes connections in words", () => {
   expect(connectionKind(connection({ id: "c", provider: "chatgpt", name: "c", account: "dev@example.com" }))).toBe("ChatGPT plan · dev@example.com");
   expect(connectionStatus(connection({ id: "c", provider: "chatgpt", name: "c", needsSignIn: true }))).toEqual({ label: "Sign-in expired", tone: "warn" });
   expect(connectionStatus(connection({ id: "o", provider: "openai", name: "o" }))).toEqual({ label: "Saved", tone: "ok" });
+});
+
+it("uses a profile default when several connections can serve the harness", () => {
+  const cursor = connection({ id: "cursor", provider: "cursor", name: "Cursor", credentialKind: "oauth" });
+  const key = connection({ id: "key", provider: "cursor", name: "Cursor key" });
+  const expired = connection({ id: "old", provider: "cursor", name: "Old", needsSignIn: true });
+  const available = [cursor, key, expired];
+  // A Project grant wins over the profile default.
+  expect(preferredConnectionId(undefined, true, "cursor", available, "key")).toBe("cursor");
+  // The default is used when it can still serve a turn.
+  expect(preferredConnectionId(undefined, true, "", available, "key")).toBe("key");
+  expect(preferredConnectionId(undefined, true, "", available, "cursor")).toBe("cursor");
+  // An expired default is not a connection, and neither is an unknown id.
+  expect(preferredConnectionId(undefined, true, "", available, "old")).toBe("");
+  expect(preferredConnectionId(undefined, true, "", available, "missing")).toBe("");
+  // One usable connection is still selected with no default and no grant.
+  expect(preferredConnectionId(undefined, true, "", [key, expired])).toBe("key");
+  // An explicit choice and an unloaded grant are unchanged.
+  expect(preferredConnectionId("key", true, "cursor", available, "cursor")).toBe("key");
+  expect(preferredConnectionId(undefined, false, "", available, "key")).toBe("");
 });
 
 it("offers default connections with what each one is", () => {

@@ -35,12 +35,17 @@ export function connectionSupports(harness:string,item:ProviderConnection){
  }
 }
 
-// A ChatGPT sign-in that needs to be repeated cannot serve a turn.
-export function preferredConnectionId(chosen: string | undefined, grantLoaded: boolean, granted: string | undefined, available: ProviderConnection[]) {
+// preferredConnectionId is the connection a new Thread would use. An explicit
+// choice wins, then the Project grant, then the profile default when that
+// connection can still serve a turn, then the only usable connection. A
+// default is a suggestion: the launcher grants it when the operator starts
+// the Capsule (ADR 0049). A sign-in that needs to be repeated cannot serve a turn.
+export function preferredConnectionId(chosen: string | undefined, grantLoaded: boolean, granted: string | undefined, available: ProviderConnection[], fallback?: string) {
  if (chosen !== undefined) return chosen;
  if (!grantLoaded) return "";
  if (granted && available.some(item => item.id === granted)) return granted;
  const usable = available.filter(item => !item.needsSignIn);
+ if (fallback && usable.some(item => item.id === fallback)) return fallback;
  return usable.length === 1 ? usable[0].id : "";
 }
 

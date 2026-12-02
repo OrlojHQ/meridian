@@ -289,6 +289,171 @@ describe("New Capsule dialog", () => {
     expect(onProjectChange).toHaveBeenCalledWith("project-old");
   });
 
+  it("starts a Grok Build Thread from a Cursor default when another connection is usable", async () => {
+    const grok = { name: "grok", imageReference: "example.test/grok:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [grok] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [grok] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
+          account: "dev@example.com", revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "cursor-key", name: "Cursor key", provider: "cursor",
+          account: "dev@example.com", revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+      ],
+    });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: { grok: "cursor-key" }, setups: [], resourceVersion: 1,
+    });
+    const grant = vi.spyOn(api, "grantConnection").mockResolvedValue({ connectionId: "cursor-key" });
+    const spawn = vi.spyOn(api, "createProjectThread").mockResolvedValue({
+      id: "intent-1", projectId: project.id, capsuleId: capsule.id, capsuleName: "new-task", threadId: "thread-1",
+      runId: "run-1", messageId: "message-1", harness: "grok", state: "provisioning",
+      createdAt: project.createdAt, updatedAt: project.updatedAt, resourceVersion: 1,
+    });
+    renderDialog();
+
+    expect(await screen.findByRole("combobox", { name: "Harness" })).toHaveTextContent("Grok Build");
+    const start = await screen.findByRole("button", { name: "Start" });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(screen.queryByRole("link", { name: "Connect a provider" })).not.toBeInTheDocument();
+    await userEvent.click(start);
+    expect(await screen.findByText("Capsule opened")).toBeInTheDocument();
+    expect(grant).toHaveBeenCalledWith(project.id, "grok", "cursor-key");
+    expect(spawn).toHaveBeenCalledWith(project.id, "grok", "", undefined, undefined);
+  });
+
+  it("starts a Grok Build Thread from a Cursor sign-in default ahead of another provider", async () => {
+    const grok = { name: "grok", imageReference: "example.test/grok:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [grok] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [grok] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "xai-key", name: "xAI", provider: "xai",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+      ],
+    });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: { grok: "cursor-account" }, setups: [], resourceVersion: 1,
+    });
+    const grant = vi.spyOn(api, "grantConnection").mockResolvedValue({ connectionId: "cursor-account" });
+    vi.spyOn(api, "createProjectThread").mockResolvedValue({
+      id: "intent-1", projectId: project.id, capsuleId: capsule.id, capsuleName: "new-task", threadId: "thread-1",
+      runId: "run-1", messageId: "message-1", harness: "grok", state: "provisioning",
+      createdAt: project.createdAt, updatedAt: project.updatedAt, resourceVersion: 1,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByText("Capsule opened")).toBeInTheDocument();
+    expect(grant).toHaveBeenCalledWith(project.id, "grok", "cursor-account");
+  });
+
+  it("keeps Grok Build Thread mode closed when several connections have no default or grant", async () => {
+    const grok = { name: "grok", imageReference: "example.test/grok:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [grok] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [grok] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "xai-key", name: "xAI", provider: "xai",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+      ],
+    });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: {}, setups: [], resourceVersion: 0,
+    });
+    renderDialog();
+
+    const start = await screen.findByRole("button", { name: "Start" });
+    await waitFor(() => expect(start).toHaveAccessibleDescription(/Thread mode needs a provider connection/));
+    expect(start).toBeDisabled();
+  });
+
+  it("does not treat a Cursor connection as a provider for another harness", async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "cursor-key", name: "Cursor key", provider: "cursor",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+      ],
+    });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: { opencode: "cursor-account", grok: "cursor-account" }, setups: [], resourceVersion: 1,
+    });
+    renderDialog();
+
+    const start = await screen.findByRole("button", { name: "Start" });
+    await waitFor(() => expect(start).toHaveAccessibleDescription(/Thread mode needs a provider connection/));
+    expect(start).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Harness" })).toHaveTextContent("OpenCode");
+  });
+
+  it("keeps a Project grant ahead of the profile default", async () => {
+    const grok = { name: "grok", imageReference: "example.test/grok:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [grok] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [grok] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "xai-key", name: "xAI", provider: "xai",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+      ],
+    });
+    vi.mocked(api.projectConnection).mockResolvedValue({ connectionId: "xai-key" });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: { grok: "cursor-account" }, setups: [], resourceVersion: 1,
+    });
+    const grant = vi.spyOn(api, "grantConnection");
+    const spawn = vi.spyOn(api, "createProjectThread").mockResolvedValue({
+      id: "intent-1", projectId: project.id, capsuleId: capsule.id, capsuleName: "new-task", threadId: "thread-1",
+      runId: "run-1", messageId: "message-1", harness: "grok", state: "provisioning",
+      createdAt: project.createdAt, updatedAt: project.updatedAt, resourceVersion: 1,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByText("Capsule opened")).toBeInTheDocument();
+    expect(grant).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledWith(project.id, "grok", "", undefined, undefined);
+  });
+
   it("allows a terminal-only harness without a provider even when Thread is the initial preference", async () => {
     vi.mocked(api.capabilities).mockResolvedValue({
       ...capabilities,

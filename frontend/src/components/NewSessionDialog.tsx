@@ -15,6 +15,7 @@ import {
   connectionSupports,
   preferredConnectionId,
 } from "./ProviderConnections";
+import { profileQuery } from "./WorkstationProfile";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { HarnessMark } from "./ui/HarnessMark";
@@ -352,14 +353,26 @@ export function NewSessionDialog({
     connections.data?.items.filter(
       (item) => !item.revoked && connectionSupports(harnessId, item),
     ) ?? [];
+  const usable = available.filter((item) => !item.needsSignIn);
+  const grantLoaded = grant.isSuccess || grant.isError;
+  const grantedId = grant.data?.connectionId;
+  const grantMatches = Boolean(grantedId && available.some((item) => item.id === grantedId));
+  // With several usable connections and no Project grant, the profile
+  // default is what makes Thread mode eligible. One connection, or an
+  // existing grant, does not need it.
+  const needsDefault =
+    activeMode === "thread" && connectable && grantLoaded && !grantMatches && usable.length > 1;
+  const profile = useQuery({ ...profileQuery, enabled: needsDefault });
+  const waitingForDefault = needsDefault && !profile.isSuccess && !profile.isError;
+  const fallback = profile.isSuccess ? profile.data.defaultConnections[harnessId] : undefined;
   const selectedConnection = preferredConnectionId(
     connection,
-    grant.isSuccess || grant.isError,
-    grant.data?.connectionId,
+    grantLoaded,
+    grantedId,
     available,
+    waitingForDefault ? undefined : fallback,
   );
-  const usable = available.filter((item) => !item.needsSignIn);
-  const blocked = activeMode === "thread" && connectable &&
+  const blocked = activeMode === "thread" && connectable && !waitingForDefault &&
     !usable.some((item) => item.id === selectedConnection);
 
   const start = useMutation({
@@ -645,7 +658,8 @@ export function NewSessionDialog({
               !harnessId ||
               blocked ||
               connections.isPending ||
-              grant.isPending
+              grant.isPending ||
+              waitingForDefault
             }
           >
             {start.isPending ? "Starting…" : "Start"}
