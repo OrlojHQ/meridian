@@ -7,6 +7,18 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A Grok Build Thread starts when Cursor is the default connection. The New
+  Capsule dialog only treated a connection as usable when the Project had
+  already granted it, or when the harness had exactly one usable connection.
+  Grok Build with a Cursor connection plus another connection (the harness
+  settings line "2 provider connections") left Thread mode disabled even
+  though the default connection was Cursor. The dialog now preselects that
+  default, and starting the Capsule grants it to the Project. A Cursor
+  browser sign-in and a Cursor API key both count. A Project grant still
+  wins, and other harness and provider pairings are unchanged.
+
 ## [0.26.1] - 2026-12-02
 
 ### Fixed

@@ -242,3 +242,93 @@ func TestCursorAPIKeyCreateAndRefresh(t *testing.T) {
 		t.Fatalf("refreshCount = %d, want 2 (initial exchange + refresh)", f.refreshCount)
 	}
 }
+
+// TestCursorConnectionEnablesGrokThread is the server check behind Grok Build
+// Thread mode. A Cursor browser sign-in and a Cursor API key can both be
+// granted to grok and are delivered as a gateway lease. Other harnesses still
+// reject cursor, and grok still rejects an OpenAI connection.
+func TestCursorConnectionEnablesGrokThread(t *testing.T) {
+	s, f, _ := newCursorTestService(t)
+	ctx := operatorContext()
+	project, err := s.CreateProject(ctx, "project", "project-cursor-grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := s.StartCursorSignIn(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var signedIn CursorSignIn
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		signedIn, err = s.CursorSignInStatus(ctx, started.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if signedIn.State == CursorSignInCompleted {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if signedIn.State != CursorSignInCompleted || signedIn.ConnectionID == "" {
+		t.Fatalf("sign-in did not complete: %+v", signedIn)
+	}
+	apiKey, err := s.PutProviderConnection(ctx, "", ConnectionInput{
+		Name: "Cursor Key", Provider: providergateway.Cursor, APIKey: f.validAPIKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apiKey.CredentialKind != "" || apiKey.Provider != providergateway.Cursor {
+		t.Fatalf("api key connection = %+v", apiKey)
+	}
+
+	for _, harness := range []string{"claude", "codex", "opencode", "pi", "dsh", "agy"} {
+		for _, id := range []string{signedIn.ConnectionID, apiKey.ID} {
+			if err := s.GrantProviderConnection(ctx, project.ID, harness, id); !errors.Is(err, domain.ErrInvalid) {
+				t.Errorf("%s accepted cursor connection %s: %v", harness, id, err)
+			}
+		}
+	}
+
+	capsule := domain.Capsule{ID: "capsule-grok", ProjectID: project.ID, State: domain.CapsuleReady}
+	for _, id := range []string{signedIn.ConnectionID, apiKey.ID} {
+		if err := s.GrantProviderConnection(ctx, project.ID, "grok", id); err != nil {
+			t.Fatalf("grant %s to grok: %v", id, err)
+		}
+		for _, harness := range []string{"grok", "grok-structured"} {
+			runtime, err := s.runtimeProviderConnection(ctx, capsule, harness)
+			if err != nil {
+				t.Fatalf("runtime %s: %v", harness, err)
+			}
+			if runtime.Provider != providergateway.Cursor ||
+				runtime.URL != "https://meridian.example/provider-gateway/cursor" ||
+				len(runtime.Token) != 64 || strings.Contains(runtime.Token, f.validAPIKey) {
+				t.Fatalf("runtime %s = %+v", harness, runtime)
+			}
+		}
+	}
+
+	xai, err := s.PutProviderConnection(ctx, "", ConnectionInput{
+		Name: "xAI", Provider: providergateway.XAI, APIKey: "xai-test-key-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GrantProviderConnection(ctx, project.ID, "grok", xai.ID); err != nil {
+		t.Fatalf("xai grant: %v", err)
+	}
+	runtime, err := s.runtimeProviderConnection(ctx, capsule, "grok")
+	if err != nil || runtime.Provider != providergateway.XAI || !strings.HasSuffix(runtime.URL, "/xai") {
+		t.Fatalf("xai runtime = %+v %v", runtime, err)
+	}
+	openai, err := s.PutProviderConnection(ctx, "", ConnectionInput{
+		Name: "OpenAI", Provider: providergateway.OpenAI, APIKey: "sk-test-openai-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GrantProviderConnection(ctx, project.ID, "grok", openai.ID); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("grok accepted openai: %v", err)
+	}
+}
