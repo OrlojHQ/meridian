@@ -7,6 +7,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-02
+
 ### Fixed
 
 - **Grok Build turns through a Cursor connection no longer fail after 15
@@ -14,7 +16,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   listener's 15-second read deadline, so every Grok Build turn on a Cursor
   connection failed with `missing EndStreamResponse`. A streaming Cursor
   call now runs full duplex and is bounded at 10 minutes. Other gateway
-  calls keep the short read deadline.
+  calls keep the short read deadline
+  ([#336](https://github.com/OrlojHQ/meridian/pull/336)).
 
 ## [0.26.0] - 2026-12-01
 
@@ -2606,7 +2609,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...HEAD
+[0.26.1]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...v0.24.1
