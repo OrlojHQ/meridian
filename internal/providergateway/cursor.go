@@ -14,6 +14,10 @@ import (
 
 const cursorExchangeRoute = "/auth/exchange_user_api_key"
 
+// cursorRequestTimeout bounds one Cursor call, including a bidirectional
+// ConnectRPC stream such as AgentService/Run.
+const cursorRequestTimeout = 10 * time.Minute
+
 // cursorAllowedHeaders are the ConnectRPC, gRPC, and Cursor client metadata
 // headers forwarded to api2.cursor.sh. Authorization is always replaced by the
 // daemon-held upstream access token.
@@ -167,7 +171,19 @@ func (g *Gateway) serveCursor(w http.ResponseWriter, r *http.Request, item entry
 	streaming := cursorStreamingContentType(ct) || r.ContentLength < 0
 
 	var buffered []byte
-	if !streaming {
+	if streaming {
+		// A streaming call keeps its request body open while responses
+		// flow back. The listener's short read deadline would cut it, so
+		// this authorized call gets the same bound as its context. Full
+		// duplex stops HTTP/1 from draining the open request body before
+		// the first response write, which would stall the stream.
+		// HTTP/2 is already full duplex and reports ErrNotSupported.
+		controller := http.NewResponseController(w)
+		deadline := time.Now().Add(cursorRequestTimeout)
+		_ = controller.SetReadDeadline(deadline)
+		_ = controller.SetWriteDeadline(deadline)
+		_ = controller.EnableFullDuplex()
+	} else {
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 		var err error
 		buffered, err = io.ReadAll(r.Body)
@@ -177,7 +193,7 @@ func (g *Gateway) serveCursor(w http.ResponseWriter, r *http.Request, item entry
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), cursorRequestTimeout)
 	defer cancel()
 	stop := context.AfterFunc(item.ctx, cancel)
 	defer stop()

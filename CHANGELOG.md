@@ -7,6 +7,15 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Grok Build turns through a Cursor connection no longer fail after 15
+  seconds.** The provider gateway cut Cursor's streaming model calls at the
+  listener's 15-second read deadline, so every Grok Build turn on a Cursor
+  connection failed with `missing EndStreamResponse`. A streaming Cursor
+  call now runs full duplex and is bounded at 10 minutes. Other gateway
+  calls keep the short read deadline.
+
 ## [0.26.0] - 2026-12-01
 
 ### Added
