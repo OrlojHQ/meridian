@@ -10,11 +10,54 @@ permissions:
   contents: read
 
 # Not a required check. A failure here does not fail "Build, test, and lint".
+# The macOS bundle runs only when desktop or shared frontend paths change.
+# "Build desktop (macOS)" still runs on every pull request and reports success
+# when that bundle was skipped, so a branch protection rule for that name does
+# not see a missing check. The release workflow still builds macOS for every
+# stable tag. A Go-only change can break the macOS bundle and will not be
+# caught here; the Linux desktop job and the tag workflow still build it.
 concurrency:
   group: desktop-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect desktop changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.classify.outputs.desktop }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+
+      # An unknown base builds. Deletions under the watched paths are included
+      # in the name list, so they build too.
+      - name: Classify changed files
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "pull_request" ]]; then base="$PR_BASE"; else base="$PUSH_BEFORE"; fi
+          desktop=true
+          if [[ -n "$base" && ! "$base" =~ ^0+$ ]] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            desktop=false
+            while IFS= read -r path; do
+              case "$path" in
+                desktop/*|frontend/*|internal/webui/*|scripts/release-desktop.sh|.github/workflows/desktop.yml)
+                  desktop=true
+                  ;;
+              esac
+            done <<<"$(git diff --name-only --no-renames "$base" HEAD)"
+          fi
+          echo "desktop=$desktop" >>"$GITHUB_OUTPUT"
+          echo "Run macOS desktop build: $desktop"
+
   linux:
     name: Build desktop (Linux)
     runs-on: ubuntu-latest
@@ -123,7 +166,9 @@ jobs:
           grep -q 'meridian-desktop-gateway' "${RUNNER_TEMP}/deb-files.txt"
 
   macos:
-    name: Build desktop (macOS)
+    name: Build desktop bundle (macOS)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-latest
     timeout-minutes: 50
     steps:
@@ -157,3 +202,31 @@ jobs:
         env:
           VERSION: 0.0.0
         run: scripts/release-desktop.sh macos-universal
+
+  macos-status:
+    name: Build desktop (macOS)
+    needs: [changes, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report macOS desktop build
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DESKTOP: ${{ needs.changes.outputs.desktop }}
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=$CHANGES desktop=$DESKTOP macos=$MACOS"
+          if [[ "$CHANGES" != "success" ]]; then
+            echo "::error::Detect desktop changes did not succeed"
+            exit 1
+          fi
+          if [[ "$DESKTOP" != "true" ]]; then
+            echo "No desktop or shared frontend changes. The macOS build was skipped."
+            exit 0
+          fi
+          if [[ "$MACOS" != "success" ]]; then
+            echo "::error::The macOS desktop build did not succeed"
+            exit 1
+          fi

@@ -2,8 +2,8 @@ name: release-retry
 
 # The release workflow's macOS desktop job is sometimes cancelled before a
 # hosted runner accepts it: no runner name, no steps, and an annotation that
-# the job was not acquired. The same miss cancels "Build desktop (macOS)" on
-# pull requests. The release run can also fail while pushing an image or
+# the job was not acquired. The same miss cancels "Build desktop bundle (macOS)"
+# on pull requests. The release run can also fail while pushing an image or
 # downloading a tool, after the command has already been retried in the job.
 #
 # This reruns the failed jobs in those cases. Rerunning failed jobs also
@@ -71,7 +71,11 @@ jobs:
               ;;
             .github/workflows/desktop.yml)
               RETRY_TRANSIENT=0
-              MACOS_JOB_NAME="Build desktop (macOS)"
+              MACOS_JOB_NAME="Build desktop bundle (macOS)"
+              # The status job mirrors the bundle result and keeps the old check
+              # name. Its failure is not a separate reason to skip the rerun.
+              IGNORED_FAILURE_JOBS="Build desktop (macOS)"
+              export IGNORED_FAILURE_JOBS
               ;;
             *)
               echo "Skip: triggering workflow is ${WORKFLOW_PATH}."
