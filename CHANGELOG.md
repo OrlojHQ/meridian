@@ -7,6 +7,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-02
+
 ### Fixed
 
 - A Grok Build Thread starts when Cursor is the default connection. The New
@@ -17,7 +19,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   though the default connection was Cursor. The dialog now preselects that
   default, and starting the Capsule grants it to the Project. A Cursor
   browser sign-in and a Cursor API key both count. A Project grant still
-  wins, and other harness and provider pairings are unchanged.
+  wins, and other harness and provider pairings are unchanged
+  ([#338](https://github.com/OrlojHQ/meridian/pull/338)).
 
 ## [0.26.1] - 2026-12-02
 
@@ -2621,7 +2624,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...HEAD
+[0.26.2]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...v0.25.0
