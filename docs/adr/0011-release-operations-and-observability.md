@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-08-24
+- Updated: 2026-12-02. A stable tag is published by the release workflow after every job succeeds.
 
 ## Context
 
@@ -39,7 +40,11 @@ requires explicit confirmation before deleting only unreachable blobs.
 Release artifacts are reproducible CGO-free Linux/macOS binaries where
 supported, SHA-256 checksums, SPDX SBOMs, and non-root OCI images. Tag-only CI
 creates a draft release, GitHub provenance, and keyless Sigstore signatures.
-No local process claims signing or publication success.
+When every job has succeeded for a stable tag, and the tag matches the chart
+appVersion and the changelog section, that same workflow publishes the draft
+as the latest release and updates the Homebrew tap. A prerelease tag, or any
+failed job, leaves the draft unpublished. No local process claims signing or
+publication success.
 
 ## Consequences
 

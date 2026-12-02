@@ -73,13 +73,12 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: ./.github/actions/setup-go
         with:
           go-version: "1.26.11"
-          cache: true
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: ./.github/actions/setup-bun
         with:
           bun-version: "1.3.0"
 
@@ -145,10 +144,9 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: ./.github/actions/setup-go
         with:
           go-version: "1.26.11"
-          cache: true
 
       # Each test database is a copy of one migrated template (internal/
       # store/sqlite/test_template.go), so race instrumentation no longer
@@ -168,17 +166,15 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: ./.github/actions/setup-go
         with:
           go-version: "1.26.11"
-          cache: true
+
+      - name: Install pinned GoReleaser
+        uses: ./.github/actions/install-goreleaser
 
       - name: Validate snapshot release
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
-        with:
-          distribution: goreleaser
-          version: v2.17.0
-          args: release --snapshot --clean --skip=docker --skip=sbom
+        run: goreleaser release --snapshot --clean --skip=docker --skip=sbom
 
   build-test-lint:
     name: Build, test, and lint

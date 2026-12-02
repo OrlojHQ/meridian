@@ -32,13 +32,16 @@ No step in this checklist authorizes a release from an unreviewed working tree.
       cleanup, and uninstall on disposable infrastructure.
 - [ ] Confirm hosted hostile multi-tenancy remains explicitly unsupported
       pending external security review and a validated hardened runtime.
-- [ ] Wait for the `release` workflow's desktop jobs and "Publish desktop
-      update manifest and checksums" to finish before publishing. The
-      `homebrew` workflow runs on publish and skips the cask, with a warning,
-      if `checksums.txt` does not list the disk image yet.
-- [ ] Publish the already verified draft manually; do not sign, tag, or publish
+- [ ] Wait for the `release` workflow to finish. On a stable tag it publishes
+      the draft as the latest release only after every job succeeds, including
+      the desktop jobs and "Publish desktop update manifest and checksums",
+      and only when the tag matches the chart `appVersion` and the changelog
+      section. It then updates the Homebrew tap. A prerelease tag stays a
+      draft. If a run leaves the release unpublished, publish that draft with
+      `gh release edit vX.Y.Z --draft=false --latest` only after those jobs
+      and the version gates have been checked. Do not sign, tag, or publish
       from a developer workstation.
-- [ ] Confirm the release draft includes the universal macOS desktop disk
+- [ ] Confirm the release includes the universal macOS desktop disk
       image, the app zip, the amd64 Linux `.deb`, their SPDX SBOMs, and
       Sigstore bundles, `install-desktop.sh` and
       `install-desktop.sh.sigstore.json`, `latest.json` with
