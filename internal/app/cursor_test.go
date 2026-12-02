@@ -217,7 +217,7 @@ func TestCursorAPIKeyCreateAndRefresh(t *testing.T) {
 
 	// Invalid key rejected.
 	if _, err := s.PutProviderConnection(ctx, "", ConnectionInput{
-		Name: "Cursor Key", Provider: providergateway.Cursor, APIKey: "wrong_key_123",
+		Name: "Cursor Key", Provider: providergateway.Cursor, APIKey: "invalid",
 	}); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("invalid key err = %v, want ErrInvalid", err)
 	}
