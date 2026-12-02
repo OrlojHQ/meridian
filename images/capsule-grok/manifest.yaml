@@ -12,10 +12,12 @@ root:
   env: GROK_HOME
 paths: [config.toml, pager.toml, lsp.json, AGENTS.md, skills/, agents/]
 configFiles: [config.toml, pager.toml, lsp.json]
-shared: [.agents/skills]
+homeFiles: [.cursor/mcp.json, .cursor/hooks.json]
+shared: [.agents/skills, .cursor/skills, .cursor/commands, .cursor/rules, .cursor/agents, .cursor/hooks]
 instructions: AGENTS.md
 connection:
   providers:
+    - type: cursor
     - type: grok
     - type: xai
     - type: openai-compatible

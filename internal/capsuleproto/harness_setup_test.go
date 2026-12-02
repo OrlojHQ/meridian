@@ -3,6 +3,7 @@ package capsuleproto
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 	"github.com/pelletier/go-toml/v2"
 	"os"
@@ -308,6 +309,27 @@ func TestCustomEndpointHarnessConfiguration(t *testing.T) {
 			t.Fatalf("unexpected auth.json entry %v", entry)
 		}
 	})
+	t.Run("grok cursor", func(t *testing.T) {
+		env, err := prepare(t, "grok", "cursor", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBase := "https://meridian.example/provider-gateway/cursor"
+		if env["GROK_AGENT_HOST_BACKEND"] != "1" || env["CURSOR_API_KEY"] != token || env["CURSOR_API_ENDPOINT"] != wantBase || env["CURSOR_BACKEND_URL"] != wantBase || env["CURSOR_API_BASE_URL"] != wantBase || env["XAI_API_KEY"] != "" || env["GROK_HOME"] == "" {
+			t.Fatalf("unexpected grok cursor env %v", env)
+		}
+		raw, err := os.ReadFile(filepath.Join(env["GROK_HOME"], "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "auto_update = false") || !strings.Contains(text, "remote_fetch = false") || strings.Contains(text, token) {
+			t.Fatalf("unexpected grok cursor config.toml:\n%s", text)
+		}
+		if _, err := os.Stat(filepath.Join(env["GROK_HOME"], "auth.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected no auth.json for cursor connection, stat err=%v", err)
+		}
+	})
 	t.Run("grok xai", func(t *testing.T) {
 		env, err := prepare(t, "grok", "xai", "")
 		if err != nil {
@@ -376,6 +398,7 @@ func TestCustomEndpointHarnessConfiguration(t *testing.T) {
 		{"grok", "openai", ""},
 		{"grok", "anthropic", ""},
 		{"grok", "grok", "grok-4.6"},
+		{"grok", "cursor", "claude-4.5-sonnet"},
 		{"grok", "xai", "grok-4.6"},
 		{"grok", "openai-compatible", ""},
 		{"grok", "anthropic-compatible", ""},

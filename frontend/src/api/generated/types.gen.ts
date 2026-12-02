@@ -2539,6 +2539,29 @@ export type GrokSignIn = {
     failure?: string;
 };
 
+export type CursorSignInRequest = {
+    /**
+     * Existing Cursor connection to reauthorize; omit to create a new one.
+     */
+    connectionId?: string;
+};
+
+export type CursorSignIn = {
+    id: string;
+    /**
+     * Standalone Cursor loginDeepControl page to open in the user's browser.
+     */
+    authorizationUrl: string;
+    expiresAt: string;
+    state: 'pending' | 'completed' | 'failed';
+    connectionId?: string;
+    /**
+     * The signed-in Cursor account email or subject, once completed.
+     */
+    account?: string;
+    failure?: string;
+};
+
 export type AntigravitySignInRequest = {
     /**
      * Existing Antigravity connection whose sign-in to replace; omit to create a new one.
@@ -2588,6 +2611,10 @@ export type ProviderConnectionPage = {
      */
     grokAvailable?: boolean;
     /**
+     * Whether standalone Sign in with Cursor can create connections on this installation (ADR 0073).
+     */
+    cursorAvailable?: boolean;
+    /**
      * Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
      */
     antigravityAvailable?: boolean;
@@ -2599,9 +2626,9 @@ export type ProviderConnectionPage = {
 export type ReasoningEffortLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
- * openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
+ * openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in user's Grok / X account (ADR 0072); it is created only by Sign in with Grok and accepts only rename and revocation here. cursor uses a standalone Cursor account (Sign in with Cursor or Cursor User API key, ADR 0073) without unifying with xAI/Grok. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
  */
-export type ProviderConnectionType = 'openai' | 'anthropic' | 'xai' | 'grok' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
+export type ProviderConnectionType = 'openai' | 'anthropic' | 'xai' | 'grok' | 'cursor' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
 
 /**
  * How the provider gateway attaches an official Anthropic Claude login. api_key sends X-Api-Key. oauth sends Authorization: Bearer for the access token from in-UI sign-in, or for a setup token. Omitted means api_key. This value is not the secret. Only the anthropic provider accepts oauth.
@@ -3380,6 +3407,85 @@ export type GetGrokSignInResponses = {
 };
 
 export type GetGrokSignInResponse = GetGrokSignInResponses[keyof GetGrokSignInResponses];
+
+export type StartCursorSignInData = {
+    body: CursorSignInRequest;
+    path?: never;
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins';
+};
+
+export type StartCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StartCursorSignInError = StartCursorSignInErrors[keyof StartCursorSignInErrors];
+
+export type StartCursorSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: CursorSignIn;
+};
+
+export type StartCursorSignInResponse = StartCursorSignInResponses[keyof StartCursorSignInResponses];
+
+export type CancelCursorSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins/{signInId}';
+};
+
+export type CancelCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CancelCursorSignInError = CancelCursorSignInErrors[keyof CancelCursorSignInErrors];
+
+export type CancelCursorSignInResponses = {
+    /**
+     * The attempt ended
+     */
+    204: void;
+};
+
+export type CancelCursorSignInResponse = CancelCursorSignInResponses[keyof CancelCursorSignInResponses];
+
+export type GetCursorSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins/{signInId}';
+};
+
+export type GetCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetCursorSignInError = GetCursorSignInErrors[keyof GetCursorSignInErrors];
+
+export type GetCursorSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: CursorSignIn;
+};
+
+export type GetCursorSignInResponse = GetCursorSignInResponses[keyof GetCursorSignInResponses];
 
 export type StartAntigravitySignInData = {
     body: AntigravitySignInRequest;

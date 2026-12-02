@@ -59,6 +59,11 @@ type CancelCheckRunParams struct {
 	CheckRunId string
 }
 
+// CancelCursorSignInParams is parameters of cancelCursorSignIn operation.
+type CancelCursorSignInParams struct {
+	SignInId string
+}
+
 // CancelGrokSignInParams is parameters of cancelGrokSignIn operation.
 type CancelGrokSignInParams struct {
 	SignInId string
@@ -313,6 +318,11 @@ type GetClaudeLoginParams struct {
 // GetCoordinationGrantParams is parameters of getCoordinationGrant operation.
 type GetCoordinationGrantParams struct {
 	GrantId string
+}
+
+// GetCursorSignInParams is parameters of getCursorSignIn operation.
+type GetCursorSignInParams struct {
+	SignInId string
 }
 
 // GetDeliveryParams is parameters of getDelivery operation.

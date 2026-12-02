@@ -45,6 +45,7 @@ var principalExempt = map[string]string{
 	// Daemon wiring, called once at startup before the API listens.
 	"ConfigureChatGPT":               "startup wiring",
 	"ConfigureGrok":                  "startup wiring",
+	"ConfigureCursor":                "startup wiring",
 	"ConfigureAntigravity":           "startup wiring",
 	"ConfigureCoordination":          "startup wiring",
 	"ConfigureLocalProviderGateway":  "startup wiring",
@@ -78,6 +79,7 @@ var principalExempt = map[string]string{
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",
 	"GrokAvailable":                    "capability flag",
+	"CursorAvailable":                  "capability flag",
 	"AntigravityAvailable":             "capability flag",
 	"CoordinationSupported":            "capability flag",
 	"ProviderGatewayEnabled":           "capability flag",
@@ -93,6 +95,7 @@ var principalExempt = map[string]string{
 	// Daemon shutdown.
 	"CloseChatGPT":         "shutdown",
 	"CloseGrok":            "shutdown",
+	"CloseCursor":          "shutdown",
 	"CloseProviderGateway": "shutdown",
 	"CloseGitGateway":      "shutdown",
 	// The unauthenticated loopback callback. Its single-use state is what
@@ -135,9 +138,11 @@ func tripwireService(t *testing.T) *Service {
 	s.ConfigureCoordination(struct{ ports.CoordinationRuntime }{}, 1)
 	s.ConfigureChatGPT(t.TempDir(), nil)
 	s.ConfigureGrok(nil)
+	s.ConfigureCursor(nil)
 	s.ConfigureAntigravity(struct{ ports.CapsuleProvider }{}, struct{ ports.HarnessSignInRuntime }{})
 	t.Cleanup(s.CloseChatGPT)
 	t.Cleanup(s.CloseGrok)
+	t.Cleanup(s.CloseCursor)
 	return s
 }
 
@@ -348,6 +353,22 @@ func TestSignInsBelongToTheUserWhoBeganThem(t *testing.T) {
 	}
 	if view, err := s.GrokSignInStatus(alice, "grok-attempt"); err != nil || view.ID != "grok-attempt" {
 		t.Fatalf("Alice's Grok sign-in = %+v, %v", view, err)
+	}
+
+	s.ConfigureCursor(nil)
+	t.Cleanup(s.CloseCursor)
+	s.cursor.attempts["cursor-attempt"] = &cursorAttempt{
+		view:    CursorSignIn{ID: "cursor-attempt", State: CursorSignInPending, ExpiresAt: time.Date(2026, 11, 13, 1, 0, 0, 0, time.UTC)},
+		starter: principal.Owner(),
+	}
+	if _, err := s.CursorSignInStatus(bob, "cursor-attempt"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Bob read Alice's Cursor sign-in: %v", err)
+	}
+	if err := s.CancelCursorSignIn(bob, "cursor-attempt"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Bob cancelled Alice's Cursor sign-in: %v", err)
+	}
+	if view, err := s.CursorSignInStatus(alice, "cursor-attempt"); err != nil || view.ID != "cursor-attempt" {
+		t.Fatalf("Alice's Cursor sign-in = %+v, %v", view, err)
 	}
 }
 

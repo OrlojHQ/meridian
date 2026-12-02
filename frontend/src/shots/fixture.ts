@@ -680,11 +680,26 @@ function route(pathname: string): unknown {
   if (pathname === "/provider-connections") {
     const shot = new URLSearchParams(window.location.search).get("shot") ?? "";
     const google = shot === "agy-row" || (shot === "agy-done" && antigravityShot.signedIn);
+    const cursorRow = shot === "cursor-row";
     return {
       enabled: true,
       privateHttpAllowed: shot === "models",
+      grokAvailable: true,
+      cursorAvailable: true,
       antigravityAvailable: shot.startsWith("agy-"),
       items: [
+        ...(cursorRow
+          ? [{
+              id: "conn-cursor",
+              provider: "cursor",
+              name: "Cursor",
+              account: "jon@example.com",
+              credentialKind: "oauth",
+              createdAt: stamp,
+              resourceVersion: 1,
+              revoked: false,
+            }]
+          : []),
         {
           id: "conn-claude",
           provider: "anthropic",
@@ -1140,6 +1155,16 @@ export function installShotFixture() {
       const body = antigravityRoute(shot, method, url.pathname);
       if (body === null) return new Response(null, { status: 204 });
       if (body !== undefined) return json(body);
+    }
+    if (url.pathname.startsWith("/provider-connections/cursor/sign-ins")) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      return json({
+        id: "cursor-sign-in-1",
+        authorizationUrl:
+          "https://cursor.com/loginDeepControl?challenge=preview-challenge&uuid=preview-uuid&mode=login&redirectTarget=cli",
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        state: "pending",
+      });
     }
     if (shot === "delete" && method === "POST" && url.pathname.endsWith("/cancel")) {
       return new Promise(() => {});
