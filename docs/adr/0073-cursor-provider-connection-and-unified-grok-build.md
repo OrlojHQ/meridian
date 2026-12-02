@@ -1,6 +1,6 @@
 # ADR 0073: Standalone Cursor provider connection and unified Grok Build 2.0 pack
 
-- Status: Accepted
+- Status: Accepted; implemented in v0.26.0
 - Date: 2026-12-01
 - Extends: ADRs 0024, 0030, 0036, 0037, 0038, 0040, 0046, 0063, and 0072
 

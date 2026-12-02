@@ -7,6 +7,49 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-01
+
+### Added
+
+- **Sign in with Cursor** (ADR 0073). **Settings → Provider connections**,
+  or `meridian harness connect cursor`, starts a browser sign-in for a
+  standalone Cursor account, including a Cursor Pro or Ultra plan. The
+  account stays separate from xAI / Grok. Meridian signs in directly to
+  Cursor and blocks account-unification calls, so a standalone Cursor
+  subscription is never unified. Meridian keeps the credentials sealed
+  on the Station. The refresh token stays there and never enters a
+  Capsule. Each authorized Grok Build Capsule receives only a
+  short-lived gateway lease. **Use a Cursor API key instead**, or
+  `meridian harness connect cursor --stdin`, saves a User API key from
+  the Cursor Dashboard. Meridian exchanges that key on the Station and
+  never sends it to a Capsule. **Sign out** revokes a browser sign-in.
+  **Revoke** clears a saved key, and **Replace key** replaces it. Grok
+  Build then uses that Cursor plan and its model catalog in terminals
+  and Threads. Settings search finds **Provider connections** and
+  **Default connection** for Cursor
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+- Harness import for Grok Build reads a personal setup from `~/.cursor`
+  (`skills/`, `commands/`, `rules/`, `agents/`, `hooks/`, `mcp.json`,
+  and `hooks.json`) as well as `~/.grok`, including when `~/.grok` does
+  not exist yet. The desktop import window offers **Add ~/.cursor
+  folder**. Import leaves out `.cursor/chats/`, `.cursor/projects/`,
+  `auth.json`, and credential-shaped values in `mcp.json`. A hook path
+  in `hooks.json` is rewritten into the Capsule home, and an imported
+  hook script keeps its executable bit
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+
+### Changed
+
+- The official `grok` harness pack runs Grok Build 2.0.6 unified
+  (ADR 0073). A Cursor connection turns on the agent-host backend. A
+  Grok account, an xAI API key, and an OpenAI-compatible or
+  Anthropic-compatible endpoint that has a default model keep working
+  when that backend is off. A Grok Build lead skips an approval on the
+  profile's own coordination tools when Grok Build reports them through
+  `CallMcpTool`, as it already does for `use_tool`. **Approve each
+  spawn** still holds each new subagent. Other tool calls still ask
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+
 ## [0.25.0] - 2026-12-01
 
 ### Added
@@ -2554,7 +2597,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...v0.24.0
