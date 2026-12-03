@@ -224,7 +224,7 @@ func coordinationToolsFor(self *coordproto.Self) []tool {
 		},
 		{
 			Name:        "meridian_whoami",
-			Description: "Show your coordination role, limits, allowed subagent harnesses, available models, current worker default, and deadline.",
+			Description: "Show your coordination role, limits, allowed subagent harnesses, Project harnesses not enabled on this grant, available models, current worker default, and deadline.",
 			InputSchema: object(map[string]any{}),
 		},
 		{

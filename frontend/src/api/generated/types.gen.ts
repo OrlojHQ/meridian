@@ -1504,7 +1504,8 @@ export type CoordinationPolicy = {
     maxLiveCapsules?: number;
     maxMessagesPerLink?: number;
     /**
-     * Structured harnesses subagents may use; each must be on the Project allowlist. Defaults to the lead's harness.
+     * Structured harnesses subagents may use. Each must be a structured harness on the Project allowlist. When omitted, a Project with a harness allowlist defaults to every structured harness on it that can run a subagent, always including the lead's harness. A Project with no harness allowlist defaults to the lead's harness. An explicit list is kept and still checked against the allowlist.
+     *
      */
     allowedHarnesses?: Array<string>;
     /**

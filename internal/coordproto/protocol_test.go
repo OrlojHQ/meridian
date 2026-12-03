@@ -157,6 +157,16 @@ func TestConfigAndNotificationValidation(t *testing.T) {
 	if err := (Config{Enabled: true, Self: &Self{Role: "lead", GrantID: "g"}}).Validate(); err != nil {
 		t.Error(err)
 	}
+	if err := (Config{Enabled: true, Self: &Self{
+		Role: "lead", GrantID: "g", NotEnabledHarnesses: []string{"other"},
+	}}).Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := (Config{Enabled: true, Self: &Self{
+		Role: "lead", GrantID: "g", NotEnabledHarnesses: []string{" "},
+	}}).Validate(); err == nil {
+		t.Error("blank not-enabled harness accepted")
+	}
 	if err := (Config{Enabled: true, Self: &Self{Role: "sub", Depth: 1, GrantID: "g"}}).Validate(); err != nil {
 		t.Error(err)
 	}

@@ -300,6 +300,7 @@ describe("Allowed harnesses", () => {
     const boxes = await harnessBoxes();
     expect(boxes.claude).toBeChecked();
     expect(boxes.claude).toBeDisabled();
+    expect(boxes.codex).toBeChecked();
     expect(boxes.codex).toBeEnabled();
   });
 

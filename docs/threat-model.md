@@ -1334,7 +1334,10 @@ subagent reports and patches can prompt-inject the lead. Subagent model and
 harness choices cannot bypass `allowedHarnesses`, the Project's allowlisted
 harness images, or its authorized provider connections; identifiers are
 grammar-bounded, and a model the lead or operator names never falls back to a
-different model. Only a `match` default, the lead's own model, may fall back
+different model. A new grant that names no harnesses allows every structured
+harness on the Project allowlist, which is still only what the Project already
+permits; an explicit list is not widened, and existing grants are left as
+stored. Only a `match` default, the lead's own model, may fall back
 to the harness default, and the link records that it did. Subagents run the
 same Project's repository for the same operator, so coordination exposes no
 new data, and it adds no confidentiality or isolation guarantee.
