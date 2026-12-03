@@ -9,6 +9,11 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The macOS menu bar icon is a monochrome template of the mark, so the
+  system tints it for a light or dark menu bar. While Meridian needs you,
+  that icon gains a small corner badge. The dock and window icons stay
+  the color mark. Windows and Linux keep the color tray icon.
+
 - A new lead's coordination grant allows every structured harness on the
   Project's harness allowlist, including the lead's own. The New Capsule
   dialog and **Make this a lead** start with those harnesses checked, and
