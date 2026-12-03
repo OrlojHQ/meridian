@@ -201,4 +201,10 @@ release:
     name: meridian
   draft: true
   prerelease: auto
+  # Replaces the generated release notes when a release is updated.
+  # It does not delete the draft.
   mode: replace
+  # GitHub's by-tag lookup hides drafts. A rerun finds the draft by name
+  # and replaces the archives it uploads. Files added by later jobs stay.
+  use_existing_draft: true
+  replace_existing_artifacts: true

@@ -1,0 +1,54 @@
+name: Install pinned Cosign
+description: Install Cosign, retrying the download up to three times.
+
+inputs:
+  cosign-release:
+    description: Cosign release tag, such as v3.1.1
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Cosign (attempt 1 of 3)
+      id: try1
+      continue-on-error: true
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    - name: Wait before Cosign retry
+      if: steps.try1.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned Cosign failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Install pinned Cosign (attempt 2 of 3)
+      id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    - name: Wait before Cosign retry
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned Cosign failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Install pinned Cosign (attempt 3 of 3)
+      id: try3
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      continue-on-error: true
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    - name: Require Cosign install
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure' && steps.try3.outcome != 'success'
+      shell: bash
+      run: |
+        echo "Install pinned Cosign failed on all 3 attempts." >&2
+        exit 1

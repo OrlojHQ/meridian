@@ -1,0 +1,57 @@
+name: Setup Go
+description: Install the pinned Go toolchain, retrying the download up to three times.
+
+inputs:
+  go-version:
+    description: Go version
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Go (attempt 1 of 3)
+      id: try1
+      continue-on-error: true
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: true
+
+    - name: Wait before Go retry
+      if: steps.try1.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Setup Go failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Setup Go (attempt 2 of 3)
+      id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: true
+
+    - name: Wait before Go retry
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Setup Go failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Setup Go (attempt 3 of 3)
+      id: try3
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: true
+
+    - name: Require Go install
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure' && steps.try3.outcome != 'success'
+      shell: bash
+      run: |
+        echo "Setup Go failed on all 3 attempts." >&2
+        exit 1

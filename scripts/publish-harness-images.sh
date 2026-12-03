@@ -22,11 +22,15 @@ if [[ ${#PACKS[@]} -eq 0 ]]; then
   exit 1
 fi
 
+retry_transient() {
+  bash "${ROOT}/scripts/retry-transient.sh" -- "$@"
+}
+
 for pack in "${PACKS[@]}"; do
   image="${REGISTRY}/meridian-capsule-${pack}"
   sh "${ROOT}/images/harness-pack/install" --check "${ROOT}/images/capsule-${pack}"
   for arch in amd64 arm64; do
-    docker buildx build --push \
+    retry_transient docker buildx build --push \
       --platform "linux/${arch}" \
       --build-arg "CAPSULE_BASE=${CAPSULE_BASE}" \
       --build-arg "PACK=${pack}" \
@@ -36,9 +40,9 @@ for pack in "${PACKS[@]}"; do
       -f "$DOCKERFILE" \
       "$ROOT"
   done
-  docker buildx imagetools create \
+  retry_transient docker buildx imagetools create \
     -t "${image}:${TAG}" \
     "${image}:${TAG}-amd64" \
     "${image}:${TAG}-arm64"
-  cosign sign --yes "${image}:${TAG}"
+  retry_transient cosign sign --yes "${image}:${TAG}"
 done
