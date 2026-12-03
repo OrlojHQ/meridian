@@ -42,8 +42,35 @@ use update::{
     updater_signing_configured, DownloadProgress, InstallSource, UpdateAction,
 };
 
-const ATTENTION_ICON: &[u8] = include_bytes!("../icons/32x32-attention.png");
+/// Color tray icons. Windows and Linux draw these as they are.
+#[cfg(not(target_os = "macos"))]
 const IDLE_ICON: &[u8] = include_bytes!("../icons/32x32.png");
+#[cfg(not(target_os = "macos"))]
+const ATTENTION_ICON: &[u8] = include_bytes!("../icons/32x32-attention.png");
+
+/// Menu bar templates: the mark in black on a clear background, so macOS
+/// tints the glyph for a light or dark bar. The 36px bitmap is drawn at
+/// 18 points, which is the menu bar icon size.
+#[cfg(target_os = "macos")]
+const IDLE_ICON: &[u8] = include_bytes!("../icons/tray-template@2x.png");
+#[cfg(target_os = "macos")]
+const ATTENTION_ICON: &[u8] = include_bytes!("../icons/tray-template-attention@2x.png");
+
+/// Tray image for an attention count. Zero is the idle mark. Anything else
+/// is the mark with a corner badge.
+fn tray_icon_bytes(count: u32) -> &'static [u8] {
+    if count == 0 {
+        IDLE_ICON
+    } else {
+        ATTENTION_ICON
+    }
+}
+
+/// macOS tints a template image to match the menu bar. Other platforms
+/// draw the color icon unchanged.
+fn tray_icon_is_template() -> bool {
+    cfg!(target_os = "macos")
+}
 
 struct AppState {
     inner: Mutex<Inner>,
@@ -493,11 +520,8 @@ fn desktop_set_attention(app: AppHandle, count: u32) -> Result<(), String> {
     let count =
         validate_attention(count).map_err(|_| "Attention count was rejected.".to_string())?;
     let tooltip = attention_tooltip(count);
-    let bytes: &'static [u8] = if count == 0 {
-        IDLE_ICON
-    } else {
-        ATTENTION_ICON
-    };
+    let bytes = tray_icon_bytes(count);
+    let template = tray_icon_is_template();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.tray_by_id("meridian") else {
@@ -505,7 +529,10 @@ fn desktop_set_attention(app: AppHandle, count: u32) -> Result<(), String> {
         };
         let _ = tray.set_tooltip(Some(tooltip));
         if let Ok(icon) = tauri::image::Image::from_bytes(bytes) {
-            let _ = tray.set_icon(Some(icon));
+            // set_icon replaces the image and clears the template flag.
+            if tray.set_icon(Some(icon)).is_ok() {
+                let _ = tray.set_icon_as_template(template);
+            }
         }
     });
     Ok(())
@@ -1301,12 +1328,11 @@ fn switch_gateway(app: &AppHandle, id: &str) {
 
 fn build_tray(app: &AppHandle) -> Result<(), String> {
     let menu = tray_menu(app)?;
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| "The application icon is missing.".to_string())?;
+    let icon =
+        tauri::image::Image::from_bytes(tray_icon_bytes(0)).map_err(|error| error.to_string())?;
     let _tray = TrayIconBuilder::with_id("meridian")
         .icon(icon)
+        .icon_as_template(tray_icon_is_template())
         .menu(&menu)
         .tooltip("Meridian")
         .show_menu_on_left_click(false)
@@ -1768,6 +1794,8 @@ fn write_saved(
 
 #[cfg(test)]
 mod tests {
+    use super::{tray_icon_bytes, tray_icon_is_template};
+
     #[test]
     fn older_gateway_check_matches_the_ui_marker() {
         let init = include_str!("init.js");
@@ -1784,5 +1812,116 @@ mod tests {
         let init = include_str!("init.js");
         assert!(!init.contains("defaultPrevented"));
         assert!(init.contains("location.assign(href)"));
+    }
+
+    #[test]
+    fn tray_icon_follows_the_platform() {
+        assert_eq!(tray_icon_is_template(), cfg!(target_os = "macos"));
+        let idle = tray_icon_bytes(0);
+        let attention = tray_icon_bytes(4);
+        assert_ne!(idle, attention);
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                idle,
+                include_bytes!("../icons/tray-template@2x.png").as_slice()
+            );
+            assert_eq!(
+                attention,
+                include_bytes!("../icons/tray-template-attention@2x.png").as_slice()
+            );
+        } else {
+            assert_eq!(idle, include_bytes!("../icons/32x32.png").as_slice());
+            assert_eq!(
+                attention,
+                include_bytes!("../icons/32x32-attention.png").as_slice()
+            );
+        }
+    }
+
+    #[test]
+    fn menu_bar_templates_are_black_glyphs_at_menu_bar_size() {
+        assert_template(include_bytes!("../icons/tray-template.png"), 18);
+        assert_template(include_bytes!("../icons/tray-template@2x.png"), 36);
+        assert_template(include_bytes!("../icons/tray-template-attention.png"), 18);
+        assert_template(
+            include_bytes!("../icons/tray-template-attention@2x.png"),
+            36,
+        );
+        // The attention image is the same glyph plus a badge in the corner.
+        let idle = rgba(include_bytes!("../icons/tray-template@2x.png"));
+        let attention = rgba(include_bytes!("../icons/tray-template-attention@2x.png"));
+        assert_eq!(idle.width, 36);
+        assert!(corner_alpha(&attention) > corner_alpha(&idle));
+        for y in 0..idle.height {
+            for x in 0..idle.width {
+                let same = pixel(&idle, x, y) == pixel(&attention, x, y);
+                let in_badge = x >= 24 && y < 14;
+                assert!(same || in_badge, "pixel {x},{y} changed outside the badge");
+            }
+        }
+    }
+
+    #[test]
+    fn window_and_dock_icons_stay_the_color_mark() {
+        let conf = include_str!("../tauri.conf.json");
+        assert!(conf.contains("icons/32x32.png"));
+        assert!(conf.contains("icons/128x128.png"));
+        assert!(conf.contains("icons/128x128@2x.png"));
+        assert!(conf.contains("icons/icon.icns"));
+        assert!(conf.contains("icons/icon.ico"));
+        assert!(!conf.contains("tray-template"));
+    }
+
+    struct Rgba {
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    }
+
+    fn assert_template(bytes: &[u8], side: u32) {
+        let image = rgba(bytes);
+        assert_eq!(image.width, side);
+        assert_eq!(image.height, side);
+        assert!(image.pixels.len() >= 4);
+        let mut opaque = false;
+        let mut clear = false;
+        for [r, g, b, a] in image.pixels.as_chunks::<4>().0 {
+            assert_eq!((*r, *g, *b), (0, 0, 0), "template pixels are an alpha mask");
+            opaque |= *a == 255;
+            clear |= *a == 0;
+        }
+        assert!(opaque, "the glyph has solid coverage");
+        assert!(clear, "the background is clear");
+    }
+
+    fn rgba(bytes: &[u8]) -> Rgba {
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().expect("png");
+        assert_eq!(reader.info().color_type, png::ColorType::Rgba);
+        assert_eq!(reader.info().bit_depth, png::BitDepth::Eight);
+        let size = reader.output_buffer_size().expect("png size");
+        let mut pixels = vec![0; size];
+        let frame = reader.next_frame(&mut pixels).expect("frame");
+        pixels.truncate(frame.buffer_size());
+        Rgba {
+            width: frame.width,
+            height: frame.height,
+            pixels,
+        }
+    }
+
+    fn pixel(image: &Rgba, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * image.width + x) * 4) as usize;
+        image.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    fn corner_alpha(image: &Rgba) -> u32 {
+        let mut sum = 0;
+        for y in 0..14 {
+            for x in 24..image.width {
+                sum += u32::from(pixel(image, x, y)[3]);
+            }
+        }
+        sum
     }
 }
