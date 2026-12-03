@@ -7,6 +7,17 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A new lead's coordination grant allows every structured harness on the
+  Project's harness allowlist, including the lead's own. The New Capsule
+  dialog and **Make this a lead** start with those harnesses checked, and
+  the operator can untick any except the one new workers use by default.
+  An explicit allowlist is unchanged. Existing grants are not widened.
+  A Project with no harness allowlist still defaults to the lead's own
+  harness. `whoami` and the lead brief name Project harnesses that this
+  grant does not enable, so the lead can ask for them to be allowed.
+
 ## [0.26.2] - 2026-12-02
 
 ### Fixed

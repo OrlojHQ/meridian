@@ -9,6 +9,12 @@ import { queries } from "../api/queries";
 import { harnessName, sessionPath, TERMINAL_SESSION } from "../shell/capsuleActivity";
 import { pinnedLeads, type PinnedLead } from "../shell/pins";
 import { useWorkingSet } from "../shell/useWorkingSet";
+import {
+  LeadHarnessChoices,
+  narrowedHarnessAllowlist,
+  structuredSubagentHarnesses,
+  useExcludedHarnesses,
+} from "./LeadHarnessChoices";
 import { includeNotesDefault, includeNotesRequest } from "./notesText";
 import {
   connectableHarnesses,
@@ -26,6 +32,8 @@ import type { HarnessImage } from "../api/generated/types.gen";
 // that matter in use are the daemon's own: how many subagent Capsules run at
 // once and how long the lead keeps going without the operator, both left at
 // their defaults, so the operator never has to guess a number up front.
+// Subagent harnesses default to every structured harness on the Project
+// allowlist. allowedHarnesses is sent only when the operator unticks one.
 export const LEAD_POLICY = { maxChildren: 16, maxDescendants: 16 } as const;
 
 // Sending to a pinned Thread is an ordinary operator message to it, so a
@@ -330,6 +338,8 @@ export function NewSessionDialog({
   const activeMode = structured && (!native || mode === "thread") ? "thread" : "cli";
   const coordinationSupported = capabilities.data?.coordination?.supported === true;
   const asLead = activeMode === "thread" && coordinationSupported && lead;
+  const subagentHarnesses = structuredSubagentHarnesses(packs, catalog);
+  const [excludedHarnesses, setExcludedHarnesses] = useExcludedHarnesses(subagentHarnesses, harnessId);
   const projectNotes = useQuery({
     ...queries.projectNotes(chosenProject?.id ?? ""),
     refetchInterval: false,
@@ -386,9 +396,15 @@ export function NewSessionDialog({
         await api.grantConnection(chosenProject.id, harnessId, selectedConnection);
       }
       if (activeMode === "thread") {
+        const allowedHarnesses = narrowedHarnessAllowlist(
+          subagentHarnesses,
+          harnessId,
+          excludedHarnesses,
+        );
         const coordination: CoordinationPolicy | undefined = asLead
           ? {
               ...LEAD_POLICY,
+              ...(allowedHarnesses ? { allowedHarnesses } : {}),
               ...(approveSpawns ? { spawnApproval: "operator" as const } : {}),
             }
           : undefined;
@@ -600,6 +616,13 @@ export function NewSessionDialog({
                   />
                   Approve each subagent spawn
                 </label>
+                <LeadHarnessChoices
+                  names={subagentHarnesses}
+                  leadHarness={harnessId}
+                  excluded={excludedHarnesses}
+                  disabled={start.isPending}
+                  onExcludedChange={setExcludedHarnesses}
+                />
               </>
             )}
           </fieldset>

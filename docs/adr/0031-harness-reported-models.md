@@ -161,8 +161,11 @@ on another.
   model ID.
 - `allowedHarnesses` must always include the default spawn target: the
   `custom` setting's harness, or else the lead's own harness, which `match` and
-  a harness-less `custom` setting spawn on. New leads allow only their own
-  harness unless the operator adds others in Subagent settings.
+  a harness-less `custom` setting spawn on. When a new grant names no
+  harnesses, it allows every structured harness on the Project allowlist,
+  and always the lead's own (ADR 0029 amendment). A Project with no
+  allowlist still allows only the lead's harness. The operator can narrow
+  the list. Existing grants are not widened.
 - Invalid harnesses (`harness_not_allowed`) fail synchronously. A model a live
   session of the target harness does not offer (`model_unavailable`) also fails
   synchronously with the valid choices; a catalog from an ended session is

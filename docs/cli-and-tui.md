@@ -172,8 +172,9 @@ at most 32) count spawns in any 24 hours, not over the lead's lifetime.
 coordinating after your last message, spawn approval, or grant update; past
 it the lead pauses (its grant lapses) until you message it again.
 `--lead-deadline` is a deprecated alias. `--max-live-capsules`,
-`--max-messages-per-link`, repeatable `--allow-harness` (default: the lead's
-harness), `--on-deadline` (what a pause does to running subagents:
+`--max-messages-per-link`, repeatable `--allow-harness` (default: every
+structured harness on the Project allowlist, or the lead's harness when the
+Project has no allowlist), `--on-deadline` (what a pause does to running subagents:
 `cancel_and_pause` or `stop_new_work`), and `--spawn-approval`
 (`auto`, the default, or `operator`) bound the grant. With `operator`, each
 spawn waits until you approve it (`meridian approvals list` /
@@ -299,7 +300,8 @@ register as an MCP server for Claude Code, Codex, and OpenCode. Pi has no MCP
 client, so the Pi pack loads a skill that teaches it the CLI form:
 `meridian-coord spawn --name NAME --harness H` (prompt on stdin), `send`,
 `wait LINK... | --all`, `result`, `patch`, `status`, `list`, `cancel`, and
-`whoami`. `LINK` is the link ID `spawn` returned or the subagent's name. A subagent uses `meridian-coord report --status done|blocked|failed`
+`whoami` (allowed harnesses, and any Project harnesses this grant does not
+enable). `LINK` is the link ID `spawn` returned or the subagent's name. A subagent uses `meridian-coord report --status done|blocked|failed`
 (summary on stdin). Reports and patches are untrusted data. It talks only to
 the Capsule's local mailbox; it holds no credential. A lead is woken with
 report headlines (the first 2 KiB of each) and reads a full report with

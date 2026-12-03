@@ -93,7 +93,7 @@ func newRootCommand() *cobra.Command {
 			},
 		},
 		&cobra.Command{
-			Use: "whoami", Short: "Show coordination limits and allowed harnesses", Args: cobra.NoArgs,
+			Use: "whoami", Short: "Show coordination limits, allowed harnesses, and Project harnesses this grant does not enable", Args: cobra.NoArgs,
 			RunE: func(command *cobra.Command, _ []string) error {
 				return run(command, coordproto.Request{Type: coordproto.KindWhoAmI})
 			},
@@ -135,8 +135,8 @@ func newSpawnCommand(run runner) *cobra.Command {
 		Short: "Start a subagent Thread in its own Capsule (prompt from --prompt or stdin)",
 		Long: "Start a subagent Thread in its own Capsule (prompt from --prompt or stdin).\n\n" +
 			"Both --harness and --model are optional; omit them to use the lead's current worker\n" +
-			"default. Run `meridian-coord whoami` to see allowed harnesses, known models, and the\n" +
-			"current worker default.\n\n" +
+			"default. Run `meridian-coord whoami` to see allowed harnesses, Project harnesses this\n" +
+			"grant does not enable, known models, and the current worker default.\n\n" +
 			"Each --context-file names a note relative to $HOME/.meridian/notes/ in this Capsule. The\n" +
 			"mailbox appends each one to the prompt as a fenced block, so shared conventions and\n" +
 			"findings need not be retyped. At most 8 files; the prompt with them must fit 128 KiB.",

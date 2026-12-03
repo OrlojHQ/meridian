@@ -99,9 +99,9 @@ func (s *Service) resolveSpawnTarget(
 		}
 	}
 	if !slices.Contains(grant.AllowedHarnesses, harness) {
-		message := fmt.Sprintf("harness %q is not allowed by the coordination grant; allowed harnesses: %s",
-			harness, strings.Join(grant.AllowedHarnesses, ", "))
-		resp := coordproto.Fail(coordproto.CodeHarnessNotAllowed, message)
+		resp := coordproto.Fail(coordproto.CodeHarnessNotAllowed, harnessNotAllowedMessage(
+			harness, grant.AllowedHarnesses, s.notEnabledHarnessesForGrant(ctx, grant),
+		))
 		return "", "", "", false, &resp
 	}
 
@@ -264,12 +264,19 @@ func (s *Service) buildCoordinationConfig(
 	config := coordinationConfigFor(grant, role)
 	if role == domain.CapsuleMain {
 		var lead domain.Thread
+		var project domain.Project
 		if err := s.store.View(ctx, func(reader ports.Reader) error {
 			var err error
-			lead, err = reader.GetThread(ctx, grant.RootThreadID)
+			if lead, err = reader.GetThread(ctx, grant.RootThreadID); err != nil {
+				return err
+			}
+			project, err = reader.GetProject(ctx, grant.ProjectID)
 			return err
 		}); err == nil {
 			config.Self.WorkerDefaults, config.Self.AvailableModels = s.buildLeadWorkerInfo(ctx, grant, lead)
+			if missing := s.notEnabledHarnesses(project, grant.AllowedHarnesses); len(missing) > 0 {
+				config.Self.NotEnabledHarnesses = missing
+			}
 		}
 	}
 	if threadID != "" {
@@ -282,9 +289,14 @@ func (s *Service) buildCoordinationConfig(
 // Thread's Start or Resume frame.
 func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *adapterproto.LeadWorkerBrief {
 	var grant domain.CoordinationGrant
+	var project domain.Project
 	if err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		grant, err = reader.GetCoordinationGrantByRootThread(ctx, thread.ID)
+		if err != nil {
+			return err
+		}
+		project, err = reader.GetProject(ctx, grant.ProjectID)
 		return err
 	}); err != nil || grant.State != domain.GrantActive {
 		return nil
@@ -292,6 +304,9 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 	defaults, available := s.buildLeadWorkerInfo(ctx, grant, thread)
 	brief := &adapterproto.LeadWorkerBrief{
 		AllowedHarnesses: slices.Clone(grant.AllowedHarnesses),
+	}
+	if missing := s.notEnabledHarnesses(project, grant.AllowedHarnesses); len(missing) > 0 {
+		brief.NotEnabledHarnesses = missing
 	}
 	if defaults != nil {
 		brief.Mode = defaults.Mode
@@ -306,6 +321,9 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 			entry.Models = append(entry.Models, opt.ID)
 		}
 		brief.AvailableModels = append(brief.AvailableModels, entry)
+	}
+	if !brief.Valid() {
+		brief.NotEnabledHarnesses = nil
 	}
 	if !brief.Valid() {
 		// Trim model lists if a very large multi-harness catalog exceeds MaxWorkerBriefBytes.
