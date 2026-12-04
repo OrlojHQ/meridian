@@ -13,7 +13,9 @@ import (
 
 const (
 	threadHubLongPollWait = 20 * time.Second
+	threadHubStartingWait = 500 * time.Millisecond
 	threadHubIdleWait     = 2 * time.Second
+	threadHubStatusCheck  = 2 * time.Second
 	threadHubFallbackPoll = 50 * time.Millisecond
 	threadHubErrorBackoff = 500 * time.Millisecond
 )
@@ -194,6 +196,7 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 		}
 	}
 
+	var lastStatusCheck time.Time
 	for {
 		if ctx.Err() != nil {
 			return
@@ -248,9 +251,28 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 		}
 
 		h.setPumping(id, entry, true)
+		if run.State == domain.RunQueued || run.State == domain.RunStarting {
+			statusChanged, _ := h.service.reconcileStructuredRunState(systemCtx, capsule, thread, run)
+			lastStatusCheck = time.Now()
+			if ctx.Err() != nil {
+				return
+			}
+			if statusChanged {
+				continue
+			}
+			if run.State == domain.RunQueued {
+				if !waitOrWake(threadHubStartingWait) {
+					return
+				}
+				continue
+			}
+		}
 		wait := time.Duration(0)
 		if supportsWait {
 			wait = threadHubLongPollWait
+			if run.State == domain.RunStarting {
+				wait = threadHubStartingWait
+			}
 		}
 		changed, syncErr := h.service.syncThreadWithWait(systemCtx, id, wait)
 		if ctx.Err() != nil {
@@ -271,6 +293,16 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 			// notifyThread was already invoked by syncThreadWithWait; loop
 			// immediately to drain any further buffered events.
 			continue
+		}
+		if supportsWait || time.Since(lastStatusCheck) >= threadHubStatusCheck {
+			statusChanged, _ := h.service.reconcileStructuredRunState(systemCtx, capsule, thread, run)
+			lastStatusCheck = time.Now()
+			if ctx.Err() != nil {
+				return
+			}
+			if statusChanged {
+				continue
+			}
 		}
 		if !supportsWait {
 			if !waitOrWake(threadHubFallbackPoll) {

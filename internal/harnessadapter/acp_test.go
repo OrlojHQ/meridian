@@ -839,6 +839,7 @@ func TestACPFailsClosed(t *testing.T) {
 		{mode: "missing", code: "acp_resume_failed", resume: `{"driver":"acp","sessionId":"sess-1"}`, summary: "no such session"},
 		{mode: "auth", code: "acp_auth_required", summary: "log in first"},
 		{mode: "catalog", code: "acp_session_failed", summary: "Internal error: No models are available"},
+		{mode: "invalid-params-data", code: "acp_session_failed", summary: "workspace is read-only"},
 		{mode: "version", code: "acp_protocol_unsupported"},
 		{mode: "garbage", code: "acp_protocol_failed"},
 		{mode: "uncorrelated", code: "acp_response_invalid"},
@@ -1053,6 +1054,13 @@ func TestACPAgentHelper(t *testing.T) {
 				}})
 				continue
 			}
+			if mode == "invalid-params-data" {
+				send(map[string]any{"id": record.ID, "error": map[string]any{
+					"code": -32602, "message": "Invalid params",
+					"data": map[string]any{"details": "workspace is read-only"},
+				}})
+				continue
+			}
 			if mode == "images" || mode == "no-images" {
 				send(map[string]any{"id": record.ID, "result": map[string]any{"sessionId": "sess-1", "configOptions": []any{
 					map[string]any{"id": "model", "category": "model", "type": "select", "currentValue": "vision",
@@ -1190,6 +1198,11 @@ func TestACPAgentHelper(t *testing.T) {
 						map[string]any{"optionId": "allow", "kind": "allow_once", "name": "Allow"},
 						map[string]any{"optionId": "deny", "kind": "reject_once", "name": "Deny"},
 					},
+				}})
+			case "prompt-invalid-params":
+				send(map[string]any{"id": record.ID, "error": map[string]any{
+					"code": -32602, "message": "Invalid params",
+					"data": map[string]any{"details": "Requested model is not available for this account"},
 				}})
 			case "plan":
 				update(plan("in_progress"))
@@ -1354,5 +1367,96 @@ func TestPublicACPErrorHidesCredentialShapedText(t *testing.T) {
 		if got := publicACPError(message, fallback); got != fallback {
 			t.Fatalf("credential-shaped error shown: %q", got)
 		}
+	}
+}
+
+func TestACPFailureMessageExtractsErrorData(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		data    string
+		want    string
+	}{
+		{
+			name:    "string data replaces invalid params",
+			message: "Invalid params",
+			data:    `"Unknown model: gemini-9"`,
+			want:    "Unknown model: gemini-9",
+		},
+		{
+			name:    "object details replaces invalid params",
+			message: "Invalid params",
+			data:    `{"details":"prompt exceeds context limit"}`,
+			want:    "prompt exceeds context limit",
+		},
+		{
+			name:    "nested error message replaces internal error",
+			message: "Internal error",
+			data:    `{"error":{"message":"Quota exceeded"}}`,
+			want:    "Quota exceeded",
+		},
+		{
+			name:    "validation issues array replaces invalid params",
+			message: "Invalid params",
+			data:    `{"issues":[{"path":["prompt"],"message":"prompt must not be empty"}]}`,
+			want:    "prompt must not be empty",
+		},
+		{
+			name:    "top-level array replaces invalid params",
+			message: "Invalid params",
+			data:    `[{"detail":"unsupported parameter: temperature"}]`,
+			want:    "unsupported parameter: temperature",
+		},
+		{
+			name:    "unknown data shape keeps original message",
+			message: "Internal error: No models are available",
+			data:    `{"errorName":"CatalogNotReady"}`,
+			want:    "Internal error: No models are available",
+		},
+		{
+			name:    "specific message combines with extra detail",
+			message: "Model rejected",
+			data:    `{"reason":"billing required"}`,
+			want:    "Model rejected: billing required",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := acpFailureMessage(tc.message, json.RawMessage(tc.data)); got != tc.want {
+				t.Fatalf("acpFailureMessage(%q, %s) = %q, want %q", tc.message, tc.data, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPPromptErrorSurfacesDataAndReturnsToIdle(t *testing.T) {
+	decoder, encoder, _, done := runACPFixture(t, "new", ACPConfig{}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusStarting)
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	sendTestMessage(t, encoder, "msg-invalid-params", "prompt-invalid-params")
+	_ = readStatus(t, decoder, adapterproto.StatusRunning)
+	failure := readKind(t, decoder, adapterproto.KindError)
+	if failure.Code != "acp_turn_failed" || failure.Summary != "Requested model is not available for this account" {
+		t.Fatalf("turn failure = %#v", failure)
+	}
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	// A follow-up turn succeeds after the failed turn returned to idle.
+	sendTestMessage(t, encoder, "msg-followup", "hello")
+	_ = readStatus(t, decoder, adapterproto.StatusRunning)
+	reply := readKind(t, decoder, adapterproto.KindAssistantMessage)
+	if reply.Content == "" {
+		t.Fatalf("expected assistant reply after failed turn, got %#v", reply)
+	}
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	writeTestFrame(t, encoder, adapterproto.Frame{
+		Protocol: adapterproto.Version, Type: adapterproto.KindCancel, ID: "cancel-after-error",
+	})
+	if end := readKind(t, decoder, adapterproto.KindEnd); end.Status != adapterproto.StatusCancelled {
+		t.Fatalf("end = %#v", end)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -588,8 +588,10 @@ prompts.
 These drivers end every turn with exactly one `status: idle` carrying resume
 state. When the turn produced final text, an `assistant_message` precedes it;
 Claude Code text that appears only in its `result` record is emitted as one.
-A failed turn emits `error` before `idle`. Cancel interrupts the running turn
-and ends the session.
+A failed turn emits `error` before `idle` so the session stays alive for
+follow-up turns; for ACP, when a JSON-RPC error carries a generic protocol
+message such as `Invalid params`, the `error` summary uses the scrubbed detail
+from `error.data`. Cancel interrupts the running turn and ends the session.
 
 Example profiles for custom images:
 

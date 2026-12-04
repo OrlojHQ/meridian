@@ -1254,6 +1254,62 @@ describe("Thread detail transcript and controls", () => {
     await waitFor(() => expect(composer).toHaveValue("Failing draft"));
     expect(within(transcriptList).queryByText("Failing draft")).not.toBeInTheDocument();
   });
+
+  it("refreshes the open Thread query when an initial status or end block streams in", async () => {
+    let currentThread: Thread = { ...thread, currentRunState: "Starting", messageCount: 0 };
+    const getThread = vi.spyOn(api, "thread").mockImplementation(async () => currentThread);
+    vi.spyOn(api, "threads").mockImplementation(async () => ({ items: [currentThread] }));
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
+    vi.spyOn(api, "capabilities").mockResolvedValue({
+      providerVersion: "docker/v1",
+      isolation: "container",
+      attach: false,
+      run: false,
+      structured: true,
+      git: false,
+      pause: false,
+      snapshot: false,
+      clone: false,
+      browse: false,
+      delivery: false,
+      preview: false,
+      resourceMetrics: false,
+    });
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
+
+    let emitBlock: ((item: ThreadBlock) => void) | undefined;
+    const follow = vi
+      .spyOn(threadEvents, "followThreadBlocks")
+      .mockImplementation(async (_id, _cursor, _signal, onBlock, onStatus) => {
+        onStatus("live");
+        emitBlock = onBlock;
+      });
+
+    wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    expect(await screen.findByText("Starting…")).toBeInTheDocument();
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    currentThread = { ...currentThread, currentRunState: "Running", turn: "idle" };
+    await act(async () => {
+      emitBlock?.({
+        ...block("b-idle", "m-idle", 1, "", "status"),
+        role: "system",
+        messageKind: "status",
+        event: { type: "status", status: "idle" },
+      });
+    });
+
+    await waitFor(() => expect(screen.queryByText("Starting…")).not.toBeInTheDocument());
+    expect(getThread.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(follow).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("deduplicates and bounds the React Query transcript representation", () => {

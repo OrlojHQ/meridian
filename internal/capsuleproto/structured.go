@@ -431,6 +431,7 @@ func (s *Server) structuredEvents(writer http.ResponseWriter, request *http.Requ
 		select {
 		case <-request.Context().Done():
 			return
+		case <-session.done:
 		case <-notify:
 		case <-timer.C:
 		}

@@ -7,6 +7,20 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An open Thread no longer stays stuck on **Starting…** after its session is
+  already running, or stuck on **Running** if its adapter exits without an
+  `end` frame. Watching the Thread now reconciles `Queued`, `Starting`, and
+  ended runs (including promoting `Starting` to `Running` as soon as live
+  adapter frames arrive), wakes `capsuled` long-polls immediately when a
+  session exits, and refreshes the Thread UI immediately on status or end
+  events.
+- ACP JSON-RPC errors with generic protocol labels such as `"Invalid params"`
+  now surface the harness or provider detail carried in `error.data` (scrubbed
+  for credentials) instead of hiding the real error, while keeping recoverable
+  turn errors in-session and returning the turn to idle.
+
 ## [0.27.1] - 2026-12-04
 
 ### Fixed

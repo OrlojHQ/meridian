@@ -454,8 +454,12 @@ export function ThreadDetail({
 
   const capsuleId = threadQuery.data?.capsuleId;
   const refreshSummaries = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: ["threads", capsuleId] }),
-    [capsuleId, queryClient],
+    () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["thread", threadId] }),
+        queryClient.invalidateQueries({ queryKey: ["threads", capsuleId] }),
+      ]),
+    [capsuleId, queryClient, threadId],
   );
   const refreshSummariesRef = useRef(refreshSummaries);
   refreshSummariesRef.current = refreshSummaries;
@@ -540,7 +544,7 @@ export function ThreadDetail({
         const event = block.event;
         if (event?.type === "status" || event?.type === "end") {
           const next = event.type === "status" && isBusyAdapterStatus(event.status);
-          if (busy !== undefined && next !== busy) void refreshSummariesRef.current();
+          if (event.type === "end" || next !== busy) void refreshSummariesRef.current();
           busy = next;
         }
         // Streamed blocks stay in component state. Writing them into the
