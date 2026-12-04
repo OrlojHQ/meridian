@@ -15,9 +15,8 @@ import { WorkspaceSkeleton } from "../components/ui/loading";
 import {
   type DiffStats,
   diffStats,
-  DiffViewer,
   parseUnifiedDiff,
-} from "../components/DiffViewer";
+} from "../components/diffParser";
 import { ReviewBatch } from "../components/ReviewComments";
 import { useReviewComments } from "../components/reviewBatch";
 import {
@@ -30,8 +29,19 @@ import {
   TerminalIcon,
 } from "../components/ui/Icons";
 import { WorkQueuePane } from "../components/WorkQueuePane";
-import { WorkspaceFiles } from "../components/WorkspaceFiles";
 import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
+
+const DiffViewer = lazy(() =>
+  import("../components/DiffViewer").then((module) => ({
+    default: module.DiffViewer,
+  })),
+);
+
+const WorkspaceFiles = lazy(() =>
+  import("../components/WorkspaceFiles").then((module) => ({
+    default: module.WorkspaceFiles,
+  })),
+);
 
 const TerminalView = lazy(() =>
   import("../components/Terminal").then((module) => ({
@@ -163,11 +173,13 @@ function ChangesPane({
         </Link>
       </div>
       <ReviewBatch capsule={capsule} files={files} structured={structured} />
-      <DiffViewer
-        content={diff.data.content}
-        truncated={diff.data.truncated}
-        review={review}
-      />
+      <Suspense fallback={<p className="tool-loading" role="status">Loading diff…</p>}>
+        <DiffViewer
+          content={diff.data.content}
+          truncated={diff.data.truncated}
+          review={review}
+        />
+      </Suspense>
     </div>
   );
 }
@@ -187,7 +199,11 @@ function FilesPane({
   if (capsule.state !== "Ready") {
     return <p className="tool-empty">Files are available while the Capsule is Ready.</p>;
   }
-  return <WorkspaceFiles capsuleId={capsule.id} requestedFile={requestedFile} />;
+  return (
+    <Suspense fallback={<p className="tool-loading" role="status">Loading files…</p>}>
+      <WorkspaceFiles capsuleId={capsule.id} requestedFile={requestedFile} />
+    </Suspense>
+  );
 }
 
 function PreviewPane({

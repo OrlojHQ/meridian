@@ -188,15 +188,44 @@ func (r *repository) ListReadyCheckedCapsules(ctx context.Context, limit int) ([
 
 func (r *repository) LatestCheckRuns(ctx context.Context, ids []domain.CapsuleID) (map[domain.CapsuleID]domain.CheckRun, error) {
 	result := make(map[domain.CapsuleID]domain.CheckRun, len(ids))
-	for _, id := range ids {
-		run, err := r.LatestCheckRun(ctx, id)
-		if err == domain.ErrNotFound {
-			continue
+	if len(ids) == 0 {
+		return result, nil
+	}
+	args := make([]any, len(ids))
+	placeholders := make([]byte, 0, len(ids)*2)
+	for i, id := range ids {
+		if i > 0 {
+			placeholders = append(placeholders, ',')
 		}
-		if err != nil {
-			return nil, err
-		}
-		result[id] = run
+		placeholders = append(placeholders, '?')
+		args[i] = id
+	}
+	query := `
+		SELECT id, capsule_id, project_id, owner_user_id, thread_id, attempt, trigger, state,
+			git_head, git_tree, started_at, finished_at, not_before, epoch, basis_message_count,
+			basis_run_id, rework_allowed, rework_sent, restart_retried, passed_count, failed_count,
+			error_code, resource_version, created_at
+		FROM (
+			SELECT id, capsule_id, project_id, owner_user_id, thread_id, attempt, trigger, state,
+				git_head, git_tree, started_at, finished_at, not_before, epoch, basis_message_count,
+				basis_run_id, rework_allowed, rework_sent, restart_retried, passed_count, failed_count,
+				error_code, resource_version, created_at,
+				ROW_NUMBER() OVER (PARTITION BY capsule_id ORDER BY created_at DESC, id DESC) AS rn
+			FROM check_runs
+			WHERE capsule_id IN (` + string(placeholders) + `) AND state <> 'cancelled'
+		)
+		WHERE rn = 1`
+	rows, err := r.q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defer rows.Close()
+	runs, err := scanCheckRuns(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, run := range runs {
+		result[run.CapsuleID] = run
 	}
 	return result, nil
 }

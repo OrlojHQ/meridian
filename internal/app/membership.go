@@ -85,6 +85,7 @@ func (i *Identity) DisableMember(ctx context.Context, id domain.UserID) error {
 	if err != nil {
 		return err
 	}
+	i.invalidateUserSessions(id)
 	i.mu.Lock()
 	hooks := append([]MemberDisabled(nil), i.disabled...)
 	i.mu.Unlock()
@@ -108,23 +109,31 @@ func (i *Identity) SetMemberRole(ctx context.Context, id domain.UserID, role dom
 	if role != domain.UserMember && role != domain.UserAdmin {
 		return fmt.Errorf("%w: role must be member or admin", domain.ErrInvalid)
 	}
-	return i.administer(ctx, id, domain.AuditMemberRole, func(system context.Context, tx ports.Transaction, target domain.User, others []domain.User) error {
+	err := i.administer(ctx, id, domain.AuditMemberRole, func(system context.Context, tx ports.Transaction, target domain.User, others []domain.User) error {
 		if target.Role == domain.UserAdmin && role != domain.UserAdmin && target.DisabledAt.IsZero() &&
 			!otherEnabledAdmin(target.ID, others) {
 			return fmt.Errorf("%w: the last enabled admin keeps the admin role", domain.ErrConflict)
 		}
 		return tx.SetUserRole(system, target.ID, role)
 	})
+	if err == nil {
+		i.invalidateUserSessions(id)
+	}
+	return err
 }
 
 // RevokeMemberCredentials revokes every session and token of a member,
 // leaving the member enabled.
 func (i *Identity) RevokeMemberCredentials(ctx context.Context, id domain.UserID) error {
 	now := i.clock.Now()
-	return i.administer(ctx, id, domain.AuditMemberRevoke, func(system context.Context, tx ports.Transaction, target domain.User, _ []domain.User) error {
+	err := i.administer(ctx, id, domain.AuditMemberRevoke, func(system context.Context, tx ports.Transaction, target domain.User, _ []domain.User) error {
 		_, err := tx.RevokeUserCredentials(system, target.ID, now)
 		return err
 	})
+	if err == nil {
+		i.invalidateUserSessions(id)
+	}
+	return err
 }
 
 // administer runs one authorized membership change as the system and

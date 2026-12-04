@@ -59,9 +59,6 @@ func (s *Service) ForwardPreviewHTTP(
 	if err != nil {
 		return ports.PreviewResponse{}, err
 	}
-	if err := s.requireDiscoveredPreviewPort(ctx, capsule.ProviderResourceID, port); err != nil {
-		return ports.PreviewResponse{}, err
-	}
 	if err := s.TouchCapsuleActivity(ctx, capsuleID); err != nil {
 		return ports.PreviewResponse{}, err
 	}
@@ -91,9 +88,6 @@ func (s *Service) AttachPreview(
 	}
 	capsule, err := s.previewCapsule(ctx, capsuleID)
 	if err != nil {
-		return nil, "", err
-	}
-	if err := s.requireDiscoveredPreviewPort(ctx, capsule.ProviderResourceID, port); err != nil {
 		return nil, "", err
 	}
 	if err := s.TouchCapsuleActivity(ctx, capsuleID); err != nil {
@@ -131,23 +125,6 @@ func (s *Service) previewCapsule(
 		return domain.Capsule{}, fmt.Errorf("%w: Capsule has no provider resource", domain.ErrConflict)
 	}
 	return capsule, nil
-}
-
-func (s *Service) requireDiscoveredPreviewPort(
-	ctx context.Context,
-	resourceID string,
-	port uint16,
-) error {
-	items, err := s.preview.DiscoverPreviewPorts(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
-		if item.Port == port {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: preview port is not published by this Capsule", domain.ErrNotFound)
 }
 
 func validatePreviewRequest(port uint16, request *http.Request) error {

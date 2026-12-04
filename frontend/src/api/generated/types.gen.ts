@@ -7360,6 +7360,10 @@ export type ListThreadBlocksData = {
     query?: {
         after?: number;
         limit?: number;
+        /**
+         * Return the most recent limit messages in ascending order in a single round-trip instead of paginating forward from after.
+         */
+        tail?: boolean;
     };
     url: '/threads/{threadId}/blocks';
 };

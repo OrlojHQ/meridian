@@ -9,10 +9,6 @@ import (
 )
 
 func (p *Provider) RunChecks(ctx context.Context, resourceID string, request ports.CheckRequest) (ports.CheckExecution, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.CheckExecution{}, err
-	}
 	input := capsuleproto.CheckRunRequest{OutputLimit: request.OutputLimit}
 	argv := make(map[string][]string, len(request.Commands))
 	for _, command := range request.Commands {
@@ -25,9 +21,14 @@ func (p *Provider) RunChecks(ctx context.Context, resourceID string, request por
 		})
 		argv[command.Name] = command.Argv
 	}
-	result, err := supervisor.RunChecks(ctx, input)
+	var result capsuleproto.CheckRunResult
+	err := p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.RunChecks(ctx, input)
+		return callErr
+	})
 	if err != nil {
-		return ports.CheckExecution{}, mapRuntimeError(err)
+		return ports.CheckExecution{}, err
 	}
 	execution := ports.CheckExecution{
 		HeadBefore: result.HeadBefore, TreeBefore: result.TreeBefore,
@@ -44,13 +45,14 @@ func (p *Provider) RunChecks(ctx context.Context, resourceID string, request por
 }
 
 func (p *Provider) SuggestChecks(ctx context.Context, resourceID string) (ports.CheckSuggestion, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var result capsuleproto.CheckSuggestion
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.SuggestChecks(ctx)
+		return callErr
+	})
 	if err != nil {
 		return ports.CheckSuggestion{}, err
-	}
-	result, err := supervisor.SuggestChecks(ctx)
-	if err != nil {
-		return ports.CheckSuggestion{}, mapRuntimeError(err)
 	}
 	suggestion := ports.CheckSuggestion{Ignored: result.Ignored}
 	for _, check := range result.Checks {

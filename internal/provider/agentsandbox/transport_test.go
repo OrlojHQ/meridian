@@ -42,8 +42,8 @@ func TestInClusterCapsuleUsesPodMTLSEndToEnd(t *testing.T) {
 	if forwards() != 0 {
 		t.Fatalf("in-cluster Capsule opened %d port-forwards", forwards())
 	}
-	if len(*dialed) != 2 || (*dialed)[0] != "10.42.0.7:7778" {
-		t.Fatalf("pod transport dialed %v, want the pod IP on 7778 for prepare and GitStatus", *dialed)
+	if len(*dialed) != 1 || (*dialed)[0] != "10.42.0.7:7778" {
+		t.Fatalf("pod transport dialed %v, want single cached pod client on 7778 reused across prepare and GitStatus", *dialed)
 	}
 
 	sandbox, err := provider.sandboxes.Get(ctx, resource.ID, metav1.GetOptions{})
@@ -141,6 +141,7 @@ func TestPodMTLSRefusesAnotherListenerAtThePodIP(t *testing.T) {
 	impostor.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
 	impostor.StartTLS()
 	defer impostor.Close()
+	provider.invalidatePodClient(resource.ID)
 	provider.podAddress = func(*corev1.Pod) (string, error) {
 		return strings.TrimPrefix(impostor.URL, "https://"), nil
 	}
@@ -159,6 +160,7 @@ func TestPodMTLSFailsClosedWithoutItsSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	provider.invalidatePodClient(resource.ID)
 	if err := provider.core.CoreV1().Secrets(provider.config.Namespace).Delete(
 		ctx, podTLSSecretName(resource.ID), metav1.DeleteOptions{},
 	); err != nil {
@@ -305,5 +307,38 @@ func TestUpgradeMovesPortForwardSandboxToPodMTLS(t *testing.T) {
 	}
 	if count != 1 || len(container.Ports) != 2 {
 		t.Fatalf("repeated migration duplicated settings: %v %v", container.Args, container.Ports)
+	}
+}
+
+func TestPodMTLSClientCacheReuseAndInvalidationOnPauseAndResume(t *testing.T) {
+	provider, dialed, _ := inClusterProvider(t)
+	ctx := context.Background()
+	resource, err := provider.Create(ctx, ports.CreateCapsuleRequest{CapsuleID: "capsule-pod-cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if result, err := provider.GitStatus(ctx, resource.ID); err != nil || result.Content != "clean" {
+			t.Fatalf("GitStatus[%d] = %#v, %v", i, result, err)
+		}
+	}
+	if len(*dialed) != 1 {
+		t.Fatalf("podAddress lookups = %d, want 1 (cached pinned client reused)", len(*dialed))
+	}
+	// Pause invalidates the cached pod client; Resume re-establishes on next RPC.
+	if _, err := provider.Pause(ctx, resource.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.GitStatus(ctx, resource.ID); !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("paused GitStatus = %v, want ErrIllegalTransition", err)
+	}
+	if _, err := provider.Resume(ctx, resource.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := provider.GitStatus(ctx, resource.ID); err != nil || result.Content != "clean" {
+		t.Fatalf("resumed GitStatus = %#v, %v", result, err)
+	}
+	if len(*dialed) != 2 {
+		t.Fatalf("podAddress lookups after pause/resume = %d, want 2", len(*dialed))
 	}
 }

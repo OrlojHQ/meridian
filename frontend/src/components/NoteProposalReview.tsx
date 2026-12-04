@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -7,22 +7,24 @@ import type { NoteProposalReview as Review } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { NoteDiff } from "./NoteDiff";
 import { NoteEditor, type NoteDraft } from "./NoteEditor";
-import { NoteMarkdown } from "./NoteMarkdown";
 import { ProposingThread } from "./ProposingThread";
+
+const NoteMarkdown = lazy(() =>
+  import("./NoteMarkdown").then((module) => ({ default: module.NoteMarkdown })),
+);
 import {
   formatBytes,
   hasHiddenCharacters,
   proposalStateLabels,
   sourceThreadId,
+  threadPath,
 } from "./notesText";
 import { formatWhen } from "./routineText";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Tabs } from "./ui/Tabs";
 
-export function threadPath(threadId: string) {
-  return `/ui/threads/${encodeURIComponent(threadId)}`;
-}
+export { threadPath };
 
 const stateTone: Record<Review["proposal"]["state"], string> = {
   pending: "paused",
@@ -213,7 +215,13 @@ export function NoteProposalReview() {
             />
           ) : (
             <div className="note-editor-preview">
-              {after.trim() === "" ? <p className="muted-copy">Nothing to preview.</p> : <NoteMarkdown text={after} />}
+              {after.trim() === "" ? (
+                <p className="muted-copy">Nothing to preview.</p>
+              ) : (
+                <Suspense fallback={<p className="muted-copy">Rendering preview…</p>}>
+                  <NoteMarkdown text={after} />
+                </Suspense>
+              )}
               <p className="launch-hint">The preview loads no images and follows no links.</p>
             </div>
           )}

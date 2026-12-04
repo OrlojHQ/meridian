@@ -276,9 +276,11 @@ export function WorkspaceFiles({
   const highlightLine =
     requestedFile && requestedFile.path === activeSelected ? requestedFile.line : undefined;
   const content = useQuery(queries.workspaceFile(capsuleId, activeSelected));
-  const text = content.data
-    ? decodeWorkspaceText(content.data.content)
-    : undefined;
+  const rawContent = content.data?.content;
+  const text = useMemo(
+    () => (rawContent !== undefined ? decodeWorkspaceText(rawContent) : undefined),
+    [rawContent],
+  );
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["workspace-files", capsuleId] }),

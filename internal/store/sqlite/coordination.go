@@ -118,9 +118,10 @@ func (r *repository) ListActiveCoordinationGrants(
 				JOIN capsules c ON c.id = l.child_capsule_id
 			WHERE l.state = 'closed' AND l.close_reason IN ('cancelled', 'revoked')
 				AND c.desired_state = 'Ready' AND c.state = 'Ready'
+				AND l.updated_at >= ?
 				AND julianday(l.updated_at) >= julianday(?)
 		)
-		ORDER BY created_at, id LIMIT 1000`, formatTime(stoppedSince))
+		ORDER BY created_at, id LIMIT 1000`, formatTime(stoppedSince.Add(-time.Second)), formatTime(stoppedSince))
 	if err != nil {
 		return nil, err
 	}
@@ -274,8 +275,8 @@ func (r *repository) CountThreadLinksByGrantSince(
 	var count int
 	err := r.q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM thread_links
-		WHERE grant_id = ? AND julianday(created_at) >= julianday(?)`,
-		grantID, formatTime(since)).Scan(&count)
+		WHERE grant_id = ? AND created_at >= ? AND julianday(created_at) >= julianday(?)`,
+		grantID, formatTime(since.Add(-time.Second)), formatTime(since)).Scan(&count)
 	return count, mapError(err)
 }
 
@@ -306,8 +307,9 @@ func (r *repository) ListArchivableThreadLinks(
 			AND c.desired_state <> 'Deleted'
 			AND ((l.state = 'active' AND l.last_report_status IN ('turn_ended', 'done'))
 				OR (l.state = 'closed' AND l.close_reason IN ('cancelled', 'ended', 'revoked')))
+			AND l.updated_at <= ?
 			AND julianday(l.updated_at) + g.archive_after_seconds / 86400.0 <= julianday(?)
-		ORDER BY l.updated_at, l.id LIMIT ?`, formatTime(now), limit)
+		ORDER BY l.updated_at, l.id LIMIT ?`, formatTime(now.Add(time.Second)), formatTime(now), limit)
 	if err != nil {
 		return nil, err
 	}

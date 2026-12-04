@@ -86,12 +86,16 @@ type Reader interface {
 	ListMoments(context.Context, domain.TimelineID, Page) ([]domain.Moment, bool, error)
 	LatestMoment(context.Context, domain.TimelineID) (domain.Moment, error)
 	GetSetupMomentCache(context.Context, domain.ProjectID, string) (domain.SetupMomentCache, error)
+	HasValidSetupMomentCache(context.Context, domain.ProjectID, time.Time) (bool, error)
 	HasActiveRun(context.Context, domain.CapsuleID) (bool, error)
 	GetThread(context.Context, domain.ThreadID) (domain.Thread, error)
 	GetActiveThread(context.Context, domain.CapsuleID) (domain.Thread, error)
 	ListThreads(context.Context, domain.CapsuleID, Page) ([]domain.Thread, bool, error)
 	ListRecoverableThreads(context.Context) ([]domain.Thread, error)
 	ListThreadMessages(context.Context, domain.ThreadID, int64, int) ([]domain.ThreadMessage, bool, error)
+	ListThreadMessagesTail(context.Context, domain.ThreadID, int) ([]domain.ThreadMessage, bool, error)
+	GetThreadMessage(context.Context, domain.ThreadID, domain.ThreadMessageID) (domain.ThreadMessage, error)
+	ListThreadStatusMessagesDesc(context.Context, domain.ThreadID, int64, int) ([]domain.ThreadMessage, bool, error)
 	GetThreadDelivery(context.Context, domain.ThreadMessageID) (domain.ThreadDelivery, error)
 	FindUndeliveredUserMessage(context.Context, domain.ThreadID) (domain.ThreadMessage, error)
 	// ListRunPrompts returns the user prompts delivered to a Run of the
@@ -667,6 +671,12 @@ type StructuredRuntime interface {
 	CancelStructured(context.Context, string, domain.RunID) (RuntimeRun, error)
 }
 
+// StructuredEventWaiter is an optional extension of StructuredRuntime that
+// long-polls capsuled for new structured frames up to wait before returning.
+type StructuredEventWaiter interface {
+	StructuredEventsWait(context.Context, string, domain.RunID, uint64, time.Duration) (RuntimeStructuredEvents, error)
+}
+
 // HarnessSignInRuntime is optional. It runs a harness's own login program
 // in a sign-in Capsule (ADR 0062): a Capsule created with no repository,
 // secrets, setup, or connection. FinishHarnessSignIn returns the profile the
@@ -736,6 +746,13 @@ type PublishedArtifact struct {
 type ArtifactStore interface {
 	Publish(context.Context, io.Reader) (PublishedArtifact, error)
 	Open(context.Context, string) (io.ReadCloser, int64, error)
+}
+
+// StreamingArtifactStore is an optional ArtifactStore extension that verifies
+// SHA-256 on the fly in a single read pass when streaming large archives to a
+// Capsule that independently verifies the archive digest before extraction.
+type StreamingArtifactStore interface {
+	OpenStreaming(context.Context, string) (io.ReadCloser, int64, error)
 }
 
 type ProviderState string
@@ -876,6 +893,15 @@ type WorkspacePreparer interface {
 	PreparationIdentity(context.Context, string) (PreparationIdentity, error)
 	FinishPreparation(context.Context, string, []string, string, string) error
 }
+
+// PreClonePreparationResolver is an optional WorkspacePreparer extension that
+// resolves a repository's remote HEAD inside an empty Capsule before cloning so
+// setup-cache hits can restore directly without cloning first (ADR 0019).
+type PreClonePreparationResolver interface {
+	ResolvePreparation(ctx context.Context, resourceID, repositoryURL string, credential *GitHTTPSCredential) (PreparationIdentity, error)
+	PrepareWorkspace(ctx context.Context, resourceID string, request CreateCapsuleRequest) error
+}
+
 type PreparationIdentity struct {
 	SourceRevision string
 	Platform       string

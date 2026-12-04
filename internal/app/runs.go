@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 	"github.com/OrlojHQ/meridian/internal/ports"
 )
 
@@ -23,6 +24,7 @@ type RunEventPage struct {
 	Items      []domain.Event
 	NextCursor int64
 	More       bool
+	RunState   domain.RunState
 }
 
 func (s *Service) StartRun(
@@ -119,10 +121,13 @@ func (s *Service) StartRun(
 		clearStringMap(secretValues)
 		return s.transitionRun(ctx, result.ID, domain.RunFailed, &runCompletion{Failure: "Saved harness setup could not be prepared"})
 	}
-	connection, err := s.runtimeProviderConnection(ctx, capsule, harnessName)
+	connection, connBaseURL, err := s.runtimeProviderConnectionCore(ctx, capsule, harnessName)
 	if err != nil {
 		clearStringMap(secretValues)
 		return s.transitionRun(ctx, result.ID, domain.RunFailed, &runCompletion{Failure: "Provider connection unavailable; reconnect in Harness settings"})
+	}
+	if connection != nil && connBaseURL != "" && strings.TrimSuffix(harnessName, "-structured") == "opencode" && setup != nil {
+		connection.Fold = harnesssetup.OpenCodeFoldIDs(setup.Bundle.Files, connBaseURL)
 	}
 	gitIdentity, err := s.runtimeGitIdentity(ctx, capsuleID)
 	if err != nil {
@@ -427,7 +432,7 @@ func (s *Service) RunEvents(
 			return RunEventPage{}, err
 		}
 	}
-	var result RunEventPage
+	result := RunEventPage{RunState: run.State}
 	err = s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		result.Items, result.More, err = reader.ListRunEvents(ctx, id, after, limit)
@@ -435,6 +440,9 @@ func (s *Service) RunEvents(
 			result.NextCursor = result.Items[len(result.Items)-1].Sequence
 		} else {
 			result.NextCursor = after
+		}
+		if latest, runErr := reader.GetRun(ctx, id); runErr == nil {
+			result.RunState = latest.State
 		}
 		return err
 	})

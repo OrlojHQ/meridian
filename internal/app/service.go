@@ -114,13 +114,22 @@ type Service struct {
 	runSync               [64]sync.Mutex
 	threadSync            [64]sync.Mutex
 	deliverySync          [64]sync.Mutex
+	threadHubOnce         sync.Once
+	threadHub             *threadHub
 	attentionMu           sync.Mutex
 	attention             map[domain.ThreadID]cachedThreadAttention
 	sessionLeasesMu       sync.Mutex
 	sessionLeases         map[domain.RunID]sessionLease
+	sessionCapsMu         sync.Mutex
+	sessionCaps           map[domain.RunID]sessionCapabilities
 	modelsMu              sync.Mutex
 	models                map[domain.ThreadID]ThreadModelSummary
+	modelSets             map[domain.ThreadID]cachedModelSet
 	modelFingerprints     map[domain.ThreadID]string // dedupes lead mailbox refreshes
+	activityMu            sync.Mutex
+	activityTouched       map[domain.CapsuleID]capsuleActivityTouch
+	childGitMu            sync.Mutex
+	childGitRefresh       map[domain.ThreadLinkID]childGitStamp
 	contextMu             sync.Mutex
 	contextUsage          map[domain.ThreadID]threadContextEntry
 	endpointReasoningMu   sync.Mutex
@@ -185,6 +194,7 @@ type Service struct {
 	githubAppCtx       context.Context
 	githubAppSetups    map[string]githubAppPending
 	githubAppCache     map[string]githubCoverageHit
+	githubTokenCache   map[string]cachedGitHubToken
 	githubRefresh      map[string]githubRefreshSlot
 	githubRefreshGen   uint64
 	githubPush         githubTokenPusher

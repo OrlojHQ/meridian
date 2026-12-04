@@ -192,6 +192,50 @@ func TestPreviewWebSocketForwarding(t *testing.T) {
 	}
 }
 
+func TestPreviewTargetRefreshesNegativeCacheOnMiss(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		_, _ = writer.Write([]byte("ready"))
+	}))
+	defer upstream.Close()
+	port := serverPort(t, upstream.URL)
+
+	calls := 0
+	server, err := NewServer(ServerConfig{
+		Token: testToken, Workspace: t.TempDir(),
+		PreviewPortDiscovery: func() ([]uint16, error) {
+			calls++
+			if calls == 1 {
+				return nil, nil
+			}
+			return []uint16{port}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol := httptest.NewServer(server.Handler())
+	defer protocol.Close()
+	client, err := NewClient(protocol.URL, testToken, protocol.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Populate cache with empty list.
+	if ports, err := client.PreviewPorts(context.Background()); err != nil || len(ports.Items) != 0 {
+		t.Fatalf("initial discovery = %#v, %v", ports, err)
+	}
+	// Immediately forward to newly listening port: must refresh cache once instead
+	// of rejecting for the 2s cache TTL.
+	request, _ := http.NewRequest(http.MethodGet, "http://preview.invalid/", nil)
+	status, _, body, err := client.ForwardPreviewHTTP(context.Background(), port, request)
+	if err != nil || status != http.StatusOK || string(body) != "ready" {
+		t.Fatalf("forward after cache miss = %d %q, %v", status, body, err)
+	}
+	if calls != 2 {
+		t.Fatalf("discovery calls = %d, want 2", calls)
+	}
+}
+
 func serverPort(t *testing.T, rawURL string) uint16 {
 	t.Helper()
 	parsed, err := url.Parse(rawURL)

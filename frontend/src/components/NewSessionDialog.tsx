@@ -421,19 +421,23 @@ export function NewSessionDialog({
               undefined,
               includeProjectNotes,
             );
-        return sessionPath(intent.capsuleId, intent.threadId);
+        return { path: sessionPath(intent.capsuleId, intent.threadId), projectId: chosenProject.id };
       }
       const capsule = await api.createCapsule(
         chosenProject.id,
         `${harnessId}-${crypto.randomUUID().slice(0, 8)}`,
         harnessId,
       );
-      return sessionPath(capsule.id, TERMINAL_SESSION);
+      return { path: sessionPath(capsule.id, TERMINAL_SESSION), projectId: chosenProject.id, capsule };
     },
-    onSuccess: async (path) => {
+    onSuccess: (created) => {
       setError("");
-      await queryClient.invalidateQueries({ queryKey: ["capsules"] });
-      navigate(path);
+      if (created.capsule) {
+        queryClient.setQueryData(queries.capsule(created.capsule.id).queryKey, created.capsule);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
+      void queryClient.invalidateQueries({ queryKey: ["capsules", created.projectId] });
+      navigate(created.path);
       onClose();
     },
     onError: (cause) => setError(normalizeAPIError(cause).message),
@@ -441,9 +445,11 @@ export function NewSessionDialog({
 
   const send = useMutation({
     mutationFn: ({ to, text }: { to: PinnedLead; text: string }) => sendToPinned(to, text),
-    onSuccess: async (thread) => {
+    onSuccess: (thread) => {
       setError("");
-      await queryClient.invalidateQueries({ queryKey: ["threads", thread.capsuleId] });
+      queryClient.setQueryData(queries.thread(thread.id).queryKey, thread);
+      void queryClient.invalidateQueries({ queryKey: ["threads", thread.capsuleId] });
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
       navigate(sessionPath(thread.capsuleId, thread.id));
       onClose();
     },

@@ -49,6 +49,10 @@ func EncryptMessage(dek []byte, input MessageInput) (domain.ThreadMessage, error
 		}
 		total += len(block.Content)
 	}
+	aead, err := newFrameAEAD(dek)
+	if err != nil {
+		return domain.ThreadMessage{}, err
+	}
 	createdAt := input.CreatedAt.UTC()
 	message := domain.ThreadMessage{
 		ID: input.ID, ThreadID: input.ThreadID, Sequence: input.Sequence,
@@ -63,7 +67,7 @@ func EncryptMessage(dek []byte, input MessageInput) (domain.ThreadMessage, error
 			Role: input.Role, MessageKind: input.Kind, BlockKind: plaintextBlock.Kind,
 			CreatedAt: createdAt.Format(time.RFC3339Nano),
 		}
-		envelope, err := Seal(dek, metadata, plaintextBlock.Content)
+		envelope, err := sealWithAEAD(aead, metadata, plaintextBlock.Content)
 		if err != nil {
 			for blockIndex := range message.Blocks {
 				zero(message.Blocks[blockIndex].Ciphertext)
@@ -88,6 +92,10 @@ func DecryptMessage(dek []byte, message domain.ThreadMessage) ([][]byte, error) 
 	if len(message.Blocks) > MaxBlocksPerMessage {
 		return nil, domain.ErrTranscriptCorrupt
 	}
+	aead, err := newFrameAEAD(dek)
+	if err != nil {
+		return nil, err
+	}
 	total := 0
 	plaintext := make([][]byte, 0, len(message.Blocks))
 	for _, block := range message.Blocks {
@@ -97,7 +105,7 @@ func DecryptMessage(dek []byte, message domain.ThreadMessage) ([][]byte, error) 
 			Role: message.Role, MessageKind: message.Kind, BlockKind: block.Kind,
 			CreatedAt: block.CreatedAt.UTC().Format(time.RFC3339Nano),
 		}
-		content, err := Open(dek, metadata, block.Ciphertext)
+		content, err := openWithAEAD(aead, metadata, block.Ciphertext)
 		if err != nil || total > MaxMessagePlaintextBytes-len(content) {
 			zero(content)
 			ZeroPlaintextBlocks(plaintext)

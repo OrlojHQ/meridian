@@ -602,6 +602,20 @@ func (s *Service) considerOne(ctx context.Context, id domain.CapsuleID) error {
 	if !run.State.Terminal() {
 		return nil
 	}
+	alreadyChecked := false
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		latest, err := reader.LatestCheckRun(ctx, id)
+		if err == nil && latest.BasisRunID == run.ID {
+			alreadyChecked = true
+			return nil
+		}
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}); err != nil || alreadyChecked {
+		return err
+	}
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {
 		latest, err := tx.LatestCheckRun(ctx, id)
 		if err == nil && latest.BasisRunID == run.ID {
@@ -618,6 +632,65 @@ func (s *Service) considerOne(ctx context.Context, id domain.CapsuleID) error {
 func (s *Service) considerThread(ctx context.Context, id domain.CapsuleID, thread domain.Thread) error {
 	attention, err := s.ThreadAttention(ctx, thread)
 	if err != nil || attention.Awaiting != nil || attention.Turn != ThreadTurnIdle {
+		return err
+	}
+	// Pre-check in read-only View so idle Ready Capsules do not acquire the
+	// global SQLite write mutex on every 1-second check tick.
+	needsQueue := false
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		current, err := reader.GetThread(ctx, thread.ID)
+		if err != nil || current.MessageCount != thread.MessageCount {
+			return err
+		}
+		if _, err := reader.ActiveCheckRun(ctx, id); err == nil {
+			return nil
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		control, err := reader.GetCheckControl(ctx, id)
+		if err != nil {
+			return err
+		}
+		capsule, err := reader.GetCapsule(ctx, id)
+		if err != nil {
+			return err
+		}
+		config, err := s.loadChecks(ctx, reader, capsule.ProjectID)
+		if err != nil || !config.Enabled() {
+			return err
+		}
+		latest, err := reader.LatestCheckRun(ctx, id)
+		if errors.Is(err, domain.ErrNotFound) {
+			needsQueue = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if latest.Epoch == control.Epoch && latest.BasisMessageCount == current.MessageCount {
+			switch latest.State {
+			case domain.CheckPassed, domain.CheckError, domain.CheckFailed:
+				return nil
+			case domain.CheckStale:
+				if s.clock.Now().Before(latest.FinishedAt.Add(s.debounce())) {
+					return nil
+				}
+			}
+		}
+		failed, err := reader.CountFailedCheckRuns(ctx, id, control.Epoch)
+		if err != nil {
+			return err
+		}
+		remoteFailed, err := reader.CountRemoteCIFailures(ctx, id, control.Epoch)
+		if err != nil {
+			return err
+		}
+		if failed+remoteFailed >= domain.CheckBudget(config.MaxReworkAttempts) {
+			return nil
+		}
+		needsQueue = true
+		return nil
+	}); err != nil || !needsQueue {
 		return err
 	}
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {

@@ -194,20 +194,11 @@ func RunClaudeStream(
 			return errors.New("Claude Code startup timed out")
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-frameErrors:
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		case err := <-recordErrors:
-			if errors.Is(err, io.EOF) {
-				stream.Fail("claude_process_exited")
-				return errors.New("Claude Code exited unexpectedly")
-			}
-			stream.Fail("claude_protocol_failed")
-			return fmt.Errorf("Claude Code stream failed: %w", err)
 		case frame, open := <-frames:
 			if !open {
+				if err := <-frameErrors; err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
 				return nil
 			}
 			done, err := session.controller(frame)
@@ -216,8 +207,13 @@ func RunClaudeStream(
 			}
 		case record, open := <-records:
 			if !open {
-				stream.Fail("claude_process_exited")
-				return errors.New("Claude Code exited unexpectedly")
+				err := <-recordErrors
+				if err == nil || errors.Is(err, io.EOF) {
+					stream.Fail("claude_process_exited")
+					return errors.New("Claude Code exited unexpectedly")
+				}
+				stream.Fail("claude_protocol_failed")
+				return fmt.Errorf("Claude Code stream failed: %w", err)
 			}
 			ready, err := session.upstream(record)
 			if err != nil {

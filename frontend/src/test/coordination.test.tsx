@@ -180,7 +180,7 @@ describe("Subagents panel", () => {
     vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [] });
     const update = vi
       .spyOn(api, "updateCoordinationGrant")
-      .mockResolvedValue({ ...grant, spawnApproval: "operator" });
+      .mockImplementation(async (current, patch) => ({ ...current, ...patch }));
     wrapper(<SubagentsPanel thread={leadThread} grantId={grant.id} />);
     const panel = await screen.findByRole("region", { name: "Subagents" });
     expect(await within(panel).findByText("No subagents yet")).toBeInTheDocument();
@@ -194,15 +194,15 @@ describe("Subagents panel", () => {
     const atOnce = within(panel).getByRole("combobox", { name: /Run at once/ });
     expect(atOnce).toHaveValue(String(grant.maxLiveCapsules));
     await userEvent.selectOptions(atOnce, "8");
-    await waitFor(() => expect(update).toHaveBeenCalledWith(grant, { maxLiveCapsules: 8 }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: grant.id }), { maxLiveCapsules: 8 }));
     const cleanup = within(panel).getByRole("combobox", { name: /Clean up finished subagents/ });
     expect(cleanup).toHaveValue("86400");
     await userEvent.selectOptions(cleanup, "Never");
-    await waitFor(() => expect(update).toHaveBeenCalledWith(grant, { archiveAfterSeconds: 0 }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: grant.id }), { archiveAfterSeconds: 0 }));
     const approval = within(panel).getByRole("switch", { name: /Approve each spawn/ });
     expect(approval).not.toBeChecked();
     await userEvent.click(approval);
-    await waitFor(() => expect(update).toHaveBeenCalledWith(grant, { spawnApproval: "operator" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: grant.id }), { spawnApproval: "operator" }));
   });
 
   it("says in the header when each spawn needs approval", async () => {

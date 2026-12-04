@@ -343,18 +343,11 @@ func RunACP(ctx context.Context, input io.Reader, output io.Writer, config ACPCo
 			armStall()
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-frameErrors:
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		case err := <-recordErrors:
-			if errors.Is(err, io.EOF) {
-				return session.fail("acp_process_exited", errors.New("ACP agent exited unexpectedly"))
-			}
-			return session.fail("acp_protocol_failed", fmt.Errorf("ACP agent stream failed: %w", err))
 		case frame, open := <-frames:
 			if !open {
+				if err := <-frameErrors; err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
 				return nil
 			}
 			done, err := session.controller(frame)
@@ -368,7 +361,11 @@ func RunACP(ctx context.Context, input io.Reader, output io.Writer, config ACPCo
 			armStall()
 		case record, open := <-records:
 			if !open {
-				return session.fail("acp_process_exited", errors.New("ACP agent exited unexpectedly"))
+				err := <-recordErrors
+				if err == nil || errors.Is(err, io.EOF) {
+					return session.fail("acp_process_exited", errors.New("ACP agent exited unexpectedly"))
+				}
+				return session.fail("acp_protocol_failed", fmt.Errorf("ACP agent stream failed: %w", err))
 			}
 			done, err := session.upstream(record)
 			if err != nil || done {

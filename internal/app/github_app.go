@@ -594,6 +594,7 @@ func (s *Service) publicGitHubAppURL() string {
 func (s *Service) clearGitHubAppCache() {
 	s.githubAppMu.Lock()
 	s.githubAppCache = nil
+	s.githubTokenCache = nil
 	s.githubAppMu.Unlock()
 }
 

@@ -112,6 +112,87 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 	if p.Stage == "ready" {
 		return false, nil
 	}
+	if p.Stage == "resolve" {
+		resolver, canResolve := r.provider.(ports.PreClonePreparationResolver)
+		credential, err := r.preparationGitCredential(ctx, c.OwnerUserID, p.RepositoryURL, p.GitSecretName)
+		if err != nil {
+			return false, err
+		}
+		wipeCredential := func() {
+			if credential != nil {
+				credential.Username, credential.Password = "", ""
+				credential = nil
+			}
+		}
+		defer wipeCredential()
+		if canResolve {
+			identity, resolveErr := resolver.ResolvePreparation(ctx, c.ProviderResourceID, p.RepositoryURL, credential)
+			if errors.Is(resolveErr, domain.ErrRepositoryAccess) {
+				return false, resolveErr
+			}
+			if resolveErr == nil && identity.SourceRevision != "" {
+				candidate := p
+				candidate.SourceRevision = identity.SourceRevision
+				candidate.Platform = identity.Platform
+				candidate.ImageDigest = resource.ImageDigest
+				candidate.CacheKey = preparationHash(candidate)
+				if cacheablePreparation(candidate) && r.setupCacheEnabled(ctx) {
+					var moment domain.Moment
+					lookupErr := r.store.View(ctx, func(reader ports.Reader) error {
+						cache, err := reader.GetSetupMomentCache(ctx, c.ProjectID, candidate.CacheKey)
+						if err != nil {
+							return err
+						}
+						if r.clock.Now().Sub(cache.CreatedAt) > 72*time.Hour {
+							return domain.ErrNotFound
+						}
+						moment, err = reader.GetMoment(ctx, cache.MomentID)
+						return err
+					})
+					if lookupErr == nil && moment.Kind == domain.MomentSetupCache && moment.ProjectID == c.ProjectID && moment.ProjectSetupHash == candidate.CacheKey && moment.ImageDigest == candidate.ImageDigest && moment.GitHEAD == candidate.SourceRevision {
+						candidate.Stage = "restoring"
+						if err := r.savePreparation(ctx, candidate); err != nil {
+							return false, err
+						}
+						if err := r.restorePreparedWorkspace(ctx, c, moment); err == nil {
+							candidate.Reused = true
+							candidate.Stage = "ready"
+							return false, r.savePreparation(ctx, candidate)
+						}
+						p.CacheMiss = "Prepared files unavailable; preparing fresh"
+						p.CacheKey = ""
+						p.Stage = "resolve"
+						if err := r.savePreparation(ctx, p); err != nil {
+							return false, err
+						}
+					} else if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
+						return false, lookupErr
+					}
+				}
+			}
+			// Cache miss, restore failure, or older Capsule image without
+			// /v1/preparation/resolve: clone inside the already-running Capsule.
+			if credential == nil && p.RepositoryURL != "" {
+				if err := r.denyInaccessibleGitHub(ctx, p.RepositoryURL); err != nil {
+					return false, err
+				}
+			}
+			if err := resolver.PrepareWorkspace(ctx, c.ProviderResourceID, ports.CreateCapsuleRequest{
+				CapsuleID: c.ID, RepositoryURL: p.RepositoryURL, ImageReference: p.ImageReference,
+				GitCredential: credential, ForcePreparation: true,
+			}); err != nil {
+				return false, err
+			}
+			wipeCredential()
+			p.CacheKey = ""
+			p.Stage = "preparing"
+			if err := r.savePreparation(ctx, p); err != nil {
+				return false, err
+			}
+		} else {
+			p.Stage = "reclone"
+		}
+	}
 	if p.Stage == "reclone" {
 		credential, err := r.preparationGitCredential(ctx, c.OwnerUserID, p.RepositoryURL, p.GitSecretName)
 		if err != nil {
@@ -152,7 +233,7 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 				return false, err
 			}
 			p.Stage = "ready"
-			return true, r.savePreparation(ctx, p)
+			return false, r.savePreparation(ctx, p)
 		}
 		if err != nil {
 			return false, err
@@ -190,7 +271,7 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 			if err := r.restorePreparedWorkspace(ctx, c, moment); err == nil {
 				p.Reused = true
 				p.Stage = "ready"
-				return true, r.savePreparation(ctx, p)
+				return false, r.savePreparation(ctx, p)
 			}
 			// A failed restore can leave partial files. Recreate the original checkout
 			// through the provider before attempting fresh setup.
@@ -224,7 +305,7 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 		_ = r.publishPreparation(ctx, c, p)
 	}
 	p.Stage = "ready"
-	return true, r.savePreparation(ctx, p)
+	return false, r.savePreparation(ctx, p)
 }
 func (r *Reconciler) restorePreparedWorkspace(ctx context.Context, c domain.Capsule, m domain.Moment) error {
 	manifestReader, manifestSize, err := r.artifacts.Open(ctx, m.ManifestSHA256)
@@ -245,15 +326,28 @@ func (r *Reconciler) restorePreparedWorkspace(ctx context.Context, c domain.Caps
 		return domain.ErrCorrupt
 	}
 
-	archive, size, err := r.artifacts.Open(ctx, m.ArchiveSHA256)
+	var (
+		archive io.ReadCloser
+		size    int64
+	)
+	if streaming, ok := r.artifacts.(ports.StreamingArtifactStore); ok {
+		archive, size, err = streaming.OpenStreaming(ctx, m.ArchiveSHA256)
+	} else {
+		archive, size, err = r.artifacts.Open(ctx, m.ArchiveSHA256)
+	}
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
 	if size != m.ArchiveSize {
+		_ = archive.Close()
 		return domain.ErrCorrupt
 	}
-	return r.snapshotter.RestoreWorkspace(ctx, c.ProviderResourceID, m.ArchiveSHA256, size, archive)
+	restoreErr := r.snapshotter.RestoreWorkspace(ctx, c.ProviderResourceID, m.ArchiveSHA256, size, archive)
+	closeErr = archive.Close()
+	if restoreErr != nil {
+		return restoreErr
+	}
+	return closeErr
 }
 func (r *Reconciler) publishPreparation(ctx context.Context, c domain.Capsule, p domain.Preparation) error {
 	var project domain.Project

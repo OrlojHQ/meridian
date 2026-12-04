@@ -22,6 +22,10 @@ export function utf8Bytes(text: string) {
   return new TextEncoder().encode(text).length;
 }
 
+export function threadPath(threadId: string) {
+  return `/ui/threads/${encodeURIComponent(threadId)}`;
+}
+
 // ---------------------------------------------------------------------------
 // Hidden characters
 

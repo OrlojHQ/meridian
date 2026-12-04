@@ -102,6 +102,9 @@ struct Inner {
     /// revoke one, so `bridge::call_allowed` refuses all but `active`.
     bridge_grants: BTreeSet<String>,
     sidecar: Option<Sidecar>,
+    /// Background thread stopping a previous local sidecar after switching to a
+    /// remote Station. Joined before starting a new local sidecar or exiting.
+    stopping_sidecar: Option<std::thread::JoinHandle<()>>,
     /// Counts sign-ins started in the system browser. A gateway switch, a
     /// failure, or a newer sign-in bumps it, and a waiting sign-in whose
     /// number is no longer current gives up (ADR 0047).
@@ -260,6 +263,7 @@ pub fn run() {
                     active: None,
                     bridge_grants: BTreeSet::new(),
                     sidecar: None,
+                    stopping_sidecar: None,
                     sign_in: 0,
                     quitting: false,
                     tray: false,
@@ -373,14 +377,17 @@ pub fn run() {
             // ExitRequested; only Exit arrives. Stop the sidecar on either,
             // or it outlives the app holding 127.0.0.1:8080.
             if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
-                let sidecar = {
+                let (sidecar, stopping) = {
                     let state = app.state::<AppState>();
                     let mut inner = lock(&state);
                     inner.quitting = true;
-                    inner.sidecar.take()
+                    (inner.sidecar.take(), inner.stopping_sidecar.take())
                 };
                 if let Some(sidecar) = sidecar {
                     sidecar.stop();
+                }
+                if let Some(handle) = stopping {
+                    let _ = handle.join();
                 }
             }
         });
@@ -794,13 +801,16 @@ async fn desktop_update_install(app: AppHandle) -> Result<(), String> {
     update
         .install(&bytes)
         .map_err(|_| "The update could not be installed.".to_string())?;
-    let sidecar = {
+    let (sidecar, stopping) = {
         let state = app.state::<AppState>();
-        let taken = lock(&state).sidecar.take();
-        taken
+        let mut inner = lock(&state);
+        (inner.sidecar.take(), inner.stopping_sidecar.take())
     };
     if let Some(sidecar) = sidecar {
         sidecar.stop();
+    }
+    if let Some(handle) = stopping {
+        let _ = handle.join();
     }
     app.restart();
 }
@@ -850,7 +860,19 @@ fn connect(app: &AppHandle, choice: SavedGateway) -> Result<(), String> {
     Ok(())
 }
 
+fn join_stopping_sidecar(app: &AppHandle) {
+    let handle = {
+        let state = app.state::<AppState>();
+        let mut inner = lock(&state);
+        inner.stopping_sidecar.take()
+    };
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
+}
+
 fn connect_local(app: &AppHandle) -> Result<(), String> {
+    join_stopping_sidecar(app);
     match probe_local() {
         GatewayProbe::Ready => {}
         GatewayProbe::Other => {
@@ -879,14 +901,18 @@ fn connect_local(app: &AppHandle) -> Result<(), String> {
 }
 
 fn connect_remote(app: &AppHandle, origin: &str) -> Result<(), String> {
-    let sidecar = {
-        let state = app.state::<AppState>();
-        let mut inner = lock(&state);
-        inner.sidecar.take()
-    };
-    if let Some(sidecar) = sidecar {
-        sidecar.stop();
+    let state = app.state::<AppState>();
+    let mut inner = lock(&state);
+    if let Some(sidecar) = inner.sidecar.take() {
+        let previous = inner.stopping_sidecar.take();
+        inner.stopping_sidecar = Some(std::thread::spawn(move || {
+            if let Some(handle) = previous {
+                let _ = handle.join();
+            }
+            sidecar.stop();
+        }));
     }
+    drop(inner);
     finish_navigation(
         app,
         &SavedGateway::Remote {

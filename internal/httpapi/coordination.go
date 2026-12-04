@@ -362,8 +362,7 @@ func (s *Server) getCoordinationGrant(writer http.ResponseWriter, request *http.
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(grant.ResourceVersion))
-	writeJSON(writer, http.StatusOK, s.grantView(request, grant))
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, s.grantView(request, grant))
 }
 
 type makeThreadLeadRequest struct {
@@ -553,6 +552,5 @@ func (s *Server) getThreadLink(writer http.ResponseWriter, request *http.Request
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(link.ResourceVersion))
-	writeJSON(writer, http.StatusOK, s.linkResponse(request, link))
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, s.linkResponse(request, link))
 }

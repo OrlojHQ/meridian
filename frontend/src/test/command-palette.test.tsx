@@ -91,7 +91,16 @@ function mockAPI(overrides: Partial<Capabilities> = {}, threads: Thread[] = []) 
     items: threads.filter((item) => item.capsuleId === id),
   }));
   vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, ...overrides });
-  vi.spyOn(api, "board").mockResolvedValue({ truncated: false, items: [] });
+  vi.spyOn(api, "board").mockResolvedValue({
+    truncated: false,
+    items: [capsule, other].map((item) => ({
+      capsule: item,
+      thread: threads.find((t) => t.capsuleId === item.id),
+      status: "idle" as const,
+      since: item.updatedAt,
+      surfaced: false,
+    })),
+  });
   vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
   vi.spyOn(api, "moments").mockResolvedValue({ items: [] });
   vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
@@ -293,8 +302,13 @@ describe("command palette", () => {
   it("jumps to the oldest item that needs the operator", async () => {
     onPlatform("Linux x86_64");
     mockAPI();
-    vi.spyOn(api, "capsules").mockResolvedValue({
-      items: [capsule, { ...other, state: "Failed", updatedAt: "2026-08-26T00:00:30Z" }],
+    const failedOther = { ...other, state: "Failed" as const, updatedAt: "2026-08-26T00:00:30Z" };
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [
+        { capsule, status: "idle", since: capsule.updatedAt, surfaced: false },
+        { capsule: failedOther, status: "needs_you", since: failedOther.updatedAt, surfaced: false },
+      ],
     });
     renderShell();
     await screen.findByRole("link", { name: /Fix flaky tests/ });
@@ -310,10 +324,13 @@ describe("command palette", () => {
   it("jumps with G then N and cycles to the next Capsule that needs the operator", async () => {
     onPlatform("Linux x86_64");
     mockAPI();
-    vi.spyOn(api, "capsules").mockResolvedValue({
+    const failedOne = { ...capsule, state: "Failed" as const, updatedAt: "2026-08-26T00:01:00Z" };
+    const failedTwo = { ...other, state: "Failed" as const, updatedAt: "2026-08-26T00:00:30Z" };
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
       items: [
-        { ...capsule, state: "Failed", updatedAt: "2026-08-26T00:01:00Z" },
-        { ...other, state: "Failed", updatedAt: "2026-08-26T00:00:30Z" },
+        { capsule: failedOne, status: "needs_you", since: failedOne.updatedAt, surfaced: false },
+        { capsule: failedTwo, status: "needs_you", since: failedTwo.updatedAt, surfaced: false },
       ],
     });
     renderShell("/ui/capsules/capsule-2");

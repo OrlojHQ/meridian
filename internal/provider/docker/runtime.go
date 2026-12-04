@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -24,13 +25,14 @@ func (p *Provider) CaptureWorkspace(ctx context.Context, resourceID string) (por
 	if resource.State != ports.ProviderReady {
 		return ports.WorkspaceCapture{}, fmt.Errorf("%w: Capsule runtime is not Ready", domain.ErrIllegalTransition)
 	}
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var capture capsuleproto.CaptureResponse
+	err = p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		capture, callErr = supervisor.CaptureWorkspace(ctx)
+		return callErr
+	})
 	if err != nil {
 		return ports.WorkspaceCapture{}, err
-	}
-	capture, err := supervisor.CaptureWorkspace(ctx)
-	if err != nil {
-		return ports.WorkspaceCapture{}, mapRuntimeError(err)
 	}
 	return ports.WorkspaceCapture{
 		Archive: capture.Archive,
@@ -50,53 +52,47 @@ func (p *Provider) RestoreWorkspace(
 	if size < 0 {
 		return fmt.Errorf("%w: archive size is invalid", domain.ErrInvalid)
 	}
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.RestoreWorkspace(ctx, digest, io.LimitReader(archive, size+1)))
+	return p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.RestoreWorkspace(ctx, digest, io.LimitReader(archive, size+1))
+	})
 }
 
 func (p *Provider) StartRun(ctx context.Context, request ports.RuntimeRunRequest) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, request.ResourceID)
-	if err != nil {
-		if request.GitHub != nil {
-			request.GitHub.Wipe()
-		}
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.StartRun(ctx, capsuleproto.RunStartRequest{
-		RunID: string(request.RunID), Harness: request.Harness, Prompt: request.Prompt,
-		Columns: request.Columns, Rows: request.Rows,
-		Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
-		GitHub: request.GitHub,
-	})
 	if request.GitHub != nil {
-		request.GitHub.Wipe()
+		defer request.GitHub.Wipe()
 	}
-	return runtimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.RunStatusResponse
+	err := p.callRuntime(ctx, request.ResourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.StartRun(ctx, capsuleproto.RunStartRequest{
+			RunID: string(request.RunID), Harness: request.Harness, Prompt: request.Prompt,
+			Columns: request.Columns, Rows: request.Rows,
+			Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
+			GitHub: request.GitHub,
+		})
+		return callErr
+	})
+	return runtimeRun(result), err
 }
 
 func (p *Provider) StartStructured(
 	ctx context.Context,
 	request ports.RuntimeStructuredStartRequest,
 ) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, request.ResourceID)
-	if err != nil {
-		if request.GitHub != nil {
-			request.GitHub.Wipe()
-		}
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.StartStructured(ctx, capsuleproto.StructuredStartRequest{
-		RunID: string(request.RunID), Harness: request.Harness, Frame: request.Frame,
-		Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
-		Notes: request.Notes, GitHub: request.GitHub,
-	})
 	if request.GitHub != nil {
-		request.GitHub.Wipe()
+		defer request.GitHub.Wipe()
 	}
-	return structuredRuntimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.StructuredStatusResponse
+	err := p.callRuntime(ctx, request.ResourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.StartStructured(ctx, capsuleproto.StructuredStartRequest{
+			RunID: string(request.RunID), Harness: request.Harness, Frame: request.Frame,
+			Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
+			Notes: request.Notes, GitHub: request.GitHub,
+		})
+		return callErr
+	})
+	return structuredRuntimeRun(result), err
 }
 
 func (p *Provider) GetStructured(
@@ -104,23 +100,22 @@ func (p *Provider) GetStructured(
 	resourceID string,
 	runID domain.RunID,
 ) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.StructuredStatus(ctx, string(runID))
-	return structuredRuntimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.StructuredStatusResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.StructuredStatus(ctx, string(runID))
+		return callErr
+	})
+	return structuredRuntimeRun(result), err
 }
 
 func (p *Provider) SendStructured(
 	ctx context.Context,
 	request ports.RuntimeStructuredSendRequest,
 ) error {
-	supervisor, err := p.runtimeClient(ctx, request.ResourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.SendStructured(ctx, string(request.RunID), request.Frame))
+	return p.callRuntime(ctx, request.ResourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.SendStructured(ctx, string(request.RunID), request.Frame)
+	})
 }
 
 func (p *Provider) StructuredEvents(
@@ -129,13 +124,24 @@ func (p *Provider) StructuredEvents(
 	runID domain.RunID,
 	after uint64,
 ) (ports.RuntimeStructuredEvents, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	return p.StructuredEventsWait(ctx, resourceID, runID, after, 0)
+}
+
+func (p *Provider) StructuredEventsWait(
+	ctx context.Context,
+	resourceID string,
+	runID domain.RunID,
+	after uint64,
+	wait time.Duration,
+) (ports.RuntimeStructuredEvents, error) {
+	var result capsuleproto.StructuredEventsResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.StructuredEvents(ctx, string(runID), after, wait)
+		return callErr
+	})
 	if err != nil {
 		return ports.RuntimeStructuredEvents{}, err
-	}
-	result, err := supervisor.StructuredEvents(ctx, string(runID), after, 0)
-	if err != nil {
-		return ports.RuntimeStructuredEvents{}, mapRuntimeError(err)
 	}
 	output := ports.RuntimeStructuredEvents{NextCursor: result.NextCursor, Gap: result.Gap}
 	for _, event := range result.Events {
@@ -151,25 +157,27 @@ func (p *Provider) CancelStructured(
 	resourceID string,
 	runID domain.RunID,
 ) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.CancelStructured(ctx, string(runID))
-	return structuredRuntimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.StructuredStatusResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.CancelStructured(ctx, string(runID))
+		return callErr
+	})
+	return structuredRuntimeRun(result), err
 }
 
 func (p *Provider) HarnessProfiles(
 	ctx context.Context,
 	resourceID string,
 ) ([]ports.RuntimeHarnessProfile, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var response capsuleproto.HarnessProfilesResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		response, callErr = supervisor.HarnessProfiles(ctx)
+		return callErr
+	})
 	if err != nil {
 		return nil, err
-	}
-	response, err := supervisor.HarnessProfiles(ctx)
-	if err != nil {
-		return nil, mapRuntimeError(err)
 	}
 	result := make([]ports.RuntimeHarnessProfile, len(response.Items))
 	for index, item := range response.Items {
@@ -186,12 +194,13 @@ func (p *Provider) GetRun(
 	resourceID string,
 	runID domain.RunID,
 ) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.RunStatus(ctx, string(runID))
-	return runtimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.RunStatusResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.RunStatus(ctx, string(runID))
+		return callErr
+	})
+	return runtimeRun(result), err
 }
 
 func (p *Provider) CancelRun(
@@ -199,12 +208,13 @@ func (p *Provider) CancelRun(
 	resourceID string,
 	runID domain.RunID,
 ) (ports.RuntimeRun, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.RuntimeRun{}, err
-	}
-	result, err := supervisor.CancelRun(ctx, string(runID))
-	return runtimeRun(result), mapRuntimeError(err)
+	var result capsuleproto.RunStatusResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.CancelRun(ctx, string(runID))
+		return callErr
+	})
+	return runtimeRun(result), err
 }
 
 func (p *Provider) RunEvents(
@@ -213,13 +223,14 @@ func (p *Provider) RunEvents(
 	runID domain.RunID,
 	after uint64,
 ) (ports.RuntimeEvents, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var result capsuleproto.RunEventsResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.RunEvents(ctx, string(runID), after)
+		return callErr
+	})
 	if err != nil {
 		return ports.RuntimeEvents{}, err
-	}
-	result, err := supervisor.RunEvents(ctx, string(runID), after)
-	if err != nil {
-		return ports.RuntimeEvents{}, mapRuntimeError(err)
 	}
 	output := ports.RuntimeEvents{NextCursor: result.NextCursor, Gap: result.Gap}
 	for _, event := range result.Events {
@@ -231,32 +242,26 @@ func (p *Provider) RunEvents(
 }
 
 func (p *Provider) StartShell(ctx context.Context, resourceID string, columns, rows uint16, github *harnesssetup.GitHubAccess) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		if github != nil {
-			github.Wipe()
-		}
-		return err
+	if github != nil {
+		defer github.Wipe()
 	}
-	return mapRuntimeError(supervisor.StartShell(ctx, columns, rows, github))
+	return p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.StartShell(ctx, columns, rows, github)
+	})
 }
 
 func (p *Provider) RefreshGitHubToken(ctx context.Context, resourceID, token string) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.RefreshGitHubToken(ctx, token))
+	return p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		return supervisor.RefreshGitHubToken(ctx, token)
+	})
 }
 
 func (p *Provider) AttachShell(ctx context.Context, resourceID string) (ports.RuntimeAttachment, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	connection, err := p.attachRuntime(ctx, resourceID, func(supervisor *capsuleproto.Client) (*websocket.Conn, error) {
+		return supervisor.AttachShell(ctx)
+	})
 	if err != nil {
 		return nil, err
-	}
-	connection, err := supervisor.AttachShell(ctx)
-	if err != nil {
-		return nil, mapRuntimeError(err)
 	}
 	return &attachment{connection: connection}, nil
 }
@@ -267,61 +272,63 @@ func (p *Provider) AttachRun(
 	runID domain.RunID,
 	after uint64,
 ) (ports.RuntimeAttachment, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	connection, err := p.attachRuntime(ctx, resourceID, func(supervisor *capsuleproto.Client) (*websocket.Conn, error) {
+		return supervisor.Attach(ctx, string(runID), after)
+	})
 	if err != nil {
 		return nil, err
-	}
-	connection, err := supervisor.Attach(ctx, string(runID), after)
-	if err != nil {
-		return nil, mapRuntimeError(err)
 	}
 	return &attachment{connection: connection}, nil
 }
 
 func (p *Provider) GitStatus(ctx context.Context, resourceID string) (ports.GitResult, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.GitResult{}, err
-	}
-	result, err := supervisor.GitStatus(ctx)
-	return ports.GitResult{Content: result.Content, Truncated: result.Truncated}, mapRuntimeError(err)
+	var result capsuleproto.GitResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.GitStatus(ctx)
+		return callErr
+	})
+	return ports.GitResult{Content: result.Content, Truncated: result.Truncated}, err
 }
 
 func (p *Provider) GitDiff(ctx context.Context, resourceID string) (ports.GitResult, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.GitResult{}, err
-	}
-	result, err := supervisor.GitDiff(ctx)
-	return ports.GitResult{Content: result.Content, Truncated: result.Truncated}, mapRuntimeError(err)
+	var result capsuleproto.GitResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.GitDiff(ctx)
+		return callErr
+	})
+	return ports.GitResult{Content: result.Content, Truncated: result.Truncated}, err
 }
 
 func (p *Provider) GitPatch(ctx context.Context, resourceID string, request ports.GitPatchRequest) (ports.GitPatchResult, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.GitPatchResult{}, err
-	}
-	result, err := supervisor.GitPatch(ctx, capsuleproto.GitPatchRequest{
-		BaseCommit: request.BaseCommit, MaxBytes: request.MaxBytes, IncludePatch: request.IncludePatch,
+	var result capsuleproto.GitPatchResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.GitPatch(ctx, capsuleproto.GitPatchRequest{
+			BaseCommit: request.BaseCommit, MaxBytes: request.MaxBytes, IncludePatch: request.IncludePatch,
+		})
+		return callErr
 	})
 	return ports.GitPatchResult{
 		Patch: result.Patch, Truncated: result.Truncated, Head: result.Head, BaseCommit: result.BaseCommit,
 		FilesChanged: result.FilesChanged, Insertions: result.Insertions, Deletions: result.Deletions,
-	}, mapRuntimeError(err)
+	}, err
 }
 
 func (p *Provider) ListWorkspaceFiles(
 	ctx context.Context, resourceID, filePath, after string, limit int,
 ) (ports.WorkspaceFilePage, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.WorkspaceFilePage{}, err
-	}
-	result, err := supervisor.BrowseList(ctx, capsuleproto.BrowseListRequest{
-		Path: filePath, After: after, Limit: limit,
+	var result capsuleproto.BrowseListResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.BrowseList(ctx, capsuleproto.BrowseListRequest{
+			Path: filePath, After: after, Limit: limit,
+		})
+		return callErr
 	})
 	if err != nil {
-		return ports.WorkspaceFilePage{}, mapRuntimeError(err)
+		return ports.WorkspaceFilePage{}, err
 	}
 	output := ports.WorkspaceFilePage{Path: result.Path, NextAfter: result.NextAfter}
 	for _, item := range result.Items {
@@ -335,13 +342,14 @@ func (p *Provider) ListWorkspaceFiles(
 func (p *Provider) ReadWorkspaceFile(
 	ctx context.Context, resourceID, filePath string,
 ) (ports.WorkspaceFile, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var result capsuleproto.BrowseReadResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.BrowseRead(ctx, capsuleproto.BrowseReadRequest{Path: filePath})
+		return callErr
+	})
 	if err != nil {
 		return ports.WorkspaceFile{}, err
-	}
-	result, err := supervisor.BrowseRead(ctx, capsuleproto.BrowseReadRequest{Path: filePath})
-	if err != nil {
-		return ports.WorkspaceFile{}, mapRuntimeError(err)
 	}
 	return ports.WorkspaceFile{
 		Path: result.Path, Content: result.Content, Size: result.Size,
@@ -352,71 +360,72 @@ func (p *Provider) ReadWorkspaceFile(
 func (p *Provider) WriteWorkspaceFile(
 	ctx context.Context, resourceID, filePath string, content []byte,
 ) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	err = supervisor.BrowseWrite(ctx, capsuleproto.BrowseWriteRequest{Path: filePath, Content: content})
-	return mapRuntimeError(err)
+	return p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.BrowseWrite(ctx, capsuleproto.BrowseWriteRequest{Path: filePath, Content: content})
+	})
 }
 
 func (p *Provider) InspectDelivery(
 	ctx context.Context, resourceID string,
 ) (ports.DeliveryInspection, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return ports.DeliveryInspection{}, err
-	}
-	result, err := supervisor.DeliveryState(ctx)
+	var result capsuleproto.DeliveryStateResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.DeliveryState(ctx)
+		return callErr
+	})
 	ahead, unpushed, deliverable := result.NormalizedCounts()
 	return ports.DeliveryInspection{
 		HEAD: result.HEAD, Branch: result.Branch, Dirty: result.Dirty,
 		OriginURL: result.OriginURL, DefaultBranch: result.DefaultBranch, Tree: result.Tree,
 		AheadCount: ahead, UnpushedCount: unpushed, HasDeliverableChanges: deliverable,
-	}, mapRuntimeError(err)
+	}, err
 }
 
 func (p *Provider) CommitDelivery(
 	ctx context.Context, request ports.DeliveryCommitRequest,
 ) (ports.DeliveryCommitResult, error) {
-	supervisor, err := p.runtimeClient(ctx, request.ResourceID)
-	if err != nil {
-		return ports.DeliveryCommitResult{}, err
-	}
-	result, err := supervisor.DeliveryCommit(ctx, capsuleproto.DeliveryCommitRequest{
-		Message: request.Message, AuthorName: request.AuthorName,
-		AuthorEmail: request.AuthorEmail, ExpectedHEAD: request.ExpectedHEAD,
-		ExpectedTree: request.ExpectedTree,
+	var result capsuleproto.DeliveryCommitResponse
+	err := p.callRuntime(ctx, request.ResourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.DeliveryCommit(ctx, capsuleproto.DeliveryCommitRequest{
+			Message: request.Message, AuthorName: request.AuthorName,
+			AuthorEmail: request.AuthorEmail, ExpectedHEAD: request.ExpectedHEAD,
+			ExpectedTree: request.ExpectedTree,
+		})
+		return callErr
 	})
-	return ports.DeliveryCommitResult{Commit: result.Commit, Tree: result.Tree}, mapRuntimeError(err)
+	return ports.DeliveryCommitResult{Commit: result.Commit, Tree: result.Tree}, err
 }
 
 func (p *Provider) PushDelivery(
 	ctx context.Context, request ports.DeliveryPushRequest,
 ) (ports.DeliveryPushResult, error) {
-	supervisor, err := p.runtimeClient(ctx, request.ResourceID)
-	if err != nil {
-		return ports.DeliveryPushResult{}, err
-	}
 	push, wipe := pushRequest(request)
 	defer wipe()
-	result, err := supervisor.DeliveryPush(ctx, push)
+	var result capsuleproto.DeliveryPushResponse
+	err := p.callRuntime(ctx, request.ResourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.DeliveryPush(ctx, push)
+		return callErr
+	})
 	return ports.DeliveryPushResult{
 		Commit: result.Commit, DestinationRef: result.DestinationRef,
-	}, mapRuntimeError(err)
+	}, err
 }
 
 func (p *Provider) DiscoverPreviewPorts(
 	ctx context.Context,
 	resourceID string,
 ) ([]ports.PreviewPort, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var response capsuleproto.PreviewPortsResponse
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		response, callErr = supervisor.PreviewPorts(ctx)
+		return callErr
+	})
 	if err != nil {
 		return nil, err
-	}
-	response, err := supervisor.PreviewPorts(ctx)
-	if err != nil {
-		return nil, mapRuntimeError(err)
 	}
 	result := make([]ports.PreviewPort, len(response.Items))
 	for index, item := range response.Items {
@@ -431,13 +440,18 @@ func (p *Provider) ForwardPreviewHTTP(
 	port uint16,
 	request *http.Request,
 ) (ports.PreviewResponse, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var (
+		status int
+		header http.Header
+		body   []byte
+	)
+	err := p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		status, header, body, callErr = supervisor.ForwardPreviewHTTP(ctx, port, request)
+		return callErr
+	})
 	if err != nil {
 		return ports.PreviewResponse{}, err
-	}
-	status, header, body, err := supervisor.ForwardPreviewHTTP(ctx, port, request)
-	if err != nil {
-		return ports.PreviewResponse{}, mapRuntimeError(err)
 	}
 	return ports.PreviewResponse{StatusCode: status, Header: header, Body: body}, nil
 }
@@ -449,44 +463,132 @@ func (p *Provider) AttachPreview(
 	path string,
 	header http.Header,
 ) (ports.RuntimeAttachment, string, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	connection, err := p.attachRuntime(ctx, resourceID, func(supervisor *capsuleproto.Client) (*websocket.Conn, error) {
+		return supervisor.AttachPreview(ctx, port, path, header)
+	})
 	if err != nil {
 		return nil, "", err
-	}
-	connection, err := supervisor.AttachPreview(ctx, port, path, header)
-	if err != nil {
-		return nil, "", mapRuntimeError(err)
 	}
 	return &attachment{connection: connection}, connection.Subprotocol(), nil
 }
 
 func (p *Provider) runtimeClient(ctx context.Context, resourceID string) (*capsuleproto.Client, error) {
+	supervisor, _, err := p.runtimeClientChecked(ctx, resourceID)
+	return supervisor, err
+}
+
+func (p *Provider) runtimeClientChecked(ctx context.Context, resourceID string) (*capsuleproto.Client, bool, error) {
 	if !p.validResourceID(resourceID) {
-		return nil, domain.ErrNotFound
+		return nil, false, domain.ErrNotFound
+	}
+	p.runtimeMu.RLock()
+	cached := p.runtimeClients[resourceID]
+	p.runtimeMu.RUnlock()
+	if cached != nil {
+		return cached, true, nil
 	}
 	inspection, err := p.engine.ContainerInspect(ctx, resourceID, client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
-		return nil, domain.ErrNotFound
+		return nil, false, domain.ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("inspect Capsule runtime: %w", err)
+		return nil, false, fmt.Errorf("inspect Capsule runtime: %w", err)
 	}
 	capsuleID, err := p.verifyLabels(inspection.Container.Config.Labels, "", "capsule")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if stoppedContainer(inspection.Container.State) {
-		return nil, domain.ErrRuntimeStopped
+		return nil, false, domain.ErrRuntimeStopped
 	}
 	if inspection.Container.State == nil || !inspection.Container.State.Running ||
 		inspection.Container.State.Paused {
-		return nil, fmt.Errorf("%w: Capsule runtime is not active", domain.ErrIllegalTransition)
+		return nil, false, fmt.Errorf("%w: Capsule runtime is not active", domain.ErrIllegalTransition)
 	}
 	token, err := p.tokens.load(domain.CapsuleID(capsuleID))
 	if err != nil {
-		return nil, fmt.Errorf("load Capsule runtime token: %w", err)
+		return nil, false, fmt.Errorf("load Capsule runtime token: %w", err)
 	}
-	return p.supervisorClient(inspection.Container, token)
+	supervisor, err := p.supervisorClient(inspection.Container, token)
+	if err != nil {
+		return nil, false, err
+	}
+	p.cacheRuntimeClient(resourceID, supervisor)
+	return supervisor, false, nil
+}
+
+// callRuntime executes fn against the Capsule supervisor, using the cached
+// client when available. If a cached client fails with a transport error (for
+// example after a container restart or host-port change), it invalidates the
+// cache, re-inspects the container, and retries once when retryable is true.
+func (p *Provider) callRuntime(
+	ctx context.Context,
+	resourceID string,
+	retryable bool,
+	fn func(*capsuleproto.Client) error,
+) error {
+	supervisor, cached, err := p.runtimeClientChecked(ctx, resourceID)
+	if err != nil {
+		return err
+	}
+	err = fn(supervisor)
+	if err == nil {
+		return nil
+	}
+	if cached && isTransportError(ctx, err) {
+		p.invalidateRuntimeClient(resourceID)
+		fresh, _, refreshErr := p.runtimeClientChecked(ctx, resourceID)
+		if refreshErr != nil {
+			return refreshErr
+		}
+		if retryable {
+			return mapRuntimeError(fn(fresh))
+		}
+	}
+	return mapRuntimeError(err)
+}
+
+func (p *Provider) attachRuntime(
+	ctx context.Context,
+	resourceID string,
+	dial func(*capsuleproto.Client) (*websocket.Conn, error),
+) (*websocket.Conn, error) {
+	supervisor, cached, err := p.runtimeClientChecked(ctx, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := dial(supervisor)
+	if err == nil {
+		return connection, nil
+	}
+	if cached && isTransportError(ctx, err) {
+		p.invalidateRuntimeClient(resourceID)
+		fresh, _, refreshErr := p.runtimeClientChecked(ctx, resourceID)
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		connection, err = dial(fresh)
+		if err == nil {
+			return connection, nil
+		}
+	}
+	return nil, mapRuntimeError(err)
+}
+
+func isTransportError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	var protocolError *capsuleproto.Error
+	if errors.As(err, &protocolError) {
+		// An HTTP 401 from a cached loopback client can happen after a
+		// container restart if another container reused the old host port.
+		return protocolError.Status == http.StatusUnauthorized
+	}
+	return true
 }
 
 func runtimeRun(value capsuleproto.RunStatusResponse) ports.RuntimeRun {

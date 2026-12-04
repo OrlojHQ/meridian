@@ -591,6 +591,9 @@ type ListThreadBlocksParams struct {
 	ThreadId string
 	After    OptInt64 `json:",omitempty,omitzero"`
 	Limit    OptInt   `json:",omitempty,omitzero"`
+	// Return the most recent limit messages in ascending order in a single round-trip instead of
+	// paginating forward from after.
+	Tail OptBool `json:",omitempty,omitzero"`
 }
 
 // ListThreadLinksParams is parameters of listThreadLinks operation.

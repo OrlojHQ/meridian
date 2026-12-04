@@ -23,13 +23,19 @@ func TestRepositoryAccessSchemaEditIsSound(t *testing.T) {
 	}
 	var conns []*sql.Conn
 	for range 2 {
-		conn, err := store.db.Conn(ctx)
+		conn, err := store.readDB.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
 		conns = append(conns, conn)
 	}
+	writeConn, err := store.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writeConn.Close()
+	conns = append(conns, writeConn)
 	for index, conn := range conns {
 		var definition string
 		if err := conn.QueryRowContext(ctx,

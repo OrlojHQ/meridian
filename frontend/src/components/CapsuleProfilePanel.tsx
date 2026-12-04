@@ -101,7 +101,12 @@ export function ProfileDiagnosticView({ diagnostic }: { diagnostic: ProfileDiagn
 
 export function useCapsuleProfile(capsuleId: string) {
   const cache = useQueryClient();
-  const diagnostic = useQuery({ queryKey: ["capsule-profile", capsuleId], queryFn: () => api.capsuleProfileDiagnostic(capsuleId) });
+  const diagnostic = useQuery({
+    queryKey: ["capsule-profile", capsuleId],
+    queryFn: () => api.capsuleProfileDiagnostic(capsuleId),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
   const update = useMutation({
     mutationFn: () => api.updateCapsuleProfile(capsuleId),
     onSuccess: (next) => {

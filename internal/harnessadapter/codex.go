@@ -216,20 +216,11 @@ func RunCodexAppServer(
 			return errors.New("Codex app-server startup timed out")
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-frameErrors:
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		case err := <-recordErrors:
-			if errors.Is(err, io.EOF) {
-				stream.Fail("codex_process_exited")
-				return errors.New("Codex app-server exited unexpectedly")
-			}
-			stream.Fail("codex_protocol_failed")
-			return fmt.Errorf("Codex app-server stream failed: %w", err)
 		case frame, open := <-frames:
 			if !open {
+				if err := <-frameErrors; err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
 				return nil
 			}
 			done, err := session.controller(frame)
@@ -238,8 +229,13 @@ func RunCodexAppServer(
 			}
 		case record, open := <-records:
 			if !open {
-				stream.Fail("codex_process_exited")
-				return errors.New("Codex app-server exited unexpectedly")
+				err := <-recordErrors
+				if err == nil || errors.Is(err, io.EOF) {
+					stream.Fail("codex_process_exited")
+					return errors.New("Codex app-server exited unexpectedly")
+				}
+				stream.Fail("codex_protocol_failed")
+				return fmt.Errorf("Codex app-server stream failed: %w", err)
 			}
 			ready, err := session.upstream(record)
 			if err != nil {

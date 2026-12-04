@@ -26,6 +26,7 @@ const (
 	maxDeliveryRefBytes     = 1024
 	maxDeliveryGitOutput    = 1 << 20
 	maxDeliveryConfigBytes  = 1 << 20
+	maxDeliveryIndexBytes   = 16 << 20
 )
 
 type DeliveryStateResponse struct {
@@ -764,6 +765,23 @@ func unsafeDeliveryConfig(key string) bool {
 }
 
 func deliveryWorktreeTree(ctx context.Context, workspace string) (string, error) {
+	if err := ensurePrivateWorktreeExcludes(workspace); err != nil {
+		return "", err
+	}
+	// If any tracked path has assume-unchanged or skip-worktree set in
+	// .git/index, `git status` and the live index hide local modifications.
+	// Skip both fast paths and rebuild from a clean HEAD index.
+	hiddenFlags := deliveryIndexHasHiddenFlags(ctx, workspace)
+	// Fast-path clean worktrees: if git status reports no staged, unstaged, or
+	// untracked changes, the worktree tree equals HEAD^{tree} without touching
+	// a temporary index or creating loose objects.
+	if !hiddenFlags {
+		if status, err := deliveryGit(ctx, workspace, nil, "status", "--porcelain=v1", "--untracked-files=all"); err == nil && len(bytes.TrimSpace(status)) == 0 {
+			if tree, treeErr := deliveryGitString(ctx, workspace, nil, "rev-parse", "--verify", "HEAD^{tree}"); treeErr == nil && validObjectID(tree) {
+				return tree, nil
+			}
+		}
+	}
 	index, err := os.CreateTemp("", ".meridian-delivery-index-*")
 	if err != nil {
 		return "", err
@@ -773,18 +791,76 @@ func deliveryWorktreeTree(ctx context.Context, workspace string) (string, error)
 		_ = os.Remove(name)
 		return "", err
 	}
-	if err := os.Remove(name); err != nil {
-		return "", err
-	}
 	defer os.Remove(name)
 	environment := []string{"GIT_INDEX_FILE=" + name}
-	if _, err := deliveryGit(ctx, workspace, environment, "read-tree", "HEAD"); err != nil {
-		return "", err
+	// Preserve git's mtime/inode stat cache when .git/index matches HEAD so
+	// `git add -A` avoids re-hashing every unchanged file in large repos.
+	if hiddenFlags || !seedDeliveryIndexFromGit(ctx, workspace, name) {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if _, err := deliveryGit(ctx, workspace, environment, "read-tree", "HEAD"); err != nil {
+			return "", err
+		}
 	}
 	if err := stageDeliveryWorkspace(ctx, workspace, environment); err != nil {
 		return "", err
 	}
 	return deliveryGitString(ctx, workspace, environment, "write-tree")
+}
+
+func deliveryIndexHasHiddenFlags(ctx context.Context, workspace string) bool {
+	out, err := deliveryGit(ctx, workspace, nil, "ls-files", "-v", "-z")
+	if err != nil {
+		return true
+	}
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		tag := entry[0]
+		if (tag >= 'a' && tag <= 'z') || tag == 'S' {
+			return true
+		}
+	}
+	return false
+}
+
+func seedDeliveryIndexFromGit(ctx context.Context, workspace, destPath string) bool {
+	workspaceRoot, err := os.OpenRoot(workspace)
+	if err != nil {
+		return false
+	}
+	defer workspaceRoot.Close()
+	gitRoot, err := workspaceRoot.OpenRoot(".git")
+	if err != nil {
+		return false
+	}
+	defer gitRoot.Close()
+	src, err := gitRoot.OpenFile("index", os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxDeliveryIndexBytes {
+		return false
+	}
+	dst, err := os.OpenFile(destPath, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return false
+	}
+	n, copyErr := io.Copy(dst, io.LimitReader(src, maxDeliveryIndexBytes+1))
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil || n > maxDeliveryIndexBytes {
+		return false
+	}
+	// Verify the copied temporary index matches HEAD (avoids TOCTOU against
+	// concurrent modifications to .git/index).
+	if _, err := deliveryGit(ctx, workspace, []string{"GIT_INDEX_FILE=" + destPath}, "diff-index", "--cached", "--quiet", "HEAD"); err != nil {
+		return false
+	}
+	return true
 }
 
 func stageDeliveryWorkspace(

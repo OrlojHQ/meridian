@@ -167,10 +167,12 @@ function formatMessageTime(iso?: string): { short: string; full: string } | unde
 // one-click copy, and (when inside a Project) "Add to Project notes".
 export function MessageNoteActions({
   thread,
+  projectId: projectIdProp,
   text,
   createdAt,
 }: {
   thread: Thread;
+  projectId?: string;
   text: string;
   createdAt?: string;
 }) {
@@ -179,8 +181,11 @@ export function MessageNoteActions({
   const [excerpt, setExcerpt] = useState<string>();
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number | undefined>(undefined);
-  const capsule = useQuery(queries.capsule(thread.capsuleId));
-  const projectId = capsule.data?.projectId;
+  const capsule = useQuery({
+    ...queries.capsule(thread.capsuleId),
+    enabled: projectIdProp === undefined && Boolean(thread.capsuleId),
+  });
+  const projectId = projectIdProp ?? capsule.data?.projectId;
   const time = formatMessageTime(createdAt);
 
   useEffect(() => {

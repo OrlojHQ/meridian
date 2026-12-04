@@ -212,10 +212,16 @@ func run(ctx context.Context, config Config) error {
 	}
 	handler := newSwitchHandler()
 	previewHandler := newSwitchHandler()
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
 	httpServer := &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
+		Protocols:         &protocols,
+		ReadHeaderTimeout: 15 * time.Second,
+		// Normal JSON routes apply bounded per-request read deadlines while
+		// leaving attachment uploads room to finish over slower external links.
+		ReadTimeout: 0,
 		// SSE responses legitimately outlive ordinary request deadlines, and
 		// WebSockets take over the connection after upgrade. Keep WriteTimeout
 		// disabled globally while handlers retain explicit body/frame limits.
@@ -224,6 +230,7 @@ func run(ctx context.Context, config Config) error {
 	}
 	previewHTTPServer := &http.Server{
 		Handler:           previewHandler,
+		Protocols:         &protocols,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       0,
 		WriteTimeout:      0,

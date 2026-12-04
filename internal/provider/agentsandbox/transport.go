@@ -15,6 +15,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 )
 
@@ -165,6 +166,46 @@ func (p *Provider) podTLSSecret(
 	return secret, nil
 }
 
+type cachedPodClient struct {
+	podUID  types.UID
+	address string
+	url     string
+	client  *capsuleproto.Client
+}
+
+func (p *Provider) cachedPodClient(resourceID string) *cachedPodClient {
+	p.podClientMu.RLock()
+	entry := p.podClients[resourceID]
+	p.podClientMu.RUnlock()
+	return entry
+}
+
+func (p *Provider) storePodClient(resourceID string, entry *cachedPodClient) {
+	if resourceID == "" || entry == nil {
+		return
+	}
+	p.podClientMu.Lock()
+	if p.podClients == nil {
+		p.podClients = make(map[string]*cachedPodClient)
+	}
+	prev := p.podClients[resourceID]
+	p.podClients[resourceID] = entry
+	p.podClientMu.Unlock()
+	if prev != nil && prev.client != entry.client {
+		prev.client.CloseIdleConnections()
+	}
+}
+
+func (p *Provider) invalidatePodClient(resourceID string) {
+	p.podClientMu.Lock()
+	prev := p.podClients[resourceID]
+	delete(p.podClients, resourceID)
+	p.podClientMu.Unlock()
+	if prev != nil {
+		prev.client.CloseIdleConnections()
+	}
+}
+
 // podMTLSClient connects to capsuled on the pod IP, pinned to this Capsule's
 // server certificate (ADR 0065). The pin, not the IP, identifies the Capsule:
 // a reused pod IP fails the handshake instead of receiving the token.
@@ -190,11 +231,18 @@ func (p *Provider) podMTLSClient(
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := capsuleproto.NewTLSClient("https://"+address, token, config)
+	endpoint := "https://" + address
+	client, err := capsuleproto.NewTLSClient(endpoint, token, config)
 	if err != nil {
 		return nil, nil, err
 	}
-	return client, &podSession{url: "https://" + address, client: client}, nil
+	p.storePodClient(sandbox.Name, &cachedPodClient{
+		podUID:  pod.UID,
+		address: address,
+		url:     endpoint,
+		client:  client,
+	})
+	return client, pooledPodSession{url: endpoint}, nil
 }
 
 // defaultPodAddress is the pod IP and capsuled's pod-network port.
@@ -206,16 +254,11 @@ func defaultPodAddress(pod *corev1.Pod) (string, error) {
 	return net.JoinHostPort(ip.String(), strconv.Itoa(podTLSPort)), nil
 }
 
-// podSession is the per-operation session for the pod transport. It owns no
-// tunnel; closing it releases the operation's pooled connections.
-type podSession struct {
-	url    string
-	client *capsuleproto.Client
+// pooledPodSession is a non-closing ForwardSession backed by a cached pinned
+// TLS client so HTTP/1.1 keep-alive connections survive across RPCs.
+type pooledPodSession struct {
+	url string
 }
 
-func (s *podSession) URL() string { return s.url }
-
-func (s *podSession) Close() error {
-	s.client.CloseIdleConnections()
-	return nil
-}
+func (s pooledPodSession) URL() string { return s.url }
+func (pooledPodSession) Close() error  { return nil }

@@ -223,3 +223,36 @@ func TestOpenRejectsSymlinkDataDirectory(t *testing.T) {
 		t.Fatal("symlink data directory accepted")
 	}
 }
+
+func TestOpenStreamingDetectsCorruptionOnExactSizeRead(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("meridian-streaming-artifact-test-payload")
+	artifact, err := store.Publish(context.Background(), bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobPath := filepath.Join(store.blobs, artifact.Digest[:2], artifact.Digest)
+	corrupted := append([]byte(nil), payload...)
+	corrupted[0] ^= 0xff
+	if err := os.WriteFile(blobPath, corrupted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, size, err := store.OpenStreaming(context.Background(), artifact.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size != int64(len(payload)) {
+		t.Fatalf("size = %d, want %d", size, len(payload))
+	}
+	// Simulate callers that read exactly `size` bytes (e.g. io.LimitReader)
+	// without issuing an extra Read to trigger io.EOF.
+	if _, err := io.ReadAll(io.LimitReader(reader, size)); err != nil {
+		t.Fatalf("exact-size read failed unexpectedly: %v", err)
+	}
+	if err := reader.Close(); !errors.Is(err, domain.ErrCorrupt) {
+		t.Fatalf("Close() error = %v, want ErrCorrupt", err)
+	}
+}
