@@ -130,6 +130,12 @@ type Invoker interface {
 	//
 	// POST /check-runs/{checkRunId}/cancel
 	CancelCheckRun(ctx context.Context, request *LifecycleMutationRequest, params CancelCheckRunParams) (*CheckRun, error)
+	// CancelCursorSignIn invokes cancelCursorSignIn operation.
+	//
+	// Stops a pending Cursor sign-in attempt and clears its PKCE verifier.
+	//
+	// DELETE /provider-connections/cursor/sign-ins/{signInId}
+	CancelCursorSignIn(ctx context.Context, params CancelCursorSignInParams) error
 	// CancelGitHubDevice invokes cancelGitHubDevice operation.
 	//
 	// Cancel the signed-in user's GitHub device authorization.
@@ -507,6 +513,12 @@ type Invoker interface {
 	//
 	// GET /auth/me
 	GetCurrentMember(ctx context.Context) (GetCurrentMemberRes, error)
+	// GetCursorSignIn invokes getCursorSignIn operation.
+	//
+	// GetCursorSignIn.
+	//
+	// GET /provider-connections/cursor/sign-ins/{signInId}
+	GetCursorSignIn(ctx context.Context, params GetCursorSignInParams) (*CursorSignIn, error)
 	// GetDelivery invokes getDelivery operation.
 	//
 	// Get a durable Delivery.
@@ -1274,6 +1286,16 @@ type Invoker interface {
 	//
 	// POST /provider-connections/chatgpt/sign-ins
 	StartChatGPTSignIn(ctx context.Context, request *ChatGPTSignInRequest) (*ChatGPTSignIn, error)
+	// StartCursorSignIn invokes startCursorSignIn operation.
+	//
+	// Starts standalone Sign in with Cursor (PKCE browser poll, ADR 0073) for a new connection or to
+	// reauthorize an existing one without unifying the Cursor account with xAI/Grok. The daemon keeps the
+	// PKCE verifier and polls api2.cursor.sh in the background; open authorizationUrl in a browser and
+	// poll getCursorSignIn until state is completed or failed. Responses never contain the verifier or
+	// tokens.
+	//
+	// POST /provider-connections/cursor/sign-ins
+	StartCursorSignIn(ctx context.Context, request *CursorSignInRequest) (*CursorSignIn, error)
 	// StartGrokSignIn invokes startGrokSignIn operation.
 	//
 	// Starts Sign in with Grok (RFC 8628 device-code OAuth2, ADR 0072) for a new connection or to
@@ -3281,6 +3303,137 @@ func (c *Client) sendCancelCheckRun(ctx context.Context, request *LifecycleMutat
 
 	stage = "DecodeResponse"
 	result, err := decodeCancelCheckRunResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// CancelCursorSignIn invokes cancelCursorSignIn operation.
+//
+// Stops a pending Cursor sign-in attempt and clears its PKCE verifier.
+//
+// DELETE /provider-connections/cursor/sign-ins/{signInId}
+func (c *Client) CancelCursorSignIn(ctx context.Context, params CancelCursorSignInParams) error {
+	_, err := c.sendCancelCursorSignIn(ctx, params)
+	return err
+}
+
+func (c *Client) sendCancelCursorSignIn(ctx context.Context, params CancelCursorSignInParams) (res *CancelCursorSignInNoContent, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("cancelCursorSignIn"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/provider-connections/cursor/sign-ins/{signInId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CancelCursorSignInOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/provider-connections/cursor/sign-ins/"
+	{
+		// Encode "signInId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "signInId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SignInId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, CancelCursorSignInOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeCancelCursorSignInResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -10684,6 +10837,137 @@ func (c *Client) sendGetCurrentMember(ctx context.Context) (res GetCurrentMember
 
 	stage = "DecodeResponse"
 	result, err := decodeGetCurrentMemberResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetCursorSignIn invokes getCursorSignIn operation.
+//
+// GetCursorSignIn.
+//
+// GET /provider-connections/cursor/sign-ins/{signInId}
+func (c *Client) GetCursorSignIn(ctx context.Context, params GetCursorSignInParams) (*CursorSignIn, error) {
+	res, err := c.sendGetCursorSignIn(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetCursorSignIn(ctx context.Context, params GetCursorSignInParams) (res *CursorSignIn, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("getCursorSignIn"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/provider-connections/cursor/sign-ins/{signInId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetCursorSignInOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/provider-connections/cursor/sign-ins/"
+	{
+		// Encode "signInId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "signInId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SignInId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, GetCursorSignInOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetCursorSignInResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -26508,6 +26792,126 @@ func (c *Client) sendStartChatGPTSignIn(ctx context.Context, request *ChatGPTSig
 
 	stage = "DecodeResponse"
 	result, err := decodeStartChatGPTSignInResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// StartCursorSignIn invokes startCursorSignIn operation.
+//
+// Starts standalone Sign in with Cursor (PKCE browser poll, ADR 0073) for a new connection or to
+// reauthorize an existing one without unifying the Cursor account with xAI/Grok. The daemon keeps the
+// PKCE verifier and polls api2.cursor.sh in the background; open authorizationUrl in a browser and
+// poll getCursorSignIn until state is completed or failed. Responses never contain the verifier or
+// tokens.
+//
+// POST /provider-connections/cursor/sign-ins
+func (c *Client) StartCursorSignIn(ctx context.Context, request *CursorSignInRequest) (*CursorSignIn, error) {
+	res, err := c.sendStartCursorSignIn(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendStartCursorSignIn(ctx context.Context, request *CursorSignInRequest) (res *CursorSignIn, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("startCursorSignIn"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/provider-connections/cursor/sign-ins"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, StartCursorSignInOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/provider-connections/cursor/sign-ins"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeStartCursorSignInRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, StartCursorSignInOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeStartCursorSignInResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

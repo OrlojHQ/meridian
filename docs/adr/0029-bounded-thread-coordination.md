@@ -125,7 +125,10 @@ Three ways to carry a request out of the Capsule were considered:
 > unattended limit replaces the deadline" at the end of this ADR. Wakes now
 > carry report headlines instead of full reports, and `patch` and `result`
 > can write to a file in the lead Capsule; see "Amendment: headline wakes and
-> coordination files". The text above is kept as decided at the time.
+> coordination files". A new grant that names no harnesses allows every
+> structured harness on the Project allowlist, not only the lead's harness;
+> see "Amendment: a new grant allows the Project's structured harnesses".
+> The text above is kept as decided at the time.
 
 ## Consequences
 
@@ -595,3 +598,25 @@ only cancelled and paused. They now go with the lead.
 - **Visibility.** The delete confirmation for a lead says its subagents are
   deleted too and promoted ones are kept. Link views mark the deleted
   subagents `capsuleRemoved`, as for any other subagent delete.
+
+## Amendment: a new grant allows the Project's structured harnesses
+
+A new Coordination Grant that names no `allowedHarnesses` allows every
+structured harness on the Project's harness allowlist that can run a
+subagent, and always the lead's own harness. The operator can narrow that
+list afterwards. An explicit list is stored as sent and still has to be a
+subset of the Project's structured allowlist, including the harness new
+workers use by default.
+
+A Project with no harness allowlist still defaults to the lead's harness.
+There is no Project list to copy, and the default does not become every
+pack the installation knows.
+
+Existing grants are not rewritten. A lead created before this change keeps
+the allowlist it was given.
+
+The lead brief and `whoami` name structured Project harnesses that this
+grant does not enable, so a lead can ask the operator to allow one instead
+of treating the grant's list as the whole Project. That list grants
+nothing: a spawn still has to name a harness the grant allows, and the
+grant still cannot name a harness the Project does not allow.

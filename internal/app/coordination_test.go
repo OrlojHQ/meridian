@@ -383,7 +383,7 @@ func TestCoordinationGrantIsCreatedWithTheLeadAndReplayIsExact(t *testing.T) {
 	}
 	if grant.MaxDepth != 1 || grant.MaxChildren != 2 || grant.MaxDescendants != 8 ||
 		grant.MaxLiveCapsules != 2 || grant.MaxMessagesPerLink != 50 ||
-		len(grant.AllowedHarnesses) != 1 || grant.AllowedHarnesses[0] != "mock" ||
+		!slices.Equal(grant.AllowedHarnesses, []string{"mock", "other"}) ||
 		grant.OnDeadline != domain.DeadlineCancelAndPause || grant.SpawnApproval != domain.SpawnAuto ||
 		grant.UnattendedLimit != 24*time.Hour || !grant.LastOperatorAt.Equal(grant.CreatedAt) ||
 		!grant.LapsesAt().Equal(grant.CreatedAt.Add(24*time.Hour)) {
@@ -401,6 +401,102 @@ func TestCoordinationGrantIsCreatedWithTheLeadAndReplayIsExact(t *testing.T) {
 	dropped.Coordination = nil
 	if _, err := f.service.CreateProjectThread(f.ctx, dropped); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("replay without the policy = %v", err)
+	}
+}
+
+func TestNewLeadGrantDefaultsToStructuredProjectHarnesses(t *testing.T) {
+	f := newCoordFixture(t)
+	f.service.ConfigureHarnessPacks([]domain.HarnessPack{
+		{
+			HarnessImage:     domain.HarnessImage{Name: "mock", ImageReference: "meridian-capsule:dev"},
+			InteractionModes: []domain.HarnessInteractionMode{domain.HarnessInteractionNative, domain.HarnessInteractionStructured},
+		},
+		{
+			HarnessImage:     domain.HarnessImage{Name: "other", ImageReference: "meridian-capsule:dev"},
+			InteractionModes: []domain.HarnessInteractionMode{domain.HarnessInteractionStructured},
+		},
+		{
+			HarnessImage:     domain.HarnessImage{Name: "term", ImageReference: "meridian-capsule:dev"},
+			InteractionModes: []domain.HarnessInteractionMode{domain.HarnessInteractionNative},
+		},
+	})
+	now := f.clock.Now()
+	insert := func(project domain.Project) {
+		t.Helper()
+		project.OwnerUserID = domain.BootstrapOwnerID
+		project.CreatedAt, project.UpdatedAt, project.ResourceVersion = now, now, 1
+		if err := f.store.Transact(f.ctx, func(tx ports.Transaction) error {
+			return tx.InsertProject(f.ctx, project)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(domain.Project{
+		ID: "project-wide", Name: "wide", ImageReference: "meridian-capsule:dev",
+		HarnessImages: []domain.HarnessImage{
+			{Name: "mock", ImageReference: "meridian-capsule:dev"},
+			{Name: "term", ImageReference: "meridian-capsule:dev"},
+			{Name: "other", ImageReference: "meridian-capsule:dev"},
+		},
+	})
+	insert(domain.Project{
+		ID: "project-open", Name: "open", ImageReference: "meridian-capsule:dev",
+	})
+
+	create := func(project domain.ProjectID, key string, policy domain.CoordinationPolicy) domain.CoordinationGrant {
+		t.Helper()
+		created, err := f.service.CreateProjectThread(f.ctx, app.CreateProjectThreadInput{
+			ProjectID: project, Harness: "mock", Prompt: "lead", IdempotencyKey: key, Coordination: &policy,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		position, err := f.service.ThreadCoordinationOf(f.ctx, created.Intent.ThreadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant, err := f.service.GetCoordinationGrant(f.ctx, position.GrantID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grant
+	}
+
+	wide := create("project-wide", "wide", domain.CoordinationPolicy{})
+	if !slices.Equal(wide.AllowedHarnesses, []string{"mock", "other"}) {
+		t.Fatalf("structured default = %#v", wide.AllowedHarnesses)
+	}
+	kept := create("project-wide", "kept", domain.CoordinationPolicy{AllowedHarnesses: []string{"mock"}})
+	if !slices.Equal(kept.AllowedHarnesses, []string{"mock"}) {
+		t.Fatalf("explicit allowlist = %#v", kept.AllowedHarnesses)
+	}
+	open := create("project-open", "open", domain.CoordinationPolicy{})
+	if !slices.Equal(open.AllowedHarnesses, []string{"mock"}) {
+		t.Fatalf("no allowlist = %#v", open.AllowedHarnesses)
+	}
+
+	// The fixture Project allowlists mock and other, and names neither as
+	// terminal-only, so a grant that keeps only mock should tell the lead
+	// that other exists and is not enabled.
+	narrow, mailbox := f.spawnLead(t, domain.CoordinationPolicy{AllowedHarnesses: []string{"mock"}})
+	whoami := tool(t, mailbox, coordproto.Request{Type: coordproto.KindWhoAmI})
+	if !whoami.OK || whoami.Self == nil || !slices.Equal(whoami.Self.AllowedHarnesses, []string{"mock"}) ||
+		!slices.Equal(whoami.Self.NotEnabledHarnesses, []string{"other"}) {
+		t.Fatalf("whoami harnesses = %+v", whoami.Self)
+	}
+	f.runtime.mu.Lock()
+	start := f.runtime.starts[narrow.Intent.RunID]
+	f.runtime.mu.Unlock()
+	brief := adapterproto.ReadLeadWorkerBrief(start.Metadata)
+	if brief == nil || !slices.Equal(brief.NotEnabledHarnesses, []string{"other"}) {
+		t.Fatalf("lead brief = %+v", brief)
+	}
+	denied := tool(t, mailbox, coordproto.Request{
+		Type: coordproto.KindSpawn, Key: "other", Name: "other", Harness: "other", Prompt: "task",
+	})
+	if code(denied) != coordproto.CodeHarnessNotAllowed ||
+		!strings.Contains(denied.Error.Message, "not enabled for this grant: other") {
+		t.Fatalf("denied spawn = %+v", denied)
 	}
 }
 
@@ -672,7 +768,9 @@ func TestUnreadReportWakesIdleLeadOnce(t *testing.T) {
 
 func TestCoordinationRejectionsAreBoundedAndScoped(t *testing.T) {
 	f := newCoordFixture(t)
-	_, mailbox := f.spawnLead(t, domain.CoordinationPolicy{MaxChildren: 2, MaxMessagesPerLink: 1})
+	_, mailbox := f.spawnLead(t, domain.CoordinationPolicy{
+		MaxChildren: 2, MaxMessagesPerLink: 1, AllowedHarnesses: []string{"mock"},
+	})
 	spawn := func(key, name, harness string) coordproto.Response {
 		return tool(t, mailbox, coordproto.Request{Type: coordproto.KindSpawn, Key: key, Name: name, Harness: harness, Prompt: "task"})
 	}

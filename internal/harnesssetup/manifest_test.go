@@ -64,6 +64,15 @@ func TestManifestRules(t *testing.T) {
 		{"grok", ".grok/config.toml", true},
 		{"grok", ".grok/skills/review/SKILL.md", true},
 		{"grok", ".agents/skills/review/SKILL.md", true},
+		{"grok", ".cursor/skills/review/SKILL.md", true},
+		{"grok", ".cursor/commands/ship.md", true},
+		{"grok", ".cursor/rules/style.mdc", true},
+		{"grok", ".cursor/agents/reviewer.md", true},
+		{"grok", ".cursor/hooks/guard.sh", true},
+		{"grok", ".cursor/mcp.json", true},
+		{"grok", ".cursor/hooks.json", true},
+		{"grok", ".cursor/chats/session.json", false},
+		{"grok", ".cursor/auth.json", false},
 		{"grok", ".grok/auth.json", false},
 		{"grok", ".grok/mcp_credentials.json", false},
 		{"grok", ".grok/sessions/s1.jsonl", false},
@@ -78,6 +87,8 @@ func TestManifestRules(t *testing.T) {
 		".claude.json":                     true,
 		".dsh/profiles/work/settings.yaml": true,
 		".grok/config.toml":                true,
+		".cursor/mcp.json":                 true,
+		".cursor/hooks.json":               true,
 		".grok/AGENTS.md":                  false,
 		".codex/AGENTS.md":                 false,
 		".pi/agent/settings.json":          true,
@@ -86,7 +97,7 @@ func TestManifestRules(t *testing.T) {
 			t.Errorf("IsConfig(%s) = %v", p, !want)
 		}
 	}
-	if !ConnectionSupported("codex", "chatgpt", "") || !ConnectionSupported("grok", "grok", "") || !ConnectionSupported("grok", "xai", "") || ConnectionSupported("grok", "openai", "") || ConnectionSupported("claude", "openai", "") {
+	if !ConnectionSupported("codex", "chatgpt", "") || !ConnectionSupported("grok", "grok", "") || !ConnectionSupported("grok", "cursor", "") || !ConnectionSupported("grok", "xai", "") || ConnectionSupported("grok", "openai", "") || ConnectionSupported("claude", "openai", "") {
 		t.Fatal("connection providers do not follow the manifest")
 	}
 	if ConnectionSupported("pi", "openai-compatible", "") || !ConnectionSupported("pi", "openai-compatible", "m") {

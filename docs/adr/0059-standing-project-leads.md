@@ -164,8 +164,11 @@ Choices made in implementing this:
 - **Interfaces.** `POST /threads/{threadId}/coordination-grant` returns the
   grant, the Thread, and `restarted`. `meridian thread lead THREAD_ID` takes
   the lead limit flags and `--json`. The web UI's **Make this a lead** action
-  offers the new-Thread dialog's lead choice (the same limits, and whether to
-  approve each spawn).
+  offers the new-Thread dialog's lead choices (the same limits, whether to
+  approve each spawn, and which of the Project's structured harnesses
+  subagents may use; all of them start checked). Omitting harnesses on
+  either path allows every structured harness on the Project allowlist
+  (ADR 0029 amendment). Existing grants are not widened.
 
 ### 3. Keep large coordination output out of the lead's transcript
 

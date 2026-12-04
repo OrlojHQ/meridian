@@ -1,0 +1,55 @@
+name: Install pinned GoReleaser
+description: Install GoReleaser, retrying the download up to three times.
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned GoReleaser (attempt 1 of 3)
+      id: try1
+      continue-on-error: true
+      uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
+      with:
+        distribution: goreleaser
+        version: v2.17.0
+        install-only: true
+
+    - name: Wait before GoReleaser retry
+      if: steps.try1.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned GoReleaser failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Install pinned GoReleaser (attempt 2 of 3)
+      id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
+      with:
+        distribution: goreleaser
+        version: v2.17.0
+        install-only: true
+
+    - name: Wait before GoReleaser retry
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned GoReleaser failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Install pinned GoReleaser (attempt 3 of 3)
+      id: try3
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      continue-on-error: true
+      uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
+      with:
+        distribution: goreleaser
+        version: v2.17.0
+        install-only: true
+
+    - name: Require GoReleaser install
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure' && steps.try3.outcome != 'success'
+      shell: bash
+      run: |
+        echo "Install pinned GoReleaser failed on all 3 attempts." >&2
+        exit 1

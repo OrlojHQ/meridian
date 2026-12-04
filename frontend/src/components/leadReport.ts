@@ -65,12 +65,19 @@ export function leadReportCall(toolName: string, summary: string): LeadReportCal
       summary: typeof payload?.summary === "string" ? payload.summary.trim() : "",
     };
   }
-  if (toolName === "use_tool") {
+  if (toolName === "use_tool" || toolName === "call_mcp_tool" || toolName === "CallMcpTool") {
     const input = jsonObject(summary);
-    if (typeof input?.tool_name === "string" && MCP_REPORT_TOOL.test(input.tool_name)) {
+    const qualified =
+      typeof input?.provider_identifier === "string" && typeof input?.tool_name === "string"
+        ? `${input.provider_identifier}__${input.tool_name}`
+        : typeof input?.tool_name === "string"
+          ? input.tool_name
+          : "";
+    if (qualified && MCP_REPORT_TOOL.test(qualified)) {
+      const rawPayload = input?.tool_input ?? input?.tool_args ?? input?.arguments;
       const payload =
-        input.tool_input && typeof input.tool_input === "object" && !Array.isArray(input.tool_input)
-          ? (input.tool_input as Record<string, unknown>)
+        rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+          ? (rawPayload as Record<string, unknown>)
           : undefined;
       return {
         status: isStatus(payload?.status) ? payload.status : undefined,

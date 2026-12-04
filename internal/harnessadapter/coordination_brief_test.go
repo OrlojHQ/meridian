@@ -106,11 +106,12 @@ func TestLeadBriefIncludesWorkerDefaultsAndAvailableModels(t *testing.T) {
 	metadata := adapterproto.WithLeadWorkerBrief(
 		adapterproto.CoordinationMetadata(adapterproto.CoordinationLead),
 		&adapterproto.LeadWorkerBrief{
-			AllowedHarnesses: []string{"claude", "codex"},
-			Mode:             "custom",
-			DefaultHarness:   "claude",
-			DefaultModel:     "sonnet",
-			DefaultLabel:     "Sonnet 4.6",
+			AllowedHarnesses:    []string{"claude", "codex"},
+			NotEnabledHarnesses: []string{"pi"},
+			Mode:                "custom",
+			DefaultHarness:      "claude",
+			DefaultModel:        "sonnet",
+			DefaultLabel:        "Sonnet 4.6",
 			AvailableModels: []adapterproto.WorkerHarnessModels{
 				{Harness: "claude", Models: []string{"opus", "sonnet", "haiku"}},
 				{Harness: "codex"},
@@ -120,6 +121,7 @@ func TestLeadBriefIncludesWorkerDefaultsAndAvailableModels(t *testing.T) {
 	mcpBrief := coordinationBrief(metadata, coordinationMCP)
 	for _, want := range []string{
 		"Allowed harnesses: claude, codex.",
+		"On this Project but not enabled for this grant (the operator can allow them in Subagent settings): pi.",
 		"Custom (`sonnet` / Sonnet 4.6 on `claude`, model's default effort)",
 		"Models for `claude`: opus, sonnet, haiku.",
 		"Models for `codex`: not reported in this Project yet",

@@ -125,7 +125,8 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"an explicit choice when a task fits a faster/cheaper model, a stronger model, or another " +
 			"harness, or when the operator asks for one. Invalid values return an error instead of " +
 			"falling back silently. Use " + v.call("whoami") +
-			" anytime to check your live worker default, allowed harnesses, known models, and limits.",
+			" anytime to check your live worker default, allowed harnesses, any Project harnesses " +
+			"not enabled on this grant, known models, and limits.",
 		"- Keep pieces disjoint so subagents do not edit the same files.",
 	}
 	if section := renderLeadWorkerSection(workers); len(section) > 0 {
@@ -199,6 +200,10 @@ func renderLeadWorkerSection(workers *adapterproto.LeadWorkerBrief) []string {
 	lines := []string{"Subagent harnesses and models:"}
 	if len(workers.AllowedHarnesses) > 0 {
 		lines = append(lines, "- Allowed harnesses: "+strings.Join(workers.AllowedHarnesses, ", ")+".")
+	}
+	if len(workers.NotEnabledHarnesses) > 0 {
+		lines = append(lines, "- On this Project but not enabled for this grant (the operator can allow them in Subagent settings): "+
+			strings.Join(workers.NotEnabledHarnesses, ", ")+".")
 	}
 	if workers.Mode != "" {
 		modelDesc := workers.DefaultLabel

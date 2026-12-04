@@ -82,6 +82,7 @@ type Service struct {
 	gateway      *providergateway.Gateway
 	chatgpt      *chatGPTState
 	grok         *grokState
+	cursor       *cursorState
 	antigravity  *antigravityState
 	gatewayURL   string
 	privateHTTP  bool

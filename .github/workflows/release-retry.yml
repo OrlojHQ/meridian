@@ -2,23 +2,25 @@ name: release-retry
 
 # The release workflow's macOS desktop job is sometimes cancelled before a
 # hosted runner accepts it: no runner name, no steps, and an annotation that
-# the job was not acquired. The run then fails, and "Publish desktop update
-# manifest and checksums" is skipped because that job needs the macOS job.
+# the job was not acquired. The same miss cancels "Build desktop bundle (macOS)"
+# on pull requests. The release run can also fail while pushing an image or
+# downloading a tool, after the command has already been retried in the job.
 #
-# This reruns the failed jobs in that case only. Rerunning failed jobs also
+# This reruns the failed jobs in those cases. Rerunning failed jobs also
 # reruns jobs that depend on them, and jobs that already succeeded keep their
 # outputs for the new attempt:
 # https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs
-# A job that received a runner and then failed is not rerun.
+# A test or compile failure is not rerun. A desktop build that started and
+# then failed is not rerun.
 #
 # workflow_run uses the file on the default branch, so this does nothing
 # until that branch has it. A completed re-run fires this workflow again.
 # The requested activity does not fire for a re-run. Attempts at the cap
-# are left for a person.
+# are left for a person. The cap is three attempts, including the first.
 
 on:
   workflow_run:
-    workflows: ["release"]
+    workflows: ["release", "desktop"]
     types: [completed]
 
 # actions: write reruns failed jobs. checks: read loads the job annotation.
@@ -59,14 +61,28 @@ jobs:
           echo "Release run ${RUN_ID} attempt ${RUN_ATTEMPT} (${WORKFLOW_EVENT} ${WORKFLOW_PATH})"
           echo "URL: ${RUN_URL}"
 
-          if [[ "${WORKFLOW_PATH}" != ".github/workflows/release.yml" ]]; then
-            echo "Skip: triggering workflow is ${WORKFLOW_PATH}."
-            exit 0
-          fi
-          if [[ "${WORKFLOW_EVENT}" != "push" ]]; then
-            echo "Skip: release run was started by ${WORKFLOW_EVENT}, not a tag push."
-            exit 0
-          fi
+          case "${WORKFLOW_PATH}" in
+            .github/workflows/release.yml)
+              if [[ "${WORKFLOW_EVENT}" != "push" ]]; then
+                echo "Skip: release run was started by ${WORKFLOW_EVENT}, not a tag push."
+                exit 0
+              fi
+              RETRY_TRANSIENT=1
+              ;;
+            .github/workflows/desktop.yml)
+              RETRY_TRANSIENT=0
+              MACOS_JOB_NAME="Build desktop bundle (macOS)"
+              # The status job mirrors the bundle result and keeps the old check
+              # name. Its failure is not a separate reason to skip the rerun.
+              IGNORED_FAILURE_JOBS="Build desktop (macOS)"
+              export IGNORED_FAILURE_JOBS
+              ;;
+            *)
+              echo "Skip: triggering workflow is ${WORKFLOW_PATH}."
+              exit 0
+              ;;
+          esac
+          export RETRY_TRANSIENT
           if [[ ! "${RUN_ID}" =~ ^[0-9]+$ ]]; then
             echo "Run id is not numeric." >&2
             exit 1
@@ -95,12 +111,28 @@ jobs:
             "/repos/${GH_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
             --jq '.jobs[]' | jq -s '.' >"${workdir}/jobs.json"
 
+          echo '[]' >"${workdir}/annotations.json"
+          echo '{}' >"${workdir}/logs.json"
+          if [[ "${RETRY_TRANSIENT}" == "1" ]]; then
+            if gh run view "${RUN_ID}" --attempt "${RUN_ATTEMPT}" --log-failed --repo "${GH_REPO}" >"${workdir}/failed.log"; then
+              python3 scripts/collect-failed-job-text.py "${workdir}/failed.log" >"${workdir}/logs.json"
+            else
+              echo "Could not download failed-step logs. Transient classification will use annotations only." >&2
+              echo '{}' >"${workdir}/logs.json"
+            fi
+          fi
+
           prefix="https://api.github.com/repos/${GH_REPO}/check-runs/"
-          check_url=$(jq -r --arg name "${MACOS_JOB_NAME}" '
-            [ .[] | select(.name == $name) | .check_run_url // empty ]
-            | if length == 1 then .[0] else "" end
-          ' "${workdir}/jobs.json")
-          if [[ -n "${check_url}" ]]; then
+          while IFS= read -r row; do
+            name=$(jq -r '.name // ""' <<<"$row")
+            conclusion=$(jq -r '.conclusion // ""' <<<"$row")
+            check_url=$(jq -r '.check_run_url // ""' <<<"$row")
+            case "${conclusion}" in
+              success|skipped|neutral|"") continue ;;
+            esac
+            if [[ -z "${check_url}" ]]; then
+              continue
+            fi
             rest="${check_url#"${prefix}"}"
             if [[ "${check_url}" != "${prefix}"* || ! "${rest}" =~ ^[0-9]+$ ]]; then
               echo "Refusing unexpected check run URL." >&2
@@ -109,18 +141,25 @@ jobs:
             gh api --paginate \
               -H "Accept: application/vnd.github+json" \
               "/repos/${GH_REPO}/check-runs/${rest}/annotations?per_page=100" \
-              --jq '.[]' | jq -s '.' >"${workdir}/annotations.json"
-          else
-            echo '[]' >"${workdir}/annotations.json"
-          fi
+              --jq '.[]' | jq -s '.' >"${workdir}/one-annotations.json"
+            if [[ "${name}" == "${MACOS_JOB_NAME}" ]]; then
+              cp "${workdir}/one-annotations.json" "${workdir}/annotations.json"
+            fi
+            if [[ "${RETRY_TRANSIENT}" == "1" ]]; then
+              text=$(jq -r '[.[]? | select(type == "object") | (.message // ""), (.title // "")] | join("\n")' "${workdir}/one-annotations.json")
+              jq --arg name "${name}" --arg text "${text}" '.[$name] = ((.[$name] // "") + "\n" + $text)' \
+                "${workdir}/logs.json" >"${workdir}/logs.json.tmp"
+              mv "${workdir}/logs.json.tmp" "${workdir}/logs.json"
+            fi
+          done < <(jq -c '.[]' "${workdir}/jobs.json")
 
-          decision=$(scripts/retry-unacquired-release-job.sh "${workdir}/jobs.json" "${workdir}/annotations.json")
+          decision=$(scripts/retry-unacquired-release-job.sh "${workdir}/jobs.json" "${workdir}/annotations.json" "${workdir}/logs.json")
           echo "Decision: ${decision}"
           case "${decision}" in
             rerun)
               echo "Requesting rerun of failed jobs for run ${RUN_ID}."
-              echo "Jobs that depend on the macOS desktop job are included."
-              echo "Publish desktop update manifest and checksums was skipped and runs again."
+              echo "Jobs that depend on a failed job are included."
+              echo "Publish desktop update manifest and checksums was skipped and runs again when the macOS job is rerun."
               echo "Jobs that already succeeded are not run again, and their artifacts stay on this run."
               gh run rerun "${RUN_ID}" --failed --repo "${GH_REPO}"
               echo "Rerun requested. The next attempt is $((RUN_ATTEMPT + 1))."
@@ -129,7 +168,7 @@ jobs:
               echo "Left the release run as it is."
               ;;
             cap)
-              echo "::warning title=Release retry cap::The macOS desktop job had no runner on attempt ${RUN_ATTEMPT}. Automatic retries stop at ${MAX_ATTEMPTS} attempts."
+              echo "::warning title=Release retry cap::Automatic retries stopped at attempt ${RUN_ATTEMPT} of ${MAX_ATTEMPTS}."
               ;;
             *)
               echo "Unexpected decision: ${decision}" >&2

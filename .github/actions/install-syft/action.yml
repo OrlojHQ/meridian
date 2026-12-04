@@ -1,0 +1,57 @@
+name: Install pinned Syft
+description: Install Syft, retrying the download up to three times.
+
+inputs:
+  syft-version:
+    description: Syft release tag, such as v1.33.0
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Syft (attempt 1 of 3)
+      id: try1
+      continue-on-error: true
+      uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
+      with:
+        run: download-syft
+        syft-version: ${{ inputs.syft-version }}
+
+    - name: Wait before Syft retry
+      if: steps.try1.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned Syft failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Install pinned Syft (attempt 2 of 3)
+      id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
+      with:
+        run: download-syft
+        syft-version: ${{ inputs.syft-version }}
+
+    - name: Wait before Syft retry
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Install pinned Syft failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Install pinned Syft (attempt 3 of 3)
+      id: try3
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      continue-on-error: true
+      uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
+      with:
+        run: download-syft
+        syft-version: ${{ inputs.syft-version }}
+
+    - name: Require Syft install
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure' && steps.try3.outcome != 'success'
+      shell: bash
+      run: |
+        echo "Install pinned Syft failed on all 3 attempts." >&2
+        exit 1

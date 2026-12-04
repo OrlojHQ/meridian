@@ -239,6 +239,11 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 				endpoints["cli_chat_proxy_base_url"] = connection.URL + "/v1"
 				return
 			}
+			if connection.Provider == "cursor" {
+				delete(endpoints, "cli_chat_proxy_base_url")
+				delete(endpoints, "xai_api_base_url")
+				return
+			}
 			delete(endpoints, "cli_chat_proxy_base_url")
 			endpoints["xai_api_base_url"] = connection.URL + "/v1"
 		})
@@ -266,6 +271,16 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 				if err == nil {
 					env["GROK_CLI_CHAT_PROXY_BASE_URL"] = connection.URL + "/v1"
 				}
+			} else if connection.Provider == "cursor" {
+				// Standalone Cursor account routed through Meridian's gateway
+				// (ADR 0073). Remove any stale auth.json so the unified
+				// agent-host backend uses the revocable gateway lease only.
+				_ = root.Remove(".grok/auth.json")
+				env["GROK_AGENT_HOST_BACKEND"] = "1"
+				env["CURSOR_API_KEY"] = connection.Token
+				env["CURSOR_API_ENDPOINT"] = connection.URL
+				env["CURSOR_BACKEND_URL"] = connection.URL
+				env["CURSOR_API_BASE_URL"] = connection.URL
 			} else {
 				// Remove any stale lease-only auth.json so XAI_API_KEY or a
 				// custom model route is not shadowed by an older OIDC entry.

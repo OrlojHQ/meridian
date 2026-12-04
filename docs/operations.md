@@ -197,10 +197,18 @@ specific pack, apply it by digest
 (`meridian project apply-harness PROJECT_ID codex=ghcr.io/orlojhq/meridian-capsule-codex@sha256:...`)
 or under a custom tag; those references are used exactly as stored.
 
-The release workflow is tag-only, uses GitHub OIDC keyless signing, records
-GitHub build provenance, and leaves the GitHub release in draft state for human
-review. A signature proves workflow identity and artifact integrity, not code
-safety or runtime isolation.
+The release workflow is tag-only and uses GitHub OIDC keyless signing and
+GitHub build provenance. It creates the release as a draft. For a stable tag,
+after every job has succeeded, including the desktop jobs and the update
+manifest, the workflow publishes that draft as the latest release when the tag
+matches the chart `appVersion` and `CHANGELOG.md` has a section for that
+version. A prerelease tag stays a draft. A failed or partial run is not
+published. Tool downloads, registry logins and pushes, and `curl` or `gh`
+downloads retry up to three times with a short backoff. A release job that
+still fails with one of those transient errors, or a macOS job that no runner
+accepted, is rerun up to three attempts in total. Test and compile failures
+are not rerun. A signature proves workflow identity and artifact integrity,
+not code safety or runtime isolation.
 
 ## Binary installation
 
@@ -655,17 +663,22 @@ There is no downgrade mechanism. Before upgrading:
 
 With Homebrew, run `brew services stop meridian` and take the backup before
 `brew upgrade meridian`, then `brew services start meridian`. The tap only
-receives published, non-prerelease versions. When a release is published,
-`.github/workflows/homebrew.yml` verifies the release's signed `checksums.txt`,
-renders `deploy/homebrew/meridian.rb.tmpl` with
+receives published, non-prerelease versions. When a stable release is
+published, `.github/workflows/homebrew.yml` verifies the release's signed
+`checksums.txt`, renders `deploy/homebrew/meridian.rb.tmpl` with
 `scripts/render-homebrew-formula.sh` and
 `deploy/homebrew/meridian-desktop.rb.tmpl` with
 `scripts/render-homebrew-cask.sh`, and commits `Formula/meridian.rb` and
 `Casks/meridian-desktop.rb` to `OrlojHQ/homebrew-tap` using the
 `HOMEBREW_TAP_TOKEN` repository secret. That token must be able to create
-`Casks/` as well as update `Formula/`. Run the workflow manually with a tag
-to retry or backfill a release. Do not publish the draft until the desktop
-jobs have uploaded the disk image and rewritten `checksums.txt`.
+`Casks/` as well as update `Formula/`. The release workflow calls this update
+after it publishes the draft. A release event created with the workflow token
+does not start another workflow, so the call is direct; a release published by
+a person still starts the same workflow. Run it manually with a tag to retry
+or backfill a release. The automatic publish waits until the desktop jobs have
+uploaded their files and rewritten `checksums.txt`. A manual publish before
+that still updates the formula and skips the cask, with a warning, until the
+disk image is listed.
 
 Startup applies forward-only SQLite migrations transactionally. A database with
 a newer schema is rejected. Rollback is possible only by stopping the new

@@ -110,6 +110,7 @@ func TestTrustedMCPTools(t *testing.T) {
 		t.Error("an ACP tool is trusted with no registered servers")
 	}
 	grokMeta := []byte(`{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","namespace":"grok_build"}}`)
+	callMcpMeta := []byte(`{"x.ai/tool":{"version":1,"name":"CallMcpTool","kind":"use_tool","namespace":"grok_build"}}`)
 	bashMeta := []byte(`{"x.ai/tool":{"version":1,"name":"run_terminal_command","kind":"execute","namespace":"grok_build"}}`)
 	for _, tc := range []struct {
 		name     string
@@ -120,6 +121,10 @@ func TestTrustedMCPTools(t *testing.T) {
 	}{
 		{"meridian whoami", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_whoami","tool_input":{}}`, grokMeta, true},
 		{"meridian spawn", servers, `{"variant":"UseTool","tool_name":"meridian-coord__meridian_spawn","tool_input":{}}`, grokMeta, true},
+		{"cursor CallMcpTool server+tool", servers, `{"variant":"CallMcpTool","server":"meridian-coord","tool_name":"meridian_whoami"}`, callMcpMeta, true},
+		{"cursor CallMcpTool server_name+name", servers, `{"variant":"CallMcpTool","server_name":"meridian-coord","name":"meridian_spawn"}`, callMcpMeta, true},
+		{"cursor CallMcpTool other server", servers, `{"variant":"CallMcpTool","server":"docs","tool_name":"search"}`, callMcpMeta, false},
+		{"cursor CallMcpTool wrong meta", servers, `{"variant":"CallMcpTool","server":"meridian-coord","tool_name":"meridian_whoami"}`, bashMeta, false},
 		{"empty tool name", servers, `{"variant":"UseTool","tool_name":"meridian-coord__"}`, grokMeta, false},
 		{"other server", servers, `{"variant":"UseTool","tool_name":"docs__search"}`, grokMeta, false},
 		{"prefix collision", servers, `{"variant":"UseTool","tool_name":"meridian-coordx__meridian_wait"}`, grokMeta, false},

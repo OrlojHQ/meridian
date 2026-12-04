@@ -41,12 +41,15 @@ func (s *Service) validateCoordinationPolicy(
 	if err != nil {
 		return policy, err
 	}
-	if len(policy.AllowedHarnesses) == 0 {
-		policy.AllowedHarnesses = []string{leadHarness}
-	}
 	project, err := reader.GetProject(ctx, projectID)
 	if err != nil {
 		return policy, err
+	}
+	// An omitted list is the Project's structured harnesses, not only the
+	// lead's. An explicit list is kept and checked below. A Project with no
+	// harness allowlist has nothing to widen, so it stays the lead's harness.
+	if len(policy.AllowedHarnesses) == 0 {
+		policy.AllowedHarnesses = s.defaultAllowedHarnesses(project, leadHarness)
 	}
 	for _, harness := range policy.AllowedHarnesses {
 		if _, err := s.structuredHarnessImage(project, harness); err != nil {
@@ -76,6 +79,84 @@ func checkWorkerHarness(allowed []string, worker domain.WorkerModelSetting, lead
 			domain.ErrInvalid, harness)
 	}
 	return fmt.Errorf("%w: workerModel harness %q must be in allowedHarnesses", domain.ErrInvalid, harness)
+}
+
+// defaultAllowedHarnesses is the grant allowlist when the caller names none.
+// A Project allowlist contributes every structured harness on it that can run
+// a subagent, and always the lead's own harness. A Project with no allowlist
+// returns only the lead's harness: there is no list to copy, and naming every
+// known pack would let the grant use harnesses the Project never chose.
+func (s *Service) defaultAllowedHarnesses(project domain.Project, leadHarness string) []string {
+	names := s.structuredSubagentHarnesses(project)
+	if leadHarness != "" && !slices.Contains(names, leadHarness) {
+		names = append(names, leadHarness)
+	}
+	if len(names) == 0 {
+		return []string{leadHarness}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// structuredSubagentHarnesses lists harnesses on the Project allowlist that
+// can run a subagent, sorted. It is nil when the Project has no harness
+// allowlist.
+func (s *Service) structuredSubagentHarnesses(project domain.Project) []string {
+	if len(project.HarnessImages) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(project.HarnessImages))
+	for _, item := range project.HarnessImages {
+		if _, err := s.structuredHarnessImage(project, item.Name); err != nil {
+			continue
+		}
+		if slices.Contains(names, item.Name) {
+			continue
+		}
+		names = append(names, item.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// notEnabledHarnesses are structured Project harnesses this grant does not
+// allow. Empty when the Project has no allowlist, or when the grant already
+// allows every eligible harness.
+func (s *Service) notEnabledHarnesses(project domain.Project, allowed []string) []string {
+	var missing []string
+	for _, name := range s.structuredSubagentHarnesses(project) {
+		if !slices.Contains(allowed, name) {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+func (s *Service) notEnabledHarnessesForGrant(ctx context.Context, grant domain.CoordinationGrant) []string {
+	var project domain.Project
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		project, err = reader.GetProject(ctx, grant.ProjectID)
+		return err
+	})
+	if err != nil {
+		return nil
+	}
+	return s.notEnabledHarnesses(project, grant.AllowedHarnesses)
+}
+
+func harnessNotAllowedMessage(requested string, allowed, notEnabled []string) string {
+	message := fmt.Sprintf(
+		"harness %q is not allowed by the coordination grant; allowed harnesses: %s",
+		requested, strings.Join(allowed, ", "),
+	)
+	if len(notEnabled) == 0 {
+		return message
+	}
+	return message + fmt.Sprintf(
+		"; on the Project but not enabled for this grant: %s. The operator can allow them in Subagent settings",
+		strings.Join(notEnabled, ", "),
+	)
 }
 
 // insertCoordinationGrantTx records a new grant for a lead Thread. Creating
@@ -624,9 +705,8 @@ func (s *Service) coordSpawn(
 			return errCoordinationRejected
 		}
 		if !slices.Contains(current.AllowedHarnesses, targetHarness) {
-			return reject(coordproto.CodeHarnessNotAllowed, fmt.Sprintf(
-				"harness %q is not allowed by the coordination grant; allowed harnesses: %s",
-				targetHarness, strings.Join(current.AllowedHarnesses, ", ")))
+			return reject(coordproto.CodeHarnessNotAllowed,
+				harnessNotAllowedMessage(targetHarness, current.AllowedHarnesses, nil))
 		}
 		if current.MaxDepth < 1 {
 			return reject(coordproto.CodeLimitExceeded, "depth limit reached")

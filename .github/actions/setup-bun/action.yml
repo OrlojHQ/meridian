@@ -1,0 +1,54 @@
+name: Setup Bun
+description: Install the pinned Bun toolchain, retrying the download up to three times.
+
+inputs:
+  bun-version:
+    description: Bun version
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Bun (attempt 1 of 3)
+      id: try1
+      continue-on-error: true
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Wait before Bun retry
+      if: steps.try1.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Setup Bun failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Setup Bun (attempt 2 of 3)
+      id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Wait before Bun retry
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Setup Bun failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Setup Bun (attempt 3 of 3)
+      id: try3
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure'
+      continue-on-error: true
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Require Bun install
+      if: steps.try1.outcome == 'failure' && steps.try2.outcome == 'failure' && steps.try3.outcome != 'success'
+      shell: bash
+      run: |
+        echo "Setup Bun failed on all 3 attempts." >&2
+        exit 1

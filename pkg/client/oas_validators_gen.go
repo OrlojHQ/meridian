@@ -4934,6 +4934,42 @@ func (s *CreateThreadRequest) Validate() error {
 	return nil
 }
 
+func (s *CursorSignIn) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if err := s.State.Validate(); err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "state",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
+}
+
+func (s CursorSignInState) Validate() error {
+	switch s {
+	case "pending":
+		return nil
+	case "completed":
+		return nil
+	case "failed":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
 func (s *DecideCoordinationRequest) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -10769,6 +10805,8 @@ func (s ProviderConnectionType) Validate() error {
 	case "xai":
 		return nil
 	case "grok":
+		return nil
+	case "cursor":
 		return nil
 	case "openai-compatible":
 		return nil

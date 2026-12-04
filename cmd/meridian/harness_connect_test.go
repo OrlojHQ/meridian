@@ -177,3 +177,42 @@ func TestHarnessConnectGrokDeviceFlow(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessConnectCursorFlow(t *testing.T) {
+	prevInterval := cursorPollInterval
+	cursorPollInterval = time.Millisecond
+	t.Cleanup(func() { cursorPollInterval = prevInterval })
+
+	polls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/provider-connections/cursor/sign-ins":
+			_, _ = io.WriteString(writer, `{"id":"c1","authorizationUrl":"https://cursor.com/loginDeepControl?uuid=u1&mode=login","expiresAt":"2026-12-01T13:00:00Z","state":"pending"}`)
+		case request.Method == http.MethodGet && request.URL.Path == "/provider-connections/cursor/sign-ins/c1":
+			polls++
+			if polls == 1 {
+				_, _ = io.WriteString(writer, `{"id":"c1","authorizationUrl":"https://cursor.com/loginDeepControl?uuid=u1&mode=login","expiresAt":"2026-12-01T13:00:00Z","state":"pending"}`)
+				return
+			}
+			_, _ = io.WriteString(writer, `{"id":"c1","authorizationUrl":"https://cursor.com/loginDeepControl?uuid=u1&mode=login","expiresAt":"2026-12-01T13:00:00Z","state":"completed","connectionId":"conn_cursor","account":"ultra@example.com"}`)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	var output bytes.Buffer
+	config := &cliConfig{server: server.URL, tokenFile: testAPITokenFile(t), stdout: &output}
+	command := harnessTestRoot(config)
+	command.SetArgs([]string{"harness", "connect", "cursor"})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	for _, want := range []string{"https://cursor.com/loginDeepControl?uuid=u1&mode=login", "conn_cursor", "ultra@example.com"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("output missing %q:\n%s", want, text)
+		}
+	}
+}

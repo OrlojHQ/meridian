@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -65,100 +66,102 @@ func Discover(home, harness string, env func(string) string) (Preview, error) {
 	if err != nil {
 		return result, err
 	}
-	root, err := os.OpenRoot(rootName)
-	if err != nil {
-		return result, err
+	root, rootErr := os.OpenRoot(rootName)
+	if rootErr != nil && !os.IsNotExist(rootErr) {
+		return result, rootErr
 	}
-	defer root.Close()
 	count := 0
 	total := 0
-	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return fmt.Errorf("cannot read configuration entry")
-		}
-		if p == "." {
-			return nil
-		}
-		count++
-		if count > 4096 {
-			return fmt.Errorf("configuration has too many entries")
-		}
-		dest := target + "/" + p
-		if d.Type()&os.ModeSymlink != 0 {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Symbolic link excluded; copy portable source into this configuration directory"})
-			return nil
-		}
-		if d.IsDir() {
-			if ExcludedFromImport(harness, dest) {
-				result.Issues = append(result.Issues, Issue{Path: dest, Reason: bundledReason})
-				return fs.SkipDir
+	if root != nil {
+		defer root.Close()
+		err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return fmt.Errorf("cannot read configuration entry")
 			}
-			if !AllowedPath(harness, dest+"/entry") {
-				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Runtime state or unsupported directory excluded"})
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if ExcludedFromImport(harness, dest) {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: bundledReason})
-			return nil
-		}
-		if !AllowedPath(harness, dest) {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Authentication, runtime state, or unsupported file excluded"})
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Non-regular file excluded"})
-			return nil
-		}
-		f, err := root.Open(p)
-		if err != nil {
-			return err
-		}
-		info, err := f.Stat()
-		if err != nil {
-			_ = f.Close()
-			return err
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(f, (128<<10)+1))
-		closeErr := f.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if len(raw) > 128<<10 {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: "File exceeds 128 KiB"})
-			return nil
-		}
-		content := string(raw)
-		if IsConfig(dest) {
-			relocated, relocationErr := RelocateConfig(harness, dest, content, rootName, target)
-			if relocationErr == nil {
-				content = relocated
-			}
-			var issues []Issue
-			content, issues, err = Sanitize(harness, dest, content)
-			result.Issues = append(result.Issues, issues...)
-			if err != nil {
-				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Configuration could not be parsed"})
+			if p == "." {
 				return nil
 			}
-		}
-		item := File{Path: dest, Content: content, Executable: info.Mode()&0o111 != 0}
-		if !IsConfig(dest) && (Bundle{Harness: harness, Files: []File{item}}).Validate() != nil {
-			result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Nonportable or credential-shaped content excluded"})
+			count++
+			if count > 4096 {
+				return fmt.Errorf("configuration has too many entries")
+			}
+			dest := target + "/" + p
+			if d.Type()&os.ModeSymlink != 0 {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Symbolic link excluded; copy portable source into this configuration directory"})
+				return nil
+			}
+			if d.IsDir() {
+				if ExcludedFromImport(harness, dest) {
+					result.Issues = append(result.Issues, Issue{Path: dest, Reason: bundledReason})
+					return fs.SkipDir
+				}
+				if !AllowedPath(harness, dest+"/entry") {
+					result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Runtime state or unsupported directory excluded"})
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if ExcludedFromImport(harness, dest) {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: bundledReason})
+				return nil
+			}
+			if !AllowedPath(harness, dest) {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Authentication, runtime state, or unsupported file excluded"})
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Non-regular file excluded"})
+				return nil
+			}
+			f, err := root.Open(p)
+			if err != nil {
+				return err
+			}
+			info, err := f.Stat()
+			if err != nil {
+				_ = f.Close()
+				return err
+			}
+			raw, readErr := io.ReadAll(io.LimitReader(f, (128<<10)+1))
+			closeErr := f.Close()
+			if readErr != nil {
+				return readErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if len(raw) > 128<<10 {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "File exceeds 128 KiB"})
+				return nil
+			}
+			content := string(raw)
+			if IsConfig(dest) {
+				relocated, relocationErr := RelocateConfig(harness, dest, content, rootName, target)
+				if relocationErr == nil {
+					content = relocated
+				}
+				var issues []Issue
+				content, issues, err = Sanitize(harness, dest, content)
+				result.Issues = append(result.Issues, issues...)
+				if err != nil {
+					result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Configuration could not be parsed"})
+					return nil
+				}
+			}
+			item := File{Path: dest, Content: content, Executable: info.Mode()&0o111 != 0}
+			if !IsConfig(dest) && (Bundle{Harness: harness, Files: []File{item}}).Validate() != nil {
+				result.Issues = append(result.Issues, Issue{Path: dest, Reason: "Nonportable or credential-shaped content excluded"})
+				return nil
+			}
+			total += len(content)
+			if total > MaxBytes || len(result.Bundle.Files) >= MaxFiles {
+				return fmt.Errorf("configuration exceeds import limits")
+			}
+			result.Bundle.Files = append(result.Bundle.Files, item)
+			result.Files = append(result.Files, dest)
 			return nil
-		}
-		total += len(content)
-		if total > MaxBytes || len(result.Bundle.Files) >= MaxFiles {
-			return fmt.Errorf("configuration exceeds import limits")
-		}
-		result.Bundle.Files = append(result.Bundle.Files, item)
-		result.Files = append(result.Files, dest)
-		return nil
-	})
+		})
+	}
 	if err == nil && len(m.HomeFiles) > 0 {
 		if homeErr := collectHomeFiles(home, harness, m.HomeFiles, &result); homeErr != nil {
 			return result, homeErr
@@ -170,6 +173,9 @@ func Discover(home, harness string, env func(string) string) (Preview, error) {
 				return result, sharedErr
 			}
 		}
+	}
+	if err == nil && rootErr != nil && len(result.Bundle.Files) == 0 && len(result.Issues) == 0 {
+		return result, rootErr
 	}
 	if err == nil {
 		for i, file := range result.Bundle.Files {
@@ -264,7 +270,13 @@ func collectHomeFiles(home, harness string, names []string, result *Preview) err
 		if len(raw) > 128<<10 {
 			continue
 		}
-		content, issues, parseErr := Sanitize(harness, name, string(raw))
+		rawContent := string(raw)
+		if dir := path.Dir(name); dir != "." {
+			if relocated, relocationErr := RelocateConfig(harness, name, rawContent, filepath.Join(home, filepath.FromSlash(dir)), dir); relocationErr == nil {
+				rawContent = relocated
+			}
+		}
+		content, issues, parseErr := Sanitize(harness, name, rawContent)
 		result.Issues = append(result.Issues, issues...)
 		if parseErr != nil {
 			result.Issues = append(result.Issues, Issue{Path: name, Reason: "Invalid configuration excluded"})
@@ -318,6 +330,7 @@ func collectShared(home, harness, dir string, result *Preview) error {
 		if err != nil {
 			return err
 		}
+		info, statErr := file.Stat()
 		raw, readErr := io.ReadAll(io.LimitReader(file, (128<<10)+1))
 		closeErr := file.Close()
 		if readErr != nil {
@@ -326,7 +339,7 @@ func collectShared(home, harness, dir string, result *Preview) error {
 		if closeErr != nil {
 			return closeErr
 		}
-		item := File{Path: destination, Content: string(raw)}
+		item := File{Path: destination, Content: string(raw), Executable: statErr == nil && info.Mode()&0o111 != 0}
 		if err := (Bundle{Harness: harness, Files: []File{item}}).Validate(); err != nil {
 			result.Issues = append(result.Issues, Issue{Path: destination, Reason: "Oversized or sensitive skill file excluded"})
 			return nil
