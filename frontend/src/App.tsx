@@ -63,6 +63,7 @@ import {
 } from "./components/Threads";
 import { PendingReviewNotice } from "./components/ReviewComments";
 import { Dialog } from "./components/ui/Dialog";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { Menu as ActionsMenu, type MenuItem as ActionsMenuItem } from "./components/ui/Menu";
 import { HarnessMark } from "./components/ui/HarnessMark";
 import { CloseIcon, ThreadIcon } from "./components/ui/Icons";
@@ -683,13 +684,15 @@ function TerminalSession({
           )}
         </div>
       ) : (
-        <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
-          <TerminalView
-            runId={currentRun.id}
-            reconnect={reconnect}
-            supported={capabilities.data.attach}
-          />
-        </Suspense>
+        <ErrorBoundary compact resetKey={currentRun.id}>
+          <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
+            <TerminalView
+              runId={currentRun.id}
+              reconnect={reconnect}
+              supported={capabilities.data.attach}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {startNative.isError && <ErrorState error={startNative.error} />}
       {stopNative.isError && <ErrorState error={stopNative.error} />}
@@ -1548,13 +1551,15 @@ function TerminalPage() {
           </Link>
         </div>
       </header>
-      <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
-        <TerminalView
-          runId={runId}
-          reconnect={reconnect}
-          supported={capabilities.data.attach}
-        />
-      </Suspense>
+      <ErrorBoundary compact resetKey={runId}>
+        <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
+          <TerminalView
+            runId={runId}
+            reconnect={reconnect}
+            supported={capabilities.data.attach}
+          />
+        </Suspense>
+      </ErrorBoundary>
     </article>
   );
 }
@@ -1564,40 +1569,44 @@ function NotFound() {
 }
 
 export function App() {
+  const location = useLocation();
   return (
-    <Routes>
-      <Route path="/ui" element={<AppShell />}>
-        <Route index element={<Home />} />
-        <Route path="settings/harnesses" element={<SettingsRedirect section="models" />} />
-        <Route path="settings/account" element={<SettingsRedirect section="account" />} />
-        <Route path="routines" element={<SettingsRedirect section="routines" />} />
-        <Route path="capsules/:capsuleId" element={<CapsuleDetail />} />
-        <Route path="capsules/:capsuleId/diff" element={<DiffPage />} />
-        <Route
-          path="projects/:projectId"
-          element={
-            <Suspense fallback={<WorkspaceSkeleton label="Loading project…" />}>
-              <ProjectSettings />
-            </Suspense>
-          }
-        />
-        <Route
-          path="note-proposals/:proposalId"
-          element={
-            <Suspense fallback={<WorkspaceSkeleton label="Loading proposal…" />}>
-              <NoteProposalReview />
-            </Suspense>
-          }
-        />
-        <Route path="board" element={<Navigate to="/ui/" replace />} />
-        <Route path="threads" element={<ThreadFleet />} />
-        <Route path="threads/:threadId" element={<ThreadDetail />} />
-        <Route path="runs/:runId" element={<RunDetail />} />
-        <Route path="runs/:runId/terminal" element={<TerminalPage />} />
-        <Route path="moments/:momentId" element={<MomentDetail />} />
-        <Route path="timelines/:timelineId" element={<TimelinePage />} />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+    <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+      <Routes>
+        <Route path="/ui" element={<AppShell />}>
+          <Route index element={<Home />} />
+          <Route path="settings/harnesses" element={<SettingsRedirect section="models" />} />
+          <Route path="settings/account" element={<SettingsRedirect section="account" />} />
+          <Route path="routines" element={<SettingsRedirect section="routines" />} />
+          <Route path="capsules/:capsuleId" element={<CapsuleDetail />} />
+          <Route path="capsules/:capsuleId/diff" element={<DiffPage />} />
+          <Route
+            path="projects/:projectId"
+            element={
+              <Suspense fallback={<WorkspaceSkeleton label="Loading project…" />}>
+                <ProjectSettings />
+              </Suspense>
+            }
+          />
+          <Route
+            path="note-proposals/:proposalId"
+            element={
+              <Suspense fallback={<WorkspaceSkeleton label="Loading proposal…" />}>
+                <NoteProposalReview />
+              </Suspense>
+            }
+          />
+          <Route path="board" element={<Navigate to="/ui/" replace />} />
+          <Route path="threads" element={<ThreadFleet />} />
+          <Route path="threads/:threadId" element={<ThreadDetail />} />
+          <Route path="runs/:runId" element={<RunDetail />} />
+          <Route path="runs/:runId/terminal" element={<TerminalPage />} />
+          <Route path="moments/:momentId" element={<MomentDetail />} />
+          <Route path="timelines/:timelineId" element={<TimelinePage />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/ui/" replace />} />
+      </Routes>
+    </ErrorBoundary>
   );
 }

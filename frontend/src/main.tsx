@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 
 import { App } from "./App";
 import { queryClient } from "./api/queries";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { applyAppearance, readAppearance } from "./components/ui/appearance";
 import { applyTheme, readTheme } from "./components/ui/theme";
 // Optional faces for Settings > Appearance. Each loads only when selected.
@@ -40,11 +41,13 @@ async function boot() {
   applyAppearance(readAppearance());
   createRoot(root!).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      </QueryClientProvider>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
+        </QueryClientProvider>
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

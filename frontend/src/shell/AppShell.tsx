@@ -34,6 +34,7 @@ import { GatewayIndicator, useDesktopGateway } from "./GatewayIndicator";
 import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
 import { MeridianMark } from "../components/ui/MeridianMark";
@@ -1185,7 +1186,9 @@ export function AppShell() {
           <AuthenticationState />
         ) : (
           <CapsuleToolsContext.Provider value={capsuleToolsActions}>
-            <Outlet context={outletContext} />
+            <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+              <Outlet context={outletContext} />
+            </ErrorBoundary>
           </CapsuleToolsContext.Provider>
         )}
       </main>
@@ -1258,18 +1261,20 @@ export function AppShell() {
             <ContextResizer width={contextWidth} onChange={setContextWidth} />
           )}
           {contextOpen && (
-            <WorkspaceContext
-              key={toolsCapsuleId}
-              capsuleId={toolsCapsuleId}
-              scope={toolsScope}
-              pathname={`${location.pathname}${location.hash}`}
-              session={sessionId}
-              capabilities={capabilities.data}
-              initialTab={contextTab}
-              requestedTab={requestedTab}
-              requestedFile={requestedFile}
-              leadThreadId={leadThreadId}
-            />
+            <ErrorBoundary compact resetKey={`${toolsCapsuleId}:${contextTab ?? ""}`}>
+              <WorkspaceContext
+                key={toolsCapsuleId}
+                capsuleId={toolsCapsuleId}
+                scope={toolsScope}
+                pathname={`${location.pathname}${location.hash}`}
+                session={sessionId}
+                capabilities={capabilities.data}
+                initialTab={contextTab}
+                requestedTab={requestedTab}
+                requestedFile={requestedFile}
+                leadThreadId={leadThreadId}
+              />
+            </ErrorBoundary>
           )}
         </>
       )}

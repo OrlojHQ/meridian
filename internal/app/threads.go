@@ -1737,7 +1737,7 @@ func (s *Service) readThreadBlocks(
 	if err != nil {
 		return ThreadBlockPage{}, err
 	}
-	result := ThreadBlockPage{More: more, NextCursor: after}
+	result := ThreadBlockPage{Items: make([]ThreadBlockView, 0), More: more, NextCursor: after}
 	if len(messages) == 0 {
 		return result, nil
 	}
