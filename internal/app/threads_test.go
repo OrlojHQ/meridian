@@ -1315,3 +1315,31 @@ func TestAutoApproveCapsuleToolPermissionsAndManualGates(t *testing.T) {
 		t.Fatalf("audit record for profile.tool_approval = %v, %v", audited, err)
 	}
 }
+
+func TestThreadBlocksEmptyReturnsJSONArray(t *testing.T) {
+	ctx := operatorContext()
+	store, service, _, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", IdempotencyKey: "create-empty-blocks",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.ThreadBlocks(ctx, created.Thread.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Items == nil || len(page.Items) != 0 {
+		t.Fatalf("empty page.Items = %#v, want non-nil empty slice", page.Items)
+	}
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"items":[]`) {
+		t.Fatalf("marshaled empty ThreadBlockPage = %s, want items:[]", raw)
+	}
+}

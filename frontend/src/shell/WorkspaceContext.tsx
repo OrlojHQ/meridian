@@ -11,6 +11,7 @@ import type {
 } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { isStarting } from "../components/startup";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { WorkspaceSkeleton } from "../components/ui/loading";
 import {
   type DiffStats,
@@ -325,26 +326,28 @@ function TerminalPane({
           </button>
         )}
       </div>
-      <Suspense fallback={<p className="tool-loading">Loading terminal…</p>}>
-        {showHarness ? (
-          <TerminalView
-            key={harnessRun.id}
-            runId={harnessRun.id}
-            reconnect={["Queued", "Starting", "Running", "Cancelling"].includes(harnessRun.state)}
-            supported={supported}
-            label="Harness output"
-          />
-        ) : (
-          <TerminalView
-            key="shell"
-            reconnect={false}
-            restartable
-            supported={supported && capsule.state === "Ready"}
-            requestTicket={requestTicket}
-            label="Capsule shell"
-          />
-        )}
-      </Suspense>
+      <ErrorBoundary compact resetKey={`${capsule.id}:${showHarness ? harnessRun.id : "shell"}`}>
+        <Suspense fallback={<p className="tool-loading">Loading terminal…</p>}>
+          {showHarness ? (
+            <TerminalView
+              key={harnessRun.id}
+              runId={harnessRun.id}
+              reconnect={["Queued", "Starting", "Running", "Cancelling"].includes(harnessRun.state)}
+              supported={supported}
+              label="Harness output"
+            />
+          ) : (
+            <TerminalView
+              key="shell"
+              reconnect={false}
+              restartable
+              supported={supported && capsule.state === "Ready"}
+              requestTicket={requestTicket}
+              label="Capsule shell"
+            />
+          )}
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 }

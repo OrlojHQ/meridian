@@ -49,6 +49,7 @@ import {
 } from "./threadChat";
 import { harnessName } from "../shell/capsuleActivity";
 import { useCapsuleTools } from "../shell/capsuleToolsContext";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { ActivityDot, ProgressBar } from "./ui/loading";
 import {
   filterSlashEntries,
@@ -95,6 +96,20 @@ import {
 const ThreadMarkdown = lazy(() =>
   import("./ThreadMarkdown").then((module) => ({ default: module.ThreadMarkdown })),
 );
+
+// Markdown rendering loads lazily and parses hostile agent output. If the chunk
+// fails over a remote Station or rendering throws, keep the message readable in
+// plain text instead of taking down the whole conversation.
+function MarkdownBlock({ text }: { text: string }) {
+  const plain = <div className="markdown plain">{text}</div>;
+  return (
+    <ErrorBoundary fallback={plain}>
+      <Suspense fallback={plain}>
+        <ThreadMarkdown text={text} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 
 const STICK_THRESHOLD_PX = 48;
 
@@ -247,9 +262,7 @@ function LeadReportRow({ item }: { item: Extract<ChatItem, { kind: "lead_report"
       )}
       {item.summary && (
         <div className="lead-report-summary">
-          <Suspense fallback={<div className="markdown plain">{item.summary}</div>}>
-            <ThreadMarkdown text={item.summary} />
-          </Suspense>
+          <MarkdownBlock text={item.summary} />
         </div>
       )}
     </div>
@@ -316,9 +329,7 @@ function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
       </button>
       {open && (
         <div id={bodyId} className="thought-body">
-          <Suspense fallback={<div className="markdown plain">{entry.text}</div>}>
-            <ThreadMarkdown text={entry.text} />
-          </Suspense>
+          <MarkdownBlock text={entry.text} />
         </div>
       )}
     </li>
@@ -420,9 +431,7 @@ function ToolGroup({
       {expanded &&
         (singleThought ? (
           <div id={panelId} className="thought-body thought-body-root">
-            <Suspense fallback={<div className="markdown plain">{singleThought.text}</div>}>
-              <ThreadMarkdown text={singleThought.text} />
-            </Suspense>
+            <MarkdownBlock text={singleThought.text} />
           </div>
         ) : (
           <ul id={panelId} className="tool-rows">
@@ -702,9 +711,7 @@ export const ChatEntry = memo(function ChatEntry({
     case "assistant":
       return (
         <li className={`chat-assistant${item.streaming ? " streaming" : ""}`}>
-          <Suspense fallback={<div className="markdown plain">{item.text}</div>}>
-            <ThreadMarkdown text={item.text} />
-          </Suspense>
+          <MarkdownBlock text={item.text} />
           {!item.streaming && (
             <MessageNoteActions thread={thread} projectId={projectId} text={item.text} createdAt={item.createdAt} />
           )}

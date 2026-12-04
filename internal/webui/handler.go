@@ -181,6 +181,10 @@ func Handler() http.Handler {
 		}
 		asset, ok := cache[name]
 		if !ok {
+			if strings.HasPrefix(name, "assets/") {
+				http.NotFound(writer, request)
+				return
+			}
 			name = "index.html"
 			asset, ok = cache[name]
 			if !ok {

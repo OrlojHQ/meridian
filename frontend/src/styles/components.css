@@ -1104,6 +1104,62 @@ input.capsule-title-input:focus-visible {
   box-shadow: var(--shadow-md);
 }
 
+.app-error-boundary {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 2rem 1rem;
+  color: var(--text);
+}
+
+.app-error-boundary-card {
+  width: min(32rem, 100%);
+  padding: 1.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+  display: grid;
+  gap: 0.75rem;
+}
+
+.app-error-boundary-card h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.app-error-boundary-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.inline-error-boundary {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.inline-error-boundary p {
+  margin: 0;
+}
+
+.error-boundary-detail {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 720px) {
   .empty-state,
   .error-state,

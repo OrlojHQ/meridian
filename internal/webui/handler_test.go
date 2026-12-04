@@ -90,3 +90,11 @@ func TestHandlerIsIsolatedToUIRoutes(t *testing.T) {
 		t.Fatalf("API-shaped route status = %d", response.Code)
 	}
 }
+
+func TestHandlerReturns404ForMissingAssets(t *testing.T) {
+	response := httptest.NewRecorder()
+	Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ui/assets/missing-chunk.js", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("missing asset status = %d, want 404", response.Code)
+	}
+}

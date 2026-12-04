@@ -239,7 +239,15 @@ async function call<T>(
   operation: Promise<{ data: T; response: Response }>,
 ): Promise<T> {
   try {
-    return (await operation).data;
+    const result = await operation;
+    if (result.response?.status !== 204 && typeof result.data === "string") {
+      throw new MeridianAPIError(
+        "Unexpected response from Meridian",
+        "invalid_response",
+        result.response?.status,
+      );
+    }
+    return result.data;
   } catch (error) {
     throw normalizeAPIError(error);
   }
@@ -248,8 +256,13 @@ async function call<T>(
 const generatedOptions = (signal?: AbortSignal) =>
   ({ signal, throwOnError: true as const });
 
+const idempotencyKey = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 const idempotencyHeaders = () => ({
-  "Idempotency-Key": crypto.randomUUID(),
+  "Idempotency-Key": idempotencyKey(),
 });
 
 export type SendMessageOptions = {
@@ -640,13 +653,17 @@ export const api = {
     if (initialAfter === 0) {
       // Single-RTT tail load: fetch the newest bounded window directly from the
       // server instead of walking forward from cursor 0 in 100-block pages.
-      return call<ThreadBlockPage>(
+      const page = await call<ThreadBlockPage>(
         listThreadBlocks({
           ...generatedOptions(signal),
           path: { threadId },
           query: { tail: true, limit: maxBlocks },
         }),
       );
+      return {
+        ...page,
+        items: Array.isArray(page.items) ? page.items : [],
+      };
     }
     const maxPages = 100;
     let after = initialAfter;
@@ -660,7 +677,8 @@ export const api = {
           query: { after, limit: 100 },
         }),
       );
-      items = [...items, ...page.items].slice(-maxBlocks);
+      const pageItems = Array.isArray(page.items) ? page.items : [];
+      items = [...items, ...pageItems].slice(-maxBlocks);
       gap ??= page.gap;
       if (!page.more) {
         return { items, nextCursor: page.nextCursor, more: false, gap };
