@@ -34,8 +34,18 @@ need "$release" 'scripts/retry-transient.sh'
 need "$release" 'uses: ./.github/workflows/homebrew.yml'
 need "$release" 'secrets: inherit'
 need "$release" 'uses: ./.github/actions/install-cosign'
+need "$release" 'needs: publish'
+need "$release" "needs.publish.result == 'success' && !contains(github.ref_name, '-')"
+# The tag expression is workflow syntax, not a shell expansion.
+# shellcheck disable=SC2016
+need "$release" 'tag: ${{ github.ref_name }}'
 need "$homebrew" 'workflow_call:'
-need "$homebrew" "github.event_name == 'workflow_call'"
+need "$homebrew" 'workflow_dispatch:'
+need "$homebrew" "inputs.tag != ''"
+need "$homebrew" "(github.event_name == 'release' && github.event.release.prerelease == false)"
+if grep -F "github.event_name == 'workflow_call'" "$homebrew" >/dev/null; then
+  fail "homebrew.yml must not gate on github.event_name == workflow_call; a called workflow sees the caller's event"
+fi
 need "$goreleaser" 'use_existing_draft: true'
 need "$goreleaser" 'replace_existing_artifacts: true'
 need "$goreleaser" 'draft: true'

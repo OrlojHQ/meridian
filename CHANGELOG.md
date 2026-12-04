@@ -7,6 +7,13 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Publishing a stable tag updates the Homebrew tap. The tap job was skipped
+  on that call because it required a `workflow_call` event, and a called
+  workflow sees the caller's event instead. A manual run and a published
+  non-prerelease still update the tap. A prerelease does not.
+
 ## [0.27.0] - 2026-12-04
 
 ### Changed

@@ -33,9 +33,14 @@ permissions:
 jobs:
   tap:
     name: Update OrlojHQ/homebrew-tap
+    # github.event_name here is the caller's event. A call from the release
+    # workflow is a tag push, never workflow_call, so that check skipped the
+    # tap. workflow_call and workflow_dispatch both set inputs.tag. A release
+    # event does not: inputs is empty and inputs.tag is null. Null and ''
+    # compare equal, so inputs.tag != '' is false and a prerelease stays
+    # skipped. A published non-prerelease still runs.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call' ||
+      inputs.tag != '' ||
       (github.event_name == 'release' && github.event.release.prerelease == false)
     runs-on: ubuntu-latest
     timeout-minutes: 10

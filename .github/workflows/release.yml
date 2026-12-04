@@ -477,11 +477,13 @@ jobs:
 
   # The workflow token that publishes the release does not start the separate
   # homebrew workflow, so this job calls it directly. A person publishing a
-  # draft still starts homebrew.yml through its release event.
+  # draft still starts homebrew.yml through its release event. publish
+  # succeeds only for a stable tag; the ref check repeats that gate so a
+  # prerelease is never passed to the tap.
   homebrew:
     name: Update Homebrew tap
     needs: publish
-    if: needs.publish.result == 'success'
+    if: ${{ needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     permissions:
       contents: read
     uses: ./.github/workflows/homebrew.yml
