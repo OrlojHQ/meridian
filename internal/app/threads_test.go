@@ -32,6 +32,10 @@ type structuredRuntime struct {
 	events       ports.RuntimeStructuredEvents
 	cancels      int
 	cancelErr    error
+	// startState is the runtime state StartStructured and the stored run
+	// begin in. Empty means Running, which is what a finished start reports.
+	startState domain.RunState
+	gets       int
 	// cancelEnds makes a failed cancel still end the runtime Run, as when
 	// the adapter exits before it answers.
 	cancelEnds bool
@@ -55,7 +59,11 @@ func (r *structuredRuntime) StartStructured(
 	if r.startErr != nil {
 		return ports.RuntimeRun{}, r.startErr
 	}
-	run := ports.RuntimeRun{State: domain.RunRunning, Structured: true}
+	state := r.startState
+	if state == "" {
+		state = domain.RunRunning
+	}
+	run := ports.RuntimeRun{State: state, Structured: true}
 	r.runs[request.RunID] = run
 	return run, nil
 }
@@ -65,6 +73,7 @@ func (r *structuredRuntime) GetStructured(
 ) (ports.RuntimeRun, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.gets++
 	if r.getErr != nil {
 		return ports.RuntimeRun{}, r.getErr
 	}
@@ -757,6 +766,13 @@ func threadServiceWithClock(
 	t *testing.T, ctx context.Context, clock *testClock,
 ) (*sqlite.Store, *app.Service, *structuredRuntime, *transcripts.InstallationKey, domain.CapsuleID) {
 	t.Helper()
+	return threadServiceWithRuntime(t, ctx, clock, nil)
+}
+
+func threadServiceWithRuntime(
+	t *testing.T, ctx context.Context, clock *testClock, pty ports.CapsuleRuntime,
+) (*sqlite.Store, *app.Service, *structuredRuntime, *transcripts.InstallationKey, domain.CapsuleID) {
+	t.Helper()
 	store, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -784,7 +800,12 @@ func threadServiceWithClock(
 		t.Fatal(err)
 	}
 	runtime := &structuredRuntime{}
-	service := app.NewService(store, clock, &testIDs{}, &recordingQueue{})
+	var service *app.Service
+	if pty != nil {
+		service = app.NewService(store, clock, &testIDs{}, &recordingQueue{}, pty)
+	} else {
+		service = app.NewService(store, clock, &testIDs{}, &recordingQueue{})
+	}
 	service.ConfigureThreads(runtime, key)
 	return store, service, runtime, key, capsuleID
 }

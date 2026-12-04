@@ -67,7 +67,9 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 			continue
 		}
 		if thread, ok := threadByRun[run.ID]; ok && s.isThreadWatched(thread.ID) {
-			// Actively pumped by threadHub; avoid duplicate capsuled RPCs.
+			// The thread hub is pumping this thread. It reconciles a Queued
+			// or Starting run itself, and once the run is Running it only
+			// syncs frames, so this pass would duplicate those capsuled RPCs.
 			continue
 		}
 		capsule, err := s.GetCapsule(ctx, run.CapsuleID)

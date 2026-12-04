@@ -1514,6 +1514,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	authRequired := false
 	resumeFailed := false
 	changed := false
+	leftStarting := false
 	var deltas []attentionDelta
 	var finalMessageCount int64
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
@@ -1523,6 +1524,8 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		authRequired = false
 		resumeFailed = false
 		changed = false
+		leftStarting = false
+		endStatus = ""
 		deltas = deltas[:0]
 		currentThread, err := tx.GetThread(ctx, id)
 		if err != nil {
@@ -1535,6 +1538,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		cursor := currentRun.EventCursor
 		messageSequence := currentThread.MessageCount
 		persisted := false
+		sawLiveAdapter := false
 		now := s.clock.Now().UTC()
 		appendGap := func(requested, available uint64) error {
 			if available <= requested+1 {
@@ -1605,6 +1609,9 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 			if event.Frame.Type == adapterproto.KindEnd {
 				endStatus = event.Frame.Status
 			}
+			if frameMeansRunRunning(event.Frame) {
+				sawLiveAdapter = true
+			}
 			if event.Frame.Type == adapterproto.KindModels && event.Frame.Models != nil {
 				reportedModels = event.Frame.Models
 			}
@@ -1633,12 +1640,31 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		}
 		changed = true
 		finalMessageCount = messageSequence
+		// A status, models, or commands frame is emitted only after the
+		// adapter process is up. capsuled has already marked that run
+		// Running; do the same here when the stored copy is still Starting
+		// and this batch does not already end the run.
+		if sawLiveAdapter && endStatus == "" && currentRun.State == domain.RunStarting {
+			currentRun.State = domain.RunRunning
+			if currentRun.StartedAt.IsZero() {
+				currentRun.StartedAt = now
+			}
+			leftStarting = true
+		}
 		previous := currentRun.ResourceVersion
 		currentRun.EventCursor = cursor
 		currentRun.UpdatedAt = now
 		currentRun.ResourceVersion++
 		if err := tx.UpdateRun(ctx, currentRun, previous); err != nil {
 			return err
+		}
+		if leftStarting {
+			if err := s.appendEvent(
+				ctx, tx, "run", string(currentRun.ID), "run.running",
+				currentRun.ResourceVersion, nil,
+			); err != nil {
+				return err
+			}
 		}
 		// Heartbeats and replay gaps advance the cursor but are not agent
 		// activity; counting them would keep background-refreshed Capsules
@@ -1650,6 +1676,9 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	})
 	if err != nil {
 		return false, err
+	}
+	if leftStarting && s.observer != nil {
+		s.observer.RunTransition(string(domain.RunStarting), string(domain.RunRunning))
 	}
 	if len(deltas) > 0 {
 		s.advanceThreadAttention(id, deltas)
@@ -1813,6 +1842,76 @@ func (s *Service) RecoverThreads(ctx context.Context) error {
 		if err := s.reconcileStructuredRun(ctx, capsule, thread, run); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// frameMeansRunRunning reports adapter frames that exist only after the
+// adapter process has started. The Capsule marks the run Running at that
+// moment; a stored Starting run that has ingested one of these has left
+// Starting. A terminal status is not evidence: the end frame carries that.
+func frameMeansRunRunning(frame adapterproto.Frame) bool {
+	switch frame.Type {
+	case adapterproto.KindModels, adapterproto.KindCommands:
+		return true
+	case adapterproto.KindStatus:
+		switch frame.Status {
+		case adapterproto.StatusStarting, adapterproto.StatusRunning,
+			adapterproto.StatusIdle, adapterproto.StatusWaiting:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// reconcileWatchedStartup applies the runtime's view of a run the thread hub
+// is watching while the stored state is still Queued or Starting. Refresh
+// skips watched threads, and nothing else reads the runtime again after the
+// initial start snapshot, so this is what lets the run leave Starting.
+// A queued run the runtime has not been given yet is left queued: failing it
+// as unknown would race the start that is about to create the session.
+// Once the run is Running or terminal, the hub does not call this.
+func (s *Service) reconcileWatchedStartup(
+	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run,
+) error {
+	if run.State != domain.RunQueued && run.State != domain.RunStarting {
+		return nil
+	}
+	runtimeRun, getErr := s.structured.GetStructured(ctx, capsule.ProviderResourceID, run.ID)
+	if errors.Is(getErr, domain.ErrNotFound) && run.State == domain.RunQueued {
+		return nil
+	}
+	if getErr != nil {
+		if errors.Is(getErr, domain.ErrNotFound) || errors.Is(getErr, domain.ErrRuntimeStopped) {
+			return s.reconcileStructuredRun(ctx, capsule, thread, run)
+		}
+		return nil
+	}
+	// Queued cannot move straight to Running. Step through Starting first
+	// when the runtime has already moved past the states Queued can enter.
+	if run.State == domain.RunQueued &&
+		runtimeRun.State != domain.RunQueued &&
+		runtimeRun.State != domain.RunStarting &&
+		runtimeRun.State != domain.RunFailed &&
+		runtimeRun.State != domain.RunCancelling {
+		stepped, err := s.transitionRun(ctx, run.ID, domain.RunStarting, nil)
+		if err != nil && !errors.Is(err, domain.ErrConflict) {
+			return err
+		}
+		if err == nil {
+			run = stepped
+		}
+	}
+	if _, err := s.applyRuntimeState(ctx, run.ID, runtimeRun); err != nil &&
+		!errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrIllegalTransition) {
+		return err
+	}
+	if err := s.SyncThread(ctx, thread.ID); err != nil &&
+		!errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
+		return err
 	}
 	return nil
 }

@@ -7,6 +7,14 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A Thread that is open no longer sits on Starting after its session is
+  already running. The live view did not ask the Capsule again, so it
+  showed "Starting…" until some other read of the run caught up. Watching
+  the Thread now catches a run that is still queued or starting, and stops
+  asking once the run is running or finished.
+
 ## [0.27.1] - 2026-12-04
 
 ### Fixed

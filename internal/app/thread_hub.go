@@ -16,6 +16,9 @@ const (
 	threadHubIdleWait     = 2 * time.Second
 	threadHubFallbackPoll = 50 * time.Millisecond
 	threadHubErrorBackoff = 500 * time.Millisecond
+	// While a watched run is still Queued or Starting, ask the runtime
+	// again on this interval. A Running or finished run is not asked.
+	threadHubStartupReconcile = 500 * time.Millisecond
 )
 
 // ThreadSubscription receives wakeup signals whenever new blocks or lifecycle
@@ -248,6 +251,48 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 		}
 
 		h.setPumping(id, entry, true)
+		if run.State == domain.RunQueued || run.State == domain.RunStarting {
+			// StartStructured returns Starting before the adapter process is
+			// up, and this pump used to sync frames only. Ask the runtime
+			// until the stored run leaves Queued or Starting, then stop.
+			if err := h.service.reconcileWatchedStartup(systemCtx, capsule, thread, run); err != nil &&
+				!errors.Is(err, domain.ErrConflict) &&
+				!errors.Is(err, domain.ErrNotFound) &&
+				!errors.Is(err, domain.ErrIllegalTransition) {
+				if !waitOrWake(threadHubErrorBackoff) {
+					return
+				}
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			fresh, freshErr := h.service.GetRunStored(systemCtx, run.ID)
+			if freshErr != nil {
+				if !waitOrWake(threadHubErrorBackoff) {
+					return
+				}
+				continue
+			}
+			if fresh.State == domain.RunQueued || fresh.State == domain.RunStarting {
+				if !waitOrWake(threadHubStartupReconcile) {
+					return
+				}
+				continue
+			}
+			if fresh.State != run.State {
+				h.notify(id)
+			}
+			if fresh.State.Terminal() {
+				h.setPumping(id, entry, false)
+				if !waitOrWake(threadHubIdleWait) {
+					return
+				}
+				continue
+			}
+			// Running: fall through and sync frames. Later iterations skip
+			// this block, so a live run is not reconciled again.
+		}
 		wait := time.Duration(0)
 		if supportsWait {
 			wait = threadHubLongPollWait

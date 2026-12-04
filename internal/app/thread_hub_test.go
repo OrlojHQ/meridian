@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,20 @@ import (
 	"github.com/OrlojHQ/meridian/internal/store/sqlite"
 	"github.com/OrlojHQ/meridian/internal/transcripts"
 )
+
+// countingRunRuntime counts GET /runs-style lookups. A watched structured
+// run must leave Starting without one of these.
+type countingRunRuntime struct {
+	*runRuntime
+	gets atomic.Int32
+}
+
+func (r *countingRunRuntime) GetRun(
+	ctx context.Context, resourceID string, id domain.RunID,
+) (ports.RuntimeRun, error) {
+	r.gets.Add(1)
+	return r.runRuntime.GetRun(ctx, resourceID, id)
+}
 
 type hubClock struct {
 	now time.Time
@@ -229,5 +244,201 @@ func TestThreadHubLongPollFanOutAndSendWakeup(t *testing.T) {
 	}
 	if app.IsThreadWatchedForTest(service, created.Thread.ID) {
 		t.Fatal("expected threadHub pump to stop after all subscribers closed")
+	}
+}
+
+func TestWatchedStartingRunAdvancesWithoutGetRun(t *testing.T) {
+	ctx := operatorContext()
+	clock := &testClock{now: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)}
+	pty := &countingRunRuntime{runRuntime: &runRuntime{}}
+	store, service, runtime, key, capsuleID := threadServiceWithRuntime(t, ctx, clock, pty)
+	defer store.Close()
+	defer key.Zero()
+	runtime.startState = domain.RunStarting
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "hello",
+		Start: true, IdempotencyKey: "create-starting",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Run == nil || created.Run.State != domain.RunStarting {
+		t.Fatalf("stored run after start = %#v", created.Run)
+	}
+	runtime.mu.Lock()
+	getsBeforeWatch := runtime.gets
+	runtime.runs[created.Run.ID] = ports.RuntimeRun{State: domain.RunRunning, Structured: true}
+	runtime.mu.Unlock()
+
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var stored domain.Run
+	for {
+		stored, err = service.GetRunStored(ctx, created.Run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.State == domain.RunRunning || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stored.State != domain.RunRunning {
+		t.Fatalf("watched run stayed %s; want Running without GET /runs", stored.State)
+	}
+	if calls := pty.gets.Load(); calls != 0 {
+		t.Fatalf("GET /runs lookups = %d, want 0", calls)
+	}
+	runtime.mu.Lock()
+	gets := runtime.gets
+	runtime.mu.Unlock()
+	if gets <= getsBeforeWatch {
+		t.Fatalf("structured status lookups = %d, want a reconcile past %d", gets, getsBeforeWatch)
+	}
+	time.Sleep(700 * time.Millisecond)
+	runtime.mu.Lock()
+	later := runtime.gets
+	runtime.mu.Unlock()
+	if later != gets {
+		t.Fatalf("structured status lookups kept growing after Running: %d then %d", gets, later)
+	}
+}
+
+func TestWatchedStartingRunFollowsAdapterStatusWithoutGetRun(t *testing.T) {
+	ctx := operatorContext()
+	clock := &testClock{now: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)}
+	pty := &countingRunRuntime{runRuntime: &runRuntime{}}
+	store, service, runtime, key, capsuleID := threadServiceWithRuntime(t, ctx, clock, pty)
+	defer store.Close()
+	defer key.Zero()
+	runtime.startState = domain.RunStarting
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "hello",
+		Start: true, IdempotencyKey: "create-status",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The runtime status stays Starting. A status frame is still proof the
+	// adapter process is up, which is the state the UI is waiting on.
+	setStructuredEvents(runtime, structuredEvent(1, adapterproto.Frame{
+		Type: adapterproto.KindStatus, Status: adapterproto.StatusRunning,
+	}))
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var stored domain.Run
+	for {
+		stored, err = service.GetRunStored(ctx, created.Run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.State == domain.RunRunning || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stored.State != domain.RunRunning {
+		t.Fatalf("status frame left the watched run %s", stored.State)
+	}
+	if calls := pty.gets.Load(); calls != 0 {
+		t.Fatalf("GET /runs lookups = %d, want 0", calls)
+	}
+}
+
+func TestWatchedQueuedRunDoesNotFailWhenTheRuntimeHasNotSeenIt(t *testing.T) {
+	ctx := operatorContext()
+	clock := &testClock{now: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)}
+	store, service, runtime, key, capsuleID := threadServiceWithClock(t, ctx, clock)
+	defer store.Close()
+	defer key.Zero()
+	runtime.startState = domain.RunStarting
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "hello",
+		Start: true, IdempotencyKey: "create-queued",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		run, err := tx.GetRun(ctx, created.Run.ID)
+		if err != nil {
+			return err
+		}
+		previous := run.ResourceVersion
+		run.State = domain.RunQueued
+		run.ResourceVersion++
+		return tx.UpdateRun(ctx, run, previous)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	delete(runtime.runs, created.Run.ID)
+	runtime.mu.Unlock()
+
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		runtime.mu.Lock()
+		gets := runtime.gets
+		runtime.mu.Unlock()
+		if gets > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stored, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.RunQueued {
+		t.Fatalf("queued run the runtime has not seen is %s", stored.State)
+	}
+}
+
+func TestSyncPromotesStartingWhenTheAdapterReportsModels(t *testing.T) {
+	ctx := operatorContext()
+	store, service, runtime, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+	runtime.startState = domain.RunStarting
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "hello",
+		Start: true, IdempotencyKey: "create-models",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setStructuredEvents(runtime, structuredEvent(1, adapterproto.Frame{
+		Type: adapterproto.KindModels,
+		Models: &adapterproto.ModelSet{
+			Current: "mock",
+			Options: []adapterproto.ModelOption{{ID: "mock", Label: "Mock"}},
+		},
+	}))
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.RunRunning {
+		t.Fatalf("run after models frame = %s, want Running", stored.State)
 	}
 }
