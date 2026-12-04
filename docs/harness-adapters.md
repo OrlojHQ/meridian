@@ -585,11 +585,16 @@ inline `--mcp-config` JSON; for Codex it is `-c mcp_servers.NAME.command` and
 breaks are rejected. MCP tool calls still go through the harness's permission
 prompts.
 
-These drivers end every turn with exactly one `status: idle` carrying resume
-state. When the turn produced final text, an `assistant_message` precedes it;
-Claude Code text that appears only in its `result` record is emitted as one.
-A failed turn emits `error` before `idle`. Cancel interrupts the running turn
-and ends the session.
+These drivers end every successful turn with exactly one `status: idle`
+carrying resume state. When the turn produced final text, an
+`assistant_message` precedes it; Claude Code text that appears only in its
+`result` record is emitted as one. A failed turn emits `error` before `idle`,
+except an ACP turn that fails, stops at its token or request limit, or is
+refused. That turn emits `error` and then `end` with status `failed`, which
+ends the session, so the run does not stay running. When the agent's JSON-RPC
+message is only a generic protocol phrase, the `error` summary is the
+provider text from the error data. Cancel interrupts the running turn and
+ends the session.
 
 Example profiles for custom images:
 

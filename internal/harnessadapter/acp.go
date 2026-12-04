@@ -682,8 +682,9 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 	}
 	delete(s.pending, id)
 	var failure struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code    int             `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
 	}
 	failed := record["error"] != nil && string(record["error"]) != "null"
 	if failed && field(record, "error", &failure) != nil {
@@ -760,7 +761,7 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 		if id != s.promptID {
 			return false, s.fail("acp_response_invalid", errors.New("ACP prompt response correlation failed"))
 		}
-		return s.finishTurn(record, failed, failure.Message)
+		return s.finishTurn(record, failed, acpReportedError(failure.Message, failure.Data))
 	}
 	return false, nil
 }
@@ -851,11 +852,83 @@ func (s *acpSession) finishTurn(record map[string]json.RawMessage, failed bool, 
 		if err := s.write(adapterproto.Frame{Type: adapterproto.KindError, Code: code, Summary: summary}); err != nil {
 			return false, err
 		}
+		// An idle status would leave the run Running. The daemon changes
+		// run state only when it ingests an end frame, so a turn the agent
+		// cannot continue ends the session.
+		if err := s.write(adapterproto.Frame{
+			Type: adapterproto.KindEnd, Status: adapterproto.StatusFailed,
+		}); err != nil {
+			return false, err
+		}
+		return true, errors.New("ACP turn failed")
 	}
 	if err := s.idle(); err != nil {
 		return false, err
 	}
 	return false, s.next()
+}
+
+// acpReportedError prefers a harness or provider detail over a JSON-RPC
+// message that only names the protocol error, such as "Invalid params".
+func acpReportedError(message string, data json.RawMessage) string {
+	message = strings.TrimSpace(message)
+	detail := acpErrorDataText(data)
+	if acpGenericRPCMessage(message) && detail != "" {
+		return detail
+	}
+	if message != "" {
+		return message
+	}
+	return detail
+}
+
+func acpGenericRPCMessage(message string) bool {
+	switch strings.ToLower(strings.Trim(message, ". ")) {
+	case "", "parse error", "invalid request", "method not found", "invalid params", "internal error":
+		return true
+	default:
+		return false
+	}
+}
+
+// acpErrorDataText reads a string, or a short object or list of them, from a
+// JSON-RPC error's data. Agents often put the provider text there and leave
+// message as the generic protocol phrase.
+func acpErrorDataText(raw json.RawMessage) string {
+	return acpErrorDataTextDepth(raw, 0)
+}
+
+func acpErrorDataTextDepth(raw json.RawMessage, depth int) string {
+	if depth > 3 || len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		for _, item := range list {
+			if found := acpErrorDataTextDepth(item, depth+1); found != "" {
+				return found
+			}
+		}
+		return ""
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"message", "error", "detail", "details", "reason"} {
+		value, ok := fields[key]
+		if !ok {
+			continue
+		}
+		if found := acpErrorDataTextDepth(value, depth+1); found != "" {
+			return found
+		}
+	}
+	return ""
 }
 
 func (s *acpSession) notification(method string, raw json.RawMessage) error {

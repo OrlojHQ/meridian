@@ -15,6 +15,11 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   the Thread now catches a run that is still queued or starting, and stops
   asking once the run is running or finished.
 
+- An ACP turn that fails, hits its token or request limit, or is refused
+  ends the session. The run no longer stays running after the agent stops,
+  and the harness's own error is shown instead of a generic "Invalid
+  params".
+
 ## [0.27.1] - 2026-12-04
 
 ### Fixed

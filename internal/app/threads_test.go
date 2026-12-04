@@ -1173,6 +1173,58 @@ func TestCreateThreadStartRejectsNativeOnlyPack(t *testing.T) {
 	}
 }
 
+func TestFailedTurnEndLeavesTheRunNotRunning(t *testing.T) {
+	ctx := operatorContext()
+	store, service, runtime, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", FirstMessage: "hello",
+		Start: true, IdempotencyKey: "create-failed-turn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Run == nil || created.Run.State != domain.RunRunning {
+		t.Fatalf("run before the failed turn = %#v", created.Run)
+	}
+	const provider = "The model rejected the request: quota exceeded"
+	setStructuredEvents(runtime,
+		structuredEvent(1, adapterproto.Frame{
+			Type: adapterproto.KindError, Code: "acp_turn_failed", Summary: provider,
+		}),
+		structuredEvent(2, adapterproto.Frame{
+			Type: adapterproto.KindEnd, Status: adapterproto.StatusFailed,
+		}),
+	)
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State == domain.RunRunning || stored.State != domain.RunFailed {
+		t.Fatalf("run after the failed turn = %s, want Failed", stored.State)
+	}
+	if stored.Failure != provider {
+		t.Fatalf("run failure = %q, want the provider message", stored.Failure)
+	}
+	page, err := service.ThreadBlocksStored(ctx, created.Thread.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawError bool
+	for _, block := range page.Items {
+		if block.Event != nil && block.Event.Type == adapterproto.KindError {
+			sawError = block.Event.Summary == provider && block.Event.Code == "acp_turn_failed"
+		}
+	}
+	if !sawError {
+		t.Fatal("transcript is missing the provider error")
+	}
+}
+
 func TestCreateThreadPersistsCapsuledStructuredStartError(t *testing.T) {
 	ctx := operatorContext()
 	store, service, runtime, key, capsuleID := threadService(t, ctx)

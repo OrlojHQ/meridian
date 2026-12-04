@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/adapterproto"
 	"github.com/OrlojHQ/meridian/internal/coordproto"
@@ -1508,6 +1509,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		}
 	}
 	var endStatus adapterproto.Status
+	var endFailure string
 	var reportedModels *adapterproto.ModelSet
 	var reportedUsage *adapterproto.ContextUsage
 	var reportedHello *adapterproto.Capabilities
@@ -1526,6 +1528,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		changed = false
 		leftStarting = false
 		endStatus = ""
+		endFailure = ""
 		deltas = deltas[:0]
 		currentThread, err := tx.GetThread(ctx, id)
 		if err != nil {
@@ -1608,6 +1611,9 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 			}
 			if event.Frame.Type == adapterproto.KindEnd {
 				endStatus = event.Frame.Status
+			}
+			if event.Frame.Type == adapterproto.KindError && event.Frame.Summary != "" {
+				endFailure = event.Frame.Summary
 			}
 			if frameMeansRunRunning(event.Frame) {
 				sawLiveAdapter = true
@@ -1710,7 +1716,11 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		case adapterproto.StatusCancelled:
 			status = domain.RunCancelled
 		}
-		_, err = s.transitionRun(ctx, run.ID, status, &runCompletion{})
+		completion := &runCompletion{}
+		if status == domain.RunFailed {
+			completion.Failure = boundedRunFailure(endFailure)
+		}
+		_, err = s.transitionRun(ctx, run.ID, status, completion)
 		if err == nil {
 			err = s.pauseCompletedThread(ctx, id, run.ID)
 		}
@@ -1844,6 +1854,24 @@ func (s *Service) RecoverThreads(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// boundedRunFailure keeps an adapter error summary short enough to store as
+// the run's failure reason. The transcript still holds the full frame.
+func boundedRunFailure(summary string) string {
+	summary = strings.Join(strings.Fields(summary), " ")
+	const limit = 300
+	if summary == "" || len(summary) <= limit {
+		return summary
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(summary[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		return ""
+	}
+	return summary[:cut]
 }
 
 // frameMeansRunRunning reports adapter frames that exist only after the

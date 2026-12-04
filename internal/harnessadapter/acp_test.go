@@ -416,12 +416,6 @@ func TestACPContract(t *testing.T) {
 		t.Fatalf("hostile turn frames = %#v", frames)
 	}
 
-	sendTestMessage(t, encoder, "message-6", "refuse")
-	if failure := readKind(t, decoder, adapterproto.KindError); failure.Code != "acp_refusal" {
-		t.Fatalf("refusal = %#v", failure)
-	}
-	_ = readStatus(t, decoder, adapterproto.StatusIdle)
-
 	// A message sent during a turn waits for it.
 	sendTestMessage(t, encoder, "message-7", "slow")
 	sendTestMessage(t, encoder, "message-8", "hello")
@@ -863,6 +857,58 @@ func TestACPFailsClosed(t *testing.T) {
 	}
 }
 
+func TestACPFailedTurnEndsTheSessionWithTheProviderMessage(t *testing.T) {
+	for _, test := range []struct {
+		text, code, summary string
+	}{
+		{text: "refuse", code: "acp_refusal", summary: "The agent refused to continue"},
+		{text: "limit", code: "acp_max_tokens", summary: "The agent stopped at its token limit"},
+		{text: "requests", code: "acp_max_turn_requests", summary: "The agent stopped at its request limit for one turn"},
+		{text: "invalid", code: "acp_turn_failed", summary: "The model rejected the request: quota exceeded"},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			decoder, encoder, _, done := runACPFixture(t, "new", ACPConfig{}, adapterproto.KindStart, "")
+			_ = readStatus(t, decoder, adapterproto.StatusStarting)
+			_ = readStatus(t, decoder, adapterproto.StatusIdle)
+			sendTestMessage(t, encoder, "message-1", test.text)
+			failure := readKind(t, decoder, adapterproto.KindError)
+			if failure.Code != test.code || failure.Summary != test.summary {
+				t.Fatalf("error = %#v", failure)
+			}
+			next, err := decoder.Decode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.Type != adapterproto.KindEnd || next.Status != adapterproto.StatusFailed {
+				t.Fatalf("frame after the error = %#v, want end failed", next)
+			}
+			if err := <-done; err == nil {
+				t.Fatal("adapter kept running after the failed turn")
+			}
+		})
+	}
+}
+
+func TestACPReportedErrorPrefersProviderDetail(t *testing.T) {
+	detail := json.RawMessage(`{"message":"The model rejected the request: quota exceeded"}`)
+	if got := acpReportedError("Invalid params", detail); got != "The model rejected the request: quota exceeded" {
+		t.Fatalf("generic message hid the detail: %q", got)
+	}
+	if got := acpReportedError("Invalid params", json.RawMessage(`"rate limit exceeded"`)); got != "rate limit exceeded" {
+		t.Fatalf("string data = %q", got)
+	}
+	nested := json.RawMessage(`{"error":{"message":"provider overloaded"}}`)
+	if got := acpReportedError("Internal error", nested); got != "provider overloaded" {
+		t.Fatalf("nested data = %q", got)
+	}
+	if got := acpReportedError("high effort is disabled", detail); got != "high effort is disabled" {
+		t.Fatalf("specific message replaced: %q", got)
+	}
+	if got := acpReportedError("Invalid params", nil); got != "Invalid params" {
+		t.Fatalf("missing data = %q", got)
+	}
+}
+
 func TestACPRejectsInvalidConfiguration(t *testing.T) {
 	for _, config := range []ACPConfig{
 		{},
@@ -1228,6 +1274,17 @@ func TestACPAgentHelper(t *testing.T) {
 				send(map[string]any{"id": "e1", "method": "elicitation/create", "params": request})
 			case "refuse":
 				end("refusal")
+			case "limit":
+				end("max_tokens")
+			case "requests":
+				end("max_turn_requests")
+			case "invalid":
+				send(map[string]any{"id": prompt, "error": map[string]any{
+					"code":    -32602,
+					"message": "Invalid params",
+					"data":    map[string]any{"message": "The model rejected the request: quota exceeded"},
+				}})
+				prompt = nil
 			case "slow":
 			default:
 				if mode == "images" || mode == "no-images" {
