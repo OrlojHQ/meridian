@@ -1,42 +1,38 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 import { queries } from "../api/queries";
 import { CloseIcon, SearchIcon } from "../components/ui/Icons";
 import { Select } from "../components/ui/Field";
-import { isApplePlatform } from "../shell/paletteCommands";
 import { AgentsLeadBanner } from "./controls";
 import { SettingsNavContext, SettingsProjectContext } from "./projectContext";
 import {
   filterSettings,
-  isSettingsSection,
   sectionLabel,
   settingsInSection,
   settingsSections,
   type SettingsSectionId,
   type SettingDefinition,
 } from "./registry";
+import {
+  closeSettingsSearch,
+  openSettingsSearch,
+  SettingsRedirect,
+  settingsShortcutKeys,
+  useSettingsSection,
+} from "./settingsNavigation";
 import "./settings.css";
 
 const sectionsWithSaveNote = new Set<SettingsSectionId>(["general", "models", "projects", "agents"]);
 
-export function settingsShortcutKeys() {
-  return isApplePlatform() ? ["⌘", ","] : ["Ctrl", ","];
-}
-
-export function openSettingsSearch(search: string, section: SettingsSectionId) {
-  const params = new URLSearchParams(search);
-  params.set("settings", section);
-  return `?${params.toString()}`;
-}
-
-export function closeSettingsSearch(search: string) {
-  const params = new URLSearchParams(search);
-  params.delete("settings");
-  const next = params.toString();
-  return next ? `?${next}` : "";
-}
+export {
+  closeSettingsSearch,
+  openSettingsSearch,
+  SettingsRedirect,
+  settingsShortcutKeys,
+  useSettingsSection,
+};
 
 export function SettingsDialog({
   section,
@@ -266,24 +262,6 @@ function SettingRow({ setting }: { setting: SettingDefinition }) {
       </div>
     </div>
   );
-}
-
-export function useSettingsSection(): SettingsSectionId | null {
-  const { search } = useLocation();
-  const value = new URLSearchParams(search).get("settings");
-  if (!value) return null;
-  return isSettingsSection(value) ? value : "general";
-}
-
-export function SettingsRedirect({ section }: { section: SettingsSectionId }) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    params.set("settings", section);
-    navigate({ pathname: "/ui/", search: `?${params.toString()}`, hash: location.hash }, { replace: true });
-  }, [location.hash, location.search, navigate, section]);
-  return null;
 }
 
 export { sectionLabel };

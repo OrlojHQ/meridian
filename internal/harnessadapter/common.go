@@ -410,10 +410,11 @@ func replaceEnv(values []string, replacements map[string]string) []string {
 
 // readUpstream decodes upstream records as JSON objects until an error.
 func readUpstream(ctx context.Context, rpc *JSONLines) (<-chan map[string]json.RawMessage, <-chan error) {
-	records := make(chan map[string]json.RawMessage)
+	records := make(chan map[string]json.RawMessage, 64)
 	failures := make(chan error, 1)
 	go func() {
 		defer close(records)
+		defer close(failures)
 		for {
 			var record map[string]json.RawMessage
 			if err := rpc.Read(&record); err != nil {
@@ -436,10 +437,11 @@ func readUpstream(ctx context.Context, rpc *JSONLines) (<-chan map[string]json.R
 
 // readController decodes controller frames until an error.
 func readController(ctx context.Context, stream *Stream) (<-chan adapterproto.Frame, <-chan error) {
-	frames := make(chan adapterproto.Frame)
+	frames := make(chan adapterproto.Frame, 32)
 	failures := make(chan error, 1)
 	go func() {
 		defer close(frames)
+		defer close(failures)
 		for {
 			frame, err := stream.Read()
 			if err != nil {

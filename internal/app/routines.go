@@ -1499,6 +1499,38 @@ func (s *Service) fireThread(ctx context.Context, fire domain.RoutineFire) (doma
 	return thread, capsule, err
 }
 
+type cachedModelSet struct {
+	messageCount int64
+	set          *adapterproto.ModelSet
+}
+
+func cloneModelSet(set *adapterproto.ModelSet) *adapterproto.ModelSet {
+	if set == nil {
+		return nil
+	}
+	copied := *set
+	if set.Options != nil {
+		copied.Options = append([]adapterproto.ModelOption(nil), set.Options...)
+	}
+	if set.Effort != nil {
+		effort := *set.Effort
+		if set.Effort.Options != nil {
+			effort.Options = append([]adapterproto.ModelOption(nil), set.Effort.Options...)
+		}
+		copied.Effort = &effort
+	}
+	return &copied
+}
+
+func (s *Service) rememberThreadModelSet(id domain.ThreadID, messageCount int64, set *adapterproto.ModelSet) {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	if s.modelSets == nil {
+		s.modelSets = map[domain.ThreadID]cachedModelSet{}
+	}
+	s.modelSets[id] = cachedModelSet{messageCount: messageCount, set: cloneModelSet(set)}
+}
+
 // latestModelSet returns the most recent models report in the Thread's
 // trailing transcript window, decrypted in memory, or nil when there is
 // none. Option IDs are what set_model and set_effort name.
@@ -1506,6 +1538,12 @@ func (s *Service) latestModelSet(ctx context.Context, thread domain.Thread) (*ad
 	if s.transcriptKey == nil || thread.MessageCount == 0 {
 		return nil, nil
 	}
+	s.modelsMu.Lock()
+	if cached, ok := s.modelSets[thread.ID]; ok && cached.messageCount == thread.MessageCount {
+		s.modelsMu.Unlock()
+		return cloneModelSet(cached.set), nil
+	}
+	s.modelsMu.Unlock()
 	dek, err := s.unwrapThread(thread)
 	if err != nil {
 		return nil, err
@@ -1532,11 +1570,11 @@ func (s *Service) latestModelSet(ctx context.Context, thread domain.Thread) (*ad
 				continue
 			}
 			if payload.Event.Type == adapterproto.KindModels && payload.Event.Models != nil {
-				copied := *payload.Event.Models
-				latest = &copied
+				latest = cloneModelSet(payload.Event.Models)
 			}
 		}
 		transcripts.ZeroPlaintextBlocks(plaintext)
 	}
+	s.rememberThreadModelSet(thread.ID, thread.MessageCount, latest)
 	return latest, nil
 }

@@ -49,9 +49,118 @@ type ThreadAttention struct {
 type cachedThreadAttention struct {
 	messageCount int64
 	attention    ThreadAttention
+	// working, permissions, and inputs preserve incremental scanner state so
+	// SyncThread and appendAndSendHook can advance attention in O(new blocks)
+	// without re-decrypting the trailing 256-message window on every message.
+	working     bool
+	permissions []pendingThreadRequest
+	inputs      []pendingThreadRequest
 	// models is the latest models report in the scanned window, the
 	// fallback for ThreadModels after a daemon restart.
 	models *ThreadModelSummary
+}
+
+func (c *cachedThreadAttention) applyBlock(
+	message domain.ThreadMessage, payload persistedThreadBlock,
+) {
+	if message.Role == domain.ThreadRoleUser && message.Kind == domain.ThreadMessagePrompt {
+		c.working = true
+	}
+	if payload.Event == nil {
+		if message.Role == domain.ThreadRoleSystem && message.Kind == domain.ThreadMessageStatus &&
+			payload.Content != "" {
+			c.working = true
+		}
+	} else {
+		switch payload.Event.Type {
+		case adapterproto.KindStatus:
+			if payload.Event.Status != "" {
+				c.working = busyAdapterStatus(payload.Event.Status)
+			}
+		case adapterproto.KindEnd:
+			c.working = false
+		case adapterproto.KindPermissionRequest:
+			c.permissions = append(c.permissions, pendingThreadRequest{payload.Event.MessageID, message})
+		case adapterproto.KindInputRequest:
+			c.inputs = append(c.inputs, pendingThreadRequest{payload.Event.MessageID, message})
+		case adapterproto.KindPermissionResponse:
+			c.permissions = answerRequest(c.permissions, payload.Event.ResponseTo)
+		case adapterproto.KindInputResponse:
+			c.inputs = answerRequest(c.inputs, payload.Event.ResponseTo)
+		case adapterproto.KindModels:
+			if payload.Event.Models != nil {
+				summary := summarizeThreadModels(payload.Event.Models)
+				c.models = &summary
+			}
+		}
+	}
+	c.recomputeAttention()
+}
+
+func (c *cachedThreadAttention) recomputeAttention() {
+	attention := ThreadAttention{Turn: ThreadTurnIdle}
+	if c.working {
+		attention.Turn = ThreadTurnWorking
+	}
+	permission, hasPermission := last(c.permissions)
+	input, hasInput := last(c.inputs)
+	switch {
+	case hasPermission && (!hasInput || permission.message.Sequence > input.message.Sequence):
+		attention.Awaiting = &ThreadAwaiting{Kind: ThreadAwaitingPermission, Since: permission.message.CreatedAt}
+	case hasInput:
+		attention.Awaiting = &ThreadAwaiting{Kind: ThreadAwaitingInput, Since: input.message.CreatedAt}
+	}
+	c.attention = attention
+}
+
+type attentionDelta struct {
+	message domain.ThreadMessage
+	payload persistedThreadBlock
+}
+
+// advanceThreadAttention incrementally updates the cached attention for id
+// when new messages were appended immediately after the cached messageCount.
+func (s *Service) advanceThreadAttention(id domain.ThreadID, deltas []attentionDelta) {
+	if len(deltas) == 0 {
+		return
+	}
+	s.attentionMu.Lock()
+	defer s.attentionMu.Unlock()
+	cached, ok := s.attention[id]
+	if !ok {
+		return
+	}
+	// Only advance when the first delta is contiguous with cached.messageCount;
+	// otherwise leave the cache stale so the next read rebuilds from SQLite.
+	if deltas[0].message.Sequence != cached.messageCount+1 {
+		return
+	}
+	for _, delta := range deltas {
+		if delta.message.Sequence != cached.messageCount+1 {
+			return
+		}
+		cached.applyBlock(delta.message, delta.payload)
+		cached.messageCount = delta.message.Sequence
+	}
+	// Evict requests that fell out of the trailing threadAttentionWindow so
+	// incremental state matches a fresh ThreadAttention scan identically.
+	minSeq := cached.messageCount - threadAttentionWindow
+	if minSeq > 0 {
+		cached.permissions = filterRequestsAfter(cached.permissions, minSeq)
+		cached.inputs = filterRequestsAfter(cached.inputs, minSeq)
+		cached.recomputeAttention()
+	}
+	s.attention[id] = cached
+}
+
+func filterRequestsAfter(items []pendingThreadRequest, minSeq int64) []pendingThreadRequest {
+	kept := items[:0]
+	for _, item := range items {
+		if item.message.Sequence > minSeq {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 // ThreadAwaiting derives, in memory, whether the Thread's live adapter session
@@ -172,7 +281,12 @@ func (s *Service) ThreadAttention(ctx context.Context, thread domain.Thread) (Th
 	}
 	s.attentionMu.Lock()
 	s.attention[thread.ID] = cachedThreadAttention{
-		messageCount: thread.MessageCount, attention: attention, models: models,
+		messageCount: thread.MessageCount,
+		attention:    attention,
+		working:      working,
+		permissions:  permissions,
+		inputs:       inputs,
+		models:       models,
 	}
 	s.attentionMu.Unlock()
 	return attention, nil

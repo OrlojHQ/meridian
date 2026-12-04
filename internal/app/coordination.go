@@ -1073,6 +1073,14 @@ func (s *Service) coordPatch(
 	return response
 }
 
+const childGitRefreshInterval = 10 * time.Second
+
+type childGitStamp struct {
+	at           time.Time
+	lastActivity time.Time
+	messageCount int64
+}
+
 func (s *Service) refreshChildGit(ctx context.Context, link domain.ThreadLink) {
 	if s.runtime == nil || link.State != domain.LinkActive {
 		return
@@ -1081,15 +1089,46 @@ func (s *Service) refreshChildGit(ctx context.Context, link domain.ThreadLink) {
 	if err != nil || capsule.State != domain.CapsuleReady || capsule.ProviderResourceID == "" {
 		return
 	}
+	var messageCount int64
+	if link.ChildThreadID != "" {
+		if thread, err := s.GetThread(ctx, link.ChildThreadID); err == nil {
+			messageCount = thread.MessageCount
+		}
+	}
+	now := s.clock.Now()
+	s.childGitMu.Lock()
+	if s.childGitRefresh != nil {
+		if prev, ok := s.childGitRefresh[link.ID]; ok &&
+			prev.lastActivity.Equal(capsule.LastActivityAt) &&
+			prev.messageCount == messageCount &&
+			!now.Before(prev.at) &&
+			now.Sub(prev.at) < childGitRefreshInterval {
+			s.childGitMu.Unlock()
+			return
+		}
+	}
+	s.childGitMu.Unlock()
+
 	result, err := s.runtime.GitPatch(ctx, capsule.ProviderResourceID, ports.GitPatchRequest{
 		BaseCommit: link.BaseCommit,
 	})
 	if err != nil {
 		return
 	}
+	s.childGitMu.Lock()
+	if s.childGitRefresh == nil {
+		s.childGitRefresh = map[domain.ThreadLinkID]childGitStamp{}
+	}
+	s.childGitRefresh[link.ID] = childGitStamp{
+		at:           now,
+		lastActivity: capsule.LastActivityAt,
+		messageCount: messageCount,
+	}
+	s.childGitMu.Unlock()
+
 	s.storeGitMetadata(ctx, link, result)
 	if refreshed, err := s.GetThreadLink(ctx, link.ID); err == nil && refreshed.Head != "" && refreshed.Head != link.Head {
-		s.discoverSubagentPullRequest(ctx, refreshed, "")
+		go s.discoverSubagentPullRequest(context.WithoutCancel(ctx), refreshed, "")
 	}
 }
 
@@ -1106,29 +1145,57 @@ func (s *Service) storeGitMetadata(ctx context.Context, link domain.ThreadLink, 
 	if (head != "" && !validStoredGitSHA(head)) || (base != "" && !validStoredGitSHA(base)) {
 		return
 	}
+	filesChanged := max(result.FilesChanged, 0)
+	insertions := max(result.Insertions, 0)
+	deletions := max(result.Deletions, 0)
+	// Fast read-only check: avoid acquiring the global SQLite write mutex when
+	// git metadata is unchanged.
+	unchanged := false
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		current, err := reader.GetThreadLink(ctx, link.ID)
+		if err != nil {
+			return err
+		}
+		targetBase := current.BaseCommit
+		if targetBase == "" {
+			targetBase = base
+		}
+		if current.BaseCommit == targetBase && current.Head == head &&
+			current.FilesChanged == filesChanged && current.Insertions == insertions &&
+			current.Deletions == deletions {
+			unchanged = true
+		}
+		return nil
+	}); err == nil && unchanged {
+		return
+	}
+	updated := false
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
 		current, err := tx.GetThreadLink(ctx, link.ID)
 		if err != nil {
 			return err
 		}
 		previous := current.ResourceVersion
-		if current.BaseCommit == "" {
-			current.BaseCommit = base
+		targetBase := current.BaseCommit
+		if targetBase == "" {
+			targetBase = base
 		}
-		current.Head = head
-		current.FilesChanged = max(result.FilesChanged, 0)
-		current.Insertions = max(result.Insertions, 0)
-		current.Deletions = max(result.Deletions, 0)
-		if current.BaseCommit == link.BaseCommit && current.Head == link.Head &&
-			current.FilesChanged == link.FilesChanged && current.Insertions == link.Insertions &&
-			current.Deletions == link.Deletions {
+		if current.BaseCommit == targetBase && current.Head == head &&
+			current.FilesChanged == filesChanged && current.Insertions == insertions &&
+			current.Deletions == deletions {
 			return nil
 		}
+		current.BaseCommit = targetBase
+		current.Head = head
+		current.FilesChanged = filesChanged
+		current.Insertions = insertions
+		current.Deletions = deletions
 		current.UpdatedAt = s.clock.Now().UTC()
 		current.ResourceVersion++
+		updated = true
 		return tx.UpdateThreadLink(ctx, current, previous)
 	})
-	if err == nil {
+	if err == nil && updated {
 		s.invalidateCoordinationPush(link.ParentThreadID)
 	}
 }

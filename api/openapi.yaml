@@ -2837,6 +2837,10 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - name: tail
+          in: query
+          description: Return the most recent limit messages in ascending order in a single round-trip instead of paginating forward from after.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Ordered decrypted block page with explicit replay-gap information

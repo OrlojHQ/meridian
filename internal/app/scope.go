@@ -667,6 +667,13 @@ func (r *scopedReader) GetSetupMomentCache(ctx context.Context, id domain.Projec
 	return r.inner.GetSetupMomentCache(ctx, id, hash)
 }
 
+func (r *scopedReader) HasValidSetupMomentCache(ctx context.Context, id domain.ProjectID, cutoff time.Time) (bool, error) {
+	if err := r.project(ctx, id); err != nil {
+		return false, err
+	}
+	return r.inner.HasValidSetupMomentCache(ctx, id, cutoff)
+}
+
 func (r *scopedReader) HasActiveRun(ctx context.Context, id domain.CapsuleID) (bool, error) {
 	if err := r.capsule(ctx, id); err != nil {
 		return false, err
@@ -712,6 +719,27 @@ func (r *scopedReader) ListThreadMessages(ctx context.Context, id domain.ThreadI
 		return nil, false, err
 	}
 	return r.inner.ListThreadMessages(ctx, id, after, limit)
+}
+
+func (r *scopedReader) ListThreadMessagesTail(ctx context.Context, id domain.ThreadID, limit int) ([]domain.ThreadMessage, bool, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return nil, false, err
+	}
+	return r.inner.ListThreadMessagesTail(ctx, id, limit)
+}
+
+func (r *scopedReader) GetThreadMessage(ctx context.Context, id domain.ThreadID, messageID domain.ThreadMessageID) (domain.ThreadMessage, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return domain.ThreadMessage{}, err
+	}
+	return r.inner.GetThreadMessage(ctx, id, messageID)
+}
+
+func (r *scopedReader) ListThreadStatusMessagesDesc(ctx context.Context, id domain.ThreadID, before int64, limit int) ([]domain.ThreadMessage, bool, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return nil, false, err
+	}
+	return r.inner.ListThreadStatusMessagesDesc(ctx, id, before, limit)
 }
 
 func (r *scopedReader) GetThreadDelivery(ctx context.Context, id domain.ThreadMessageID) (domain.ThreadDelivery, error) {

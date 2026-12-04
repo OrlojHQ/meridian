@@ -18,7 +18,7 @@ export const queryClient = new QueryClient({
     queries: {
       networkMode: "always",
       retry,
-      staleTime: 2_000,
+      staleTime: 10_000,
       refetchOnReconnect: true,
       refetchOnWindowFocus: true,
     },
@@ -90,10 +90,29 @@ export const queries = {
       queryKey: ["capsule", capsuleId],
       queryFn: ({ signal }) => api.capsule(capsuleId, signal),
       enabled: Boolean(capsuleId),
-      refetchInterval: (query) =>
-        query.state.data?.state === "Creating" || query.state.data?.state === "Preparing"
-          ? 1_000
-          : 3_000,
+      refetchInterval: (query) => {
+        const data = query.state.data;
+        if (!data) return 3_000;
+        if (data.state === "Creating" || data.state === "Preparing" || data.state === "Deleting") {
+          return 1_000;
+        }
+        if (data.state === "Sealed" || data.state === "Deleted") {
+          return false;
+        }
+        if (data.maintenance) {
+          return 3_000;
+        }
+        if (data.state === "Paused") {
+          return data.desiredState !== "Paused" ? 2_000 : 30_000;
+        }
+        if (data.state === "Failed") {
+          return data.desiredState === "Deleted" ? 2_000 : false;
+        }
+        if (data.desiredState !== data.state) {
+          return 3_000;
+        }
+        return 15_000;
+      },
     }),
   runs: (capsuleId: string) =>
     queryOptions({
@@ -107,14 +126,21 @@ export const queries = {
       queryKey: ["run", runId],
       queryFn: ({ signal }) => api.run(runId, signal),
       enabled: Boolean(runId),
-      refetchInterval: 2_000,
+      refetchInterval: (query) => {
+        const state = query.state.data?.state;
+        if (state === "Succeeded" || state === "Failed" || state === "Cancelled") {
+          return false;
+        }
+        return 2_000;
+      },
     }),
   harnessProfiles: (capsuleId: string) =>
     queryOptions({
       queryKey: ["harness-profiles", capsuleId],
       queryFn: ({ signal }) => api.harnessProfiles(capsuleId, signal),
       enabled: Boolean(capsuleId),
-      staleTime: 10_000,
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
     }),
   threads: (capsuleId: string) =>
     queryOptions({
@@ -128,7 +154,27 @@ export const queries = {
       queryKey: ["thread", threadId],
       queryFn: ({ signal }) => api.thread(threadId, signal),
       enabled: Boolean(threadId),
-      refetchInterval: 2_000,
+      refetchInterval: (query) => {
+        const data = query.state.data;
+        if (!data) return 3_000;
+        if (data.state === "archived" || data.state === "deleted") {
+          return false;
+        }
+        if (data.state === "paused") {
+          return 15_000;
+        }
+        if (
+          data.turn === "working" ||
+          data.awaiting ||
+          data.currentRunState === "Queued" ||
+          data.currentRunState === "Starting" ||
+          data.currentRunState === "Running" ||
+          data.currentRunState === "Cancelling"
+        ) {
+          return 3_000;
+        }
+        return 15_000;
+      },
     }),
   board: (expand: BoardExpand = "attention") =>
     queryOptions({
@@ -155,6 +201,8 @@ export const queries = {
       queryKey: ["reported-models", projectId, harness],
       queryFn: ({ signal }) => api.reportedModels(projectId, harness, signal),
       enabled: Boolean(projectId && harness),
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
     }),
   coordinationRequests: () =>
     queryOptions({
@@ -167,14 +215,18 @@ export const queries = {
       queryKey: ["thread-blocks", threadId],
       queryFn: ({ signal }) => api.threadBlocks(threadId, 0, signal),
       enabled: Boolean(threadId),
+      staleTime: 0,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
       refetchInterval: false,
     }),
-  events: (runId: string) =>
+  events: (runId: string, streaming = false) =>
     queryOptions({
       queryKey: ["run-events", runId],
       queryFn: ({ signal }) => api.events(runId, 0, signal),
       enabled: Boolean(runId),
-      refetchInterval: 2_000,
+      refetchInterval: streaming ? false : 2_000,
     }),
   gitStatus: (capsuleId: string) =>
     queryOptions({

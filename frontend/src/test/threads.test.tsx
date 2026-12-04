@@ -476,14 +476,12 @@ describe("Thread detail transcript and controls", () => {
     expect(await screen.findByLabelText("Message")).toBeEnabled();
     await waitFor(() => expect(api.threads).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
-    const reads = vi.mocked(api.thread).mock.calls.length;
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
     expect(pin).toHaveBeenCalledWith("thread-1", 5);
-    // The pin reloads the Thread, which then offers Unpin.
-    await waitFor(() => expect(vi.mocked(api.thread).mock.calls.length).toBeGreaterThan(reads));
+    // The optimistic + server update transitions directly to Unpin without extra GETs.
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
-    expect(unpin).toHaveBeenCalledWith("thread-1", 6);
+    await waitFor(() => expect(unpin).toHaveBeenCalledWith("thread-1", 6));
   });
 
   it("makes a plain Thread a lead from its actions menu, then shows its Agents button", async () => {
@@ -1183,6 +1181,78 @@ describe("Thread detail transcript and controls", () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.thread).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("alert")).toHaveTextContent("stale");
+  });
+  it("optimistically appends user messages without refetching blocks or restarting SSE, and rolls back on failure", async () => {
+    vi.spyOn(api, "thread").mockResolvedValue(thread);
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    const replay = vi.spyOn(api, "threadBlocks").mockResolvedValue({
+      items: [
+        { ...block("ask", "m-ask", 1, "Initial"), role: "user", messageKind: "prompt" },
+        {
+          ...block("idle", "m-idle", 2, "", "status"),
+          event: { type: "status", messageId: "m-idle", status: "idle" },
+        },
+      ],
+      nextCursor: 2,
+      more: false,
+    });
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockImplementation(
+      async (_id, _cursor, signal, _onBlock, onStatus) => {
+        onStatus("live");
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    let resolveSend: ((value: { thread: Thread; messageId?: string }) => void) | undefined;
+    let rejectSend: ((error: unknown) => void) | undefined;
+    vi.spyOn(api, "sendThreadMessage")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSend = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+      );
+
+    const user = userEvent.setup();
+    wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    const composer = await screen.findByLabelText("Message");
+    await screen.findByText("Initial");
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    // Send first message: appears immediately while POST is still in-flight and clears composer.
+    await user.type(composer, "Ship it{Enter}");
+    expect(await screen.findByText("Ship it")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
+
+    // Resolve the send: must NOT refetch threadBlocks or tear down/restart SSE.
+    resolveSend?.({ thread: { ...thread, resourceVersion: 6 }, messageId: "m-ship" });
+    await waitFor(() => expect(api.sendThreadMessage).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    // Second send fails: optimistic bubble rolls back and composer text is restored.
+    const transcriptList = screen.getByRole("list", { name: "Thread transcript" });
+    await user.type(composer, "Failing draft{Enter}");
+    expect(await within(transcriptList).findByText("Failing draft")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
+    rejectSend?.(new MeridianAPIError("Network error", "network_error", 503));
+    await waitFor(() => expect(composer).toHaveValue("Failing draft"));
+    expect(within(transcriptList).queryByText("Failing draft")).not.toBeInTheDocument();
   });
 });
 

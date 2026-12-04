@@ -24,6 +24,7 @@ const (
 	sessionLifetime    = 7 * 24 * time.Hour
 	// sessionTouchInterval bounds last-used writes to one a minute.
 	sessionTouchInterval = time.Minute
+	sessionCacheTTL      = 30 * time.Second
 	signInAttemptTTL     = 10 * time.Minute
 	maxSignInAttempts    = 64
 	claimTTL             = 10 * time.Minute
@@ -54,14 +55,24 @@ type Identity struct {
 
 	team atomic.Bool
 
-	mu        sync.Mutex
-	attempts  map[string]signInAttempt
-	claims    map[[32]byte]pendingClaim
-	devices   map[[32]byte]*deviceLogin
-	rebinds   map[[32]byte]pendingRebind
-	handoffs  map[[32]byte]desktopHandoff
-	rebinding []IdentityRebinding
-	disabled  []MemberDisabled
+	mu           sync.Mutex
+	attempts     map[string]signInAttempt
+	claims       map[[32]byte]pendingClaim
+	devices      map[[32]byte]*deviceLogin
+	rebinds      map[[32]byte]pendingRebind
+	handoffs     map[[32]byte]desktopHandoff
+	sessionCache map[[32]byte]cachedUserSession
+	rebinding    []IdentityRebinding
+	disabled     []MemberDisabled
+}
+
+type cachedUserSession struct {
+	caller         principal.Principal
+	sessionID      string
+	userID         domain.UserID
+	sessionExpires time.Time
+	lastUsedAt     time.Time
+	validUntil     time.Time
 }
 
 type signInAttempt struct {
@@ -361,8 +372,22 @@ func (i *Identity) Session(ctx context.Context, token string) (principal.Princip
 		return principal.Principal{}, "", domain.ErrNotFound
 	}
 	digest := sha256.Sum256([]byte(token))
-	system := principal.WithSystem(ctx)
 	now := i.clock.Now()
+
+	i.mu.Lock()
+	if i.sessionCache != nil {
+		if cached, ok := i.sessionCache[digest]; ok {
+			if now.Before(cached.validUntil) && now.Before(cached.sessionExpires) &&
+				now.Sub(cached.lastUsedAt) < sessionTouchInterval && now.Sub(cached.lastUsedAt) <= sessionIdleTimeout {
+				i.mu.Unlock()
+				return cached.caller, cached.sessionID, nil
+			}
+			delete(i.sessionCache, digest)
+		}
+	}
+	i.mu.Unlock()
+
+	system := principal.WithSystem(ctx)
 	var session domain.UserSession
 	var user domain.User
 	if err := i.store.View(system, func(reader ports.Reader) error {
@@ -379,16 +404,65 @@ func (i *Identity) Session(ctx context.Context, token string) (principal.Princip
 		now.Sub(session.LastUsedAt) > sessionIdleTimeout || !user.DisabledAt.IsZero() {
 		return principal.Principal{}, "", domain.ErrNotFound
 	}
+	lastUsed := session.LastUsedAt
 	if now.Sub(session.LastUsedAt) >= sessionTouchInterval {
-		_ = i.store.Transact(system, func(tx ports.Transaction) error {
+		if err := i.store.Transact(system, func(tx ports.Transaction) error {
 			return tx.TouchUserSession(system, session.ID, now)
-		})
+		}); err == nil {
+			lastUsed = now
+		}
 	}
 	caller, ok := principal.User(user.ID)
 	if !ok {
 		return principal.Principal{}, "", domain.ErrNotFound
 	}
+	i.mu.Lock()
+	if i.sessionCache == nil {
+		i.sessionCache = map[[32]byte]cachedUserSession{}
+	}
+	if len(i.sessionCache) >= 1024 {
+		for k, v := range i.sessionCache {
+			if !now.Before(v.validUntil) {
+				delete(i.sessionCache, k)
+			}
+		}
+	}
+	i.sessionCache[digest] = cachedUserSession{
+		caller:         caller,
+		sessionID:      session.ID,
+		userID:         user.ID,
+		sessionExpires: session.ExpiresAt,
+		lastUsedAt:     lastUsed,
+		validUntil:     now.Add(sessionCacheTTL),
+	}
+	i.mu.Unlock()
 	return caller, session.ID, nil
+}
+
+func (i *Identity) invalidateSessionByID(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	i.mu.Lock()
+	for k, v := range i.sessionCache {
+		if v.sessionID == sessionID {
+			delete(i.sessionCache, k)
+		}
+	}
+	i.mu.Unlock()
+}
+
+func (i *Identity) invalidateUserSessions(userID domain.UserID) {
+	if userID == "" {
+		return
+	}
+	i.mu.Lock()
+	for k, v := range i.sessionCache {
+		if v.userID == userID {
+			delete(i.sessionCache, k)
+		}
+	}
+	i.mu.Unlock()
 }
 
 // SignOut revokes the caller's current session.
@@ -410,7 +484,7 @@ func (i *Identity) revoke(ctx context.Context, sessionID string, action domain.A
 		return domain.ErrNotFound
 	}
 	now := i.clock.Now()
-	return i.store.Transact(ctx, func(tx ports.Transaction) error {
+	err = i.store.Transact(ctx, func(tx ports.Transaction) error {
 		if err := tx.RevokeUserSession(ctx, sessionID, now); err != nil {
 			return err
 		}
@@ -420,6 +494,10 @@ func (i *Identity) revoke(ctx context.Context, sessionID string, action domain.A
 		}
 		return tx.AppendAuditRecord(ctx, record)
 	})
+	if err == nil {
+		i.invalidateSessionByID(sessionID)
+	}
+	return err
 }
 
 // Sessions lists the caller's sessions, newest first.

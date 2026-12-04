@@ -140,37 +140,60 @@ function fenceInfo(children: ReactNode) {
   };
 }
 
+type TokenSnapshot = {
+  lines: string[];
+  tokens: HighlightToken[][];
+};
+
 function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
   const { fence, className, code } = useMemo(() => fenceInfo(children), [children]);
   const lines = useMemo(() => code.split("\n"), [code]);
   const grammar = languageForFence(fence);
   const dark = useDarkTheme();
-  const [tokens, setTokens] = useState<HighlightToken[][]>();
+  const [tokenState, setTokenState] = useState<TokenSnapshot>();
   const [wrapped, setWrapped] = useState(false);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number | undefined>(undefined);
+  const hasTokensRef = useRef(false);
+  const lastDarkRef = useRef(dark);
 
   useEffect(() => {
     let active = true;
-    setTokens(undefined);
+    const themeChanged = lastDarkRef.current !== dark;
+    lastDarkRef.current = dark;
     if (!grammar || lines.length > MAX_HIGHLIGHTED_LINES || code.length > MAX_HIGHLIGHTED_CHARS) {
+      hasTokensRef.current = false;
+      setTokenState(undefined);
       return;
     }
-    void syntaxHighlighter()
-      .then((highlighter) => {
-        const highlighted = highlighter.codeToTokens(code, {
-          lang: grammar,
-          theme: dark ? "github-dark" : "github-light",
-        }).tokens;
-        if (active) setTokens(highlighted);
-      })
-      .catch(() => {
-        // Plain-text rendering remains available if highlighting fails.
-      });
+    const highlight = () => {
+      void syntaxHighlighter(grammar)
+        .then((highlighter) => {
+          const highlighted = highlighter.codeToTokens(code, {
+            lang: grammar,
+            theme: dark ? "github-dark" : "github-light",
+          }).tokens;
+          if (active) {
+            hasTokensRef.current = true;
+            setTokenState({ lines, tokens: highlighted });
+          }
+        })
+        .catch(() => {
+          // Plain-text rendering remains available if highlighting fails.
+        });
+    };
+    if (!hasTokensRef.current || themeChanged) {
+      highlight();
+      return () => {
+        active = false;
+      };
+    }
+    const timer = window.setTimeout(highlight, 120);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [code, dark, grammar, lines.length]);
+  }, [code, dark, grammar, lines]);
 
   useEffect(() => {
     return () => {
@@ -217,10 +240,13 @@ function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
       </div>
       <pre>
         <code className={className}>
-          {tokens
+          {tokenState
             ? lines.map((line, index) => (
                 <span key={index} className="markdown-code-line">
-                  <SyntaxTokenLine tokens={tokens[index]} fallback={line} />
+                  <SyntaxTokenLine
+                    tokens={tokenState.lines[index] === line ? tokenState.tokens[index] : undefined}
+                    fallback={line}
+                  />
                   {index < lines.length - 1 ? "\n" : ""}
                 </span>
               ))

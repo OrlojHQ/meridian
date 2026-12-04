@@ -138,6 +138,8 @@ function BoardRow({
   projectName,
   git,
   subagents,
+  subagentCount,
+  onExpandSubagents,
   spawnRequest,
 }: {
   item: BoardItem;
@@ -145,6 +147,8 @@ function BoardRow({
   projectName?: string;
   git: boolean;
   subagents?: BoardItem[];
+  subagentCount?: number;
+  onExpandSubagents?: () => void;
   spawnRequest?: CoordinationRequest;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -155,6 +159,7 @@ function BoardRow({
   const label = item.needsYou ? needsYouLabels[item.needsYou] : group?.title;
   const failure = boardFailure(item);
   const archived = subagents?.filter((subagent) => subagent.link?.archivedAt) ?? [];
+  const foldCount = subagentCount ?? subagents?.length ?? 0;
   return (
     <li className={`inbox-row board-row inbox-row-${group?.activity ?? "idle"}`}>
       <HarnessMark harness={harness} size="md" />
@@ -209,14 +214,17 @@ function BoardRow({
         )}
       </div>
       <div className="inbox-actions">
-        {item.childRollup && subagents && subagents.length > 0 && (
+        {item.childRollup && foldCount > 0 && (
           <button
             type="button"
             className="secondary"
             aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
+            onClick={() => {
+              if (!expanded) onExpandSubagents?.();
+              setExpanded((value) => !value);
+            }}
           >
-            {expanded ? "Hide subagents" : `Subagents (${subagents.length})`}
+            {expanded ? "Hide subagents" : `Subagents (${foldCount})`}
           </button>
         )}
         {item.surfaced && item.capsule.role === "sub" && item.needsYou !== "spawn_approval" && (
@@ -252,12 +260,16 @@ type InboxOutlet = {
 export function Board() {
   const outlet = useOutletContext<InboxOutlet | undefined>();
   const [showAll, setShowAll] = useState(false);
+  const [anyFoldExpanded, setAnyFoldExpanded] = useState(false);
   const board = useQuery(queries.board(showAll ? "all" : "attention"));
   const pending = useQuery(queries.coordinationRequests());
   const pendingByLink = new Map((pending.data?.items ?? []).map((item) => [item.linkId, item]));
-  // Every subagent row, for the per-lead folds; one content-free read shared by
-  // all leads.
-  const everything = useQuery(queries.board("all"));
+  // Only fetch the expanded board when the operator opts into all subagents or
+  // expands a lead's subagent fold, avoiding duplicate 3s /board polling.
+  const everything = useQuery({
+    ...queries.board("all"),
+    enabled: showAll || anyFoldExpanded,
+  });
   const projects = useQuery(queries.projects());
   const capabilities = useQuery(queries.capabilities());
 
@@ -390,6 +402,14 @@ export function Board() {
                   projectName={projectNames.get(item.capsule.projectId)}
                   git={git}
                   subagents={item.childRollup ? subagentsOf(item) : undefined}
+                  subagentCount={
+                    item.childRollup
+                      ? everything.data
+                        ? subagentsOf(item).length
+                        : Math.max(subagentsOf(item).length, item.childRollup.total)
+                      : undefined
+                  }
+                  onExpandSubagents={() => setAnyFoldExpanded(true)}
                   spawnRequest={item.link ? pendingByLink.get(item.link.id) : undefined}
                 />
               ))}

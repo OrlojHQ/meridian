@@ -13,43 +13,43 @@ import (
 // Harness sign-in in a sign-in Capsule (ADR 0062).
 
 func (p *Provider) StartHarnessSignIn(ctx context.Context, resourceID, harness string) (string, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var start capsuleproto.HarnessSignInStart
+	err := p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		start, callErr = supervisor.StartHarnessSignIn(ctx, harness)
+		return callErr
+	})
 	if err != nil {
-		return "", err
-	}
-	start, err := supervisor.StartHarnessSignIn(ctx, harness)
-	if err != nil {
-		return "", mapSignInError(err)
+		return "", wrapSignInError(err)
 	}
 	return start.AuthorizationURL, nil
 }
 
 func (p *Provider) FinishHarnessSignIn(ctx context.Context, resourceID, code string) ([]antigravityauth.File, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
+	var result capsuleproto.HarnessSignInResult
+	err := p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = supervisor.FinishHarnessSignIn(ctx, code)
+		return callErr
+	})
 	if err != nil {
-		return nil, err
-	}
-	result, err := supervisor.FinishHarnessSignIn(ctx, code)
-	if err != nil {
-		return nil, mapSignInError(err)
+		return nil, wrapSignInError(err)
 	}
 	return result.Files, nil
 }
 
 func (p *Provider) CancelHarnessSignIn(ctx context.Context, resourceID string) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.CancelHarnessSignIn(ctx))
+	return p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		return supervisor.CancelHarnessSignIn(ctx)
+	})
 }
 
-func mapSignInError(err error) error {
+func wrapSignInError(err error) error {
 	var protocolError *capsuleproto.Error
 	if errors.As(err, &protocolError) && protocolError.Code == "sign_in_rejected" {
 		return fmt.Errorf("%w: %w", ports.ErrHarnessSignInRejected, err)
 	}
-	return mapRuntimeError(err)
+	return err
 }
 
 var _ ports.HarnessSignInRuntime = (*Provider)(nil)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
 )
+
+const artifactCopyBufferSize = 256 << 10
 
 type Store struct {
 	root     string
@@ -98,8 +101,9 @@ func (s *Store) Publish(ctx context.Context, source io.Reader) (ports.PublishedA
 		_ = temp.Close()
 		return ports.PublishedArtifact{}, err
 	}
-	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(temp, hash), &contextReader{ctx: ctx, reader: source})
+	hasher := sha256.New()
+	buf := make([]byte, artifactCopyBufferSize)
+	size, copyErr := io.CopyBuffer(io.MultiWriter(temp, hasher), &contextReader{ctx: ctx, reader: source}, buf)
 	if copyErr != nil {
 		_ = temp.Close()
 		return ports.PublishedArtifact{}, copyErr
@@ -111,7 +115,7 @@ func (s *Store) Publish(ctx context.Context, source io.Reader) (ports.PublishedA
 	if err := temp.Close(); err != nil {
 		return ports.PublishedArtifact{}, err
 	}
-	digest := hex.EncodeToString(hash.Sum(nil))
+	digest := hex.EncodeToString(hasher.Sum(nil))
 	directory := filepath.Join(s.blobs, digest[:2])
 	if err := secureDirectory(directory); err != nil {
 		return ports.PublishedArtifact{}, err
@@ -132,7 +136,7 @@ func (s *Store) Publish(ctx context.Context, source io.Reader) (ports.PublishedA
 	return ports.PublishedArtifact{Digest: digest, Size: size}, nil
 }
 
-func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, int64, error) {
+func (s *Store) openVerifiedFile(digest string) (*os.File, int64, error) {
 	if !validDigest(digest) {
 		return nil, 0, fmt.Errorf("%w: invalid SHA-256 digest", domain.ErrInvalid)
 	}
@@ -171,13 +175,22 @@ func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, int64, 
 		_ = file.Close()
 		return nil, 0, fmt.Errorf("%w: artifact changed while opening", domain.ErrCorrupt)
 	}
-	hash := sha256.New()
-	size, err := io.Copy(hash, &contextReader{ctx: ctx, reader: file})
+	return file, opened.Size(), nil
+}
+
+func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, int64, error) {
+	file, _, err := s.openVerifiedFile(digest)
+	if err != nil {
+		return nil, 0, err
+	}
+	hasher := sha256.New()
+	buf := make([]byte, artifactCopyBufferSize)
+	size, err := io.CopyBuffer(hasher, &contextReader{ctx: ctx, reader: file}, buf)
 	if err != nil {
 		_ = file.Close()
 		return nil, 0, err
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != digest {
+	if hex.EncodeToString(hasher.Sum(nil)) != digest {
 		_ = file.Close()
 		return nil, 0, fmt.Errorf("%w: digest %s does not match content", domain.ErrCorrupt, digest)
 	}
@@ -186,6 +199,98 @@ func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, int64, 
 		return nil, 0, err
 	}
 	return file, size, nil
+}
+
+// OpenStreaming opens a blob without pre-hashing the entire file on disk; it
+// verifies SHA-256 on the fly as bytes are read and returns ErrCorrupt at EOF
+// if the content digest or size does not match. Callers that restore into a
+// Capsule rely on capsuled also verifying the full SHA-256 before extraction.
+func (s *Store) OpenStreaming(ctx context.Context, digest string) (io.ReadCloser, int64, error) {
+	file, size, err := s.openVerifiedFile(digest)
+	if err != nil {
+		return nil, 0, err
+	}
+	return &verifyingReadCloser{
+		ctx:          ctx,
+		file:         file,
+		hash:         sha256.New(),
+		expected:     digest,
+		expectedSize: size,
+	}, size, nil
+}
+
+type verifyingReadCloser struct {
+	ctx          context.Context
+	file         *os.File
+	hash         hash.Hash
+	expected     string
+	expectedSize int64
+	readBytes    int64
+	verified     bool
+	verifyErr    error
+}
+
+func (v *verifyingReadCloser) verify() error {
+	if v.verified {
+		return v.verifyErr
+	}
+	v.verified = true
+	if v.readBytes != v.expectedSize || hex.EncodeToString(v.hash.Sum(nil)) != v.expected {
+		v.verifyErr = fmt.Errorf("%w: digest %s does not match content", domain.ErrCorrupt, v.expected)
+	}
+	return v.verifyErr
+}
+
+func (v *verifyingReadCloser) Read(p []byte) (int, error) {
+	if err := v.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if v.verified {
+		if v.verifyErr != nil {
+			return 0, v.verifyErr
+		}
+		return 0, io.EOF
+	}
+	n, err := v.file.Read(p)
+	if n > 0 {
+		_, _ = v.hash.Write(p[:n])
+		v.readBytes += int64(n)
+		if v.readBytes > v.expectedSize {
+			v.verified = true
+			v.verifyErr = fmt.Errorf("%w: digest %s exceeds expected size", domain.ErrCorrupt, v.expected)
+			return n, v.verifyErr
+		}
+	}
+	if errors.Is(err, io.EOF) {
+		if verifyErr := v.verify(); verifyErr != nil {
+			return n, verifyErr
+		}
+	}
+	return n, err
+}
+
+func (v *verifyingReadCloser) Close() error {
+	var verifyErr error
+	if !v.verified && v.readBytes == v.expectedSize {
+		var extra [1]byte
+		n, err := v.file.Read(extra[:])
+		if n > 0 {
+			v.verified = true
+			v.verifyErr = fmt.Errorf("%w: digest %s exceeds expected size", domain.ErrCorrupt, v.expected)
+			verifyErr = v.verifyErr
+		} else if errors.Is(err, io.EOF) {
+			verifyErr = v.verify()
+		} else if err != nil {
+			verifyErr = err
+		}
+	} else if v.verified && v.verifyErr != nil {
+		verifyErr = v.verifyErr
+	}
+	closeErr := v.file.Close()
+	if verifyErr != nil {
+		return verifyErr
+	}
+	return closeErr
 }
 
 // Remove deletes one unreferenced content-addressed blob. A missing blob is

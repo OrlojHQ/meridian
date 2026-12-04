@@ -280,13 +280,23 @@ func (f Frame) Validate() error {
 	if !knownKind(f.Type) {
 		return fmt.Errorf("%w: %q", ErrUnknownType, f.Type)
 	}
-	for name, value := range map[string]string{
-		"id": f.ID, "responseTo": f.ResponseTo, "sessionId": f.SessionID,
-		"messageId": f.MessageID, "toolCallId": f.ToolCallID, "code": f.Code,
-	} {
-		if value != "" && !validID(value) {
-			return invalid(name)
-		}
+	if f.ID != "" && !validID(f.ID) {
+		return invalid("id")
+	}
+	if f.ResponseTo != "" && !validID(f.ResponseTo) {
+		return invalid("responseTo")
+	}
+	if f.SessionID != "" && !validID(f.SessionID) {
+		return invalid("sessionId")
+	}
+	if f.MessageID != "" && !validID(f.MessageID) {
+		return invalid("messageId")
+	}
+	if f.ToolCallID != "" && !validID(f.ToolCallID) {
+		return invalid("toolCallId")
+	}
+	if f.Code != "" && !validID(f.Code) {
+		return invalid("code")
 	}
 	if !validText(f.Content, MaxContentBytes) ||
 		!validText(f.ToolName, MaxToolNameBytes) ||

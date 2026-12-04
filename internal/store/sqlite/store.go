@@ -28,19 +28,21 @@ import (
 )
 
 type Store struct {
-	db    *sql.DB
-	path  string
-	write sync.Mutex
+	db     *sql.DB
+	readDB *sql.DB
+	path   string
+	write  sync.Mutex
 }
 
 // CurrentSchemaVersion is the newest migration this binary understands.
 // 0031 is the GitHub connection, 0032 is repository access, 0033 is
 // Project checks, 0034 is remote CI, 0038 is Thread pins, 0039 is
 // working notes and Project notes, 0040 is the GitHub App, 0041 is Worker
-// Model defaults, 0042 is Match Worker Model fallback, and 0043 adds the
+// Model defaults, 0042 is Match Worker Model fallback, 0043 adds the
 // upgrading Capsule maintenance state (ADR 0064), 0047 adds closed-loop
-// subagent PRs (ADR 0070), and 0048 adds standing lead work queues (ADR 0071).
-const CurrentSchemaVersion = 48
+// subagent PRs (ADR 0070), 0048 adds standing lead work queues (ADR 0071),
+// and 0049 adds remote CI performance indexes.
+const CurrentSchemaVersion = 49
 
 func Open(ctx context.Context, dataDir string) (*Store, error) {
 	return open(ctx, dataDir, testing.Testing())
@@ -76,19 +78,23 @@ func open(ctx context.Context, dataDir string, seed bool) (*Store, error) {
 			return nil, err
 		}
 	}
-	dsnURL := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	query := dsnURL.Query()
-	query.Add("_pragma", "busy_timeout(5000)")
-	query.Add("_pragma", "foreign_keys(1)")
-	query.Add("_pragma", "journal_mode(WAL)")
-	dsnURL.RawQuery = query.Encode()
-	dsn := dsnURL.String()
-	db, err := sql.Open("sqlite", dsn)
+	writeURL := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	writeQuery := writeURL.Query()
+	writeQuery.Add("_pragma", "busy_timeout(5000)")
+	writeQuery.Add("_pragma", "foreign_keys(1)")
+	writeQuery.Add("_pragma", "journal_mode(WAL)")
+	writeQuery.Add("_pragma", "synchronous(NORMAL)")
+	writeQuery.Add("_pragma", "cache_size(-32000)")
+	writeQuery.Add("_pragma", "temp_store(MEMORY)")
+	writeQuery.Add("_pragma", "mmap_size(268435456)")
+	writeQuery.Set("_txlock", "immediate")
+	writeURL.RawQuery = writeQuery.Encode()
+	db, err := sql.Open("sqlite", writeURL.String())
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	db.SetMaxOpenConns(4)
-	store := &Store{db: db, path: path}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
@@ -97,15 +103,47 @@ func open(ctx context.Context, dataDir string, seed bool) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("secure database: %w", err)
 	}
-	if err := store.migrate(ctx); err != nil {
+
+	readURL := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	readQuery := readURL.Query()
+	readQuery.Add("_pragma", "busy_timeout(5000)")
+	readQuery.Add("_pragma", "foreign_keys(1)")
+	readQuery.Add("_pragma", "query_only(1)")
+	readQuery.Add("_pragma", "synchronous(NORMAL)")
+	readQuery.Add("_pragma", "cache_size(-32000)")
+	readQuery.Add("_pragma", "temp_store(MEMORY)")
+	readQuery.Add("_pragma", "mmap_size(268435456)")
+	readURL.RawQuery = readQuery.Encode()
+	readDB, err := sql.Open("sqlite", readURL.String())
+	if err != nil {
 		_ = db.Close()
+		return nil, fmt.Errorf("open sqlite reader: %w", err)
+	}
+	readDB.SetMaxOpenConns(16)
+	readDB.SetMaxIdleConns(16)
+	if err := readDB.PingContext(ctx); err != nil {
+		_ = readDB.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("ping sqlite reader: %w", err)
+	}
+
+	store := &Store{db: db, readDB: readDB, path: path}
+	if err := store.migrate(ctx); err != nil {
+		_ = store.Close()
 		return nil, err
 	}
 	return store, nil
 }
 
 func (s *Store) Close() error {
-	return s.db.Close()
+	var readErr, writeErr error
+	if s.readDB != nil {
+		readErr = s.readDB.Close()
+	}
+	if s.db != nil {
+		writeErr = s.db.Close()
+	}
+	return errors.Join(readErr, writeErr)
 }
 
 func (s *Store) Path() string {
@@ -114,12 +152,12 @@ func (s *Store) Path() string {
 
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var version int
-	err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version)
+	err := s.readDB.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version)
 	return version, err
 }
 
 func (s *Store) View(ctx context.Context, fn func(ports.Reader) error) error {
-	return fn(&repository{q: s.db})
+	return fn(&repository{q: s.readDB})
 }
 
 func (s *Store) Transact(ctx context.Context, fn func(ports.Transaction) error) error {
@@ -1013,6 +1051,28 @@ func (r *repository) GetSetupMomentCache(
 	return cache, err
 }
 
+func (r *repository) HasValidSetupMomentCache(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	cutoff time.Time,
+) (bool, error) {
+	var one int
+	err := r.q.QueryRowContext(ctx, `
+		SELECT 1
+		FROM setup_moment_cache
+		WHERE project_id = ? AND julianday(created_at) >= julianday(?)
+		LIMIT 1`,
+		projectID, formatTime(cutoff),
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapError(err)
+	}
+	return true, nil
+}
+
 func (r *repository) PutSetupMomentCache(
 	ctx context.Context,
 	cache domain.SetupMomentCache,
@@ -1577,14 +1637,234 @@ func (r *repository) ListThreadMessages(
 	if more {
 		messages = messages[:limit]
 	}
-	for index := range messages {
-		blocks, err := r.listThreadBlocks(ctx, messages[index])
-		if err != nil {
-			return nil, false, err
-		}
-		messages[index].Blocks = blocks
+	if err := r.loadThreadBlocksBatch(ctx, threadID, messages); err != nil {
+		return nil, false, err
 	}
 	return messages, more, nil
+}
+
+func (r *repository) ListThreadMessagesTail(
+	ctx context.Context,
+	threadID domain.ThreadID,
+	limit int,
+) ([]domain.ThreadMessage, bool, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	rows, err := r.q.QueryContext(ctx, `
+		SELECT id, thread_id, sequence, role, kind, created_at
+		FROM thread_messages
+		WHERE thread_id = ?
+		ORDER BY sequence DESC LIMIT ?`, threadID, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	messages := make([]domain.ThreadMessage, 0, limit)
+	for rows.Next() {
+		var message domain.ThreadMessage
+		var created string
+		if err := rows.Scan(
+			&message.ID, &message.ThreadID, &message.Sequence, &message.Role,
+			&message.Kind, &created,
+		); err != nil {
+			return nil, false, err
+		}
+		message.CreatedAt, err = parseTime(created)
+		if err != nil {
+			return nil, false, domain.ErrTranscriptCorrupt
+		}
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	more := len(messages) > limit
+	if more {
+		messages = messages[:limit]
+	}
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
+	}
+	if err := r.loadThreadBlocksBatch(ctx, threadID, messages); err != nil {
+		return nil, false, err
+	}
+	return messages, more, nil
+}
+
+func (r *repository) GetThreadMessage(
+	ctx context.Context,
+	threadID domain.ThreadID,
+	messageID domain.ThreadMessageID,
+) (domain.ThreadMessage, error) {
+	var message domain.ThreadMessage
+	var created string
+	err := r.q.QueryRowContext(ctx, `
+		SELECT id, thread_id, sequence, role, kind, created_at
+		FROM thread_messages
+		WHERE id = ? AND thread_id = ?`, messageID, threadID,
+	).Scan(
+		&message.ID, &message.ThreadID, &message.Sequence, &message.Role,
+		&message.Kind, &created,
+	)
+	if err != nil {
+		return domain.ThreadMessage{}, mapError(err)
+	}
+	message.CreatedAt, err = parseTime(created)
+	if err != nil {
+		return domain.ThreadMessage{}, domain.ErrTranscriptCorrupt
+	}
+	blocks, err := r.listThreadBlocks(ctx, message)
+	if err != nil {
+		return domain.ThreadMessage{}, err
+	}
+	message.Blocks = blocks
+	return message, nil
+}
+
+func (r *repository) ListThreadStatusMessagesDesc(
+	ctx context.Context,
+	threadID domain.ThreadID,
+	before int64,
+	limit int,
+) ([]domain.ThreadMessage, bool, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if before > 0 {
+		rows, err = r.q.QueryContext(ctx, `
+			SELECT id, thread_id, sequence, role, kind, created_at
+			FROM thread_messages
+			WHERE thread_id = ? AND role = ? AND kind = ? AND sequence < ?
+			ORDER BY sequence DESC LIMIT ?`,
+			threadID, domain.ThreadRoleSystem, domain.ThreadMessageStatus, before, limit+1)
+	} else {
+		rows, err = r.q.QueryContext(ctx, `
+			SELECT id, thread_id, sequence, role, kind, created_at
+			FROM thread_messages
+			WHERE thread_id = ? AND role = ? AND kind = ?
+			ORDER BY sequence DESC LIMIT ?`,
+			threadID, domain.ThreadRoleSystem, domain.ThreadMessageStatus, limit+1)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	messages := make([]domain.ThreadMessage, 0, limit)
+	for rows.Next() {
+		var message domain.ThreadMessage
+		var created string
+		if err := rows.Scan(
+			&message.ID, &message.ThreadID, &message.Sequence, &message.Role,
+			&message.Kind, &created,
+		); err != nil {
+			return nil, false, err
+		}
+		message.CreatedAt, err = parseTime(created)
+		if err != nil {
+			return nil, false, domain.ErrTranscriptCorrupt
+		}
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	more := len(messages) > limit
+	if more {
+		messages = messages[:limit]
+	}
+	if err := r.loadThreadBlocksBatch(ctx, threadID, messages); err != nil {
+		return nil, false, err
+	}
+	return messages, more, nil
+}
+
+func (r *repository) loadThreadBlocksBatch(
+	ctx context.Context,
+	threadID domain.ThreadID,
+	messages []domain.ThreadMessage,
+) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	minSeq := messages[0].Sequence
+	maxSeq := messages[0].Sequence
+	byID := make(map[domain.ThreadMessageID]int, len(messages))
+	for i, msg := range messages {
+		if msg.Sequence < minSeq {
+			minSeq = msg.Sequence
+		}
+		if msg.Sequence > maxSeq {
+			maxSeq = msg.Sequence
+		}
+		byID[msg.ID] = i
+	}
+	var rows *sql.Rows
+	var err error
+	if maxSeq-minSeq+1 <= int64(len(messages))*2 {
+		rows, err = r.q.QueryContext(ctx, `
+			SELECT id, thread_id, message_id, message_sequence, sequence, kind,
+				envelope_version, ciphertext, created_at
+			FROM thread_blocks
+			WHERE thread_id = ? AND message_sequence >= ? AND message_sequence <= ?
+			ORDER BY message_sequence, sequence`, threadID, minSeq, maxSeq)
+	} else {
+		args := make([]any, 0, len(messages)+1)
+		args = append(args, threadID)
+		placeholders := make([]byte, 0, len(messages)*2)
+		for i, msg := range messages {
+			if i > 0 {
+				placeholders = append(placeholders, ',')
+			}
+			placeholders = append(placeholders, '?')
+			args = append(args, msg.ID)
+		}
+		rows, err = r.q.QueryContext(ctx, `
+			SELECT id, thread_id, message_id, message_sequence, sequence, kind,
+				envelope_version, ciphertext, created_at
+			FROM thread_blocks
+			WHERE thread_id = ? AND message_id IN (`+string(placeholders)+`)
+			ORDER BY message_sequence, sequence`, args...)
+	}
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var block domain.ThreadBlock
+		var created string
+		if err := rows.Scan(
+			&block.ID, &block.ThreadID, &block.MessageID, &block.MessageSequence,
+			&block.Sequence, &block.Kind, &block.EnvelopeVersion, &block.Ciphertext,
+			&created,
+		); err != nil {
+			return err
+		}
+		idx, ok := byID[block.MessageID]
+		if !ok {
+			continue
+		}
+		if len(messages[idx].Blocks) >= transcripts.MaxBlocksPerMessage ||
+			transcripts.ValidateEnvelope(block.Ciphertext) != nil {
+			return domain.ErrTranscriptCorrupt
+		}
+		block.CreatedAt, err = parseTime(created)
+		if err != nil {
+			return domain.ErrTranscriptCorrupt
+		}
+		messages[idx].Blocks = append(messages[idx].Blocks, block)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range messages {
+		if len(messages[i].Blocks) == 0 {
+			return domain.ErrTranscriptCorrupt
+		}
+	}
+	return nil
 }
 
 func (r *repository) GetThreadDelivery(

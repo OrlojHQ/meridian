@@ -26,7 +26,10 @@ export async function nameThreadFromFirstMessage(
     try {
       const next = await api.renameCapsule(current.id, name, current.resourceVersion);
       queryClient.setQueryData(queries.capsule(capsuleId).queryKey, next);
-      await queryClient.invalidateQueries({ queryKey: ["capsules"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["capsules"] }),
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
+      ]);
       return next;
     } catch (error) {
       if (normalizeAPIError(error).code !== "conflict") throw error;

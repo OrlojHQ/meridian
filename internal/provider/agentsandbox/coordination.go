@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 )
 
@@ -12,12 +13,9 @@ func (p *Provider) ConfigureCoordination(
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	return mapRuntimeError(client.ConfigureCoordination(ctx, config))
+	return p.callRuntime(ctx, resourceID, true, func(client *capsuleproto.Client) error {
+		return client.ConfigureCoordination(ctx, config)
+	})
 }
 
 func (p *Provider) PollCoordination(
@@ -25,13 +23,13 @@ func (p *Provider) PollCoordination(
 ) (coordproto.Poll, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout+wait)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return coordproto.Poll{}, err
-	}
-	defer session.Close()
-	poll, err := client.PollCoordination(ctx, after, consumedGeneration, wait)
-	return poll, mapRuntimeError(err)
+	var poll coordproto.Poll
+	err := p.callRuntime(ctx, resourceID, true, func(client *capsuleproto.Client) error {
+		var callErr error
+		poll, callErr = client.PollCoordination(ctx, after, consumedGeneration, wait)
+		return callErr
+	})
+	return poll, err
 }
 
 func (p *Provider) ReplyCoordination(
@@ -39,12 +37,9 @@ func (p *Provider) ReplyCoordination(
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	return mapRuntimeError(client.ReplyCoordination(ctx, replies))
+	return p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
+		return client.ReplyCoordination(ctx, replies)
+	})
 }
 
 func (p *Provider) NotifyCoordination(
@@ -52,10 +47,7 @@ func (p *Provider) NotifyCoordination(
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	return mapRuntimeError(client.NotifyCoordination(ctx, notification))
+	return p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
+		return client.NotifyCoordination(ctx, notification)
+	})
 }

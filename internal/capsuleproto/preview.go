@@ -27,6 +27,7 @@ const (
 	maxPreviewBodyBytes       = 8 << 20
 	maxPreviewPathBytes       = 4096
 	previewRequestTimeout     = 15 * time.Second
+	previewPortCacheTTL       = 2 * time.Second
 )
 
 type PreviewPort struct {
@@ -37,8 +38,88 @@ type PreviewPortsResponse struct {
 	Items []PreviewPort `json:"items"`
 }
 
-func (s *Server) previewPorts(writer http.ResponseWriter, _ *http.Request) {
+func (s *Server) discoverPreviewPortsCached(fresh bool) ([]uint16, bool, error) {
+	if !fresh {
+		s.previewPortsMu.Lock()
+		if time.Now().Before(s.previewPortsExpires) {
+			cached := s.previewPortsCached
+			s.previewPortsMu.Unlock()
+			return cached, true, nil
+		}
+		s.previewPortsMu.Unlock()
+	}
 	ports, err := s.config.PreviewPortDiscovery()
+	if err != nil {
+		return nil, false, err
+	}
+	copied := append([]uint16(nil), ports...)
+	sort.Slice(copied, func(i, j int) bool { return copied[i] < copied[j] })
+	s.previewPortsMu.Lock()
+	s.previewPortsCached = copied
+	s.previewPortsExpires = time.Now().Add(previewPortCacheTTL)
+	s.previewPortsMu.Unlock()
+	s.prunePreviewTransports(copied)
+	return copied, false, nil
+}
+
+func (s *Server) invalidatePreviewPortsCache() {
+	s.previewPortsMu.Lock()
+	s.previewPortsExpires = time.Time{}
+	s.previewPortsMu.Unlock()
+}
+
+func (s *Server) previewTransportForPort(port uint16) *http.Transport {
+	s.previewTransportsMu.Lock()
+	defer s.previewTransportsMu.Unlock()
+	if s.previewTransports == nil {
+		s.previewTransports = make(map[uint16]*http.Transport)
+	}
+	if transport, ok := s.previewTransports[port]; ok {
+		return transport
+	}
+	transport := previewTransport(port)
+	s.previewTransports[port] = transport
+	return transport
+}
+
+func (s *Server) evictPreviewTransport(port uint16) {
+	s.previewTransportsMu.Lock()
+	transport := s.previewTransports[port]
+	delete(s.previewTransports, port)
+	s.previewTransportsMu.Unlock()
+	if transport != nil {
+		transport.CloseIdleConnections()
+	}
+}
+
+func (s *Server) prunePreviewTransports(active []uint16) {
+	var stale []*http.Transport
+	s.previewTransportsMu.Lock()
+	for port, transport := range s.previewTransports {
+		index := sort.Search(len(active), func(i int) bool { return active[i] >= port })
+		if index == len(active) || active[index] != port {
+			delete(s.previewTransports, port)
+			stale = append(stale, transport)
+		}
+	}
+	s.previewTransportsMu.Unlock()
+	for _, transport := range stale {
+		transport.CloseIdleConnections()
+	}
+}
+
+func (s *Server) closePreviewTransports() {
+	s.previewTransportsMu.Lock()
+	transports := s.previewTransports
+	s.previewTransports = nil
+	s.previewTransportsMu.Unlock()
+	for _, transport := range transports {
+		transport.CloseIdleConnections()
+	}
+}
+
+func (s *Server) previewPorts(writer http.ResponseWriter, _ *http.Request) {
+	ports, _, err := s.discoverPreviewPortsCached(true)
 	if err != nil {
 		writeProtocolError(writer, http.StatusInternalServerError, "preview_discovery_failed")
 		return
@@ -95,9 +176,11 @@ func (s *Server) forwardPreviewHTTP(
 		return
 	}
 	upstreamRequest.Header = header
-	transport := previewTransport(port)
+	transport := s.previewTransportForPort(port)
 	response, err := transport.RoundTrip(upstreamRequest)
 	if err != nil {
+		s.invalidatePreviewPortsCache()
+		s.evictPreviewTransport(port)
 		writeProtocolError(writer, http.StatusBadGateway, "preview_upstream_unavailable")
 		return
 	}
@@ -140,7 +223,7 @@ func (s *Server) forwardPreviewWebSocket(
 	}
 	subprotocols := websocketSubprotocols(request.Header)
 	upstream, response, err := websocket.Dial(request.Context(), endpoint.String(), &websocket.DialOptions{
-		HTTPClient:   &http.Client{Transport: previewTransport(port)},
+		HTTPClient:   &http.Client{Transport: s.previewTransportForPort(port)},
 		HTTPHeader:   header,
 		Subprotocols: subprotocols,
 	})
@@ -148,6 +231,8 @@ func (s *Server) forwardPreviewWebSocket(
 		_ = response.Body.Close()
 	}
 	if err != nil {
+		s.invalidatePreviewPortsCache()
+		s.evictPreviewTransport(port)
 		writeProtocolError(writer, http.StatusBadGateway, "preview_websocket_unavailable")
 		return
 	}
@@ -195,13 +280,22 @@ func (s *Server) previewTarget(request *http.Request) (uint16, string, error) {
 		return 0, "", errors.New("invalid preview port")
 	}
 	port := uint16(value)
-	discovered, err := s.config.PreviewPortDiscovery()
+	discovered, fromCache, err := s.discoverPreviewPortsCached(false)
 	if err != nil {
 		return 0, "", err
 	}
 	index := sort.Search(len(discovered), func(index int) bool { return discovered[index] >= port })
 	if index == len(discovered) || discovered[index] != port {
-		return 0, "", errors.New("preview port is not listening")
+		if fromCache {
+			discovered, _, err = s.discoverPreviewPortsCached(true)
+			if err != nil {
+				return 0, "", err
+			}
+			index = sort.Search(len(discovered), func(index int) bool { return discovered[index] >= port })
+		}
+		if index == len(discovered) || discovered[index] != port {
+			return 0, "", errors.New("preview port is not listening")
+		}
 	}
 	pathValue := "/" + request.PathValue("path")
 	if err := validatePreviewPath(pathValue, request.URL.RawQuery); err != nil {
@@ -290,10 +384,13 @@ func previewTransport(port uint16) *http.Transport {
 	return &http.Transport{
 		Proxy:                  nil,
 		DisableCompression:     true,
-		DisableKeepAlives:      true,
+		DisableKeepAlives:      false,
+		MaxIdleConns:           16,
+		MaxIdleConnsPerHost:    16,
+		IdleConnTimeout:        30 * time.Second,
 		MaxResponseHeaderBytes: maxPreviewHeaderBytes,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(
+			return (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext(
 				ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))),
 			)
 		},

@@ -507,50 +507,68 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
   const pendingByLink = new Map(
     (pending.data?.items ?? []).filter((item) => item.grantId === grantId).map((item) => [item.linkId, item]),
   );
+  const grantKey = queries.coordinationGrant(grantId).queryKey;
+  const optimisticGrant = (patch: Partial<CoordinationGrant>) => async () => {
+    await queryClient.cancelQueries({ queryKey: grantKey });
+    const previous = queryClient.getQueryData<CoordinationGrant>(grantKey);
+    if (previous) {
+      queryClient.setQueryData<CoordinationGrant>(grantKey, { ...previous, ...patch });
+    }
+    return { previous };
+  };
+  const rollbackGrant = (_error: unknown, _vars: unknown, context?: { previous?: CoordinationGrant }) => {
+    if (context?.previous) {
+      queryClient.setQueryData(grantKey, context.previous);
+    }
+    void queryClient.invalidateQueries({ queryKey: grantKey });
+  };
+  const applyGrant = (updated: CoordinationGrant) => {
+    queryClient.setQueryData(grantKey, updated);
+  };
   const harnesses = useMutation({
     mutationFn: (allowedHarnesses: string[]) => {
       if (!grant.data) throw new Error("Grant is not loaded");
       return api.updateCoordinationGrant(grant.data, { allowedHarnesses });
     },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
-    },
+    onMutate: (allowedHarnesses) => optimisticGrant({ allowedHarnesses })(),
+    onError: rollbackGrant,
+    onSuccess: applyGrant,
   });
   const approval = useMutation({
     mutationFn: (spawnApproval: "auto" | "operator") => {
       if (!grant.data) throw new Error("Grant is not loaded");
       return api.updateCoordinationGrant(grant.data, { spawnApproval });
     },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
-    },
+    onMutate: (spawnApproval) => optimisticGrant({ spawnApproval })(),
+    onError: rollbackGrant,
+    onSuccess: applyGrant,
   });
   const cleanup = useMutation({
     mutationFn: (archiveAfterSeconds: number) => {
       if (!grant.data) throw new Error("Grant is not loaded");
       return api.updateCoordinationGrant(grant.data, { archiveAfterSeconds });
     },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
-    },
+    onMutate: (archiveAfterSeconds) => optimisticGrant({ archiveAfterSeconds })(),
+    onError: rollbackGrant,
+    onSuccess: applyGrant,
   });
   const unattended = useMutation({
     mutationFn: (unattendedLimitSeconds: number) => {
       if (!grant.data) throw new Error("Grant is not loaded");
       return api.updateCoordinationGrant(grant.data, { unattendedLimitSeconds });
     },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
-    },
+    onMutate: (unattendedLimitSeconds) => optimisticGrant({ unattendedLimitSeconds })(),
+    onError: rollbackGrant,
+    onSuccess: applyGrant,
   });
   const atOnce = useMutation({
     mutationFn: (maxLiveCapsules: number) => {
       if (!grant.data) throw new Error("Grant is not loaded");
       return api.updateCoordinationGrant(grant.data, { maxLiveCapsules });
     },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
-    },
+    onMutate: (maxLiveCapsules) => optimisticGrant({ maxLiveCapsules })(),
+    onError: rollbackGrant,
+    onSuccess: applyGrant,
   });
   const revoke = useMutation({
     mutationFn: () => {
@@ -565,6 +583,12 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
       ]);
     },
   });
+  const grantBusy =
+    harnesses.isPending ||
+    approval.isPending ||
+    cleanup.isPending ||
+    unattended.isPending ||
+    atOnce.isPending;
   const items = links.data?.items ?? [];
   const current = items.filter((link) => !link.archivedAt && !link.capsuleRemoved);
   const archived = items.filter((link) => link.archivedAt && !link.capsuleRemoved);
@@ -659,7 +683,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
                 id={unattendedId}
                 className="subagents-unattended"
                 value={grant.data.unattendedLimitSeconds}
-                disabled={unattended.isPending}
+                disabled={grantBusy}
                 onChange={(event) => unattended.mutate(Number(event.currentTarget.value))}
               >
                 {unattendedChoices(grant.data.unattendedLimitSeconds).map((choice) => (
@@ -677,7 +701,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
               <select
                 id={atOnceId}
                 value={grant.data.maxLiveCapsules}
-                disabled={atOnce.isPending}
+                disabled={grantBusy}
                 onChange={(event) => atOnce.mutate(Number(event.currentTarget.value))}
               >
                 {AT_ONCE_CHOICES.map((count) => (
@@ -696,7 +720,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
                 id={cleanupId}
                 className="subagents-cleanup"
                 value={grant.data.archiveAfterSeconds}
-                disabled={cleanup.isPending}
+                disabled={grantBusy}
                 onChange={(event) => cleanup.mutate(Number(event.currentTarget.value))}
               >
                 {cleanupChoices(grant.data.archiveAfterSeconds).map((choice) => (
@@ -712,7 +736,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
                 type="checkbox"
                 role="switch"
                 checked={grant.data.spawnApproval === "operator"}
-                disabled={approval.isPending}
+                disabled={grantBusy}
                 onChange={(event) => approval.mutate(event.currentTarget.checked ? "operator" : "auto")}
               />
               <span className="subagents-switch-text">
@@ -740,7 +764,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={harnesses.isPending || onlyOne || workerDefault}
+                        disabled={grantBusy || onlyOne || workerDefault}
                         onChange={(event) => {
                           const next = event.currentTarget.checked
                             ? [...grant.data.allowedHarnesses, harness]

@@ -16,7 +16,17 @@ import (
 	"github.com/OrlojHQ/meridian/internal/secrets"
 )
 
-const githubTokenRefreshLead = 10 * time.Minute
+const (
+	githubTokenRefreshLead = 10 * time.Minute
+	githubTokenCacheTTL    = 45 * time.Minute
+)
+
+type cachedGitHubToken struct {
+	token   string
+	expires time.Time
+	slug    string
+	until   time.Time
+}
 
 // githubRefreshFloor is the shortest wait before a refresh. Tests shorten it.
 var githubRefreshFloor = time.Minute
@@ -86,6 +96,21 @@ func (s *Service) mintInstallationToken(ctx context.Context, repositoryURL strin
 	if !ok {
 		return "", time.Time{}, "", false, nil
 	}
+	cacheKey := strings.ToLower(owner + "/" + repo)
+	now := time.Now().UTC()
+	if s.clock != nil {
+		now = s.clock.Now()
+	}
+	s.githubAppMu.Lock()
+	if s.githubTokenCache != nil {
+		if hit, ok := s.githubTokenCache[cacheKey]; ok && now.Before(hit.until) && now.Before(hit.expires.Add(-githubTokenRefreshLead)) {
+			s.githubAppMu.Unlock()
+			return hit.token, hit.expires, hit.slug, true, nil
+		}
+		delete(s.githubTokenCache, cacheKey)
+	}
+	s.githubAppMu.Unlock()
+
 	opened, err := s.openGitHubApp(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
 		return "", time.Time{}, "", false, nil
@@ -105,6 +130,23 @@ func (s *Service) mintInstallationToken(ctx context.Context, repositoryURL strin
 	minted, err := s.githubAPI().CreateInstallationToken(ctx, opened.app.AppID, opened.key, installationID, repo, githubapp.TokenPermissions())
 	if err != nil {
 		return "", time.Time{}, slug, true, err
+	}
+	until := now.Add(githubTokenCacheTTL)
+	if safeExpiry := minted.Expires.Add(-githubTokenRefreshLead); !minted.Expires.IsZero() && safeExpiry.Before(until) {
+		until = safeExpiry
+	}
+	if until.After(now) {
+		s.githubAppMu.Lock()
+		if s.githubTokenCache == nil {
+			s.githubTokenCache = map[string]cachedGitHubToken{}
+		}
+		s.githubTokenCache[cacheKey] = cachedGitHubToken{
+			token:   minted.Value,
+			expires: minted.Expires,
+			slug:    slug,
+			until:   until,
+		}
+		s.githubAppMu.Unlock()
 	}
 	return minted.Value, minted.Expires, slug, true, nil
 }

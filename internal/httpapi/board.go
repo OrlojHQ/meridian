@@ -55,10 +55,14 @@ func (s *Server) getBoard(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	capsules := make([]domain.Capsule, len(board.Items))
+	preloadedChecks := make(map[domain.CapsuleID]app.ChecksSummaryView, len(board.Items))
 	for i, item := range board.Items {
 		capsules[i] = item.Capsule
+		if item.Checks != nil {
+			preloadedChecks[item.Capsule.ID] = *item.Checks
+		}
 	}
-	encoded, err := s.capsulesJSON(request.Context(), capsules)
+	encoded, err := s.capsulesJSONWithChecks(request.Context(), capsules, preloadedChecks)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -71,7 +75,8 @@ func (s *Server) getBoard(writer http.ResponseWriter, request *http.Request) {
 			Surfaced: item.Surfaced,
 		}
 		if item.Thread != nil {
-			thread := s.threadResponse(request.Context(), *item.Thread)
+			attention := item.Attention
+			thread := s.threadResponsePreloaded(request.Context(), *item.Thread, item.Run, &attention)
 			row.Thread = &thread
 		}
 		if item.Run != nil {
@@ -99,5 +104,5 @@ func (s *Server) getBoard(writer http.ResponseWriter, request *http.Request) {
 		}
 		response.Items = append(response.Items, row)
 	}
-	writeJSON(writer, http.StatusOK, response)
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, response)
 }

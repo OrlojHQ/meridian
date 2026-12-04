@@ -128,6 +128,7 @@ func (s *Server) killShell() {
 func (s *Server) Close() {
 	s.stopOnce.Do(func() { close(s.stopped) })
 	s.killShell()
+	s.closePreviewTransports()
 }
 
 func shellProgram() (string, []string) {

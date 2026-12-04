@@ -6,13 +6,28 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeridianAPIError, api } from "../api/client";
 import type {
+  BoardItem,
   Capabilities,
   Capsule,
   Project,
+  Run,
   Thread,
 } from "../api/generated/types.gen";
 import { AppShell } from "../shell/AppShell";
 import { WorkspaceContext } from "../shell/WorkspaceContext";
+
+function boardItem(
+  item: Capsule,
+  extra: Partial<BoardItem> & { thread?: Thread; currentRun?: Run } = {},
+): BoardItem {
+  return {
+    capsule: item,
+    status: item.state === "Failed" ? "needs_you" : "idle",
+    since: item.updatedAt,
+    surfaced: item.role === "sub",
+    ...extra,
+  };
+}
 
 const project: Project = {
   id: "project-1",
@@ -226,20 +241,19 @@ describe("application shell", () => {
 
   it("creates Projects globally and Capsules within a Project", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
       items: [
-        capsule,
-        {
+        boardItem(capsule),
+        boardItem({
           ...capsule,
           id: "capsule-deleted",
           name: "Deleted harness work",
           state: "Deleted",
           desiredState: "Deleted",
-        },
+        }),
       ],
     });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
-    vi.spyOn(api, "threads").mockResolvedValue({ items: [] });
     vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
     vi.spyOn(api, "harnessSetups").mockResolvedValue({ items: [] });
     vi.spyOn(api, "providerConnections").mockResolvedValue({ items: [], enabled: false });
@@ -298,29 +312,23 @@ describe("application shell", () => {
 
   it("shows what each Capsule is doing and filters by activity", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({
+    const runningRun: Run = {
+      id: "run-1",
+      capsuleId: capsule.id,
+      harness: "opencode",
+      state: "Running",
+      createdAt: "2026-08-26T00:02:00Z",
+      startedAt: "2026-08-26T00:02:01Z",
+      updatedAt: "2026-08-26T00:02:01Z",
+      resourceVersion: 1,
+    };
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
       items: [
-        capsule,
-        { ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" },
+        boardItem(capsule, { currentRun: runningRun, status: "working" }),
+        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" }),
       ],
     });
-    vi.spyOn(api, "runs").mockImplementation(async (capsuleId) => ({
-      items:
-        capsuleId === capsule.id
-          ? [
-              {
-                id: "run-1",
-                capsuleId,
-                harness: "opencode",
-                state: "Running",
-                createdAt: "2026-08-26T00:02:00Z",
-                startedAt: "2026-08-26T00:02:01Z",
-                updatedAt: "2026-08-26T00:02:01Z",
-                resourceVersion: 1,
-              },
-            ]
-          : [],
-    }));
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
     const gitStatus = vi.spyOn(api, "gitStatus");
 
@@ -368,12 +376,13 @@ describe("application shell", () => {
       leadThreadId: leadThread.id,
       linkId: "link-blocked",
     };
-    const capsules = vi.spyOn(api, "capsules").mockResolvedValue({ items: [lead] });
+    const capsules = vi.spyOn(api, "capsules");
     vi.spyOn(api, "board").mockResolvedValue({
       truncated: false,
       items: [
         {
           capsule: lead,
+          thread: leadThread,
           status: "working",
           since: "2026-08-26T00:00:00Z",
           surfaced: false,
@@ -382,10 +391,8 @@ describe("application shell", () => {
         { capsule: blocked, status: "needs_you", needsYou: "permission", since: "2026-08-26T00:00:00Z", surfaced: true },
       ],
     });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
-    const threads = vi
-      .spyOn(api, "threads")
-      .mockImplementation(async (capsuleId) => ({ items: capsuleId === lead.id ? [leadThread] : [] }));
+    const runs = vi.spyOn(api, "runs");
+    const threads = vi.spyOn(api, "threads");
     vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
 
     wrapper(
@@ -400,8 +407,10 @@ describe("application shell", () => {
     expect(leadRow).toHaveTextContent("3 subagents");
     expect(leadRow).not.toHaveTextContent(/done|archived/);
     expect(await screen.findByRole("link", { name: /Blocked subagent/ })).toBeInTheDocument();
-    expect(capsules).toHaveBeenCalledWith(project.id, expect.anything(), "main");
-    expect(threads.mock.calls.map(([id]) => id).sort()).toEqual([blocked.id, lead.id]);
+    // Working set derives directly from /board without N+1 per-project/capsule polls.
+    expect(capsules).not.toHaveBeenCalled();
+    expect(runs).not.toHaveBeenCalled();
+    expect(threads).not.toHaveBeenCalled();
   });
 
   it("keeps pinned leads above newer Threads, with their rollup, and pins from the row", async () => {
@@ -415,24 +424,35 @@ describe("application shell", () => {
       updatedAt: "2026-08-20T00:00:00Z" };
     const fresh: Capsule = { ...capsule, id: "capsule-fresh", name: "Quick fix", role: "main", harness: undefined,
       updatedAt: "2026-08-26T00:05:00Z" };
-    const threads: Record<string, Thread[]> = {
-      [lead.id]: [thread("thread-lead", lead.id, { pinnedAt: "2026-08-21T00:00:00Z", coordinationGrantId: "grant",
-        updatedAt: "2026-08-20T00:00:00Z" })],
-      [fresh.id]: [thread("thread-fresh", fresh.id, { updatedAt: "2026-08-26T00:05:00Z" })],
-    };
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [fresh, lead] });
+    const leadThread = thread("thread-lead", lead.id, {
+      pinnedAt: "2026-08-21T00:00:00Z",
+      coordinationGrantId: "grant",
+      updatedAt: "2026-08-20T00:00:00Z",
+    });
+    const freshThread = thread("thread-fresh", fresh.id, { updatedAt: "2026-08-26T00:05:00Z" });
     const board = vi.spyOn(api, "board").mockResolvedValue({
       truncated: false,
-      items: [{
-        capsule: lead, status: "idle", since: "2026-08-20T00:00:00Z", surfaced: false,
-        childRollup: { total: 2, working: 0, idle: 2, done: 0, needsYou: 0, failed: 0, archived: 0 },
-      }],
+      items: [
+        {
+          capsule: fresh,
+          thread: freshThread,
+          status: "idle",
+          since: "2026-08-26T00:05:00Z",
+          surfaced: false,
+        },
+        {
+          capsule: lead,
+          thread: leadThread,
+          status: "idle",
+          since: "2026-08-20T00:00:00Z",
+          surfaced: false,
+          childRollup: { total: 2, working: 0, idle: 2, done: 0, needsYou: 0, failed: 0, archived: 0 },
+        },
+      ],
     });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
-    vi.spyOn(api, "threads").mockImplementation(async (capsuleId) => ({ items: threads[capsuleId] ?? [] }));
     vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
-    const pin = vi.spyOn(api, "pinThread").mockResolvedValue(threads[fresh.id][0]);
-    const unpin = vi.spyOn(api, "unpinThread").mockResolvedValue(threads[lead.id][0]);
+    const pin = vi.spyOn(api, "pinThread").mockResolvedValue(freshThread);
+    const unpin = vi.spyOn(api, "unpinThread").mockResolvedValue(leadThread);
 
     wrapper(
       <Routes>
@@ -458,10 +478,10 @@ describe("application shell", () => {
 
   it("places Inbox, Threads, and Harness settings at the top of the sidebar", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({
-      items: [{ ...capsule, name: "Setup broke", state: "Failed" }],
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem({ ...capsule, name: "Setup broke", state: "Failed" })],
     });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
 
     wrapper(
@@ -499,29 +519,23 @@ describe("application shell", () => {
 
   it("shows connection, provider, and activity counts in the status bar", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({
+    const runningRun: Run = {
+      id: "run-1",
+      capsuleId: capsule.id,
+      harness: "opencode",
+      state: "Running",
+      createdAt: "2026-08-26T00:02:00Z",
+      startedAt: "2026-08-26T00:02:01Z",
+      updatedAt: "2026-08-26T00:02:01Z",
+      resourceVersion: 1,
+    };
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
       items: [
-        capsule,
-        { ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" },
+        boardItem(capsule, { currentRun: runningRun, status: "working" }),
+        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" }),
       ],
     });
-    vi.spyOn(api, "runs").mockImplementation(async (capsuleId) => ({
-      items:
-        capsuleId === capsule.id
-          ? [
-              {
-                id: "run-1",
-                capsuleId,
-                harness: "opencode",
-                state: "Running",
-                createdAt: "2026-08-26T00:02:00Z",
-                startedAt: "2026-08-26T00:02:01Z",
-                updatedAt: "2026-08-26T00:02:01Z",
-                resourceVersion: 1,
-              },
-            ]
-          : [],
-    }));
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
 
     wrapper(
@@ -595,24 +609,27 @@ describe("application shell", () => {
 
   it("flags Capsules whose Thread is waiting for the operator", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
     vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
-    const threads = vi.spyOn(api, "threads").mockResolvedValue({
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
       items: [
-        {
-          id: "thread-1",
-          capsuleId: capsule.id,
-          state: "active",
-          harness: "opencode",
-          encryptedAtRest: true,
-          messageCount: 3,
-          encryptedBytes: 256,
-          awaiting: { kind: "permission", since: "2026-08-26T00:03:00Z" },
-          createdAt: "2026-08-26T00:02:00Z",
-          updatedAt: "2026-08-26T00:03:00Z",
-          resourceVersion: 2,
-        },
+        boardItem(capsule, {
+          status: "needs_you",
+          needsYou: "permission",
+          thread: {
+            id: "thread-1",
+            capsuleId: capsule.id,
+            state: "active",
+            harness: "opencode",
+            encryptedAtRest: true,
+            messageCount: 3,
+            encryptedBytes: 256,
+            awaiting: { kind: "permission", since: "2026-08-26T00:03:00Z" },
+            createdAt: "2026-08-26T00:02:00Z",
+            updatedAt: "2026-08-26T00:03:00Z",
+            resourceVersion: 2,
+          },
+        }),
       ],
     });
     const blocks = vi.spyOn(api, "threadBlocks");
@@ -633,7 +650,6 @@ describe("application shell", () => {
     expect(screen.getByLabelText("1 need attention")).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe("(1) Meridian"));
     expect(document.title).not.toContain("Review the launcher");
-    expect(threads).toHaveBeenCalledWith(capsule.id, expect.anything());
     expect(blocks).not.toHaveBeenCalled();
   });
 
@@ -641,19 +657,21 @@ describe("application shell", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const created: Project = { ...project, id: "project-2", name: "Created by the CLI" };
+      const failedCapsule: Capsule = {
+        ...capsule,
+        id: "capsule-2",
+        projectId: created.id,
+        name: "Setup broke",
+        state: "Failed",
+      };
       const listed = vi
         .spyOn(api, "projects")
         .mockResolvedValueOnce({ items: [project] })
         .mockResolvedValue({ items: [project, created] });
-      vi.spyOn(api, "capsules").mockImplementation(async (projectId) => ({
-        items:
-          projectId === created.id
-            ? [{ ...capsule, id: "capsule-2", projectId: created.id, name: "Setup broke", state: "Failed" }]
-            : [],
-      }));
-      vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
       vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
-      vi.spyOn(api, "board").mockResolvedValue({ items: [], truncated: false });
+      vi.spyOn(api, "board")
+        .mockResolvedValueOnce({ items: [], truncated: false })
+        .mockResolvedValue({ items: [boardItem(failedCapsule)], truncated: false });
 
       wrapper(
         <Routes>
@@ -666,7 +684,7 @@ describe("application shell", () => {
       expect(await screen.findByText("Nothing waiting")).toBeInTheDocument();
       expect(listed).toHaveBeenCalledOnce();
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(await screen.findByLabelText("1 need attention")).toHaveTextContent("1");
       expect(screen.getByRole("link", { name: /Setup broke/ })).toBeInTheDocument();
       expect(listed.mock.calls.length).toBeGreaterThan(1);
@@ -728,26 +746,37 @@ describe("application shell", () => {
       updatedAt: "2026-08-26T00:03:00Z",
       resourceVersion: 2,
     };
+    const otherCapsule: Capsule = { ...capsule, id: "capsule-2", name: "Other work" };
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({
-      items: [capsule, { ...capsule, id: "capsule-2", name: "Other work" }],
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [
+        boardItem(capsule, {
+          status: "needs_you",
+          needsYou: "permission",
+          thread: {
+            ...thread,
+            id: `${capsule.id}-b`,
+            capsuleId: capsule.id,
+            createdAt: "2026-08-26T00:00:00Z",
+            awaiting: { kind: "permission", since: "2026-08-26T00:04:00Z" },
+          },
+        }),
+        boardItem(otherCapsule, {
+          status: "needs_you",
+          needsYou: "permission",
+          thread: {
+            ...thread,
+            id: `${otherCapsule.id}-b`,
+            capsuleId: otherCapsule.id,
+            createdAt: "2026-08-26T00:00:00Z",
+            awaiting: { kind: "permission", since: "2026-08-26T00:04:00Z" },
+          },
+        }),
+      ],
     });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
     vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
-    vi.spyOn(api, "threads").mockImplementation(async (capsuleId) => ({
-      items: [
-        // An earlier session, paused, shows as history in the Thread.
-        { ...thread, id: `${capsuleId}-a`, capsuleId, state: "paused", createdAt: "2026-08-25T00:00:00Z" },
-        {
-          ...thread,
-          id: `${capsuleId}-b`,
-          capsuleId,
-          createdAt: "2026-08-26T00:00:00Z",
-          awaiting: { kind: "permission", since: "2026-08-26T00:04:00Z" },
-        },
-      ],
-    }));
 
     wrapper(
       <Routes>
@@ -882,7 +911,10 @@ describe("application shell", () => {
       resourceVersion: 1,
     };
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem(capsule, { thread })],
+    });
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
     vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
     vi.spyOn(api, "threads").mockResolvedValue({ items: [thread] });
@@ -908,7 +940,10 @@ describe("application shell", () => {
 
   it("leaves the side terminal closed when the page is already the terminal", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem(capsule)],
+    });
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
     vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
     vi.spyOn(api, "threads").mockResolvedValue({ items: [] });
@@ -1149,10 +1184,10 @@ describe("application shell", () => {
     vi.spyOn(api, "projects").mockResolvedValue({
       items: [project, { ...project, id: "project-2", name: "Empty", harnessImages: [] }],
     });
-    vi.spyOn(api, "capsules").mockImplementation(async (projectId) => ({
-      items: projectId === project.id ? [capsule] : [],
-    }));
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem(capsule)],
+    });
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
     vi.spyOn(api, "providerConnections").mockResolvedValue({ items: [], enabled: false });
     wrapper(
@@ -1194,10 +1229,10 @@ describe("application shell", () => {
       resourceVersion: 7,
     };
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
-    vi.spyOn(api, "threads").mockResolvedValue({ items: [lead] });
-    vi.spyOn(api, "board").mockResolvedValue({ items: [], truncated: false });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem(capsule, { thread: lead })],
+    });
     vi.spyOn(api, "capabilities").mockResolvedValue(structured);
     vi.spyOn(api, "providerConnections").mockResolvedValue({ items: [], enabled: false });
     vi.spyOn(api, "projectConnection").mockResolvedValue({ connectionId: "" });
@@ -1245,8 +1280,10 @@ describe("application shell", () => {
 
   it("keeps the phone sidebar open until the operator navigates", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
-    vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
-    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [boardItem(capsule)],
+    });
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
     wrapper(
       <Routes>

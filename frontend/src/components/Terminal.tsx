@@ -122,6 +122,8 @@ export function TerminalView({
   const cursorRef = useRef(0);
   const activeRef = useRef(true);
   const socketRef = useRef<WebSocket | null>(null);
+  const reconnectRef = useRef(reconnect);
+  reconnectRef.current = reconnect;
   const [status, setStatus] = useState<TerminalStatus>("connecting");
   const [gap, setGap] = useState<number>();
   const [generation, setGeneration] = useState(0);
@@ -183,11 +185,18 @@ export function TerminalView({
         );
       }
     };
-    // Refit on every size change, but send the PTY one resize after the size
-    // settles, so dragging the panel edge does not resize it on every frame.
+    // Refit at most once per animation frame and send the PTY one resize after
+    // the size settles, so dragging the panel edge does not refit synchronously
+    // on every observer callback or resize the PTY on every frame.
+    let fitRaf: number | undefined;
     let resizeTimer: number | undefined;
     const resizeObserver = new ResizeObserver(() => {
-      fit.fit();
+      if (fitRaf === undefined) {
+        fitRaf = window.requestAnimationFrame(() => {
+          fitRaf = undefined;
+          if (activeRef.current) fit.fit();
+        });
+      }
       if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         resizeTimer = undefined;
@@ -213,7 +222,7 @@ export function TerminalView({
         if (!activeRef.current) return;
         if (ticketExpired(ticket)) {
           setStatus("expired");
-          if (reconnect) timer = window.setTimeout(connect, 500);
+          if (reconnectRef.current) timer = window.setTimeout(connect, 500);
           return;
         }
         const socket = new WebSocket(terminalSocketURL(ticket, runId));
@@ -269,7 +278,7 @@ export function TerminalView({
           if (!activeRef.current) return;
           setStatus((current) => {
             if (current === "exited" || current === "unavailable") return current;
-            if (reconnect) {
+            if (reconnectRef.current) {
               timer = window.setTimeout(connect, 1_000);
               return "reconnecting";
             }
@@ -284,7 +293,7 @@ export function TerminalView({
           setStatus("unavailable");
           return;
         }
-        if (reconnect) {
+        if (reconnectRef.current) {
           setStatus("reconnecting");
           timer = window.setTimeout(connect, 1_000);
         } else {
@@ -297,6 +306,7 @@ export function TerminalView({
     return () => {
       activeRef.current = false;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (fitRaf !== undefined) window.cancelAnimationFrame(fitRaf);
       if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
       currentController?.abort();
       resizeObserver.disconnect();
@@ -309,7 +319,7 @@ export function TerminalView({
       }
       terminal.dispose();
     };
-  }, [generation, reconnect, requestTicket, restartable, runId, supported]);
+  }, [generation, requestTicket, restartable, runId, supported]);
 
   if (!supported) {
     return (

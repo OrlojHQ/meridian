@@ -3,6 +3,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   lazy,
+  memo,
   type ReactNode,
   Suspense,
   useCallback,
@@ -326,8 +327,16 @@ function ThoughtRow({ entry }: { entry: ThoughtEntry }) {
 
 type LiveToolStatus = {
   label: string;
-  elapsed: string;
+  startedAt?: string;
+  active: boolean;
 };
+
+function WorkingTimer({ startedAt, active }: { startedAt?: string; active: boolean }) {
+  const seconds = useElapsedSeconds(startedAt, active);
+  const text = formatElapsed(seconds);
+  if (!text) return null;
+  return <span className="chat-elapsed">{text}</span>;
+}
 
 function ToolGroup({
   calls,
@@ -385,7 +394,7 @@ function ToolGroup({
             </span>
           )}
           <span className="tool-group-meta">
-            {liveStatus.elapsed && <span className="chat-elapsed">{liveStatus.elapsed}</span>}
+            <WorkingTimer startedAt={liveStatus.startedAt} active={liveStatus.active} />
             <ChevronIcon className="tool-chevron" />
           </span>
         </button>
@@ -522,14 +531,18 @@ export function RequestCard({
   thread,
   request,
   actionable,
+  onOptimisticAnswer,
   onAnswered,
+  onRevertAnswer,
   onConflict,
 }: {
   thread: Thread;
   request: ChatRequest;
   actionable: boolean;
-  onAnswered: (id: string, answer: string) => void;
-  onConflict: () => Promise<void>;
+  onOptimisticAnswer?: (id: string, answer: string) => void;
+  onAnswered: (id: string, answer: string, updatedThread?: Thread) => void;
+  onRevertAnswer?: (id: string) => void;
+  onConflict: (updatedThread?: Thread) => Promise<void>;
 }) {
   const [input, setInput] = useState("");
   const inputId = useId();
@@ -540,11 +553,21 @@ export function RequestCard({
         responseTo: request.id,
         ...value,
       }),
-    onSuccess: (_result, value) => {
-      setInput("");
-      onAnswered(request.id, value.choice ?? "answered");
+    onMutate: (value) => {
+      const prevInput = input;
+      if (onOptimisticAnswer) {
+        setInput("");
+        onOptimisticAnswer(request.id, value.choice ?? "answered");
+      }
+      return { prevInput };
     },
-    onError: async (error) => {
+    onSuccess: (result, value) => {
+      setInput("");
+      onAnswered(request.id, value.choice ?? "answered", result.thread);
+    },
+    onError: async (error, _value, context) => {
+      onRevertAnswer?.(request.id);
+      if (onOptimisticAnswer && context?.prevInput) setInput(context.prevInput);
       if (normalizeAPIError(error).code === "conflict") await onConflict();
     },
   });
@@ -618,20 +641,26 @@ const activityLabels: Partial<Record<ChatActivity, string>> = {
   stopping: "Stopping…",
 };
 
-export function ChatEntry({
+export const ChatEntry = memo(function ChatEntry({
   item,
   thread,
+  projectId,
   links,
   liveToolStatus,
+  onOptimisticAnswer,
   onAnswered,
+  onRevertAnswer,
   onConflict,
 }: {
   item: ChatItem;
   thread: Thread;
+  projectId?: string;
   links: readonly ThreadLink[];
   liveToolStatus?: LiveToolStatus;
-  onAnswered: (id: string, answer: string) => void;
-  onConflict: () => Promise<void>;
+  onOptimisticAnswer?: (id: string, answer: string) => void;
+  onAnswered: (id: string, answer: string, updatedThread?: Thread) => void;
+  onRevertAnswer?: (id: string) => void;
+  onConflict: (updatedThread?: Thread) => Promise<void>;
 }) {
   switch (item.kind) {
     case "user":
@@ -661,7 +690,7 @@ export function ChatEntry({
             )}
             {item.text}
           </div>
-          <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
+          <MessageNoteActions thread={thread} projectId={projectId} text={item.text} createdAt={item.createdAt} />
         </li>
       );
     case "subagent_reports":
@@ -677,7 +706,7 @@ export function ChatEntry({
             <ThreadMarkdown text={item.text} />
           </Suspense>
           {!item.streaming && (
-            <MessageNoteActions thread={thread} text={item.text} createdAt={item.createdAt} />
+            <MessageNoteActions thread={thread} projectId={projectId} text={item.text} createdAt={item.createdAt} />
           )}
         </li>
       );
@@ -703,7 +732,9 @@ export function ChatEntry({
             thread={thread}
             request={item.request}
             actionable={item.actionable}
+            onOptimisticAnswer={onOptimisticAnswer}
             onAnswered={onAnswered}
+            onRevertAnswer={onRevertAnswer}
             onConflict={onConflict}
           />
         </li>
@@ -740,7 +771,7 @@ export function ChatEntry({
         </li>
       );
   }
-}
+});
 
 function RawEvents({ blocks }: { blocks: ThreadBlock[] }) {
   if (blocks.length === 0) return <p className="chat-empty">No events yet.</p>;
@@ -906,6 +937,9 @@ function ThreadComposer({
   stopPending,
   onStop,
   onNewSession,
+  onOptimisticAdd,
+  onOptimisticConfirm,
+  onOptimisticRemove,
   onSent,
   onConflict,
   firstMessage,
@@ -925,8 +959,11 @@ function ThreadComposer({
   stopPending: boolean;
   onStop?: () => void;
   onNewSession?: () => void;
-  onSent: () => void;
-  onConflict: () => Promise<void>;
+  onOptimisticAdd: (tempId: string, text: string, attachments: PendingAttachment[]) => void;
+  onOptimisticConfirm: (tempId: string, serverMessageId?: string) => void;
+  onOptimisticRemove: (tempId: string) => void;
+  onSent: (updatedThread?: Thread) => void;
+  onConflict: (updatedThread?: Thread) => Promise<void>;
   // No operator message is in the transcript yet, so the next one sent can
   // name an unnamed Capsule.
   firstMessage: boolean;
@@ -951,6 +988,7 @@ function ThreadComposer({
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const nextQueueId = useRef(1);
+  const nextOptimisticId = useRef(1);
   const queueRef = useRef(queue);
   queueRef.current = queue;
   useEffect(() => {
@@ -994,20 +1032,43 @@ function ThreadComposer({
       };
       return api.sendThreadMessage(target.id, target.resourceVersion, input.text, options);
     },
-    onSuccess: (_result, input) => {
-      if (firstMessage && input.text.trim()) {
+    onMutate: (input) => {
+      const tempId = `optimistic-${nextOptimisticId.current++}`;
+      const wasFirstMessage = firstMessage;
+      onOptimisticAdd(tempId, input.text, input.attachments);
+      setMessage("");
+      setAttachments((current) => current.filter((item) => !input.attachments.includes(item)));
+      setAttachmentError(undefined);
+      return { tempId, prevText: input.text, prevAttachments: input.attachments, wasFirstMessage };
+    },
+    onSuccess: (result, input, context) => {
+      if (context) {
+        onOptimisticConfirm(context.tempId, result?.messageId);
+      }
+      if ((context?.wasFirstMessage ?? firstMessage) && input.text.trim()) {
         // Naming is cosmetic. The header already shows the same title, so a
         // failed rename leaves nothing wrong on the page.
         void nameThreadFromFirstMessage(queryClient, thread.capsuleId, input.text).catch(
           () => undefined,
         );
       }
-      setMessage("");
       revokeAttachments(input.attachments);
-      setAttachments((current) => current.filter((item) => !input.attachments.includes(item)));
-      onSent();
+      onSent(result?.thread);
     },
-    onError: async (error) => {
+    onError: async (error, _input, context) => {
+      if (context) {
+        onOptimisticRemove(context.tempId);
+        setMessage((current) => (current === "" ? context.prevText : current));
+        if (context.prevAttachments.length > 0) {
+          setAttachments((current) => {
+            const combined = [...context.prevAttachments, ...current];
+            if (combined.length > 8) {
+              revokeAttachments(combined.slice(8));
+            }
+            return combined.slice(0, 8);
+          });
+        }
+      }
       if (wokeOnSendRef.current || normalizeAPIError(error).code === "conflict") {
         await onConflict();
       }
@@ -1421,8 +1482,18 @@ function useElapsedSeconds(startedAt: string | undefined, active: boolean) {
   return valid ? seconds : 0;
 }
 
+const EMPTY_LINKS: readonly ThreadLink[] = [];
+
+type OptimisticMessage = {
+  tempId: string;
+  afterSeq: number;
+  serverMessageId?: string;
+  block: ThreadBlock;
+};
+
 export function ThreadConversation({
   thread,
+  projectId,
   blocks,
   raw,
   banners,
@@ -1439,6 +1510,7 @@ export function ThreadConversation({
   onRefresh,
 }: {
   thread: Thread;
+  projectId?: string;
   blocks: ThreadBlock[];
   raw: boolean;
   banners?: ReactNode;
@@ -1455,8 +1527,40 @@ export function ThreadConversation({
   stopPending: boolean;
   onStop?: () => void;
   onNewSession?: () => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: (updatedThread?: Thread) => Promise<void>;
 }) {
+  const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const pendingOptimistic = useMemo(() => {
+    if (optimistic.length === 0) return optimistic;
+    return optimistic.filter((entry) => {
+      if (entry.serverMessageId && blocks.some((b) => b.messageId === entry.serverMessageId)) {
+        return false;
+      }
+      return !blocks.some(
+        (b) =>
+          b.role === "user" &&
+          b.messageSequence > entry.afterSeq &&
+          (b.content ?? "") === (entry.block.content ?? ""),
+      );
+    });
+  }, [blocks, optimistic]);
+  const effectiveBlocks = useMemo(
+    () =>
+      pendingOptimistic.length === 0
+        ? blocks
+        : [...blocks, ...pendingOptimistic.map((entry) => entry.block)],
+    [blocks, pendingOptimistic],
+  );
+  // Prune acknowledged optimistic entries from state once SSE delivers them.
+  useEffect(() => {
+    if (optimistic.length === 0) return;
+    if (pendingOptimistic.length < optimistic.length) {
+      setOptimistic(pendingOptimistic);
+    }
+  }, [optimistic, pendingOptimistic]);
+
   const commands = useMemo(() => latestThreadCommands(blocks), [blocks]);
   const firstMessage = useMemo(() => awaitingFirstMessage(blocks), [blocks]);
   const models = useMemo(() => latestThreadModels(blocks), [blocks]);
@@ -1467,25 +1571,94 @@ export function ThreadConversation({
     ...queries.threadLinks(thread.id),
     enabled: isLead,
   });
-  const subagents = links.data?.items ?? [];
+  const subagents = links.data?.items ?? EMPTY_LINKS;
   const [answers, setAnswers] = useState<ReadonlyMap<string, string>>(new Map());
-  const chat = useMemo(
+  const baseChat = useMemo(
     () => buildThreadChat(blocks, thread.currentRunState, answers),
     [answers, blocks, thread.currentRunState],
   );
-  const scroll = useStickToBottom(raw ? blocks : chat);
+  const chat = useMemo(() => {
+    if (pendingOptimistic.length === 0) return baseChat;
+    const optimisticItems: ChatItem[] = pendingOptimistic.map((entry) => ({
+      kind: "user",
+      key: entry.tempId,
+      text: entry.block.content ?? "",
+      attachments: entry.block.attachments ?? [],
+      createdAt: entry.block.createdAt,
+    }));
+    return {
+      ...baseChat,
+      items: [...baseChat.items, ...optimisticItems],
+    };
+  }, [baseChat, pendingOptimistic]);
+  const scroll = useStickToBottom(raw ? effectiveBlocks : chat);
+  const onOptimisticAnswer = useCallback((id: string, answer: string) => {
+    setAnswers((current) => new Map(current).set(id, answer));
+  }, []);
   const onAnswered = useCallback(
-    (id: string, answer: string) => {
+    (id: string, answer: string, updatedThread?: Thread) => {
       setAnswers((current) => new Map(current).set(id, answer));
-      void onRefresh();
+      if (updatedThread) {
+        void onRefresh(updatedThread);
+      }
     },
     [onRefresh],
   );
-  const label = activityLabels[chat.activity];
-  const elapsedSeconds = useElapsedSeconds(
-    chat.turnStartedAt,
-    chat.activity === "working" || chat.activity === "waiting",
+  const onRevertAnswer = useCallback((id: string) => {
+    setAnswers((current) => {
+      if (!current.has(id)) return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+  const onOptimisticAdd = useCallback(
+    (tempId: string, text: string, pendingAttachments: PendingAttachment[]) => {
+      const currentBlocks = blocksRef.current;
+      const maxSeq = currentBlocks.reduce(
+        (max, b) => (b.messageSequence > max ? b.messageSequence : max),
+        0,
+      );
+      const block: ThreadBlock = {
+        id: tempId,
+        messageId: tempId,
+        messageSequence: maxSeq + 1,
+        sequence: 1,
+        role: "user",
+        messageKind: "prompt",
+        kind: "text",
+        content: text,
+        ...(pendingAttachments.length > 0
+          ? {
+              attachments: pendingAttachments.map((file) => ({
+                name: file.name,
+                mediaType: file.mediaType,
+                size: file.size,
+                path: file.name,
+                kind: file.kind,
+              })),
+            }
+          : {}),
+        createdAt: new Date().toISOString(),
+      };
+      setOptimistic((current) => [...current, { tempId, afterSeq: maxSeq, block }]);
+      scroll.jump();
+    },
+    [scroll.jump],
   );
+  const onOptimisticConfirm = useCallback((tempId: string, serverMessageId?: string) => {
+    if (!serverMessageId) return;
+    setOptimistic((current) =>
+      current.map((entry) =>
+        entry.tempId === tempId ? { ...entry, serverMessageId } : entry,
+      ),
+    );
+  }, []);
+  const onOptimisticRemove = useCallback((tempId: string) => {
+    setOptimistic((current) => current.filter((entry) => entry.tempId !== tempId));
+  }, []);
+  const label = activityLabels[chat.activity];
+  const timerActive = chat.activity === "working" || chat.activity === "waiting";
   const lastItem = chat.items.at(-1);
   const thinkingBetweenSteps =
     chat.activity === "working" && !chat.activeFocus && lastItem?.kind === "tools" && lastItem.active;
@@ -1495,7 +1668,6 @@ export function ThreadConversation({
       : thinkingBetweenSteps
         ? "Thinking…"
         : label;
-  const elapsedText = formatElapsed(elapsedSeconds);
   const mergedLiveKey =
     chat.activity === "working" &&
     !chat.livePlan &&
@@ -1504,6 +1676,13 @@ export function ThreadConversation({
     lastItem.active
       ? lastItem.key
       : undefined;
+  const liveToolStatus = useMemo<LiveToolStatus | undefined>(
+    () =>
+      mergedLiveKey && focusLabel
+        ? { label: focusLabel, startedAt: chat.turnStartedAt, active: timerActive }
+        : undefined,
+    [mergedLiveKey, focusLabel, chat.turnStartedAt, timerActive],
+  );
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
   const addFilesRef = useRef<(files: File[]) => void>(() => undefined);
   const [dropOver, setDropOver] = useState(false);
@@ -1533,7 +1712,7 @@ export function ThreadConversation({
             {banners}
             {!raw && earlier}
             {raw ? (
-              <RawEvents blocks={blocks} />
+              <RawEvents blocks={effectiveBlocks} />
             ) : chat.items.length === 0 && !label ? (
               <p className="chat-empty">No messages yet.</p>
             ) : (
@@ -1543,13 +1722,12 @@ export function ThreadConversation({
                     key={item.key}
                     item={item}
                     thread={thread}
+                    projectId={projectId}
                     links={subagents}
-                    liveToolStatus={
-                      mergedLiveKey === item.key && focusLabel
-                        ? { label: focusLabel, elapsed: elapsedText }
-                        : undefined
-                    }
+                    liveToolStatus={mergedLiveKey === item.key ? liveToolStatus : undefined}
+                    onOptimisticAnswer={onOptimisticAnswer}
                     onAnswered={onAnswered}
+                    onRevertAnswer={onRevertAnswer}
                     onConflict={onRefresh}
                   />
                 ))}
@@ -1563,7 +1741,7 @@ export function ThreadConversation({
                     <span className="chat-working-label">
                       <ActivityDot />
                       <span className="shimmer">{focusLabel}</span>
-                      {elapsedText && <span className="chat-elapsed">{elapsedText}</span>}
+                      <WorkingTimer startedAt={chat.turnStartedAt} active={timerActive} />
                     </span>
                     {chat.activity === "starting" && (
                       <ProgressBar label="Waiting for the first response" />
@@ -1611,9 +1789,12 @@ export function ThreadConversation({
           stopPending={stopPending}
           onStop={onStop}
           onNewSession={onNewSession}
-          onSent={() => {
+          onOptimisticAdd={onOptimisticAdd}
+          onOptimisticConfirm={onOptimisticConfirm}
+          onOptimisticRemove={onOptimisticRemove}
+          onSent={(updatedThread) => {
             scroll.jump();
-            void onRefresh();
+            void onRefresh(updatedThread);
           }}
           onConflict={onRefresh}
           firstMessage={firstMessage}

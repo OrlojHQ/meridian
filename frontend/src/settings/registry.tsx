@@ -46,16 +46,9 @@ import {
   ThemeSetting,
 } from "./appearanceControls";
 
-export type SettingsSectionId =
-  | "general"
-  | "models"
-  | "projects"
-  | "agents"
-  | "routines"
-  | "appearance"
-  | "updates"
-  | "account"
-  | "advanced";
+import { isSettingsSection, type SettingsSectionId } from "./settingsNavigation";
+
+export { isSettingsSection, type SettingsSectionId };
 
 export type SettingLayout = "split" | "stack" | "wide";
 
@@ -133,10 +126,6 @@ export const settingsSections: {
     icon: GatewayIcon,
   },
 ];
-
-export function isSettingsSection(value: string | null): value is SettingsSectionId {
-  return settingsSections.some((section) => section.id === value);
-}
 
 export function sectionLabel(id: SettingsSectionId) {
   return settingsSections.find((section) => section.id === id)?.label ?? id;

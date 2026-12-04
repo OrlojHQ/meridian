@@ -167,6 +167,12 @@ func (s *Server) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		request = request.WithContext(ctx)
 	}
+	if shouldCompressRequest(request) {
+		gzWriter := &gzipResponseWriter{ResponseWriter: writer}
+		defer gzWriter.finish()
+		s.mux.ServeHTTP(gzWriter, request)
+		return
+	}
 	s.mux.ServeHTTP(writer, request)
 }
 
@@ -613,7 +619,9 @@ func (s *Server) getProjectThreadIntent(writer http.ResponseWriter, request *htt
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(result.Intent.ResourceVersion))
+	if checkETag(writer, request, etag(result.Intent.ResourceVersion)) {
+		return
+	}
 	writeJSON(writer, http.StatusOK, s.projectThreadIntentResponse(request.Context(), result))
 }
 
@@ -647,8 +655,7 @@ func (s *Server) getThread(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(thread.ResourceVersion))
-	writeJSON(writer, http.StatusOK, s.threadResponse(request.Context(), thread))
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, s.threadResponse(request.Context(), thread))
 }
 
 func (s *Server) archiveThread(writer http.ResponseWriter, request *http.Request) {
@@ -816,13 +823,18 @@ func (s *Server) setThreadEffort(writer http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) listThreadBlocks(writer http.ResponseWriter, request *http.Request) {
-	after, limit, err := threadBlockPageRequest(request)
+	after, limit, tail, err := threadBlockPageRequest(request)
 	if err != nil {
 		writeError(writer, err)
 		return
 	}
-	page, err := s.service.ThreadBlocks(
-		request.Context(), domain.ThreadID(request.PathValue("threadId")), after, limit)
+	threadID := domain.ThreadID(request.PathValue("threadId"))
+	var page app.ThreadBlockPage
+	if tail {
+		page, err = s.service.ThreadBlocksTail(request.Context(), threadID, limit)
+	} else {
+		page, err = s.service.ThreadBlocks(request.Context(), threadID, after, limit)
+	}
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -840,8 +852,14 @@ func (s *Server) streamThreadBlocks(writer http.ResponseWriter, request *http.Re
 		writeError(writer, fmt.Errorf("%w: invalid Thread cursor", domain.ErrInvalid))
 		return
 	}
-	initial, err := s.service.ThreadBlocks(
-		request.Context(), domain.ThreadID(request.PathValue("threadId")), after, 100)
+	threadID := domain.ThreadID(request.PathValue("threadId"))
+	sub, err := s.service.SubscribeThread(request.Context(), threadID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	defer sub.Close()
+	initial, err := s.service.ThreadBlocks(request.Context(), threadID, after, 100)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -856,9 +874,9 @@ func (s *Server) streamThreadBlocks(writer http.ResponseWriter, request *http.Re
 	writer.Header().Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	poll := time.NewTicker(250 * time.Millisecond)
+	fallback := time.NewTicker(10 * time.Second)
 	heartbeat := time.NewTicker(15 * time.Second)
-	defer poll.Stop()
+	defer fallback.Stop()
 	defer heartbeat.Stop()
 	page := initial
 	for {
@@ -878,8 +896,14 @@ func (s *Server) streamThreadBlocks(writer http.ResponseWriter, request *http.Re
 		if len(page.Items) > 0 {
 			flusher.Flush()
 		}
-		thread, err := s.service.GetThread(
-			request.Context(), domain.ThreadID(request.PathValue("threadId")))
+		if page.More {
+			page, err = s.service.ThreadBlocksStored(request.Context(), threadID, after, 100)
+			if err != nil {
+				return
+			}
+			continue
+		}
+		thread, err := s.service.GetThread(request.Context(), threadID)
 		if err != nil {
 			return
 		}
@@ -888,10 +912,18 @@ func (s *Server) streamThreadBlocks(writer http.ResponseWriter, request *http.Re
 		}
 		if thread.CurrentRunID != "" {
 			run, runErr := s.service.GetRunStored(request.Context(), thread.CurrentRunID)
-			if runErr == nil && run.State.Terminal() && !page.More {
+			if runErr == nil && run.State.Terminal() {
+				// Re-check stored blocks one final time before closing in case
+				// blocks landed right as the run reached terminal state.
+				finalPage, finalErr := s.service.ThreadBlocksStored(request.Context(), threadID, after, 100)
+				if finalErr == nil && len(finalPage.Items) > 0 {
+					page = finalPage
+					continue
+				}
 				return
 			}
 		}
+		syncOnWake := false
 		select {
 		case <-request.Context().Done():
 			return
@@ -905,29 +937,43 @@ func (s *Server) streamThreadBlocks(writer http.ResponseWriter, request *http.Re
 				return
 			}
 			flusher.Flush()
-		case <-poll.C:
+			page = app.ThreadBlockPage{NextCursor: after}
+			continue
+		case <-sub.C:
+		case <-fallback.C:
+			syncOnWake = true
 		}
-		page, err = s.service.ThreadBlocks(
-			request.Context(), domain.ThreadID(request.PathValue("threadId")), after, 100)
+		if syncOnWake {
+			page, err = s.service.ThreadBlocks(request.Context(), threadID, after, 100)
+		} else {
+			page, err = s.service.ThreadBlocksStored(request.Context(), threadID, after, 100)
+		}
 		if err != nil {
 			return
 		}
 	}
 }
 
-func threadBlockPageRequest(request *http.Request) (int64, int, error) {
+func threadBlockPageRequest(request *http.Request) (int64, int, bool, error) {
 	after, err := strconv.ParseInt(defaultQuery(request.URL.Query().Get("after"), "0"), 10, 64)
 	if err != nil || after < 0 {
-		return 0, 0, fmt.Errorf("%w: invalid Thread cursor", domain.ErrInvalid)
+		return 0, 0, false, fmt.Errorf("%w: invalid Thread cursor", domain.ErrInvalid)
 	}
 	limit := 100
 	if raw := request.URL.Query().Get("limit"); raw != "" {
 		limit, err = strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > 1000 {
-			return 0, 0, fmt.Errorf("%w: Thread block limit must be between 1 and 1000", domain.ErrInvalid)
+			return 0, 0, false, fmt.Errorf("%w: Thread block limit must be between 1 and 1000", domain.ErrInvalid)
 		}
 	}
-	return after, limit, nil
+	tail := false
+	if raw := request.URL.Query().Get("tail"); raw != "" {
+		tail, err = strconv.ParseBool(raw)
+		if err != nil {
+			return 0, 0, false, fmt.Errorf("%w: invalid tail parameter", domain.ErrInvalid)
+		}
+	}
+	return after, limit, tail, nil
 }
 
 func (s *Server) captureMoment(writer http.ResponseWriter, request *http.Request) {
@@ -1059,9 +1105,9 @@ func (s *Server) readiness(writer http.ResponseWriter, _ *http.Request) {
 	writeJSON(writer, http.StatusOK, probeResponse{Status: "ok"})
 }
 
-func (s *Server) getCapabilities(writer http.ResponseWriter, _ *http.Request) {
+func (s *Server) getCapabilities(writer http.ResponseWriter, request *http.Request) {
 	build := buildinfo.Current()
-	writeJSON(writer, http.StatusOK, capabilitiesJSON{
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, capabilitiesJSON{
 		Build:           buildInfoJSON{Version: build.Version, Commit: build.Commit, Date: build.Date},
 		ProviderVersion: s.capabilities.Version,
 		Attach:          s.capabilities.Attach,
@@ -1210,7 +1256,9 @@ func (s *Server) getProject(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(project.ResourceVersion))
+	if checkETag(writer, request, etag(project.ResourceVersion)) {
+		return
+	}
 	writeJSON(writer, http.StatusOK, projectResponse(project))
 }
 
@@ -1326,7 +1374,12 @@ func (s *Server) getCapsule(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, err)
 		return
 	}
-	s.writeCapsule(writer, request, http.StatusOK, capsule)
+	item, err := s.capsuleJSON(request.Context(), capsule)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSONWithCompositeETag(writer, request, http.StatusOK, item)
 }
 
 func (s *Server) listPreviewPorts(writer http.ResponseWriter, request *http.Request) {
@@ -1527,7 +1580,10 @@ func (s *Server) getRun(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, err)
 		return
 	}
-	writeRun(writer, http.StatusOK, run)
+	if checkETag(writer, request, etag(run.ResourceVersion)) {
+		return
+	}
+	writeJSON(writer, http.StatusOK, runResponse(run))
 }
 
 func (s *Server) cancelRun(writer http.ResponseWriter, request *http.Request) {
@@ -1605,11 +1661,12 @@ func (s *Server) streamRunEvents(writer http.ResponseWriter, request *http.Reque
 	writer.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	ticker := time.NewTicker(250 * time.Millisecond)
+	heartbeat := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	defer heartbeat.Stop()
+	runID := domain.RunID(request.PathValue("runId"))
 	for {
-		page, err := s.service.RunEvents(
-			request.Context(), domain.RunID(request.PathValue("runId")), after, 100,
-		)
+		page, err := s.service.RunEvents(request.Context(), runID, after, 100)
 		if err != nil {
 			return
 		}
@@ -1619,6 +1676,8 @@ func (s *Server) streamRunEvents(writer http.ResponseWriter, request *http.Reque
 				Timestamp: event.Timestamp.UTC().Format(time.RFC3339Nano),
 				Metadata:  json.RawMessage(event.Data),
 			})
+			controller := http.NewResponseController(writer)
+			_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if _, err := fmt.Fprintf(
 				writer, "id: %d\nevent: %s\ndata: %s\n\n",
 				event.Sequence, event.Type, value,
@@ -1633,16 +1692,25 @@ func (s *Server) streamRunEvents(writer http.ResponseWriter, request *http.Reque
 		if len(page.Items) > 0 {
 			flusher.Flush()
 		}
-		run, err := s.service.GetRun(request.Context(), domain.RunID(request.PathValue("runId")))
-		if err != nil {
+		if page.RunState.Terminal() && !page.More {
 			return
 		}
-		if run.State.Terminal() && !page.More {
-			return
+		if page.More {
+			continue
 		}
 		select {
 		case <-request.Context().Done():
 			return
+		case <-heartbeat.C:
+			controller := http.NewResponseController(writer)
+			_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.WriteString(writer, ": heartbeat\n\n"); err != nil {
+				if s.metrics != nil {
+					s.metrics.EventBackpressure("slow_client")
+				}
+				return
+			}
+			flusher.Flush()
 		case <-ticker.C:
 		}
 	}
@@ -1851,7 +1919,9 @@ func (s *Server) getDelivery(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, err)
 		return
 	}
-	writer.Header().Set("ETag", etag(result.ResourceVersion))
+	if checkETag(writer, request, etag(result.ResourceVersion)) {
+		return
+	}
 	writeJSON(writer, http.StatusOK, deliveryResponse(result))
 }
 
@@ -2061,7 +2131,8 @@ func (s *Server) proxyAttachment(writer http.ResponseWriter, request *http.Reque
 		defer s.metrics.PTY(-1)
 	}
 	connection, err := websocket.Accept(writer, request, &websocket.AcceptOptions{
-		OriginPatterns: []string{"localhost", "127.0.0.1", "[::1]"},
+		OriginPatterns:  []string{"localhost", "127.0.0.1", "[::1]"},
+		CompressionMode: websocket.CompressionContextTakeover,
 	})
 	if err != nil {
 		return
@@ -2070,7 +2141,25 @@ func (s *Server) proxyAttachment(writer http.ResponseWriter, request *http.Reque
 	connection.SetReadLimit(64 << 10)
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
-	errorsChannel := make(chan error, 2)
+	errorsChannel := make(chan error, 3)
+	go func() {
+		ticker := time.NewTicker(25 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
+				err := connection.Ping(pingCtx)
+				pingCancel()
+				if err != nil {
+					errorsChannel <- err
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		for {
 			binary, value, err := upstream.Read(ctx)
@@ -2169,6 +2258,14 @@ func (s *Server) writeSeal(writer http.ResponseWriter, request *http.Request, st
 }
 
 func (s *Server) capsulesJSON(ctx context.Context, capsules []domain.Capsule) ([]capsuleJSON, error) {
+	return s.capsulesJSONWithChecks(ctx, capsules, nil)
+}
+
+func (s *Server) capsulesJSONWithChecks(
+	ctx context.Context,
+	capsules []domain.Capsule,
+	preloadedChecks map[domain.CapsuleID]app.ChecksSummaryView,
+) ([]capsuleJSON, error) {
 	ids := make([]domain.CapsuleID, len(capsules))
 	for i, capsule := range capsules {
 		ids[i] = capsule.ID
@@ -2177,9 +2274,12 @@ func (s *Server) capsulesJSON(ctx context.Context, capsules []domain.Capsule) ([
 	if err != nil {
 		return nil, err
 	}
-	summaries, err := s.service.CheckSummaries(ctx, ids)
-	if err != nil {
-		return nil, err
+	summaries := preloadedChecks
+	if summaries == nil {
+		summaries, err = s.service.CheckSummaries(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
 	}
 	routines, err := s.service.CapsuleRoutines(ctx, ids)
 	if err != nil {
@@ -2217,6 +2317,9 @@ func decode(writer http.ResponseWriter, request *http.Request, output any) bool 
 // the default and a truncated body is reported as a size error.
 func decodeMessage(writer http.ResponseWriter, request *http.Request, output any) bool {
 	const limit = 12 << 20
+	controller := http.NewResponseController(writer)
+	_ = controller.SetReadDeadline(time.Now().Add(120 * time.Second))
+	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
 	request.Body = http.MaxBytesReader(writer, request.Body, limit)
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
@@ -2256,6 +2359,9 @@ func decodeAttachmentData(items []threadAttachmentRequest) ([]app.ThreadAttachme
 	return out, nil
 }
 func decodeLimit(writer http.ResponseWriter, request *http.Request, output any, limit int64) bool {
+	controller := http.NewResponseController(writer)
+	_ = controller.SetReadDeadline(time.Now().Add(15 * time.Second))
+	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
 	request.Body = http.MaxBytesReader(writer, request.Body, limit)
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
@@ -3021,6 +3127,15 @@ func runResponse(run domain.Run) runJSON {
 }
 
 func (s *Server) threadResponse(ctx context.Context, thread domain.Thread) threadJSON {
+	return s.threadResponsePreloaded(ctx, thread, nil, nil)
+}
+
+func (s *Server) threadResponsePreloaded(
+	ctx context.Context,
+	thread domain.Thread,
+	preloadedRun *domain.Run,
+	preloadedAttention *app.ThreadAttention,
+) threadJSON {
 	result := threadJSON{
 		ID: string(thread.ID), CapsuleID: string(thread.CapsuleID), State: string(thread.State),
 		Harness: thread.AdapterID, CurrentRunID: string(thread.CurrentRunID),
@@ -3047,10 +3162,21 @@ func (s *Server) threadResponse(ctx context.Context, thread domain.Thread) threa
 		result.RootThreadID, result.Depth = string(position.RootThreadID), &depth
 	}
 	if thread.CurrentRunID != "" {
-		if run, err := s.service.GetRunStored(ctx, thread.CurrentRunID); err == nil {
+		if preloadedRun != nil && preloadedRun.ID == thread.CurrentRunID {
+			result.CurrentRunState = string(preloadedRun.State)
+		} else if run, err := s.service.GetRunStored(ctx, thread.CurrentRunID); err == nil {
 			result.CurrentRunState = string(run.State)
 		}
-		if attention, err := s.service.ThreadAttention(ctx, thread); err == nil {
+		var attention app.ThreadAttention
+		hasAttention := false
+		if preloadedAttention != nil {
+			attention = *preloadedAttention
+			hasAttention = true
+		} else if loaded, err := s.service.ThreadAttention(ctx, thread); err == nil {
+			attention = loaded
+			hasAttention = true
+		}
+		if hasAttention {
 			result.Turn = string(attention.Turn)
 			if awaiting := attention.Awaiting; awaiting != nil {
 				result.Awaiting = &threadAwaitingJSON{

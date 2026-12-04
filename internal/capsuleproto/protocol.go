@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/coordproto"
+	"github.com/OrlojHQ/meridian/internal/harness"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 )
 
@@ -144,6 +145,16 @@ type Server struct {
 	// (ADR 0064).
 	setupResetMu sync.Mutex
 	setupReset   map[string]bool
+	// Preview port discovery cache and per-port keep-alive transports.
+	previewPortsMu      sync.Mutex
+	previewPortsCached  []uint16
+	previewPortsExpires time.Time
+	previewTransportsMu sync.Mutex
+	previewTransports   map[uint16]*http.Transport
+	// Read-only rootfs harness manifest cache (/etc/meridian/harnesses.d).
+	trustedHarnessesMu     sync.Mutex
+	trustedHarnessesLoaded bool
+	trustedHarnesses       []harness.Profile
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
@@ -297,6 +308,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET "+ReadinessPath, s.authenticate(http.HandlerFunc(s.readiness)))
 	mux.Handle("GET "+StatusPath, s.authenticate(http.HandlerFunc(s.status)))
 	mux.Handle("GET /v1/preparation/identity", s.authenticate(http.HandlerFunc(s.preparationIdentity)))
+	mux.Handle("POST /v1/preparation/resolve", s.authenticate(http.HandlerFunc(s.resolvePreparation)))
 	mux.Handle("POST /v1/preparation/finish", s.authenticate(http.HandlerFunc(s.finishPreparation)))
 	mux.Handle("POST /v1/checks/run", s.authenticate(http.HandlerFunc(s.runChecks)))
 	mux.Handle("GET /v1/checks/suggestion", s.authenticate(http.HandlerFunc(s.suggestChecks)))
@@ -404,6 +416,10 @@ func (s *Server) restoreWorkspace(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	limits := s.config.ArchiveLimits.defaults()
+	if err := cleanupRestoreState(s.config.Workspace); err != nil {
+		writeProtocolError(writer, http.StatusInternalServerError, "restore_failed")
+		return
+	}
 	temp, err := os.CreateTemp(s.config.Workspace, ".meridian-restore-upload-*")
 	if err != nil {
 		writeProtocolError(writer, http.StatusInternalServerError, "restore_failed")
@@ -411,8 +427,14 @@ func (s *Server) restoreWorkspace(writer http.ResponseWriter, request *http.Requ
 	}
 	name := temp.Name()
 	defer os.Remove(name)
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		writeProtocolError(writer, http.StatusInternalServerError, "restore_failed")
+		return
+	}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(temp, hash), io.LimitReader(request.Body, limits.MaxArchiveBytes+1))
+	buf := make([]byte, 256<<10)
+	size, err := io.CopyBuffer(io.MultiWriter(temp, hash), io.LimitReader(request.Body, limits.MaxArchiveBytes+1), buf)
 	if err != nil || size > limits.MaxArchiveBytes ||
 		hex.EncodeToString(hash.Sum(nil)) != expected {
 		_ = temp.Close()
@@ -424,12 +446,11 @@ func (s *Server) restoreWorkspace(writer http.ResponseWriter, request *http.Requ
 		writeProtocolError(writer, http.StatusInternalServerError, "restore_failed")
 		return
 	}
-	if err := RestoreWorkspaceArchive(request.Context(), s.config.Workspace, temp, limits); err != nil {
+	if err := restoreWorkspaceFromFile(request.Context(), s.config.Workspace, temp, name, limits, syncDirectoryPath); err != nil {
 		_ = temp.Close()
 		writeProtocolError(writer, http.StatusUnprocessableEntity, "archive_invalid")
 		return
 	}
-	_ = temp.Close()
 	s.state, s.err = StateReady, ""
 	writeJSON(writer, http.StatusOK, map[string]string{"status": "restored", "digest": expected})
 }

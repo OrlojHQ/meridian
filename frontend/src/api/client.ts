@@ -633,6 +633,17 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<ThreadBlockPage> => {
     const maxBlocks = 400;
+    if (initialAfter === 0) {
+      // Single-RTT tail load: fetch the newest bounded window directly from the
+      // server instead of walking forward from cursor 0 in 100-block pages.
+      return call<ThreadBlockPage>(
+        listThreadBlocks({
+          ...generatedOptions(signal),
+          path: { threadId },
+          query: { tail: true, limit: maxBlocks },
+        }),
+      );
+    }
     const maxPages = 100;
     let after = initialAfter;
     let items: ThreadBlockPage["items"] = [];

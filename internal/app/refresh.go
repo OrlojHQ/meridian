@@ -3,12 +3,16 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
 )
 
-const liveRefreshBatchSize = 100
+const (
+	liveRefreshBatchSize   = 100
+	liveRefreshConcurrency = 8
+)
 
 // RefreshLiveRuntime reconciles started, non-terminal Runs in Ready Capsules
 // with their runtime so Run state and structured Thread transcripts stay
@@ -43,16 +47,27 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 		threadByRun[thread.CurrentRunID] = thread
 	}
 
+	type refreshWork struct {
+		run       domain.Run
+		capsule   domain.Capsule
+		thread    domain.Thread
+		hasThread bool
+	}
+
 	var failures []error
-	refreshed := 0
+	var work []refreshWork
 	for _, run := range runs {
-		if refreshed == liveRefreshBatchSize {
+		if len(work) == liveRefreshBatchSize {
 			break
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if run.State == domain.RunQueued {
+			continue
+		}
+		if thread, ok := threadByRun[run.ID]; ok && s.isThreadWatched(thread.ID) {
+			// Actively pumped by threadHub; avoid duplicate capsuled RPCs.
 			continue
 		}
 		capsule, err := s.GetCapsule(ctx, run.CapsuleID)
@@ -65,21 +80,61 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 			capsule.Maintenance != "" {
 			continue
 		}
-		refreshed++
-		if thread, ok := threadByRun[run.ID]; ok {
-			err = s.reconcileStructuredRun(ctx, capsule, thread, run)
-		} else if s.runtime != nil {
-			_, err = s.GetRun(ctx, run.ID)
-			if errors.Is(err, domain.ErrRuntimeStopped) {
-				err = s.failStoppedRuntimeRun(ctx, run.ID, "")
-				s.recheckStoppedRuntime(ctx, capsule.ID, domain.ErrRuntimeStopped)
+		thread, hasThread := threadByRun[run.ID]
+		work = append(work, refreshWork{
+			run:       run,
+			capsule:   capsule,
+			thread:    thread,
+			hasThread: hasThread,
+		})
+	}
+	if len(work) == 0 {
+		return errors.Join(failures...)
+	}
+
+	workers := liveRefreshConcurrency
+	if len(work) < workers {
+		workers = len(work)
+	}
+	jobs := make(chan refreshWork, len(work))
+	for _, item := range work {
+		jobs <- item
+	}
+	close(jobs)
+
+	var failuresMu sync.Mutex
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				var err error
+				if item.hasThread {
+					err = s.reconcileStructuredRun(ctx, item.capsule, item.thread, item.run)
+				} else if s.runtime != nil {
+					_, err = s.GetRun(ctx, item.run.ID)
+					if errors.Is(err, domain.ErrRuntimeStopped) {
+						err = s.failStoppedRuntimeRun(ctx, item.run.ID, "")
+						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeStopped)
+					}
+				}
+				if err != nil && !errors.Is(err, domain.ErrConflict) &&
+					!errors.Is(err, domain.ErrNotFound) &&
+					!errors.Is(err, domain.ErrIllegalTransition) {
+					failuresMu.Lock()
+					failures = append(failures, err)
+					failuresMu.Unlock()
+				}
 			}
-		}
-		if err != nil && !errors.Is(err, domain.ErrConflict) &&
-			!errors.Is(err, domain.ErrNotFound) &&
-			!errors.Is(err, domain.ErrIllegalTransition) {
-			failures = append(failures, err)
-		}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return errors.Join(failures...)
 }
