@@ -7,6 +7,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-04
+
 ### Fixed
 
 - Publishing a stable tag updates the Homebrew tap. The tap job was skipped
@@ -14,6 +16,17 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   workflow sees the caller's event instead. A manual run and a published
   non-prerelease still update the tap. A prerelease does not
   ([#345](https://github.com/OrlojHQ/meridian/pull/345)).
+
+- A screen or panel that fails to load shows a recovery view instead of a
+  black window. **Reload** and **Try again** bring that view back.
+  Capsules and sessions on the Station stay unaffected. A message whose
+  renderer cannot load stays as plain text. An address outside the app
+  returns to the app. A missing screen file is reported as not found
+  instead of a blank page. A Thread with no blocks yet, including a new
+  subagent, returns an empty list, so the transcript still loads. An
+  unexpected text response is treated as an error instead of breaking
+  the view
+  ([#346](https://github.com/OrlojHQ/meridian/pull/346)).
 
 ## [0.27.0] - 2026-12-04
 
@@ -2679,7 +2692,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...v0.27.0
 [0.26.2]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...v0.26.1
