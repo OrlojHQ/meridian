@@ -846,8 +846,10 @@ export function CapsuleDetail() {
       const activeDelivery = items.some(
         (item) =>
           item.state === "queued" ||
-          item.state === "running" ||
-          item.state === "proposed",
+          item.state === "proposed" ||
+          item.state === "committing" ||
+          item.state === "pushing" ||
+          item.state === "opening_pr",
       );
       return activeDelivery ? 3_000 : 15_000;
     },
