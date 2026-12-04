@@ -251,6 +251,15 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 		}
 
 		h.setPumping(id, entry, true)
+		if run.State == domain.RunStarting && h.service.structuredStartInFlight(run.ID) {
+			// StartStructured has not returned, so the runtime does not
+			// know this session yet. Wait and read it again; failing it
+			// here races a start that is still in flight.
+			if !waitOrWake(threadHubStartingWait) {
+				return
+			}
+			continue
+		}
 		if run.State == domain.RunQueued || run.State == domain.RunStarting {
 			statusChanged, _ := h.service.reconcileStructuredRunState(systemCtx, capsule, thread, run)
 			lastStatusCheck = time.Now()

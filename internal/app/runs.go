@@ -678,13 +678,42 @@ func (s *Service) transitionRun(
 	state domain.RunState,
 	completion *runCompletion,
 ) (domain.Run, error) {
+	run, _, err := s.transitionRunFrom(ctx, id, nil, state, completion, nil)
+	return run, err
+}
+
+// runSnapshot is the Run a guarded transition may replace. A concurrent
+// update leaves that Run unchanged.
+type runSnapshot struct {
+	state   domain.RunState
+	version domain.ResourceVersion
+}
+
+// transitionRunFrom applies state when the stored Run is still from and
+// allow, if set, returns true. Both are checked inside the write
+// transaction. A mismatch or a refused allow returns errStructuredStartPending
+// and does not change the Run. changed reports whether the stored state moved.
+func (s *Service) transitionRunFrom(
+	ctx context.Context,
+	id domain.RunID,
+	from *runSnapshot,
+	state domain.RunState,
+	completion *runCompletion,
+	allow func() bool,
+) (domain.Run, bool, error) {
 	var result domain.Run
 	var previousState domain.RunState
 	var changed bool
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+		if allow != nil && !allow() {
+			return errStructuredStartPending
+		}
 		current, err := tx.GetRun(ctx, id)
 		if err != nil {
 			return err
+		}
+		if from != nil && (current.State != from.state || current.ResourceVersion != from.version) {
+			return errStructuredStartPending
 		}
 		if current.State == state {
 			result = current
@@ -730,7 +759,7 @@ func (s *Service) transitionRun(
 	if err == nil && changed && s.observer != nil {
 		s.observer.RunTransition(string(previousState), string(state))
 	}
-	return result, err
+	return result, changed, err
 }
 
 func (s *Service) syncRuntimeEvents(ctx context.Context, run domain.Run) error {

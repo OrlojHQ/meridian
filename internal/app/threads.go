@@ -1685,6 +1685,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	}
 	if leftStarting {
 		run.State = domain.RunRunning
+		s.clearResumeAttemptIfSettled(run.ID, domain.RunRunning)
 		if s.observer != nil {
 			s.observer.RunTransition(string(domain.RunStarting), string(domain.RunRunning))
 		}
@@ -1864,7 +1865,9 @@ func (s *Service) RecoverThreads(ctx context.Context) error {
 // reconcileStructuredRun applies the runtime's view of a started structured
 // session and ingests its pending frames. A session the Capsule runtime no
 // longer knows, or whose runtime stopped, becomes a failed terminal Run;
-// durable messages are not resent.
+// durable messages are not resent. A Queued run, or a Starting run whose
+// StartStructured call has not finished, is left alone: the runtime does
+// not know that session yet.
 func (s *Service) reconcileStructuredRun(
 	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run,
 ) error {
@@ -1925,10 +1928,90 @@ func frameMeansRunRunning(frame adapterproto.Frame) bool {
 	}
 }
 
+// structuredSessionGoneFailure is the Run failure recorded when the Capsule
+// runtime has no structured session for a start that has already finished.
+const structuredSessionGoneFailure = "Capsule runtime no longer knows this structured session"
+
+// errStructuredStartPending means a missing runtime session is not evidence
+// the session is gone: StartStructured has not finished, or it finished
+// during the status read.
+var errStructuredStartPending = errors.New("structured start in flight")
+
+type structuredStartTrack struct {
+	n   int
+	gen uint64
+}
+
+func (s *Service) beginStructuredStart(id domain.RunID) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	if s.structuredStarts == nil {
+		s.structuredStarts = map[domain.RunID]structuredStartTrack{}
+	}
+	track := s.structuredStarts[id]
+	track.n++
+	track.gen++
+	s.structuredStarts[id] = track
+}
+
+func (s *Service) endStructuredStart(id domain.RunID) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	track, ok := s.structuredStarts[id]
+	if !ok {
+		return
+	}
+	if track.n > 0 {
+		track.n--
+	}
+	track.gen++
+	s.structuredStarts[id] = track
+}
+
+func (s *Service) observeStructuredStart(id domain.RunID) (inFlight bool, gen uint64) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	track := s.structuredStarts[id]
+	return track.n > 0, track.gen
+}
+
+func (s *Service) structuredStartInFlight(id domain.RunID) bool {
+	inFlight, _ := s.observeStructuredStart(id)
+	return inFlight
+}
+
+// readStructuredRun returns the runtime's view of run. A missing session is
+// errStructuredStartPending while the run is still Queued or StartStructured
+// has not finished registering it, including when that call begins or ends
+// during the read. The caller retries instead of failing the Run.
+func (s *Service) readStructuredRun(
+	ctx context.Context, resourceID string, run domain.Run,
+) (ports.RuntimeRun, error) {
+	inFlight, gen := s.observeStructuredStart(run.ID)
+	runtimeRun, err := s.structured.GetStructured(ctx, resourceID, run.ID)
+	if err == nil {
+		return runtimeRun, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return ports.RuntimeRun{}, err
+	}
+	if run.State == domain.RunQueued || inFlight {
+		return ports.RuntimeRun{}, errStructuredStartPending
+	}
+	inFlight, genAfter := s.observeStructuredStart(run.ID)
+	if inFlight || genAfter != gen {
+		return ports.RuntimeRun{}, errStructuredStartPending
+	}
+	return ports.RuntimeRun{}, domain.ErrNotFound
+}
+
 func (s *Service) reconcileStructuredRunWithSync(
 	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run, syncEvents bool,
 ) (bool, error) {
-	runtimeRun, getErr := s.structured.GetStructured(ctx, capsule.ProviderResourceID, run.ID)
+	runtimeRun, getErr := s.readStructuredRun(ctx, capsule.ProviderResourceID, run)
+	if errors.Is(getErr, errStructuredStartPending) {
+		return false, nil
+	}
 	if getErr == nil {
 		originalState := run.State
 		// Queued cannot transition directly to Running or Succeeded. Step
@@ -1947,6 +2030,11 @@ func (s *Service) reconcileStructuredRunWithSync(
 		updated, err := s.applyRuntimeState(ctx, run.ID, runtimeRun)
 		if err != nil && !errors.Is(err, domain.ErrConflict) {
 			return false, err
+		}
+		if err == nil {
+			s.clearResumeAttemptIfSettled(run.ID, updated.State)
+		} else {
+			s.clearResumeAttemptIfSettled(run.ID, runtimeRun.State)
 		}
 		changed := (err == nil && updated.State != originalState) || run.State != originalState
 		terminal := (err == nil && updated.State.Terminal()) || runtimeRun.State.Terminal()
@@ -1972,11 +2060,6 @@ func (s *Service) reconcileStructuredRunWithSync(
 		}
 		return changed, nil
 	}
-	if errors.Is(getErr, domain.ErrNotFound) && run.State == domain.RunQueued {
-		// A queued run may not have reached capsuled yet; do not fail it
-		// while startup is still in flight.
-		return false, nil
-	}
 	if errors.Is(getErr, domain.ErrRuntimeStopped) {
 		if err := s.failStoppedRuntimeRun(ctx, run.ID, thread.ID); err != nil {
 			return false, err
@@ -1986,19 +2069,43 @@ func (s *Service) reconcileStructuredRunWithSync(
 		return true, nil
 	}
 	if errors.Is(getErr, domain.ErrNotFound) {
-		if _, err := s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
-			Failure: "Capsule runtime no longer knows this structured session",
-		}); err != nil && !errors.Is(err, domain.ErrConflict) {
-			return false, err
-		}
-		if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil &&
-			!errors.Is(err, domain.ErrConflict) {
-			return false, err
-		}
-		s.notifyThread(thread.ID)
-		return true, nil
+		return s.failUnknownStructuredSession(ctx, thread, run)
 	}
 	return false, nil
+}
+
+// failUnknownStructuredSession marks run Failed when the runtime has no
+// session and the start call is no longer in flight. A KindResume that never
+// reached Running falls back to a fresh session, the same recovery as a
+// harness resume-failure code after an image upgrade.
+func (s *Service) failUnknownStructuredSession(
+	ctx context.Context, thread domain.Thread, run domain.Run,
+) (bool, error) {
+	_, changed, err := s.transitionRunFrom(ctx, run.ID, &runSnapshot{
+		state: run.State, version: run.ResourceVersion,
+	}, domain.RunFailed, &runCompletion{Failure: structuredSessionGoneFailure}, func() bool {
+		return !s.structuredStartInFlight(run.ID)
+	})
+	if errors.Is(err, errStructuredStartPending) || errors.Is(err, domain.ErrConflict) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil &&
+		!errors.Is(err, domain.ErrConflict) {
+		return true, err
+	}
+	s.notifyThread(thread.ID)
+	if s.takeResumeAttempt(run.ID) {
+		if err := s.retryFreshSessionAfterUpgrade(ctx, thread.ID, run.ID); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 func (s *Service) ListHarnessProfiles(
@@ -2038,6 +2145,11 @@ func (s *Service) GetRunStored(ctx context.Context, id domain.RunID) (domain.Run
 func (s *Service) startStructuredRuntime(
 	ctx context.Context, thread domain.Thread, run domain.Run, resume bool,
 ) (domain.Run, error) {
+	// The Run is Starting before capsuled has registered the session. Hold
+	// the in-flight mark across prep and StartStructured so a status read
+	// in that window does not fail the Run.
+	s.beginStructuredStart(run.ID)
+	defer s.endStructuredStart(run.ID)
 	if run.State == domain.RunQueued {
 		var err error
 		run, err = s.transitionRun(ctx, run.ID, domain.RunStarting, nil)
@@ -2138,6 +2250,7 @@ func (s *Service) startStructuredRuntime(
 			if resumeSessionID != "" {
 				frame.SessionID = resumeSessionID
 			}
+			s.noteResumeAttempt(run.ID)
 		case errors.Is(resumeErr, errNoHarnessSession):
 			// The run failed before the harness reached idle, so there is
 			// no session to restore. Open a new one instead of reporting
@@ -2194,6 +2307,9 @@ func (s *Service) startStructuredRuntime(
 	}
 	clearStringMap(secretValues)
 	if err != nil {
+		// The start did not land a session. A missing-session reconcile
+		// must not also treat this as a resume the runtime forgot.
+		s.clearResumeAttempt(run.ID)
 		s.recheckStoppedRuntime(ctx, capsule.ID, err)
 		failed, transitionErr := s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
 			Failure: structuredSessionStartFailure(err),
@@ -2213,6 +2329,7 @@ func (s *Service) startStructuredRuntime(
 	if err != nil {
 		return run, err
 	}
+	s.clearResumeAttemptIfSettled(run.ID, run.State)
 	if run.State.Terminal() {
 		if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil {
 			return run, err

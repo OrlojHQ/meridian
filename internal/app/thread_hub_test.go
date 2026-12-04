@@ -602,3 +602,141 @@ func TestWatchedQueuedRunStaysQueuedUntilRuntimeStartsThenAdvances(t *testing.T)
 		t.Fatalf("queued run after runtime started = %s, want Running", stored.State)
 	}
 }
+
+// A watched Thread whose StartStructured call has not returned is Starting in
+// the store and unknown to the runtime. The hub must not fail that Run.
+func TestWatchedThreadStartInFlightIsNotFailed(t *testing.T) {
+	ctx := operatorContext()
+	store, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	clk := hubClock{now: time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)}
+	runtime := &structuredRuntime{}
+	service := app.NewService(store, clk, &hubIDs{}, hubQueue{}, nil)
+	key, err := transcripts.OpenOrCreateKey(transcripts.DefaultKeyPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	service.ConfigureThreads(runtime, key)
+
+	project, err := service.CreateProject(ctx, "inflight-proj", "inflight-proj-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsule, err := service.CreateCapsule(ctx, project.ID, "inflight-cap", "inflight-cap-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		c, err := tx.GetCapsule(ctx, capsule.ID)
+		if err != nil {
+			return err
+		}
+		prev := c.ResourceVersion
+		if err := c.Transition(domain.CapsulePreparing, clk.Now()); err != nil {
+			return err
+		}
+		if err := c.Transition(domain.CapsuleReady, clk.Now()); err != nil {
+			return err
+		}
+		c.ProviderResourceID = "res-inflight-1"
+		return tx.UpdateCapsule(ctx, c, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID:      capsule.ID,
+		Harness:        "mock",
+		FirstMessage:   "hello",
+		IdempotencyKey: "create-inflight-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	runtime.mu.Lock()
+	runtime.blockStart = gate
+	runtime.mu.Unlock()
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := service.StartThread(ctx, created.Thread.ID, created.Thread.ResourceVersion, "start-inflight")
+		started <- err
+	}()
+
+	var runID domain.RunID
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		thread, err := service.GetThread(ctx, created.Thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread.CurrentRunID == "" {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		run, err := service.GetRunStored(ctx, thread.CurrentRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == domain.RunFailed {
+			t.Fatalf("start failed before the runtime registered it: %s", run.Failure)
+		}
+		if run.State == domain.RunStarting {
+			runID = run.ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if runID == "" {
+		t.Fatal("run did not reach Starting while StartStructured was blocked")
+	}
+
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.IsThreadWatchedForTest(service, created.Thread.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.IsThreadWatchedForTest(service, created.Thread.ID) {
+		t.Fatal("expected thread to be watched by threadHub")
+	}
+	if err := service.RefreshLiveRuntime(asSystem(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	// The hub checks a Starting run immediately and again after 500ms.
+	time.Sleep(700 * time.Millisecond)
+	run, err := service.GetRunStored(ctx, runID)
+	if err != nil || run.State != domain.RunStarting {
+		t.Fatalf("in-flight start = %#v, %v; want it still Starting", run, err)
+	}
+
+	release()
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartThread did not return after the runtime was released")
+	}
+	run, err = service.GetRunStored(ctx, runID)
+	if err != nil || run.State != domain.RunRunning {
+		t.Fatalf("run after start returned = %#v, %v; want Running", run, err)
+	}
+}
