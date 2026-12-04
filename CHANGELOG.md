@@ -7,19 +7,22 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-04
+
 ### Fixed
 
 - An open Thread no longer stays stuck on **Starting…** after its session is
-  already running, or stuck on **Running** if its adapter exits without an
-  `end` frame. Watching the Thread now reconciles `Queued`, `Starting`, and
-  ended runs (including promoting `Starting` to `Running` as soon as live
-  adapter frames arrive), wakes `capsuled` long-polls immediately when a
-  session exits, and refreshes the Thread UI immediately on status or end
-  events.
-- ACP JSON-RPC errors with generic protocol labels such as `"Invalid params"`
-  now surface the harness or provider detail carried in `error.data` (scrubbed
-  for credentials) instead of hiding the real error, while keeping recoverable
-  turn errors in-session and returning the turn to idle.
+  already running, or stuck on **Running** after the session has ended.
+  Watching the Thread brings **Queued**, **Starting**, and ended runs up to
+  date, including moving **Starting** to **Running** as soon as the session
+  is live, and the Thread refreshes as soon as its status changes or the
+  session ends
+  ([#349](https://github.com/OrlojHQ/meridian/pull/349)).
+- An ACP error with a generic protocol label, such as "Invalid params", now
+  shows the harness or provider detail instead of hiding the real error.
+  Credential-shaped text is left out. A failed turn that can continue stays
+  in the session and returns to idle
+  ([#349](https://github.com/OrlojHQ/meridian/pull/349)).
 
 ## [0.27.1] - 2026-12-04
 
@@ -2706,7 +2709,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...HEAD
+[0.27.2]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...v0.27.2
 [0.27.1]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...v0.27.0
 [0.26.2]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...v0.26.2
