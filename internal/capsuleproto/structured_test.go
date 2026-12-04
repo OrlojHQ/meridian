@@ -146,6 +146,15 @@ func TestStructuredReplayGapCrashAndCancellation(t *testing.T) {
 		if status.State != RunFailed || status.Failure == "" {
 			t.Fatalf("crash status = %#v", status)
 		}
+		// A long-poll against an already-terminated session with no new events
+		// must return immediately instead of waiting for waitMillis.
+		started := time.Now()
+		if _, err := client.StructuredEvents(context.Background(), "crash-run", status.Cursor, 5000); err != nil {
+			t.Fatalf("StructuredEvents after crash: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed >= 2*time.Second {
+			t.Fatalf("StructuredEvents on ended session waited %s, want immediate return", elapsed)
+		}
 	})
 
 	t.Run("incompatible hello", func(t *testing.T) {

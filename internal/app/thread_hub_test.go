@@ -231,3 +231,374 @@ func TestThreadHubLongPollFanOutAndSendWakeup(t *testing.T) {
 		t.Fatal("expected threadHub pump to stop after all subscribers closed")
 	}
 }
+
+type startingWaitingRuntime struct {
+	waitingStructuredRuntime
+	startState domain.RunState
+}
+
+func (r *startingWaitingRuntime) StartStructured(
+	ctx context.Context, request ports.RuntimeStructuredStartRequest,
+) (ports.RuntimeRun, error) {
+	run, err := r.structuredRuntime.StartStructured(ctx, request)
+	if err != nil {
+		return ports.RuntimeRun{}, err
+	}
+	if r.startState != "" {
+		run.State = r.startState
+		r.mu.Lock()
+		r.runs[request.RunID] = run
+		r.mu.Unlock()
+	}
+	return run, nil
+}
+
+func TestWatchedThreadRefreshesStartingAndTerminalRunStates(t *testing.T) {
+	ctx := operatorContext()
+	store, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	clk := hubClock{now: time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)}
+	idSrc := &hubIDs{}
+	runtime := &startingWaitingRuntime{
+		waitingStructuredRuntime: waitingStructuredRuntime{pushCh: make(chan struct{}, 4)},
+		startState:               domain.RunStarting,
+	}
+	service := app.NewService(store, clk, idSrc, hubQueue{}, nil)
+	key, err := transcripts.OpenOrCreateKey(transcripts.DefaultKeyPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	service.ConfigureThreads(runtime, key)
+
+	project, err := service.CreateProject(ctx, "hub-state-proj", "hub-state-proj-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsule, err := service.CreateCapsule(ctx, project.ID, "hub-state-cap", "hub-state-cap-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		c, err := tx.GetCapsule(ctx, capsule.ID)
+		if err != nil {
+			return err
+		}
+		prev := c.ResourceVersion
+		if err := c.Transition(domain.CapsulePreparing, clk.Now()); err != nil {
+			return err
+		}
+		if err := c.Transition(domain.CapsuleReady, clk.Now()); err != nil {
+			return err
+		}
+		c.ProviderResourceID = "res-hub-state-1"
+		return tx.UpdateCapsule(ctx, c, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID:      capsule.ID,
+		Harness:        "mock",
+		FirstMessage:   "hello",
+		Start:          true,
+		IdempotencyKey: "create-starting-thread-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Run == nil || created.Run.State != domain.RunStarting {
+		t.Fatalf("initial run = %#v, want Starting", created.Run)
+	}
+
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.IsThreadWatchedForTest(service, created.Thread.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.IsThreadWatchedForTest(service, created.Thread.ID) {
+		t.Fatal("expected thread to be watched by threadHub")
+	}
+
+	// capsuled moves the session to Running without emitting any events yet.
+	// RefreshLiveRuntime must still reconcile Run state for watched Threads.
+	runtime.mu.Lock()
+	runtime.runs[created.Run.ID] = ports.RuntimeRun{State: domain.RunRunning, Structured: true}
+	runtime.mu.Unlock()
+
+	if err := service.RefreshLiveRuntime(asSystem(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	run, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil || run.State != domain.RunRunning {
+		t.Fatalf("run after watched refresh = %#v, %v, want Running", run, err)
+	}
+	select {
+	case <-sub.C:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected subscriber wakeup when watched Run transitioned to Running")
+	}
+
+	// If the adapter crashes/exits in capsuled without an end frame while the
+	// Thread is still watched, RefreshLiveRuntime must mark the Run Failed and
+	// pause the Thread instead of leaving it stuck on Running.
+	runtime.mu.Lock()
+	runtime.runs[created.Run.ID] = ports.RuntimeRun{
+		State:      domain.RunFailed,
+		Structured: true,
+		Failure:    "structured adapter exited unsuccessfully",
+	}
+	runtime.mu.Unlock()
+
+	if err := service.RefreshLiveRuntime(asSystem(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	run, err = service.GetRunStored(ctx, created.Run.ID)
+	if err != nil || run.State != domain.RunFailed || run.Failure != "structured adapter exited unsuccessfully" {
+		t.Fatalf("failed watched run = %#v, %v", run, err)
+	}
+	thread, err := service.GetThread(ctx, created.Thread.ID)
+	if err != nil || thread.State != domain.ThreadPaused {
+		t.Fatalf("thread after failed watched run = %#v, %v, want paused", thread, err)
+	}
+	select {
+	case <-sub.C:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected subscriber wakeup when watched Run failed")
+	}
+}
+
+func TestSyncThreadAdvancesStartingRunAndPreservesEndFailure(t *testing.T) {
+	ctx := operatorContext()
+	store, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	clk := hubClock{now: time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)}
+	runtime := &startingWaitingRuntime{
+		waitingStructuredRuntime: waitingStructuredRuntime{pushCh: make(chan struct{}, 4)},
+		startState:               domain.RunStarting,
+	}
+	service := app.NewService(store, clk, &hubIDs{}, hubQueue{}, nil)
+	key, err := transcripts.OpenOrCreateKey(transcripts.DefaultKeyPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	service.ConfigureThreads(runtime, key)
+
+	project, err := service.CreateProject(ctx, "sync-state-proj", "sync-state-proj-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsule, err := service.CreateCapsule(ctx, project.ID, "sync-state-cap", "sync-state-cap-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		c, err := tx.GetCapsule(ctx, capsule.ID)
+		if err != nil {
+			return err
+		}
+		prev := c.ResourceVersion
+		if err := c.Transition(domain.CapsulePreparing, clk.Now()); err != nil {
+			return err
+		}
+		if err := c.Transition(domain.CapsuleReady, clk.Now()); err != nil {
+			return err
+		}
+		c.ProviderResourceID = "res-sync-state-1"
+		return tx.UpdateCapsule(ctx, c, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID:      capsule.ID,
+		Harness:        "mock",
+		FirstMessage:   "hello",
+		Start:          true,
+		IdempotencyKey: "create-sync-starting-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Run == nil || created.Run.State != domain.RunStarting {
+		t.Fatalf("initial run = %#v, want Starting", created.Run)
+	}
+
+	// Receiving adapter events advances a Starting Run to Running immediately
+	// without waiting for a separate status poll.
+	runtime.push(ports.RuntimeStructuredEvent{
+		Sequence: 1,
+		Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version,
+			Type:     adapterproto.KindStatus,
+			Status:   adapterproto.StatusIdle,
+		},
+	})
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil || run.State != domain.RunRunning {
+		t.Fatalf("run after first event sync = %#v, %v, want Running", run, err)
+	}
+
+	// Receiving KindError followed by KindEnd(failed) transitions the Run to
+	// Failed and preserves the error summary on run.Failure.
+	runtime.push(ports.RuntimeStructuredEvent{
+		Sequence: 2,
+		Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version,
+			Type:     adapterproto.KindError,
+			Code:     "acp_session_failed",
+			Summary:  "Model quota exceeded",
+		},
+	})
+	runtime.push(ports.RuntimeStructuredEvent{
+		Sequence: 3,
+		Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version,
+			Type:     adapterproto.KindEnd,
+			Status:   adapterproto.StatusFailed,
+		},
+	})
+	if err := service.SyncThread(ctx, created.Thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, err = service.GetRunStored(ctx, created.Run.ID)
+	if err != nil || run.State != domain.RunFailed || run.Failure != "Model quota exceeded" {
+		t.Fatalf("run after error+end sync = %#v, %v", run, err)
+	}
+}
+
+func TestWatchedQueuedRunStaysQueuedUntilRuntimeStartsThenAdvances(t *testing.T) {
+	ctx := operatorContext()
+	store, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	clk := hubClock{now: time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)}
+	runtime := &startingWaitingRuntime{
+		waitingStructuredRuntime: waitingStructuredRuntime{pushCh: make(chan struct{}, 4)},
+		startState:               domain.RunStarting,
+	}
+	service := app.NewService(store, clk, &hubIDs{}, hubQueue{}, nil)
+	key, err := transcripts.OpenOrCreateKey(transcripts.DefaultKeyPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	service.ConfigureThreads(runtime, key)
+
+	project, err := service.CreateProject(ctx, "queued-proj", "queued-proj-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsule, err := service.CreateCapsule(ctx, project.ID, "queued-cap", "queued-cap-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		c, err := tx.GetCapsule(ctx, capsule.ID)
+		if err != nil {
+			return err
+		}
+		prev := c.ResourceVersion
+		if err := c.Transition(domain.CapsulePreparing, clk.Now()); err != nil {
+			return err
+		}
+		if err := c.Transition(domain.CapsuleReady, clk.Now()); err != nil {
+			return err
+		}
+		c.ProviderResourceID = "res-queued-1"
+		return tx.UpdateCapsule(ctx, c, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID:      capsule.ID,
+		Harness:        "mock",
+		FirstMessage:   "hello",
+		Start:          true,
+		IdempotencyKey: "create-queued-watch-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a newly queued run that has not reached capsuled yet.
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		run, err := tx.GetRun(ctx, created.Run.ID)
+		if err != nil {
+			return err
+		}
+		prev := run.ResourceVersion
+		run.State = domain.RunQueued
+		run.ResourceVersion++
+		return tx.UpdateRun(ctx, run, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	delete(runtime.runs, created.Run.ID)
+	runtime.mu.Unlock()
+
+	sub, err := service.SubscribeThread(ctx, created.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.IsThreadWatchedForTest(service, created.Thread.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	stored, err := service.GetRunStored(ctx, created.Run.ID)
+	if err != nil || stored.State != domain.RunQueued {
+		t.Fatalf("queued run not yet known to runtime = %#v, %v, want Queued", stored, err)
+	}
+
+	// Once capsuled reports the run Running, the watcher must step Queued ->
+	// Starting -> Running cleanly.
+	runtime.mu.Lock()
+	runtime.runs[created.Run.ID] = ports.RuntimeRun{State: domain.RunRunning, Structured: true}
+	runtime.mu.Unlock()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		stored, err = service.GetRunStored(ctx, created.Run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.State == domain.RunRunning {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if stored.State != domain.RunRunning {
+		t.Fatalf("queued run after runtime started = %s, want Running", stored.State)
+	}
+}

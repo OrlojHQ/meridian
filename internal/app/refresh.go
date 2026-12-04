@@ -52,6 +52,7 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 		capsule   domain.Capsule
 		thread    domain.Thread
 		hasThread bool
+		watched   bool
 	}
 
 	var failures []error
@@ -66,10 +67,8 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 		if run.State == domain.RunQueued {
 			continue
 		}
-		if thread, ok := threadByRun[run.ID]; ok && s.isThreadWatched(thread.ID) {
-			// Actively pumped by threadHub; avoid duplicate capsuled RPCs.
-			continue
-		}
+		thread, hasThread := threadByRun[run.ID]
+		watched := hasThread && s.isThreadWatched(thread.ID)
 		capsule, err := s.GetCapsule(ctx, run.CapsuleID)
 		if err != nil {
 			failures = append(failures, err)
@@ -80,12 +79,12 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 			capsule.Maintenance != "" {
 			continue
 		}
-		thread, hasThread := threadByRun[run.ID]
 		work = append(work, refreshWork{
 			run:       run,
 			capsule:   capsule,
 			thread:    thread,
 			hasThread: hasThread,
+			watched:   watched,
 		})
 	}
 	if len(work) == 0 {
@@ -114,7 +113,13 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 				}
 				var err error
 				if item.hasThread {
-					err = s.reconcileStructuredRun(ctx, item.capsule, item.thread, item.run)
+					if item.watched {
+						// threadHub pumps events; still reconcile Run state so
+						// Starting -> Running and terminal exits stay current.
+						_, err = s.reconcileStructuredRunState(ctx, item.capsule, item.thread, item.run)
+					} else {
+						err = s.reconcileStructuredRun(ctx, item.capsule, item.thread, item.run)
+					}
 				} else if s.runtime != nil {
 					_, err = s.GetRun(ctx, item.run.ID)
 					if errors.Is(err, domain.ErrRuntimeStopped) {

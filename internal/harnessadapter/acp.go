@@ -682,16 +682,21 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 	}
 	delete(s.pending, id)
 	var failure struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code    int             `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
 	}
 	failed := record["error"] != nil && string(record["error"]) != "null"
 	if failed && field(record, "error", &failure) != nil {
 		return false, s.fail("acp_response_invalid", errors.New("ACP error response is malformed"))
 	}
+	failureMessage := ""
+	if failed {
+		failureMessage = acpFailureMessage(failure.Message, failure.Data)
+	}
 	switch method {
 	case "initialize":
-		return false, s.initialized(record, failed)
+		return false, s.initialized(record, failed, failureMessage)
 	case "session/new", "session/resume", "session/load":
 		if failed {
 			code := "acp_session_failed"
@@ -701,7 +706,7 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 			case method != "session/new":
 				code = "acp_resume_failed"
 			}
-			return false, s.failMessage(code, failure.Message, errors.New("ACP agent could not open its session"))
+			return false, s.failMessage(code, failureMessage, errors.New("ACP agent could not open its session"))
 		}
 		if method == "session/new" {
 			var result struct {
@@ -727,15 +732,15 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 		requested, effort := s.switching, s.switchingEffort
 		s.switching, s.switchingEffort = "", false
 		if failed && effort {
-			if err := s.stream.effortUnavailable(acpLine(
-				defaultString(failure.Message, "The agent did not change its reasoning effort"), adapterproto.MaxToolSummaryBytes)); err != nil {
+			if err := s.stream.effortUnavailable(
+				publicACPError(failureMessage, "The agent did not change its reasoning effort")); err != nil {
 				return false, err
 			}
 			return false, s.next()
 		}
 		if failed {
-			if err := s.stream.modelUnavailable(acpLine(
-				defaultString(failure.Message, "The agent did not switch models"), adapterproto.MaxToolSummaryBytes)); err != nil {
+			if err := s.stream.modelUnavailable(
+				publicACPError(failureMessage, "The agent did not switch models")); err != nil {
 				return false, err
 			}
 			return false, s.next()
@@ -760,16 +765,22 @@ func (s *acpSession) response(rawID json.RawMessage, record map[string]json.RawM
 		if id != s.promptID {
 			return false, s.fail("acp_response_invalid", errors.New("ACP prompt response correlation failed"))
 		}
-		return s.finishTurn(record, failed, failure.Message)
+		return s.finishTurn(record, failed, failureMessage)
 	}
 	return false, nil
 }
 
-func (s *acpSession) initialized(record map[string]json.RawMessage, failed bool) error {
+func (s *acpSession) initialized(record map[string]json.RawMessage, failed bool, failureMessage string) error {
 	var result struct {
 		ProtocolVersion json.RawMessage `json:"protocolVersion"`
 	}
-	if failed || field(record, "result", &result) != nil {
+	if failed {
+		if failureMessage != "" {
+			return s.failMessage("acp_initialize_failed", failureMessage, errors.New("ACP agent rejected initialization"))
+		}
+		return s.fail("acp_initialize_failed", errors.New("ACP agent rejected initialization"))
+	}
+	if field(record, "result", &result) != nil {
 		return s.fail("acp_initialize_failed", errors.New("ACP agent rejected initialization"))
 	}
 	if string(result.ProtocolVersion) != strconv.Itoa(acpProtocolVersion) {
@@ -820,6 +831,15 @@ func (s *acpSession) next() error {
 
 func (s *acpSession) finishTurn(record map[string]json.RawMessage, failed bool, message string) (bool, error) {
 	s.promptID = 0
+	if len(s.prompts) > 0 {
+		open := make([]string, 0, len(s.prompts))
+		for id := range s.prompts {
+			open = append(open, id)
+		}
+		s.retired.add(open)
+		clear(s.prompts)
+		clear(s.byRPC)
+	}
 	if err := s.flush(); err != nil {
 		return false, err
 	}
@@ -838,7 +858,7 @@ func (s *acpSession) finishTurn(record map[string]json.RawMessage, failed bool, 
 		if authCode, authSummary, ok := providerAuthFailure(message, s.providerLabel()); ok {
 			code, summary = authCode, authSummary
 		} else {
-			code, summary = "acp_turn_failed", defaultString(acpText(message, adapterproto.MaxToolSummaryBytes), "The agent turn failed")
+			code, summary = "acp_turn_failed", publicACPError(message, "The agent turn failed")
 		}
 	case result.StopReason == "max_tokens":
 		code, summary = "acp_max_tokens", "The agent stopped at its token limit"
@@ -1446,6 +1466,104 @@ func publicACPError(message, fallback string) string {
 		return fallback
 	}
 	return text
+}
+
+// acpFailureMessage combines a JSON-RPC error's message with any human-readable
+// detail carried in error.data. Generic JSON-RPC labels such as "Invalid params"
+// are replaced by the concrete detail so operators see the real cause.
+func acpFailureMessage(message string, data json.RawMessage) string {
+	msg := strings.TrimSpace(message)
+	detail := strings.TrimSpace(acpErrorDataText(data, 0))
+	if detail == "" {
+		return msg
+	}
+	if msg == "" || isGenericJSONRPCError(msg) {
+		return detail
+	}
+	lowerMsg, lowerDetail := strings.ToLower(msg), strings.ToLower(detail)
+	if strings.Contains(lowerDetail, lowerMsg) {
+		return detail
+	}
+	if strings.Contains(lowerMsg, lowerDetail) {
+		return msg
+	}
+	return msg + ": " + detail
+}
+
+func isGenericJSONRPCError(message string) bool {
+	switch strings.ToLower(strings.TrimSpace(message)) {
+	case "invalid params", "internal error", "invalid request", "method not found", "parse error", "server error":
+		return true
+	}
+	return false
+}
+
+func acpErrorDataText(raw json.RawMessage, depth int) string {
+	if len(raw) == 0 || depth > 3 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		for _, item := range list {
+			if value := acpErrorDataText(item, depth+1); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"details", "detail", "message", "reason", "description"} {
+		if value := acpErrorDataText(fields[key], depth+1); value != "" {
+			return value
+		}
+	}
+	for _, key := range []string{"error", "cause"} {
+		if value := acpErrorDataText(fields[key], depth+1); value != "" {
+			return value
+		}
+	}
+	for _, key := range []string{"issues", "errors"} {
+		if value := acpErrorIssuesText(fields[key]); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func acpErrorIssuesText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return ""
+	}
+	for _, item := range items {
+		var text string
+		if json.Unmarshal(item, &text) == nil && strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+		var issue struct {
+			Message string `json:"message"`
+			Detail  string `json:"detail"`
+			Details string `json:"details"`
+		}
+		if json.Unmarshal(item, &issue) == nil {
+			for _, candidate := range []string{issue.Details, issue.Detail, issue.Message} {
+				if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // acpText makes agent text safe for a frame: valid UTF-8 without NUL,
