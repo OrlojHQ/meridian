@@ -7,12 +7,15 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-04
+
 ### Changed
 
 - The macOS menu bar icon is a monochrome template of the mark, so the
   system tints it for a light or dark menu bar. While Meridian needs you,
   that icon gains a small corner badge. The dock and window icons stay
-  the color mark. Windows and Linux keep the color tray icon.
+  the color mark. Windows and Linux keep the color tray icon
+  ([#342](https://github.com/OrlojHQ/meridian/pull/342)).
 
 - A new lead's coordination grant allows every structured harness on the
   Project's harness allowlist, including the lead's own. The New Capsule
@@ -21,7 +24,35 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   An explicit allowlist is unchanged. Existing grants are not widened.
   A Project with no harness allowlist still defaults to the lead's own
   harness. `whoami` and the lead brief name Project harnesses that this
-  grant does not enable, so the lead can ask for them to be allowed.
+  grant does not enable, so the lead can ask for them to be allowed
+  ([#341](https://github.com/OrlojHQ/meridian/pull/341)).
+
+- The sidebar and board stay current from the Project list and one board
+  request, instead of a separate request for every Project and Capsule.
+  A repeat of an unchanged response is not downloaded again, and
+  responses can be compressed, so a Station that is not on this computer
+  feels quicker. A Thread's live transcript updates when the session
+  changes. Sending a message, pinning, answering, changing a lead's
+  grant, or turning auto-fix on or off shows on screen immediately.
+  Settings, diffs, files, note review, routines, rendered messages, and
+  the terminal load when you open them. Hovering a Capsule or Thread
+  fetches its details ahead of the click. A Capsule starts more of its
+  setup at once, and restoring a saved artifact checks the hash while it
+  streams. Switching the desktop app from the local Station to a remote
+  one stops the local sidecar in the background. The terminal dashboard
+  loads its snapshot in parallel
+  ([#343](https://github.com/OrlojHQ/meridian/pull/343)).
+
+- Pushing a stable version tag publishes the release after the release
+  build, the harness images, and the desktop packages have all
+  succeeded. The chart `appVersion` must match the tag and the changelog
+  must have a section for that version, or the draft stays unpublished.
+  A prerelease tag stays a draft. Tool downloads, registry login, and
+  registry pushes retry a transient network failure, and a macOS release
+  job that is cancelled before a runner accepts it is retried. On a pull
+  request, the macOS desktop bundle builds only when desktop or shared
+  UI files change
+  ([#340](https://github.com/OrlojHQ/meridian/pull/340)).
 
 ## [0.26.2] - 2026-12-02
 
@@ -2640,7 +2671,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...v0.27.0
 [0.26.2]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...v0.26.0
