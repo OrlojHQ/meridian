@@ -7,6 +7,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.3] - 2026-12-04
+
 ### Fixed
 
 - A Thread that is still starting is no longer marked failed when its
@@ -14,7 +16,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   on as soon as the session is running. An automatic resume after a
   Capsule image upgrade, including one recovered after a restart, whose
   runtime no longer has the session starts a fresh session instead of
-  leaving the Thread failed.
+  leaving the Thread failed
+  ([#351](https://github.com/OrlojHQ/meridian/pull/351)).
 
 ## [0.27.2] - 2026-12-04
 
@@ -2718,7 +2721,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...HEAD
+[0.27.3]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...v0.27.3
 [0.27.2]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...v0.27.2
 [0.27.1]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...v0.27.0
