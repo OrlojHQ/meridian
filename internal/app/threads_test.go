@@ -37,11 +37,30 @@ type structuredRuntime struct {
 	cancelEnds bool
 	startErr   error
 	getErr     error
+	// blockStart, when set, stalls StartStructured for blockStartKind
+	// (or every start when the kind is empty) until the channel is closed.
+	blockStart     chan struct{}
+	blockStartKind adapterproto.Kind
+	// dropStart reports success without registering the session, for
+	// dropStartKind (or every start when the kind is empty).
+	dropStart     bool
+	dropStartKind adapterproto.Kind
 }
 
 func (r *structuredRuntime) StartStructured(
-	_ context.Context, request ports.RuntimeStructuredStartRequest,
+	ctx context.Context, request ports.RuntimeStructuredStartRequest,
 ) (ports.RuntimeRun, error) {
+	r.mu.Lock()
+	gate := r.blockStart
+	kind := r.blockStartKind
+	r.mu.Unlock()
+	if gate != nil && (kind == "" || request.Frame.Type == kind) {
+		select {
+		case <-ctx.Done():
+			return ports.RuntimeRun{}, ctx.Err()
+		case <-gate:
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runs == nil {
@@ -54,6 +73,9 @@ func (r *structuredRuntime) StartStructured(
 	r.startFrames = append(r.startFrames, request.Frame)
 	if r.startErr != nil {
 		return ports.RuntimeRun{}, r.startErr
+	}
+	if r.dropStart && (r.dropStartKind == "" || request.Frame.Type == r.dropStartKind) {
+		return ports.RuntimeRun{State: domain.RunStarting, Structured: true}, nil
 	}
 	run := ports.RuntimeRun{State: domain.RunRunning, Structured: true}
 	r.runs[request.RunID] = run

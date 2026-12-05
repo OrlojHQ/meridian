@@ -160,6 +160,18 @@ type Service struct {
 	// resumeFailed holds Runs whose harness reported it could not resume
 	// its session, until the session's end is synced.
 	resumeFailed map[domain.RunID]struct{}
+	// resumeAttempts holds Runs whose start sent KindResume, until the
+	// session is running or a missing runtime session falls back to a
+	// fresh one. A fresh start is not recorded, so that fallback happens
+	// once.
+	resumeAttempts map[domain.RunID]struct{}
+	// structuredStarts tracks StartStructured calls in this process. The
+	// generation changes when a call begins or ends so a status read can
+	// tell that the session may have been registered during the read.
+	// Entries are kept after the call returns; a restart drops them with
+	// the process.
+	structuredStartMu sync.Mutex
+	structuredStarts  map[domain.RunID]structuredStartTrack
 	// upgradeRecovered holds sessions interrupted upgrades stopped, for
 	// ResumeThreadsAfterUpgradeRecovery.
 	upgradeRecovered map[domain.CapsuleID]domain.ThreadID

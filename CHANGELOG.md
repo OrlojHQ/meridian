@@ -7,6 +7,15 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A Thread that is still starting is no longer marked failed when its
+  session has not been registered yet. Watching the Thread still moves it
+  on as soon as the session is running. An automatic resume after a
+  Capsule image upgrade, including one recovered after a restart, whose
+  runtime no longer has the session starts a fresh session instead of
+  leaving the Thread failed.
+
 ## [0.27.2] - 2026-12-04
 
 ### Fixed

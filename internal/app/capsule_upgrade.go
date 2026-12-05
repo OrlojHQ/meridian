@@ -934,6 +934,44 @@ func (s *Service) waitForCapsuleUpgrade(ctx context.Context, id domain.CapsuleID
 	}
 }
 
+// noteResumeAttempt records that run's start sent KindResume. A later
+// missing-session failure can fall back to a fresh session the same way a
+// harness resume-failure code does. The note is dropped once the session
+// is running, so a live session the runtime later loses is left failed.
+func (s *Service) noteResumeAttempt(run domain.RunID) {
+	s.upgradeMu.Lock()
+	defer s.upgradeMu.Unlock()
+	if s.resumeAttempts == nil {
+		s.resumeAttempts = make(map[domain.RunID]struct{})
+	}
+	s.resumeAttempts[run] = struct{}{}
+}
+
+// takeResumeAttempt reports whether run was a KindResume start and forgets it.
+func (s *Service) takeResumeAttempt(run domain.RunID) bool {
+	s.upgradeMu.Lock()
+	defer s.upgradeMu.Unlock()
+	_, ok := s.resumeAttempts[run]
+	delete(s.resumeAttempts, run)
+	return ok
+}
+
+// clearResumeAttempt forgets a KindResume note without acting on it.
+func (s *Service) clearResumeAttempt(run domain.RunID) {
+	s.upgradeMu.Lock()
+	delete(s.resumeAttempts, run)
+	s.upgradeMu.Unlock()
+}
+
+// clearResumeAttemptIfSettled forgets a KindResume note once the session
+// has left the start window. A resume that is still Starting keeps the
+// note so a runtime that never registered the session can fall back.
+func (s *Service) clearResumeAttemptIfSettled(run domain.RunID, state domain.RunState) {
+	if state == domain.RunRunning || state.Terminal() {
+		s.clearResumeAttempt(run)
+	}
+}
+
 // noteResumeFailure records that run's harness could not resume its
 // session. The adapter reports that error and the session end as separate
 // frames, which may reach separate syncs.
