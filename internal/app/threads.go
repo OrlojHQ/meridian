@@ -1363,6 +1363,9 @@ func (s *Service) ThreadBlocks(
 
 // ThreadBlocksTail returns the most recent limit messages of a Thread in
 // ascending sequence order in a single query + bounded decryption pass.
+// When earlier messages hold the latest models or commands report, that
+// block comes first, so the page still says which model, effort, and
+// commands the session runs (see pinSessionState).
 func (s *Service) ThreadBlocksTail(
 	ctx context.Context, id domain.ThreadID, limit int,
 ) (ThreadBlockPage, error) {
@@ -1386,7 +1389,11 @@ func (s *Service) ThreadBlocksTail(
 			return ThreadBlockPage{}, err
 		}
 	}
-	return s.readThreadBlocks(ctx, thread, 0, limit, true)
+	page, err := s.readThreadBlocks(ctx, thread, 0, limit, true)
+	if err != nil {
+		return ThreadBlockPage{}, err
+	}
+	return s.pinSessionState(ctx, thread, page)
 }
 
 func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
@@ -1692,6 +1699,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	}
 	if len(deltas) > 0 {
 		s.advanceThreadAttention(id, deltas)
+		s.noteSessionStateMessages(id, deltas)
 	}
 	if reportedModels != nil {
 		s.rememberThreadModelSet(id, finalMessageCount, reportedModels)
@@ -1802,13 +1810,7 @@ func (s *Service) readThreadBlocks(
 				transcripts.ZeroPlaintextBlocks(plaintext)
 				return ThreadBlockPage{}, domain.ErrTranscriptCorrupt
 			}
-			block := message.Blocks[index]
-			view := ThreadBlockView{
-				ID: block.ID, MessageID: message.ID, MessageSequence: message.Sequence,
-				Sequence: block.Sequence, Role: message.Role, MessageKind: message.Kind,
-				Kind: block.Kind, Content: payload.Content, Event: payload.Event,
-				Origin: payload.Origin, Attachments: payload.Attachments, CreatedAt: block.CreatedAt,
-			}
+			view := threadBlockView(message, index, payload)
 			if payload.Event != nil && payload.Event.Type == adapterproto.KindGap {
 				result.Gap = payload.Event
 			}
@@ -1818,6 +1820,17 @@ func (s *Service) readThreadBlocks(
 		result.NextCursor = message.Sequence
 	}
 	return result, nil
+}
+
+// threadBlockView is the API view of a decrypted transcript block.
+func threadBlockView(message domain.ThreadMessage, index int, payload persistedThreadBlock) ThreadBlockView {
+	block := message.Blocks[index]
+	return ThreadBlockView{
+		ID: block.ID, MessageID: message.ID, MessageSequence: message.Sequence,
+		Sequence: block.Sequence, Role: message.Role, MessageKind: message.Kind,
+		Kind: block.Kind, Content: payload.Content, Event: payload.Event,
+		Origin: payload.Origin, Attachments: payload.Attachments, CreatedAt: block.CreatedAt,
+	}
 }
 
 func (s *Service) RecoverThreads(ctx context.Context) error {

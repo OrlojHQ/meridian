@@ -7361,7 +7361,7 @@ export type ListThreadBlocksData = {
         after?: number;
         limit?: number;
         /**
-         * Return the most recent limit messages in ascending order in a single round-trip instead of paginating forward from after.
+         * Return the most recent limit messages in ascending order in a single round-trip instead of paginating forward from after. When earlier messages hold the latest models or commands report, that block comes first so the page still describes the live session.
          */
         tail?: boolean;
     };
