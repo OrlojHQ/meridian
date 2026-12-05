@@ -661,6 +661,11 @@ type Link struct {
 	FilesChanged      int    `json:"filesChanged,omitempty"`
 	Insertions        int    `json:"insertions,omitempty"`
 	Deletions         int    `json:"deletions,omitempty"`
+	// Archived marks a subagent Meridian stopped after it sat idle; its
+	// session has ended. CapsuleRemoved marks one whose Capsule is deleted.
+	// Neither needs a cancel.
+	Archived       bool `json:"archived,omitempty"`
+	CapsuleRemoved bool `json:"capsuleRemoved,omitempty"`
 }
 
 // Explicit report statuses. Turn-end reports use turn_ended instead.

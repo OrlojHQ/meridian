@@ -147,7 +147,8 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"the subagent opened). A subagent that reported is "+
 			"idle, not gone: it keeps its Capsule and context. When you or the operator want changes "+
 			"or a CI fix on that PR, use "+v.call("send")+" so the subagent updates its branch instead of "+
-			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need.",
+			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need. A link marked "+
+			"`archived` or `capsuleRemoved` was already stopped by Meridian after sitting idle; do not cancel it.",
 		"- For standalone code tasks, let the subagent push its own branch and open its own pull request "+
 			"directly when GitHub access is available. Tell the subagent explicitly when NOT to open a PR "+
 			"(for example, when the operator asks to hold off on a PR or when multiple subagents' changes "+

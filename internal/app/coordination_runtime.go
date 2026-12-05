@@ -510,6 +510,17 @@ func (s *Service) stopClosedChild(ctx context.Context, link domain.ThreadLink) {
 		return
 	}
 	capsule, err := s.GetCapsule(ctx, link.ChildCapsuleID)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && capsuleRemoved(capsule)) {
+		// An archived subagent's Capsule may already be gone; nothing is
+		// left to stop.
+		s.coordMu.Lock()
+		if s.coordStopped == nil {
+			s.coordStopped = make(map[domain.ThreadLinkID]bool)
+		}
+		s.coordStopped[link.ID] = true
+		s.coordMu.Unlock()
+		return
+	}
 	if err != nil {
 		return
 	}
