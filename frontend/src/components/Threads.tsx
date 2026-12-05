@@ -68,20 +68,37 @@ const streamProblems: Partial<Record<ThreadStreamStatus, { label: string; title:
   },
 };
 
+// The latest of these reports describes the live session, not a point in the
+// conversation: the composer's model and effort picker and its slash commands
+// come from them. A harness sends each again only when it changes, so the
+// bound keeps the latest of each, as the daemon's tail replay does.
+const SESSION_STATE_EVENTS = new Set(["models", "commands"]);
+
 export function mergeThreadBlocks(
   current: ThreadBlock[],
   incoming: ThreadBlock[],
 ): ThreadBlock[] {
   const byId = new Map(current.map((block) => [block.id, block]));
   incoming.forEach((block) => byId.set(block.id, block));
-  return [...byId.values()]
-    .sort(
-      (left, right) =>
-        left.messageSequence - right.messageSequence ||
-        left.sequence - right.sequence ||
-        left.id.localeCompare(right.id),
-    )
-    .slice(-MAX_BLOCKS);
+  const sorted = [...byId.values()].sort(
+    (left, right) =>
+      left.messageSequence - right.messageSequence ||
+      left.sequence - right.sequence ||
+      left.id.localeCompare(right.id),
+  );
+  if (sorted.length <= MAX_BLOCKS) return sorted;
+  const kept = sorted.slice(-MAX_BLOCKS);
+  const latest = new Map<string, ThreadBlock>();
+  for (const block of sorted) {
+    const type = block.event?.type;
+    if (type && SESSION_STATE_EVENTS.has(type)) latest.set(type, block);
+  }
+  const keptIds = new Set(kept.map((block) => block.id));
+  const pinned = sorted.filter(
+    (block) =>
+      !keptIds.has(block.id) && block.event && latest.get(block.event.type) === block,
+  );
+  return pinned.length === 0 ? kept : [...pinned, ...kept];
 }
 
 function threadStatus(thread: Thread): Pick<CapsuleSession, "group" | "label"> {

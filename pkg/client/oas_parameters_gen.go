@@ -592,7 +592,8 @@ type ListThreadBlocksParams struct {
 	After    OptInt64 `json:",omitempty,omitzero"`
 	Limit    OptInt   `json:",omitempty,omitzero"`
 	// Return the most recent limit messages in ascending order in a single round-trip instead of
-	// paginating forward from after.
+	// paginating forward from after. When earlier messages hold the latest models or commands report, that
+	// block comes first so the page still describes the live session.
 	Tail OptBool `json:",omitempty,omitzero"`
 }
 
