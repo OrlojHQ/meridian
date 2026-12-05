@@ -7,6 +7,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-05
+
 ### Fixed
 
 - A subagent whose turn ends without a report, for example after
@@ -15,10 +17,30 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   received a progress line such as "starting static analysis" as the
   subagent's report and had to send it back to work. The subagent brief now
   also says that ending a turn stops it and to run long commands in the
-  foreground.
+  foreground
+  ([#353](https://github.com/OrlojHQ/meridian/pull/353)).
 - Leads keep subagents on their own harness unless you ask for another or
   the task needs that harness's own tooling, and say so when they pick a
-  different one.
+  different one
+  ([#353](https://github.com/OrlojHQ/meridian/pull/353)).
+- On a long Thread, the model and reasoning effort controls disappeared
+  after a reload or wake and stayed gone while the model was unchanged.
+  The harness reports them once, and only the newest part of a long
+  transcript was kept, so that report dropped out. Reloading or waking
+  the Thread still shows the latest model list, reasoning effort, and
+  commands
+  ([#354](https://github.com/OrlojHQ/meridian/pull/354)).
+- A lead that cancels a subagent is no longer woken with a report about
+  that cancel, which repeated the subagent's last message. A report the
+  lead had not read is still delivered. Stopping and removing a subagent
+  yourself still tells the lead. A subagent Meridian already stopped
+  after it sat idle, including one whose Capsule was removed, is marked
+  that way, and the lead is told not to cancel it
+  ([#355](https://github.com/OrlojHQ/meridian/pull/355)).
+- New workers set to **Match** the lead's model could miss that model
+  when the model list and the worker setup were saved out of order. The
+  later save now wins, so those workers keep the lead's model
+  ([#355](https://github.com/OrlojHQ/meridian/pull/355)).
 
 ## [0.27.3] - 2026-12-04
 
@@ -2734,7 +2756,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...v0.28.0
 [0.27.3]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...v0.27.3
 [0.27.2]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...v0.27.2
 [0.27.1]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...v0.27.1
