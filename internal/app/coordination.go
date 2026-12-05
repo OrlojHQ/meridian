@@ -460,6 +460,28 @@ func (s *Service) closeLinkTx(
 		link.ResourceVersion, []byte(`{"reason":"`+string(reason)+`"}`))
 }
 
+// closeLinkQuietlyTx closes a link the lead itself closed. It records no
+// report, so the lead is not woken to hear about its own request; the
+// request's response already carries the closed link. A report the lead has
+// not read yet keeps its status and is still delivered.
+func (s *Service) closeLinkQuietlyTx(
+	ctx context.Context,
+	tx ports.Transaction,
+	link domain.ThreadLink,
+	reason domain.LinkCloseReason,
+	now time.Time,
+) error {
+	previous := link.ResourceVersion
+	link.State, link.CloseReason = domain.LinkClosed, reason
+	link.UpdatedAt = now
+	link.ResourceVersion++
+	if err := tx.UpdateThreadLink(ctx, link, previous); err != nil {
+		return err
+	}
+	return s.appendEvent(ctx, tx, "thread_link", string(link.ID), "thread_link.closed",
+		link.ResourceVersion, []byte(`{"reason":"`+string(reason)+`"}`))
+}
+
 // coordinationAuthority resolves what the Capsule's active Thread may do.
 // Only grant roots hold authority while depth is limited to one.
 func (s *Service) coordinationAuthority(
@@ -1320,8 +1342,7 @@ func (s *Service) coordCancel(
 				}
 			}
 			if current.State == domain.LinkActive || current.State == domain.LinkPendingApproval {
-				if err := s.closeLinkTx(ctx, tx, current, domain.LinkCancelled,
-					domain.ReportFailed, domain.ReportCancelled, 0, now); err != nil {
+				if err := s.closeLinkQuietlyTx(ctx, tx, current, domain.LinkCancelled, now); err != nil {
 					return err
 				}
 			}
@@ -1412,7 +1433,13 @@ func (s *Service) linkView(ctx context.Context, link domain.ThreadLink) coordpro
 		LastReportStatus: string(link.LastReportStatus), MessagesForwarded: link.MessagesForwarded,
 		Head: link.Head, BaseCommit: link.BaseCommit, FilesChanged: link.FilesChanged,
 		Insertions: link.Insertions, Deletions: link.Deletions,
+		Archived: !link.ArchivedAt.IsZero(),
 	}
+	_ = s.store.View(ctx, func(reader ports.Reader) error {
+		capsule, err := reader.GetCapsule(ctx, link.ChildCapsuleID)
+		view.CapsuleRemoved = errors.Is(err, domain.ErrNotFound) || (err == nil && capsuleRemoved(capsule))
+		return nil
+	})
 	view.Phase = s.linkPhase(ctx, link)
 	return view
 }
@@ -1631,8 +1658,9 @@ func (s *Service) configureCoordinationMailbox(ctx context.Context, capsuleID do
 	if grant.RootCapsuleID != capsule.ID {
 		role = domain.CapsuleSub
 	}
-	config := s.buildCoordinationConfig(ctx, grant, role, threadID)
-	_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, config)
+	_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+		return s.buildCoordinationConfig(ctx, grant, role, threadID)
+	})
 }
 
 // lastAssistantMessage returns the sequence of the newest assistant response

@@ -244,7 +244,9 @@ func (s *Service) afterGrantEnded(ctx context.Context, grant domain.Coordination
 	})
 	for _, capsule := range capsules {
 		if capsule.State == domain.CapsuleReady && capsule.ProviderResourceID != "" {
-			_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, coordproto.Config{})
+			_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+				return coordproto.Config{}
+			})
 		}
 	}
 	s.sweepClosedChildren(ctx, grant)
@@ -510,6 +512,17 @@ func (s *Service) stopClosedChild(ctx context.Context, link domain.ThreadLink) {
 		return
 	}
 	capsule, err := s.GetCapsule(ctx, link.ChildCapsuleID)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && capsuleRemoved(capsule)) {
+		// An archived subagent's Capsule may already be gone; nothing is
+		// left to stop.
+		s.coordMu.Lock()
+		if s.coordStopped == nil {
+			s.coordStopped = make(map[domain.ThreadLinkID]bool)
+		}
+		s.coordStopped[link.ID] = true
+		s.coordMu.Unlock()
+		return
+	}
 	if err != nil {
 		return
 	}
@@ -1039,8 +1052,9 @@ func (s *Service) runCoordinationPoller(ctx context.Context, grantID domain.Coor
 					}
 				}
 			}
-			if err := s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID,
-				s.buildCoordinationConfig(ctx, grant, role, threadID)); err != nil {
+			if err := s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+				return s.buildCoordinationConfig(ctx, grant, role, threadID)
+			}); err != nil {
 				epoch = ""
 				continue
 			}
