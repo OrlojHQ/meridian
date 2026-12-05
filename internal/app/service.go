@@ -126,6 +126,7 @@ type Service struct {
 	models                map[domain.ThreadID]ThreadModelSummary
 	modelSets             map[domain.ThreadID]cachedModelSet
 	modelFingerprints     map[domain.ThreadID]string // dedupes lead mailbox refreshes
+	sessionState          sessionStateIndex
 	activityMu            sync.Mutex
 	activityTouched       map[domain.CapsuleID]capsuleActivityTouch
 	childGitMu            sync.Mutex

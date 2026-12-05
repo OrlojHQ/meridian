@@ -21,6 +21,7 @@ import {
   sanitizeThreadText,
 } from "../components/Threads";
 import { MAX_FAILURE_TEXT } from "../components/threadChat";
+import { latestThreadModels } from "../components/threadModels";
 import { transcript } from "./threadFixtures";
 
 const project: Project = {
@@ -1320,6 +1321,61 @@ it("deduplicates and bounds the React Query transcript representation", () => {
   const merged = mergeThreadBlocks([first], [first, ...many]);
   expect(merged).toHaveLength(400);
   expect(new Set(merged.map((item) => item.id)).size).toBe(400);
+});
+
+it("keeps the latest models and commands reports past the transcript bound", () => {
+  // A harness reports its models once when the session starts and again only
+  // when they change, so a long session pushed the report out of the bound
+  // and the composer lost its model and effort picker for good.
+  const report = (id: string, sequence: number, current: string): ThreadBlock => ({
+    ...block(id, `m-${id}`, sequence, "", "models"),
+    role: "system",
+    messageKind: "status",
+    kind: "json",
+    event: {
+      type: "models",
+      models: {
+        current,
+        options: [
+          { id: "sonnet", label: "Sonnet" },
+          { id: "opus", label: "Opus" },
+        ],
+        effort: {
+          current: "high",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+      },
+    },
+  });
+  const older = report("models-old", 1, "sonnet");
+  const newer = report("models-new", 2, "opus");
+  const commands = block("commands", "m-commands", 3, "", "commands");
+  const turns = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      block(`turn-${from + index}`, `m-turn-${from + index}`, from + index, "x"),
+    );
+
+  let merged = mergeThreadBlocks([], [older, newer, commands, ...turns(4, 450)]);
+  expect(merged).toHaveLength(402);
+  expect(merged.slice(0, 2).map((item) => item.id)).toEqual(["models-new", "commands"]);
+  expect(latestThreadModels(merged)?.currentLabel).toBe("Opus");
+  expect(latestThreadModels(merged)?.effort?.currentLabel).toBe("High");
+
+  // Streaming more blocks keeps them pinned without repeating them.
+  merged = mergeThreadBlocks(merged, turns(454, 50));
+  expect(merged).toHaveLength(402);
+  expect(merged.slice(0, 2).map((item) => item.id)).toEqual(["models-new", "commands"]);
+  expect(new Set(merged.map((item) => item.id)).size).toBe(402);
+
+  // A report inside the bound needs no pin.
+  merged = mergeThreadBlocks(merged, [report("models-latest", 600, "sonnet")]);
+  expect(merged.filter((item) => item.event?.type === "models").map((item) => item.id)).toEqual([
+    "models-latest",
+  ]);
+  expect(latestThreadModels(merged)?.currentLabel).toBe("Sonnet");
 });
 
 it("removes terminal control characters while preserving safe text layout", () => {
