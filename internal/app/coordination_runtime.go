@@ -336,8 +336,75 @@ func (s *Service) scanLinkReport(ctx context.Context, link domain.ThreadLink) {
 		return
 	}
 	if newer {
+		if s.nudgeSubagent(ctx, link) {
+			return
+		}
 		s.recordLinkReport(ctx, link, false, "", domain.ReportTurnEnded, "", lastAssistant)
 	}
+}
+
+// subagentNudge is the fixed reminder Meridian sends a subagent whose turn
+// ended without an explicit report. It names both coordination vocabularies
+// because the daemon does not know which one the subagent's harness uses.
+const subagentNudge = "Meridian: your turn ended without a report, so the lead has not heard from you. " +
+	"Nothing wakes you while background work runs, and nobody else will reply here. " +
+	"If your task is not finished, carry on now and run long commands in the foreground. " +
+	"When it is finished, or you need a decision, call the report tool (`meridian_report`, or " +
+	"`meridian-coord report` from a shell) with status done, blocked, or failed. If you were " +
+	"answering the operator, report that answer. Do not end your turn again without reporting."
+
+// nudgeSubagent sends subagentNudge when a subagent's turn ends with a new
+// assistant message and no explicit report, at most once per prompt that
+// reached it (the task, a lead send, a PR wake, or an operator message). It
+// reports whether the nudge went out now; the caller then holds the turn-end
+// report until the subagent's next turn ends. A failed send, or a nudge
+// already sent for this prompt, falls back to the turn-end report. The nudge
+// is a system status, like a Check rework prompt, so it is not a user prompt:
+// the next idle turn still finds this prompt's nudge and reports. Only the
+// link, the message sequence and the idempotency record are read; no
+// transcript content is.
+func (s *Service) nudgeSubagent(ctx context.Context, link domain.ThreadLink) bool {
+	var prompt int64
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		prompt, err = reader.LatestThreadPromptSequence(ctx, link.ChildThreadID)
+		return err
+	}); err != nil || prompt < 1 {
+		return false
+	}
+	const operation = "coordination-nudge"
+	key := "coord-nudge-" + string(link.ID) + "-" + strconv.FormatInt(prompt, 10)
+	scope := "thread:" + string(link.ChildThreadID) + ":" + operation
+	sent := true
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		_, ok, err := getReplay[threadOutcome](ctx, reader, scope, key)
+		sent = ok
+		return err
+	}); err != nil || sent {
+		return false
+	}
+	frame := func(messageID domain.ThreadMessageID, thread domain.Thread, saved persistedThreadBlock) adapterproto.Frame {
+		return adapterproto.Frame{
+			Protocol: adapterproto.Version, Type: adapterproto.KindUserMessage,
+			ID: string(messageID), SessionID: string(thread.ID), Role: adapterproto.RoleUser,
+			Content: saved.Content,
+		}
+	}
+	_, err := s.appendAndSendHook(ctx, link.ChildThreadID, 0, key, operation,
+		domain.ThreadRoleSystem, domain.ThreadMessageStatus, domain.ThreadBlockText,
+		persistedThreadBlock{Content: subagentNudge}, frame,
+		func(tx ports.Transaction, _ domain.Thread, _ domain.ThreadMessageID, _ time.Time) error {
+			current, err := tx.GetThreadLink(ctx, link.ID)
+			if err != nil {
+				return err
+			}
+			if current.State != domain.LinkActive || !current.ArchivedAt.IsZero() ||
+				current.ResourceVersion != link.ResourceVersion {
+				return errCoordinationRejected
+			}
+			return nil
+		})
+	return err == nil
 }
 
 // explicitReportCoversTurn reports whether the subagent's explicit report

@@ -7,6 +7,19 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A subagent whose turn ends without a report, for example after
+  announcing its next step or starting a background command, is reminded
+  once to carry on or report before the lead hears from it. Before, the lead
+  received a progress line such as "starting static analysis" as the
+  subagent's report and had to send it back to work. The subagent brief now
+  also says that ending a turn stops it and to run long commands in the
+  foreground.
+- Leads keep subagents on their own harness unless you ask for another or
+  the task needs that harness's own tooling, and say so when they pick a
+  different one.
+
 ## [0.27.3] - 2026-12-04
 
 ### Fixed

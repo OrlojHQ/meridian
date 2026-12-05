@@ -122,9 +122,13 @@ reviewer subagent for large diffs; keep running notes in
 `$HOME/.meridian/notes/`; and attach the notes a subagent needs to a spawn
 with `contextFiles` (`--context-file`) instead of retyping them. It also
 says to ask for a subagent's result in its report, not in its final
-response. The subagent brief says to finish with `report` and, since the
-report is its answer, to end with one short line at most instead of
-repeating it. The brief is trusted adapter text, never repository
+response, and to keep the default harness unless the operator asks for
+another or the task needs that harness's own tooling. The subagent brief
+says that ending a turn stops it until the lead writes, so it keeps working,
+runs long commands in the foreground, and finishes with `report`; since the
+report is its answer, it ends with one short line at most instead of
+repeating it. A subagent whose turn ends without a report gets one fixed
+nudge from meridiand per prompt before the turn is reported (ADR 0029). The brief is trusted adapter text, never repository
 content, and grants nothing; the mailbox still enforces the grant.
 
 The browser shows a subagent's report in its own thread by reading the

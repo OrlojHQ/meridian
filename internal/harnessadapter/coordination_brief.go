@@ -122,8 +122,11 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"last message: the report is what reaches you.",
 		"- Give each subagent a short descriptive name. Both " + v.harnessFlag() + " and " +
 			v.modelFlag() + " are optional: omit them to use the current worker default, or pass " +
-			"an explicit choice when a task fits a faster/cheaper model, a stronger model, or another " +
-			"harness, or when the operator asks for one. Invalid values return an error instead of " +
+			"an explicit model when the operator asks for one or a task fits a faster/cheaper or a " +
+			"stronger model. Keep the " +
+			"default harness unless the operator asks for another or the task needs that harness's " +
+			"own tooling (for example, investigating that harness itself); when you pick one, tell " +
+			"the operator which and why. Invalid values return an error instead of " +
 			"falling back silently. Use " + v.call("whoami") +
 			" anytime to check your live worker default, allowed harnesses, any Project harnesses " +
 			"not enabled on this grant, known models, and limits.",
@@ -245,6 +248,10 @@ func subagentBrief(v coordinationVocabulary) string {
 		"",
 		"- Work autonomously. Make reasonable decisions yourself and ask the operator only " +
 			"when you are truly blocked.",
+		"- Ending your turn stops you: nobody replies to progress messages, and nothing wakes " +
+			"you when background work finishes. Keep working until you call " + v.call("report") +
+			". Do not end a turn to announce your next step, and run long commands in the " +
+			"foreground rather than as background jobs you wait on.",
 		"- For code changes (unless your task tells you not to open a PR yet): work on a " +
 			"dedicated branch, commit your changes, push to origin, and open a pull request " +
 			"with `gh pr create` when GitHub access is available. Include the PR URL in your " +

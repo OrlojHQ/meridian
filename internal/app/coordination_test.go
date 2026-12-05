@@ -52,6 +52,10 @@ type coordRuntime struct {
 	structuredErrs map[domain.RunID]error
 	// configures counts ConfigureCoordination pushes.
 	configures int
+	// keepQuietOnNudge stops runs from answering Meridian's no-report
+	// nudge. By default a run answers it by repeating its last reply and
+	// ending the turn again, as a subagent that has nothing more to do.
+	keepQuietOnNudge bool
 }
 
 func newCoordRuntime() *coordRuntime {
@@ -139,7 +143,36 @@ func (r *coordRuntime) SendStructured(_ context.Context, request ports.RuntimeSt
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sent[request.RunID] = append(r.sent[request.RunID], request.Frame)
+	if request.Frame.Content == app.SubagentNudgeForTest && !r.keepQuietOnNudge {
+		r.repeatLastReply(request.RunID)
+	}
 	return nil
+}
+
+// repeatLastReply ends another turn with the run's last assistant reply.
+// The caller holds r.mu.
+func (r *coordRuntime) repeatLastReply(run domain.RunID) {
+	var last adapterproto.Frame
+	for _, event := range r.events[run] {
+		if event.Frame.Type == adapterproto.KindAssistantMessage {
+			last = event.Frame
+		}
+	}
+	if last.MessageID == "" {
+		return
+	}
+	next := uint64(len(r.events[run]) + 1)
+	id := last.MessageID + "-after-nudge"
+	r.events[run] = append(r.events[run],
+		ports.RuntimeStructuredEvent{Sequence: next, Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version, Type: adapterproto.KindAssistantMessage,
+			Role: adapterproto.RoleAssistant, MessageID: id, Content: last.Content,
+		}},
+		ports.RuntimeStructuredEvent{Sequence: next + 1, Frame: adapterproto.Frame{
+			Protocol: adapterproto.Version, Type: adapterproto.KindStatus, Status: adapterproto.StatusIdle,
+			ResumeState: `{"turn":"` + id + `"}`,
+		}},
+	)
 }
 
 func (r *coordRuntime) StructuredEvents(_ context.Context, _ string, id domain.RunID, after uint64) (ports.RuntimeStructuredEvents, error) {
@@ -585,7 +618,7 @@ func TestLeadSpawnsWaitsAndReceivesChildReport(t *testing.T) {
 		waited <- tool(t, mailbox, coordproto.Request{Type: coordproto.KindWait, Links: []string{string(linkID)}, All: true, TimeoutSeconds: 10})
 	}()
 	f.runtime.finishTurn(childThread.CurrentRunID, "child-answer", "child found the answer")
-	f.service.CoordinationTick(asSystem(f.ctx))
+	f.endSubagentTurn()
 	response := <-waited
 	if !response.OK || len(response.Reports) != 1 || response.Reports[0].Summary != "child found the answer" ||
 		response.Reports[0].Status != string(domain.ReportTurnEnded) {
@@ -693,7 +726,7 @@ func TestWakeSkipsReportsTheLeadReadBeforeThePollerSawThem(t *testing.T) {
 	childThread, _ := f.service.GetThread(f.ctx, link.ChildThreadID)
 	f.runtime.stallBackgroundPoller()
 	f.runtime.finishTurn(childThread.CurrentRunID, "child-1", "done")
-	f.service.CoordinationTick(asSystem(f.ctx))
+	f.endSubagentTurn()
 	read := tool(t, mailbox, coordproto.Request{Type: coordproto.KindWait, Links: []string{spawned.Link.ID}, TimeoutSeconds: 5})
 	if !read.OK || len(read.Reports) != 1 {
 		t.Fatalf("wait = %+v", read)
