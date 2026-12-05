@@ -78,6 +78,8 @@ export function NewProjectDialog({
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [repoQuery, setRepoQuery] = useState("");
   const [repoFocus, setRepoFocus] = useState(false);
+  // The blur delay lets a suggestion click land before the list closes.
+  const repoBlurTimer = useRef<number | undefined>(undefined);
   const [useToken, setUseToken] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [privateRepo, setPrivateRepo] = useState(false);
@@ -168,6 +170,8 @@ export function NewProjectDialog({
     setRequiredIsolation("");
   }, [open]);
 
+  useEffect(() => () => window.clearTimeout(repoBlurTimer.current), []);
+
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => setRepoQuery(repositoryUrl.trim()), 200);
@@ -234,8 +238,14 @@ export function NewProjectDialog({
             disabled={mutation.isPending}
             placeholder={githubConnected ? "Search repositories or paste a URL" : "owner/repo or https://github.com/org/repository"}
             autoComplete="off"
-            onFocus={() => setRepoFocus(true)}
-            onBlur={() => window.setTimeout(() => setRepoFocus(false), 150)}
+            onFocus={() => {
+              window.clearTimeout(repoBlurTimer.current);
+              setRepoFocus(true);
+            }}
+            onBlur={() => {
+              window.clearTimeout(repoBlurTimer.current);
+              repoBlurTimer.current = window.setTimeout(() => setRepoFocus(false), 150);
+            }}
             onChange={(event) => {
               const next = event.target.value;
               setRepositoryUrl(next);
