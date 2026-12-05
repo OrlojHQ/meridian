@@ -976,6 +976,27 @@ input.capsule-title-input:focus-visible {
   color: var(--warning);
 }
 
+/* One card per GitHub App (ADR 0074), then the form that adds an App for
+   another account. A rule separates each from what comes before it. */
+.github-app-card,
+.github-app-add {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.github-app-card + .github-app-card,
+.github-app-add {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+
+.github-app-card h4,
+.github-app-add h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
 .account-settings [role="alert"]:not(.error-state) {
   color: var(--danger);
   font-size: var(--text-sm);

@@ -87,9 +87,9 @@ export function NewProjectDialog({
   const [requiredIsolation, setRequiredIsolation] = useState<IsolationClass | "">("");
   const connection = useQuery({ ...githubConnectionQuery, enabled: open, retry: false });
   const githubConnected = connection.data?.status === "active";
-  const githubApp = useQuery({ ...queries.githubApp(), enabled: open, retry: false });
+  const githubApps = useQuery({ ...queries.githubApps(), enabled: open, retry: false });
   const githubAppReady = Boolean(
-    githubApp.data?.configured && githubApp.data.installations.some((item) => !item.suspended),
+    githubApps.data?.apps.some((app) => app.installations.some((item) => !item.suspended)),
   );
   const repos = useQuery({
     queryKey: ["github-repos", repoQuery],
@@ -288,7 +288,7 @@ export function NewProjectDialog({
         )}
         {!githubConnected && githubAppReady && github && !useToken && (
           <p className="field-hint">
-            Private repositories covered by your GitHub App work automatically.{" "}
+            Private repositories covered by a GitHub App on this Station work automatically.{" "}
             <button type="button" className="text-button" onClick={() => setShowConnect((value) => !value)}>
               Connect GitHub
             </button>{" "}

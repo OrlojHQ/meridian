@@ -61,9 +61,12 @@ type Reader interface {
 	// GetGitHubConnection returns the owner's GitHub login, or
 	// domain.ErrNotFound when they have not connected one (ADR 0051).
 	GetGitHubConnection(context.Context, domain.UserID) (domain.GitHubConnection, error)
-	// GetGitHubApp returns the Station's GitHub App, or domain.ErrNotFound
-	// when none is stored (ADR 0061). The ciphertext is the sealed key.
-	GetGitHubApp(context.Context) (domain.GitHubApp, error)
+	// ListGitHubApps returns the Station's GitHub Apps, oldest first
+	// (ADR 0061, ADR 0074). Each ciphertext is that App's sealed key.
+	ListGitHubApps(context.Context) ([]domain.GitHubApp, error)
+	// GetGitHubApp returns one stored App by row id, or domain.ErrNotFound.
+	GetGitHubApp(context.Context, string) (domain.GitHubApp, error)
+	// ListGitHubAppInstallations returns every App's installations.
 	ListGitHubAppInstallations(context.Context) ([]domain.GitHubAppInstallation, error)
 	// ListRepositoryAccessFailures returns owner's Capsules that are Failed
 	// because a clone could not read the repository.
@@ -248,13 +251,15 @@ type Transaction interface {
 	// DeleteGitHubConnection removes the owner's connection and its envelope.
 	// A missing row is domain.ErrNotFound.
 	DeleteGitHubConnection(context.Context, domain.UserID) error
-	// PutGitHubApp inserts the Station App at version 1 or replaces it when
-	// the stored version is one less. A mismatch is domain.ErrConflict.
+	// PutGitHubApp inserts an App at version 1 or replaces the row with the
+	// same id when the stored version is one less. A mismatch, or a second
+	// App for the same owner login, is domain.ErrConflict.
 	PutGitHubApp(context.Context, domain.GitHubApp) error
-	// DeleteGitHubApp removes the App and its installations when the stored
+	// DeleteGitHubApp removes one App and its installations when the stored
 	// version matches. A mismatch is domain.ErrConflict.
-	DeleteGitHubApp(context.Context, domain.ResourceVersion) error
-	ReplaceGitHubAppInstallations(context.Context, []domain.GitHubAppInstallation) error
+	DeleteGitHubApp(context.Context, string, domain.ResourceVersion) error
+	// ReplaceGitHubAppInstallations replaces the installations of one App.
+	ReplaceGitHubAppInstallations(context.Context, string, []domain.GitHubAppInstallation) error
 	InsertCapsule(context.Context, domain.Capsule) error
 	UpdateCapsule(context.Context, domain.Capsule, domain.ResourceVersion) error
 	TouchCapsuleActivity(context.Context, domain.CapsuleID, time.Time) error

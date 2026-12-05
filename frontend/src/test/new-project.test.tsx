@@ -52,13 +52,7 @@ describe("NewProjectDialog", () => {
 
   function disconnected() {
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: true });
-    vi.spyOn(api, "githubApp").mockResolvedValue({
-      configured: false,
-      canManage: true,
-      resourceVersion: 0,
-      webhook: false,
-      installations: [],
-    });
+    vi.spyOn(api, "githubApps").mockResolvedValue({ canManage: true, limit: 10, apps: [] });
   }
 
   it("preselects the first installation pack", async () => {
@@ -353,17 +347,25 @@ describe("NewProjectDialog", () => {
 
   it("explains that private repositories covered by the GitHub App work automatically", async () => {
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
-    vi.spyOn(api, "githubApp").mockResolvedValue({
-      configured: true,
+    vi.spyOn(api, "githubApps").mockResolvedValue({
       canManage: true,
-      resourceVersion: 2,
-      slug: "meridian",
-      name: "Meridian",
-      ownerLogin: "octocat",
-      webhook: false,
-      installUrl: "https://github.com/apps/meridian/installations/new",
-      installations: [
-        { id: 5, accountLogin: "octocat", accountType: "User", repositorySelection: "all", suspended: false },
+      limit: 10,
+      apps: [
+        {
+          id: "station",
+          resourceVersion: 2,
+          appId: 7,
+          slug: "meridian",
+          name: "Meridian",
+          htmlUrl: "https://github.com/apps/meridian",
+          ownerLogin: "octocat",
+          ownerType: "User",
+          webhook: false,
+          installUrl: "https://github.com/apps/meridian/installations/new",
+          installations: [
+            { id: 5, accountLogin: "octocat", accountType: "User", repositorySelection: "all", suspended: false },
+          ],
+        },
       ],
     });
     const user = userEvent.setup();
@@ -371,7 +373,7 @@ describe("NewProjectDialog", () => {
 
     await user.type(screen.getByLabelText(/^Repository/), "https://github.com/octocat/private-repo");
     expect(
-      await screen.findByText(/Private repositories covered by your GitHub App work automatically/),
+      await screen.findByText(/Private repositories covered by a GitHub App on this Station work automatically/),
     ).toBeInTheDocument();
   });
 });
