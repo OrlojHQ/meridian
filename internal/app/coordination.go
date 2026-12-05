@@ -1658,8 +1658,9 @@ func (s *Service) configureCoordinationMailbox(ctx context.Context, capsuleID do
 	if grant.RootCapsuleID != capsule.ID {
 		role = domain.CapsuleSub
 	}
-	config := s.buildCoordinationConfig(ctx, grant, role, threadID)
-	_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, config)
+	_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+		return s.buildCoordinationConfig(ctx, grant, role, threadID)
+	})
 }
 
 // lastAssistantMessage returns the sequence of the newest assistant response

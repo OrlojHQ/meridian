@@ -244,7 +244,9 @@ func (s *Service) afterGrantEnded(ctx context.Context, grant domain.Coordination
 	})
 	for _, capsule := range capsules {
 		if capsule.State == domain.CapsuleReady && capsule.ProviderResourceID != "" {
-			_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, coordproto.Config{})
+			_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+				return coordproto.Config{}
+			})
 		}
 	}
 	s.sweepClosedChildren(ctx, grant)
@@ -1050,8 +1052,9 @@ func (s *Service) runCoordinationPoller(ctx context.Context, grantID domain.Coor
 					}
 				}
 			}
-			if err := s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID,
-				s.buildCoordinationConfig(ctx, grant, role, threadID)); err != nil {
+			if err := s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+				return s.buildCoordinationConfig(ctx, grant, role, threadID)
+			}); err != nil {
 				epoch = ""
 				continue
 			}

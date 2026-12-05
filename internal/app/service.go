@@ -149,6 +149,9 @@ type Service struct {
 	// still stopping; the coordination tick deletes their Capsule once it
 	// has. A restart forgets it, and the cancelled link is paused instead.
 	coordRemoving map[domain.ThreadLinkID]bool
+	// coordConfigLocks serialize building and pushing one mailbox's config,
+	// striped by provider resource so the set stays bounded.
+	coordConfigLocks [coordConfigStripes]sync.Mutex
 
 	// Image upgrades (ADR 0064).
 	imageUpgrader  ports.ImageUpgrader

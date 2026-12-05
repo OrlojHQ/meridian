@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -335,6 +336,21 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 	return brief
 }
 
+const coordConfigStripes = 64
+
+// configureMailbox builds and pushes one mailbox's configuration under that
+// mailbox's lock. Building reads stored state, so without the lock a push
+// built before a model report could land after the push built from it and
+// leave the mailbox with stale worker defaults.
+func (s *Service) configureMailbox(ctx context.Context, providerID string, build func() coordproto.Config) error {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(providerID))
+	lock := &s.coordConfigLocks[hash.Sum32()%coordConfigStripes]
+	lock.Lock()
+	defer lock.Unlock()
+	return s.coordination.ConfigureCoordination(ctx, providerID, build())
+}
+
 // refreshLeadMailboxForModels re-pushes the lead's mailbox configuration when
 // the lead reports a new model set (so Match mode and availableModels stay
 // current mid-session).
@@ -358,8 +374,9 @@ func (s *Service) refreshLeadMailboxForModels(ctx context.Context, threadID doma
 	if capsule.State != domain.CapsuleReady || capsule.ProviderResourceID == "" {
 		return
 	}
-	config := s.buildCoordinationConfig(ctx, grant, domain.CapsuleMain, threadID)
-	_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, config)
+	_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+		return s.buildCoordinationConfig(ctx, grant, domain.CapsuleMain, threadID)
+	})
 }
 
 // advanceSubagentModel drives strict pre-prompt model selection for a newly
