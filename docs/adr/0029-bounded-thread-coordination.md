@@ -620,3 +620,38 @@ grant does not enable, so a lead can ask the operator to allow one instead
 of treating the grant's list as the whole Project. That list grants
 nothing: a spawn still has to name a harness the grant allows, and the
 grant still cannot name a harness the Project does not allow.
+
+## Amendment: a turn without a report is nudged once
+
+Subagents ended turns mid-task: they announced a next step, or started a
+background command and waited to be woken, and stopped. Nothing wakes a
+subagent when background work finishes, so the turn-end report carried a
+progress line like "starting static analysis", and the lead had to notice and
+send the subagent back to work.
+
+- **Nudge.** When a subagent's turn ends with a new assistant message and no
+  explicit `report` covers it, the daemon first sends the subagent one fixed
+  reminder: carry on in the foreground, or call `report`. The turn-end report
+  waits for the subagent's next turn. If that turn ends without a report too,
+  it becomes the `turn_ended` report as before, and no second nudge is sent.
+  An explicit report after the nudge is the only report.
+- **Once per prompt.** A nudge is keyed to the latest user prompt the
+  subagent received (the task, a lead `send`, a pull request wake, or an
+  operator message), so each such prompt earns at most one. The decision
+  reads the link, message sequences, and the nudge's idempotency record; no
+  transcript content is read.
+- **Trusted daemon text.** The nudge is fixed text from the daemon, stored as
+  a system status like a Check rework prompt rather than a user prompt, so it
+  is never shown as operator input and does not count against the link's
+  message limit. It carries no lead or repository content, and names both
+  the MCP and the `meridian-coord` spelling of `report` because the daemon
+  does not know which one the subagent's harness uses.
+- **No nudge** when the subagent's session has ended, when it is waiting on
+  the operator, or when its link is closed or archived. A failed send falls
+  back to the turn-end report.
+- **Briefs.** The subagent brief says that ending a turn stops the subagent
+  until the lead writes, to keep working until it reports, and to run long
+  commands in the foreground. The lead brief and the `spawn` description say
+  to keep the default harness unless the operator asks for another or the
+  task needs that harness's own tooling, and to tell the operator when it
+  picks one.
