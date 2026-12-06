@@ -1,6 +1,6 @@
 # ADR 0061: GitHub App installation tokens for Capsules
 
-- Status: Accepted
+- Status: Accepted; amended by ADR 0074 (one GitHub App per account)
 - Date: 2026-11-23
 - Extends: ADR 0051 (one GitHub connection), ADR 0053 (remote CI), ADR 0054 (Station Git gateway)
 - Tracks: #210

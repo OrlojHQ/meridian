@@ -31,7 +31,7 @@ type GitHubAppSecrets struct {
 // a ciphertext moved to another row fails to open. This envelope is not a
 // named secret and not a user's GitHub connection.
 func (k *InstallationKey) SealGitHubApp(app domain.GitHubApp, secrets GitHubAppSecrets) ([]byte, []byte, error) {
-	if k == nil || app.ID != domain.GitHubAppRowID || app.AppID <= 0 || app.Slug == "" ||
+	if k == nil || !domain.ValidGitHubAppRowID(app.ID) || app.AppID <= 0 || app.Slug == "" ||
 		app.ResourceVersion <= 0 || secrets.PrivateKey == "" {
 		return nil, nil, domain.ErrInvalid
 	}
@@ -64,7 +64,7 @@ func (k *InstallationKey) SealGitHubApp(app domain.GitHubApp, secrets GitHubAppS
 // App id, slug, or version does not open.
 func (k *InstallationKey) OpenGitHubApp(app domain.GitHubApp) (GitHubAppSecrets, error) {
 	if k == nil || app.KEKID != k.ID || app.KEKVersion != k.Version ||
-		app.EnvelopeVersion != githubAppEnvelopeVersion || app.ID != domain.GitHubAppRowID {
+		app.EnvelopeVersion != githubAppEnvelopeVersion || !domain.ValidGitHubAppRowID(app.ID) {
 		return GitHubAppSecrets{}, domain.ErrKeyMismatch
 	}
 	block, err := aes.NewCipher(k.key[:])

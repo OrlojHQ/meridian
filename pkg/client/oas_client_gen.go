@@ -97,7 +97,8 @@ type Invoker interface {
 	// BeginGitHubAppSetup invokes beginGitHubAppSetup operation.
 	//
 	// Returns a same-origin handoff URL whose page posts the manifest to GitHub. The manifest is not
-	// returned here and contains no secret.
+	// returned here and contains no secret. Finishing setup for an account that already has an App
+	// replaces that App; any other account adds one.
 	//
 	// POST /github/app/setup
 	BeginGitHubAppSetup(ctx context.Context, request *BeginGitHubAppSetupRequest) (*GitHubAppSetup, error)
@@ -322,10 +323,10 @@ type Invoker interface {
 	DeleteCapsule(ctx context.Context, request *LifecycleMutationRequest, params DeleteCapsuleParams) (DeleteCapsuleRes, error)
 	// DeleteGitHubApp invokes deleteGitHubApp operation.
 	//
-	// Deletes the sealed key from the Station. It does not uninstall the App on GitHub.
+	// Deletes that App's sealed key from the Station. It does not uninstall the App on GitHub.
 	//
-	// DELETE /github/app
-	DeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest) error
+	// DELETE /github/apps/{appId}
+	DeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest, params DeleteGitHubAppParams) error
 	// DeleteMemberObjects invokes deleteMemberObjects operation.
 	//
 	// The member must be disabled. Starts deletion of each of their Projects, crypto-shreds their secrets,
@@ -525,12 +526,6 @@ type Invoker interface {
 	//
 	// GET /deliveries/{deliveryId}
 	GetDelivery(ctx context.Context, params GetDeliveryParams) (GetDeliveryRes, error)
-	// GetGitHubApp invokes getGitHubApp operation.
-	//
-	// Returns the App's public metadata and installations. The private key is not included.
-	//
-	// GET /github/app
-	GetGitHubApp(ctx context.Context) (*GitHubApp, error)
 	// GetGitHubAppAccess invokes getGitHubAppAccess operation.
 	//
 	// Whether Capsules of a Project can use the GitHub App.
@@ -779,6 +774,13 @@ type Invoker interface {
 	//
 	// POST /provider-connections/models
 	ListEndpointModels(ctx context.Context, request *ListEndpointModelsRequest) (*EndpointModelList, error)
+	// ListGitHubApps invokes listGitHubApps operation.
+	//
+	// Returns each App's public metadata and installations, oldest first. A Station holds at most one App
+	// per GitHub account. No private key is included.
+	//
+	// GET /github/apps
+	ListGitHubApps(ctx context.Context) (*GitHubApps, error)
 	// ListHarnessProfiles invokes listHarnessProfiles operation.
 	//
 	// Provider-independent discovery. A false structured value identifies PTY/native fallback; clients
@@ -1348,10 +1350,10 @@ type Invoker interface {
 	SuggestProjectChecks(ctx context.Context, params SuggestProjectChecksParams) (*CheckSuggestion, error)
 	// SyncGitHubAppInstallations invokes syncGitHubAppInstallations operation.
 	//
-	// Refresh the App's installations from GitHub.
+	// Refresh one App's installations from GitHub.
 	//
-	// POST /github/app/installations/sync
-	SyncGitHubAppInstallations(ctx context.Context) (*GitHubApp, error)
+	// POST /github/apps/{appId}/installations/sync
+	SyncGitHubAppInstallations(ctx context.Context, params SyncGitHubAppInstallationsParams) (*GitHubApps, error)
 	// TransferMemberObjects invokes transferMemberObjects operation.
 	//
 	// The member must be disabled. Their Projects with everything under them, their secrets (re-wrapped
@@ -2677,7 +2679,8 @@ func (c *Client) sendBeginDeviceLogin(ctx context.Context) (res BeginDeviceLogin
 // BeginGitHubAppSetup invokes beginGitHubAppSetup operation.
 //
 // Returns a same-origin handoff URL whose page posts the manifest to GitHub. The manifest is not
-// returned here and contains no secret.
+// returned here and contains no secret. Finishing setup for an account that already has an App
+// replaces that App; any other account adds one.
 //
 // POST /github/app/setup
 func (c *Client) BeginGitHubAppSetup(ctx context.Context, request *BeginGitHubAppSetupRequest) (*GitHubAppSetup, error) {
@@ -7065,19 +7068,19 @@ func (c *Client) sendDeleteCapsule(ctx context.Context, request *LifecycleMutati
 
 // DeleteGitHubApp invokes deleteGitHubApp operation.
 //
-// Deletes the sealed key from the Station. It does not uninstall the App on GitHub.
+// Deletes that App's sealed key from the Station. It does not uninstall the App on GitHub.
 //
-// DELETE /github/app
-func (c *Client) DeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest) error {
-	_, err := c.sendDeleteGitHubApp(ctx, request)
+// DELETE /github/apps/{appId}
+func (c *Client) DeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest, params DeleteGitHubAppParams) error {
+	_, err := c.sendDeleteGitHubApp(ctx, request, params)
 	return err
 }
 
-func (c *Client) sendDeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest) (res *DeleteGitHubAppNoContent, err error) {
+func (c *Client) sendDeleteGitHubApp(ctx context.Context, request *DeleteGitHubAppRequest, params DeleteGitHubAppParams) (res *DeleteGitHubAppNoContent, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deleteGitHubApp"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/github/app"),
+		semconv.URLTemplateKey.String("/github/apps/{appId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7110,8 +7113,26 @@ func (c *Client) sendDeleteGitHubApp(ctx context.Context, request *DeleteGitHubA
 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [1]string
-	pathParts[0] = "/github/app"
+	var pathParts [2]string
+	pathParts[0] = "/github/apps/"
+	{
+		// Encode "appId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "appId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.AppId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -11099,119 +11120,6 @@ func (c *Client) sendGetDelivery(ctx context.Context, params GetDeliveryParams) 
 
 	stage = "DecodeResponse"
 	result, err := decodeGetDeliveryResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
-// GetGitHubApp invokes getGitHubApp operation.
-//
-// Returns the App's public metadata and installations. The private key is not included.
-//
-// GET /github/app
-func (c *Client) GetGitHubApp(ctx context.Context) (*GitHubApp, error) {
-	res, err := c.sendGetGitHubApp(ctx)
-	return res, err
-}
-
-func (c *Client) sendGetGitHubApp(ctx context.Context) (res *GitHubApp, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("getGitHubApp"),
-		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/github/app"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, GetGitHubAppOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [1]string
-	pathParts[0] = "/github/app"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "GET", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-
-	{
-		type bitset = [1]uint8
-		var satisfied bitset
-		{
-			stage = "Security:BearerAuth"
-			switch err := c.securityBearerAuth(ctx, GetGitHubAppOperation, r); {
-			case err == nil: // if NO error
-				satisfied[0] |= 1 << 0
-			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
-				// Skip this security.
-			default:
-				return res, errors.Wrap(err, "security \"BearerAuth\"")
-			}
-		}
-
-		if ok := func() bool {
-		nextRequirement:
-			for _, requirement := range []bitset{
-				{0b00000001},
-			} {
-				for i, mask := range requirement {
-					if satisfied[i]&mask != mask {
-						continue nextRequirement
-					}
-				}
-				return true
-			}
-			return false
-		}(); !ok {
-			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
-		}
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer func() {
-		// Drain the body to EOF before closing, so the underlying
-		// connection can be reused by the Transport regardless of the
-		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
-		_, _ = io.Copy(io.Discard, body)
-		_ = body.Close()
-	}()
-
-	stage = "DecodeResponse"
-	result, err := decodeGetGitHubAppResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -16420,6 +16328,120 @@ func (c *Client) sendListEndpointModels(ctx context.Context, request *ListEndpoi
 
 	stage = "DecodeResponse"
 	result, err := decodeListEndpointModelsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListGitHubApps invokes listGitHubApps operation.
+//
+// Returns each App's public metadata and installations, oldest first. A Station holds at most one App
+// per GitHub account. No private key is included.
+//
+// GET /github/apps
+func (c *Client) ListGitHubApps(ctx context.Context) (*GitHubApps, error) {
+	res, err := c.sendListGitHubApps(ctx)
+	return res, err
+}
+
+func (c *Client) sendListGitHubApps(ctx context.Context) (res *GitHubApps, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("listGitHubApps"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/github/apps"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListGitHubAppsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/github/apps"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, ListGitHubAppsOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeListGitHubAppsResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -27971,19 +27993,19 @@ func (c *Client) sendSuggestProjectChecks(ctx context.Context, params SuggestPro
 
 // SyncGitHubAppInstallations invokes syncGitHubAppInstallations operation.
 //
-// Refresh the App's installations from GitHub.
+// Refresh one App's installations from GitHub.
 //
-// POST /github/app/installations/sync
-func (c *Client) SyncGitHubAppInstallations(ctx context.Context) (*GitHubApp, error) {
-	res, err := c.sendSyncGitHubAppInstallations(ctx)
+// POST /github/apps/{appId}/installations/sync
+func (c *Client) SyncGitHubAppInstallations(ctx context.Context, params SyncGitHubAppInstallationsParams) (*GitHubApps, error) {
+	res, err := c.sendSyncGitHubAppInstallations(ctx, params)
 	return res, err
 }
 
-func (c *Client) sendSyncGitHubAppInstallations(ctx context.Context) (res *GitHubApp, err error) {
+func (c *Client) sendSyncGitHubAppInstallations(ctx context.Context, params SyncGitHubAppInstallationsParams) (res *GitHubApps, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("syncGitHubAppInstallations"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/github/app/installations/sync"),
+		semconv.URLTemplateKey.String("/github/apps/{appId}/installations/sync"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -28016,8 +28038,27 @@ func (c *Client) sendSyncGitHubAppInstallations(ctx context.Context) (res *GitHu
 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [1]string
-	pathParts[0] = "/github/app/installations/sync"
+	var pathParts [3]string
+	pathParts[0] = "/github/apps/"
+	{
+		// Encode "appId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "appId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.AppId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/installations/sync"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"

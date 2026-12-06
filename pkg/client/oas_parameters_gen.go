@@ -185,6 +185,12 @@ type DeleteCapsuleParams struct {
 	IdempotencyKey string
 }
 
+// DeleteGitHubAppParams is parameters of deleteGitHubApp operation.
+type DeleteGitHubAppParams struct {
+	// The App's Meridian id, not GitHub's numeric App id.
+	AppId string
+}
+
 // DeleteMemberObjectsParams is parameters of deleteMemberObjects operation.
 type DeleteMemberObjectsParams struct {
 	UserId string
@@ -913,6 +919,12 @@ type StreamThreadBlocksParams struct {
 type SuggestProjectChecksParams struct {
 	ProjectId string
 	CapsuleId OptString `json:",omitempty,omitzero"`
+}
+
+// SyncGitHubAppInstallationsParams is parameters of syncGitHubAppInstallations operation.
+type SyncGitHubAppInstallationsParams struct {
+	// The App's Meridian id, not GitHub's numeric App id.
+	AppId string
 }
 
 // TransferMemberObjectsParams is parameters of transferMemberObjects operation.

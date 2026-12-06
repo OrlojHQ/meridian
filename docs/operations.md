@@ -338,6 +338,8 @@ for that one purpose.
 
 A GitHub App (ADR 0061) is separate from that login. Settings creates it
 through GitHub's manifest flow and stores the private key on the Station.
+A Station can hold one App per GitHub account, up to ten (ADR 0074), so a
+user account and its organizations each get their own private App.
 Capsules then receive a short-lived installation token for one repository.
 [Setting up the App](github-app.md) covers the install, including All
 repositories, and what to do when a repository is not covered.
