@@ -7,6 +7,26 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Station can hold one GitHub App per GitHub account, up to ten
+  (ADR 0074). A private App installs only on the account that owns it, so
+  your own repositories and an organization's repositories each need their
+  own App. Under **Settings → Account → GitHub App**, **Another account**
+  adds an App for an organization or your user, and each App has its own
+  install, refresh, and remove actions. A repository uses the App owned by
+  its owner. Your existing App is kept.
+- The Project page says when no GitHub App on the Station belongs to the
+  repository's owner, instead of only saying the App is not installed.
+
+### Changed
+
+- The GitHub App management API is now per App: `GET /github/apps`,
+  `DELETE /github/apps/{appId}`, and
+  `POST /github/apps/{appId}/installations/sync` replace `GET /github/app`,
+  `DELETE /github/app`, and `POST /github/app/installations/sync`. The
+  generated Go client changes to match.
+
 ### Fixed
 
 - A subagent whose turn ends without a report, for example after

@@ -367,24 +367,41 @@ export type GitHubRepoPage = {
     items: Array<GitHubRepo>;
 };
 
-export type GitHubApp = {
-    configured: boolean;
+export type GitHubApps = {
     /**
-     * Whether the caller may create or delete the App.
+     * Whether the caller may create, refresh, or delete Apps.
      */
     canManage: boolean;
+    /**
+     * The most Apps this Station stores.
+     */
+    limit: number;
+    apps: Array<GitHubApp>;
+};
+
+export type GitHubApp = {
+    /**
+     * Meridian's id for this App.
+     */
+    id: string;
     resourceVersion: number;
-    appId?: number;
-    slug?: string;
-    name?: string;
-    htmlUrl?: string;
-    ownerLogin?: string;
-    ownerType?: string;
+    /**
+     * GitHub's numeric App id.
+     */
+    appId: number;
+    slug: string;
+    name: string;
+    htmlUrl: string;
+    /**
+     * The account that owns the App. A private App installs only there.
+     */
+    ownerLogin: string;
+    ownerType: string;
     /**
      * Whether the App was created with a webhook GitHub can reach.
      */
     webhook: boolean;
-    installUrl?: string;
+    installUrl: string;
     installations: Array<GitHubAppInstallation>;
 };
 
@@ -415,10 +432,17 @@ export type DeleteGitHubAppRequest = {
 };
 
 export type GitHubAppAccess = {
-    state: 'ready' | 'off' | 'not_configured' | 'not_installed' | 'suspended' | 'unavailable' | 'not_github';
+    /**
+     * no_app_for_owner means no App on the Station belongs to the repository's owner, so none can be installed there.
+     */
+    state: 'ready' | 'off' | 'not_configured' | 'no_app_for_owner' | 'not_installed' | 'suspended' | 'unavailable' | 'not_github';
     message?: string;
     installUrl?: string;
     appSlug?: string;
+    /**
+     * The account that owns the App this answer is about, or for no_app_for_owner the repository owner that has no App.
+     */
+    appOwner?: string;
 };
 
 export type ProjectEnvironment = {
@@ -4525,11 +4549,41 @@ export type SearchGitHubReposResponses = {
 
 export type SearchGitHubReposResponse = SearchGitHubReposResponses[keyof SearchGitHubReposResponses];
 
-export type DeleteGitHubAppData = {
-    body: DeleteGitHubAppRequest;
+export type ListGitHubAppsData = {
+    body?: never;
     path?: never;
     query?: never;
-    url: '/github/app';
+    url: '/github/apps';
+};
+
+export type ListGitHubAppsErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListGitHubAppsError = ListGitHubAppsErrors[keyof ListGitHubAppsErrors];
+
+export type ListGitHubAppsResponses = {
+    /**
+     * The Apps, possibly none
+     */
+    200: GitHubApps;
+};
+
+export type ListGitHubAppsResponse = ListGitHubAppsResponses[keyof ListGitHubAppsResponses];
+
+export type DeleteGitHubAppData = {
+    body: DeleteGitHubAppRequest;
+    path: {
+        /**
+         * The App's Meridian id, not GitHub's numeric App id.
+         */
+        appId: string;
+    };
+    query?: never;
+    url: '/github/apps/{appId}';
 };
 
 export type DeleteGitHubAppErrors = {
@@ -4550,30 +4604,35 @@ export type DeleteGitHubAppResponses = {
 
 export type DeleteGitHubAppResponse = DeleteGitHubAppResponses[keyof DeleteGitHubAppResponses];
 
-export type GetGitHubAppData = {
+export type SyncGitHubAppInstallationsData = {
     body?: never;
-    path?: never;
+    path: {
+        /**
+         * The App's Meridian id, not GitHub's numeric App id.
+         */
+        appId: string;
+    };
     query?: never;
-    url: '/github/app';
+    url: '/github/apps/{appId}/installations/sync';
 };
 
-export type GetGitHubAppErrors = {
+export type SyncGitHubAppInstallationsErrors = {
     /**
      * Unexpected error
      */
     default: ErrorEnvelope;
 };
 
-export type GetGitHubAppError = GetGitHubAppErrors[keyof GetGitHubAppErrors];
+export type SyncGitHubAppInstallationsError = SyncGitHubAppInstallationsErrors[keyof SyncGitHubAppInstallationsErrors];
 
-export type GetGitHubAppResponses = {
+export type SyncGitHubAppInstallationsResponses = {
     /**
-     * The App, or configured false when none is stored
+     * Every App, including the installations GitHub reported for this one
      */
-    200: GitHubApp;
+    200: GitHubApps;
 };
 
-export type GetGitHubAppResponse = GetGitHubAppResponses[keyof GetGitHubAppResponses];
+export type SyncGitHubAppInstallationsResponse = SyncGitHubAppInstallationsResponses[keyof SyncGitHubAppInstallationsResponses];
 
 export type BeginGitHubAppSetupData = {
     body: BeginGitHubAppSetupRequest;
@@ -4599,31 +4658,6 @@ export type BeginGitHubAppSetupResponses = {
 };
 
 export type BeginGitHubAppSetupResponse = BeginGitHubAppSetupResponses[keyof BeginGitHubAppSetupResponses];
-
-export type SyncGitHubAppInstallationsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/github/app/installations/sync';
-};
-
-export type SyncGitHubAppInstallationsErrors = {
-    /**
-     * Unexpected error
-     */
-    default: ErrorEnvelope;
-};
-
-export type SyncGitHubAppInstallationsError = SyncGitHubAppInstallationsErrors[keyof SyncGitHubAppInstallationsErrors];
-
-export type SyncGitHubAppInstallationsResponses = {
-    /**
-     * The App, including the installations GitHub reported
-     */
-    200: GitHubApp;
-};
-
-export type SyncGitHubAppInstallationsResponse = SyncGitHubAppInstallationsResponses[keyof SyncGitHubAppInstallationsResponses];
 
 export type GetGitHubAppAccessData = {
     body?: never;

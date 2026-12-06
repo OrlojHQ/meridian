@@ -497,13 +497,20 @@ func (r *scopedReader) GetGitHubConnection(ctx context.Context, owner domain.Use
 	return r.inner.GetGitHubConnection(ctx, owner)
 }
 
-// GetGitHubApp is station-wide. A signed-in user and the system may read it.
-// Break-glass sees nothing: the row holds a sealed key.
-func (r *scopedReader) GetGitHubApp(ctx context.Context) (domain.GitHubApp, error) {
+// GitHub Apps are station-wide. A signed-in user and the system may read
+// them. Break-glass sees nothing: each row holds a sealed key.
+func (r *scopedReader) ListGitHubApps(ctx context.Context) ([]domain.GitHubApp, error) {
+	if !r.scope.all && r.scope.owner == "" {
+		return nil, nil
+	}
+	return r.inner.ListGitHubApps(ctx)
+}
+
+func (r *scopedReader) GetGitHubApp(ctx context.Context, id string) (domain.GitHubApp, error) {
 	if !r.scope.all && r.scope.owner == "" {
 		return domain.GitHubApp{}, domain.ErrNotFound
 	}
-	return r.inner.GetGitHubApp(ctx)
+	return r.inner.GetGitHubApp(ctx, id)
 }
 
 func (r *scopedReader) ListGitHubAppInstallations(ctx context.Context) ([]domain.GitHubAppInstallation, error) {
@@ -1519,18 +1526,18 @@ func (t *scopedTx) PutGitHubApp(ctx context.Context, item domain.GitHubApp) erro
 	return t.tx.PutGitHubApp(ctx, item)
 }
 
-func (t *scopedTx) DeleteGitHubApp(ctx context.Context, expected domain.ResourceVersion) error {
+func (t *scopedTx) DeleteGitHubApp(ctx context.Context, id string, expected domain.ResourceVersion) error {
 	if err := t.githubAppAllowed(); err != nil {
 		return err
 	}
-	return t.tx.DeleteGitHubApp(ctx, expected)
+	return t.tx.DeleteGitHubApp(ctx, id, expected)
 }
 
-func (t *scopedTx) ReplaceGitHubAppInstallations(ctx context.Context, items []domain.GitHubAppInstallation) error {
+func (t *scopedTx) ReplaceGitHubAppInstallations(ctx context.Context, appRowID string, items []domain.GitHubAppInstallation) error {
 	if err := t.githubAppAllowed(); err != nil {
 		return err
 	}
-	return t.tx.ReplaceGitHubAppInstallations(ctx, items)
+	return t.tx.ReplaceGitHubAppInstallations(ctx, appRowID, items)
 }
 
 func (t *scopedTx) InsertCapsule(ctx context.Context, item domain.Capsule) error {

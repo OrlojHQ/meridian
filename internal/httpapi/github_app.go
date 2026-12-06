@@ -10,9 +10,9 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
 
-func (s *Server) getGitHubApp(writer http.ResponseWriter, request *http.Request) {
+func (s *Server) listGitHubApps(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	view, err := s.service.GitHubApp(request.Context())
+	view, err := s.service.GitHubApps(request.Context())
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -42,7 +42,7 @@ func (s *Server) deleteGitHubApp(writer http.ResponseWriter, request *http.Reque
 	if !decode(writer, request, &body) {
 		return
 	}
-	if err := s.service.DeleteGitHubApp(request.Context(), domain.ResourceVersion(body.ExpectedResourceVersion)); err != nil {
+	if err := s.service.DeleteGitHubApp(request.Context(), request.PathValue("appId"), domain.ResourceVersion(body.ExpectedResourceVersion)); err != nil {
 		writeError(writer, err)
 		return
 	}
@@ -50,7 +50,7 @@ func (s *Server) deleteGitHubApp(writer http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) syncGitHubAppInstallations(writer http.ResponseWriter, request *http.Request) {
-	view, err := s.service.SyncGitHubAppInstallations(request.Context())
+	view, err := s.service.SyncGitHubAppInstallations(request.Context(), request.PathValue("appId"))
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -173,6 +173,7 @@ func (s *Server) githubAppWebhook(writer http.ResponseWriter, request *http.Requ
 	err = s.service.ReceiveGitHubAppWebhook(
 		request.Context(),
 		request.Header.Get("X-GitHub-Event"),
+		request.Header.Get("X-GitHub-Hook-Installation-Target-ID"),
 		request.Header.Get("X-Hub-Signature-256"),
 		body,
 	)

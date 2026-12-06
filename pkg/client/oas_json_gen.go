@@ -18412,62 +18412,44 @@ func (s *GitHubApp) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *GitHubApp) encodeFields(e *jx.Encoder) {
 	{
-		e.FieldStart("configured")
-		e.Bool(s.Configured)
-	}
-	{
-		e.FieldStart("canManage")
-		e.Bool(s.CanManage)
+		e.FieldStart("id")
+		e.Str(s.ID)
 	}
 	{
 		e.FieldStart("resourceVersion")
 		e.Int64(s.ResourceVersion)
 	}
 	{
-		if s.AppId.Set {
-			e.FieldStart("appId")
-			s.AppId.Encode(e)
-		}
+		e.FieldStart("appId")
+		e.Int64(s.AppId)
 	}
 	{
-		if s.Slug.Set {
-			e.FieldStart("slug")
-			s.Slug.Encode(e)
-		}
+		e.FieldStart("slug")
+		e.Str(s.Slug)
 	}
 	{
-		if s.Name.Set {
-			e.FieldStart("name")
-			s.Name.Encode(e)
-		}
+		e.FieldStart("name")
+		e.Str(s.Name)
 	}
 	{
-		if s.HtmlUrl.Set {
-			e.FieldStart("htmlUrl")
-			s.HtmlUrl.Encode(e)
-		}
+		e.FieldStart("htmlUrl")
+		e.Str(s.HtmlUrl)
 	}
 	{
-		if s.OwnerLogin.Set {
-			e.FieldStart("ownerLogin")
-			s.OwnerLogin.Encode(e)
-		}
+		e.FieldStart("ownerLogin")
+		e.Str(s.OwnerLogin)
 	}
 	{
-		if s.OwnerType.Set {
-			e.FieldStart("ownerType")
-			s.OwnerType.Encode(e)
-		}
+		e.FieldStart("ownerType")
+		e.Str(s.OwnerType)
 	}
 	{
 		e.FieldStart("webhook")
 		e.Bool(s.Webhook)
 	}
 	{
-		if s.InstallUrl.Set {
-			e.FieldStart("installUrl")
-			s.InstallUrl.Encode(e)
-		}
+		e.FieldStart("installUrl")
+		e.Str(s.InstallUrl)
 	}
 	{
 		e.FieldStart("installations")
@@ -18479,19 +18461,18 @@ func (s *GitHubApp) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfGitHubApp = [12]string{
-	0:  "configured",
-	1:  "canManage",
-	2:  "resourceVersion",
-	3:  "appId",
-	4:  "slug",
-	5:  "name",
-	6:  "htmlUrl",
-	7:  "ownerLogin",
-	8:  "ownerType",
-	9:  "webhook",
-	10: "installUrl",
-	11: "installations",
+var jsonFieldsNameOfGitHubApp = [11]string{
+	0:  "id",
+	1:  "resourceVersion",
+	2:  "appId",
+	3:  "slug",
+	4:  "name",
+	5:  "htmlUrl",
+	6:  "ownerLogin",
+	7:  "ownerType",
+	8:  "webhook",
+	9:  "installUrl",
+	10: "installations",
 }
 
 // Decode decodes GitHubApp from json.
@@ -18503,32 +18484,20 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "configured":
+		case "id":
 			requiredBitSet[0] |= 1 << 0
 			if err := func() error {
-				v, err := d.Bool()
-				s.Configured = bool(v)
+				v, err := d.Str()
+				s.ID = string(v)
 				if err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"configured\"")
-			}
-		case "canManage":
-			requiredBitSet[0] |= 1 << 1
-			if err := func() error {
-				v, err := d.Bool()
-				s.CanManage = bool(v)
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"canManage\"")
+				return errors.Wrap(err, "decode field \"id\"")
 			}
 		case "resourceVersion":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 1
 			if err := func() error {
 				v, err := d.Int64()
 				s.ResourceVersion = int64(v)
@@ -18540,9 +18509,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resourceVersion\"")
 			}
 		case "appId":
+			requiredBitSet[0] |= 1 << 2
 			if err := func() error {
-				s.AppId.Reset()
-				if err := s.AppId.Decode(d); err != nil {
+				v, err := d.Int64()
+				s.AppId = int64(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18550,9 +18521,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"appId\"")
 			}
 		case "slug":
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
-				s.Slug.Reset()
-				if err := s.Slug.Decode(d); err != nil {
+				v, err := d.Str()
+				s.Slug = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18560,9 +18533,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"slug\"")
 			}
 		case "name":
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
-				s.Name.Reset()
-				if err := s.Name.Decode(d); err != nil {
+				v, err := d.Str()
+				s.Name = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18570,9 +18545,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "htmlUrl":
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
-				s.HtmlUrl.Reset()
-				if err := s.HtmlUrl.Decode(d); err != nil {
+				v, err := d.Str()
+				s.HtmlUrl = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18580,9 +18557,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"htmlUrl\"")
 			}
 		case "ownerLogin":
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
-				s.OwnerLogin.Reset()
-				if err := s.OwnerLogin.Decode(d); err != nil {
+				v, err := d.Str()
+				s.OwnerLogin = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18590,9 +18569,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"ownerLogin\"")
 			}
 		case "ownerType":
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
-				s.OwnerType.Reset()
-				if err := s.OwnerType.Decode(d); err != nil {
+				v, err := d.Str()
+				s.OwnerType = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18600,7 +18581,7 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"ownerType\"")
 			}
 		case "webhook":
-			requiredBitSet[1] |= 1 << 1
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := d.Bool()
 				s.Webhook = bool(v)
@@ -18612,9 +18593,11 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"webhook\"")
 			}
 		case "installUrl":
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
-				s.InstallUrl.Reset()
-				if err := s.InstallUrl.Decode(d); err != nil {
+				v, err := d.Str()
+				s.InstallUrl = string(v)
+				if err != nil {
 					return err
 				}
 				return nil
@@ -18622,7 +18605,7 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"installUrl\"")
 			}
 		case "installations":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				s.Installations = make([]GitHubAppInstallation, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -18649,8 +18632,8 @@ func (s *GitHubApp) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
+		0b11111111,
 		0b00000111,
-		0b00001010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -18727,13 +18710,20 @@ func (s *GitHubAppAccess) encodeFields(e *jx.Encoder) {
 			s.AppSlug.Encode(e)
 		}
 	}
+	{
+		if s.AppOwner.Set {
+			e.FieldStart("appOwner")
+			s.AppOwner.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfGitHubAppAccess = [4]string{
+var jsonFieldsNameOfGitHubAppAccess = [5]string{
 	0: "state",
 	1: "message",
 	2: "installUrl",
 	3: "appSlug",
+	4: "appOwner",
 }
 
 // Decode decodes GitHubAppAccess from json.
@@ -18784,6 +18774,16 @@ func (s *GitHubAppAccess) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"appSlug\"")
+			}
+		case "appOwner":
+			if err := func() error {
+				s.AppOwner.Reset()
+				if err := s.AppOwner.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"appOwner\"")
 			}
 		default:
 			return d.Skip()
@@ -18863,6 +18863,8 @@ func (s *GitHubAppAccessState) Decode(d *jx.Decoder) error {
 		*s = GitHubAppAccessStateFalse
 	case GitHubAppAccessStateNotConfigured:
 		*s = GitHubAppAccessStateNotConfigured
+	case GitHubAppAccessStateNoAppForOwner:
+		*s = GitHubAppAccessStateNoAppForOwner
 	case GitHubAppAccessStateNotInstalled:
 		*s = GitHubAppAccessStateNotInstalled
 	case GitHubAppAccessStateSuspended:
@@ -19185,6 +19187,146 @@ func (s *GitHubAppSetup) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *GitHubAppSetup) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *GitHubApps) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *GitHubApps) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("canManage")
+		e.Bool(s.CanManage)
+	}
+	{
+		e.FieldStart("limit")
+		e.Int(s.Limit)
+	}
+	{
+		e.FieldStart("apps")
+		e.ArrStart()
+		for _, elem := range s.Apps {
+			elem.Encode(e)
+		}
+		e.ArrEnd()
+	}
+}
+
+var jsonFieldsNameOfGitHubApps = [3]string{
+	0: "canManage",
+	1: "limit",
+	2: "apps",
+}
+
+// Decode decodes GitHubApps from json.
+func (s *GitHubApps) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode GitHubApps to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "canManage":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Bool()
+				s.CanManage = bool(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"canManage\"")
+			}
+		case "limit":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Int()
+				s.Limit = int(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"limit\"")
+			}
+		case "apps":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				s.Apps = make([]GitHubApp, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem GitHubApp
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Apps = append(s.Apps, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"apps\"")
+			}
+		default:
+			return d.Skip()
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode GitHubApps")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000111,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfGitHubApps) {
+					name = jsonFieldsNameOfGitHubApps[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *GitHubApps) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *GitHubApps) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

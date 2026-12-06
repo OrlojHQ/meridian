@@ -7752,30 +7752,26 @@ func (*GetReadinessServiceUnavailable) getReadinessRes() {}
 
 // Ref: #/components/schemas/GitHubApp
 type GitHubApp struct {
-	Configured bool `json:"configured"`
-	// Whether the caller may create or delete the App.
-	CanManage       bool      `json:"canManage"`
-	ResourceVersion int64     `json:"resourceVersion"`
-	AppId           OptInt64  `json:"appId"`
-	Slug            OptString `json:"slug"`
-	Name            OptString `json:"name"`
-	HtmlUrl         OptString `json:"htmlUrl"`
-	OwnerLogin      OptString `json:"ownerLogin"`
-	OwnerType       OptString `json:"ownerType"`
+	// Meridian's id for this App.
+	ID              string `json:"id"`
+	ResourceVersion int64  `json:"resourceVersion"`
+	// GitHub's numeric App id.
+	AppId   int64  `json:"appId"`
+	Slug    string `json:"slug"`
+	Name    string `json:"name"`
+	HtmlUrl string `json:"htmlUrl"`
+	// The account that owns the App. A private App installs only there.
+	OwnerLogin string `json:"ownerLogin"`
+	OwnerType  string `json:"ownerType"`
 	// Whether the App was created with a webhook GitHub can reach.
 	Webhook       bool                    `json:"webhook"`
-	InstallUrl    OptString               `json:"installUrl"`
+	InstallUrl    string                  `json:"installUrl"`
 	Installations []GitHubAppInstallation `json:"installations"`
 }
 
-// GetConfigured returns the value of Configured.
-func (s *GitHubApp) GetConfigured() bool {
-	return s.Configured
-}
-
-// GetCanManage returns the value of CanManage.
-func (s *GitHubApp) GetCanManage() bool {
-	return s.CanManage
+// GetID returns the value of ID.
+func (s *GitHubApp) GetID() string {
+	return s.ID
 }
 
 // GetResourceVersion returns the value of ResourceVersion.
@@ -7784,32 +7780,32 @@ func (s *GitHubApp) GetResourceVersion() int64 {
 }
 
 // GetAppId returns the value of AppId.
-func (s *GitHubApp) GetAppId() OptInt64 {
+func (s *GitHubApp) GetAppId() int64 {
 	return s.AppId
 }
 
 // GetSlug returns the value of Slug.
-func (s *GitHubApp) GetSlug() OptString {
+func (s *GitHubApp) GetSlug() string {
 	return s.Slug
 }
 
 // GetName returns the value of Name.
-func (s *GitHubApp) GetName() OptString {
+func (s *GitHubApp) GetName() string {
 	return s.Name
 }
 
 // GetHtmlUrl returns the value of HtmlUrl.
-func (s *GitHubApp) GetHtmlUrl() OptString {
+func (s *GitHubApp) GetHtmlUrl() string {
 	return s.HtmlUrl
 }
 
 // GetOwnerLogin returns the value of OwnerLogin.
-func (s *GitHubApp) GetOwnerLogin() OptString {
+func (s *GitHubApp) GetOwnerLogin() string {
 	return s.OwnerLogin
 }
 
 // GetOwnerType returns the value of OwnerType.
-func (s *GitHubApp) GetOwnerType() OptString {
+func (s *GitHubApp) GetOwnerType() string {
 	return s.OwnerType
 }
 
@@ -7819,7 +7815,7 @@ func (s *GitHubApp) GetWebhook() bool {
 }
 
 // GetInstallUrl returns the value of InstallUrl.
-func (s *GitHubApp) GetInstallUrl() OptString {
+func (s *GitHubApp) GetInstallUrl() string {
 	return s.InstallUrl
 }
 
@@ -7828,14 +7824,9 @@ func (s *GitHubApp) GetInstallations() []GitHubAppInstallation {
 	return s.Installations
 }
 
-// SetConfigured sets the value of Configured.
-func (s *GitHubApp) SetConfigured(val bool) {
-	s.Configured = val
-}
-
-// SetCanManage sets the value of CanManage.
-func (s *GitHubApp) SetCanManage(val bool) {
-	s.CanManage = val
+// SetID sets the value of ID.
+func (s *GitHubApp) SetID(val string) {
+	s.ID = val
 }
 
 // SetResourceVersion sets the value of ResourceVersion.
@@ -7844,32 +7835,32 @@ func (s *GitHubApp) SetResourceVersion(val int64) {
 }
 
 // SetAppId sets the value of AppId.
-func (s *GitHubApp) SetAppId(val OptInt64) {
+func (s *GitHubApp) SetAppId(val int64) {
 	s.AppId = val
 }
 
 // SetSlug sets the value of Slug.
-func (s *GitHubApp) SetSlug(val OptString) {
+func (s *GitHubApp) SetSlug(val string) {
 	s.Slug = val
 }
 
 // SetName sets the value of Name.
-func (s *GitHubApp) SetName(val OptString) {
+func (s *GitHubApp) SetName(val string) {
 	s.Name = val
 }
 
 // SetHtmlUrl sets the value of HtmlUrl.
-func (s *GitHubApp) SetHtmlUrl(val OptString) {
+func (s *GitHubApp) SetHtmlUrl(val string) {
 	s.HtmlUrl = val
 }
 
 // SetOwnerLogin sets the value of OwnerLogin.
-func (s *GitHubApp) SetOwnerLogin(val OptString) {
+func (s *GitHubApp) SetOwnerLogin(val string) {
 	s.OwnerLogin = val
 }
 
 // SetOwnerType sets the value of OwnerType.
-func (s *GitHubApp) SetOwnerType(val OptString) {
+func (s *GitHubApp) SetOwnerType(val string) {
 	s.OwnerType = val
 }
 
@@ -7879,7 +7870,7 @@ func (s *GitHubApp) SetWebhook(val bool) {
 }
 
 // SetInstallUrl sets the value of InstallUrl.
-func (s *GitHubApp) SetInstallUrl(val OptString) {
+func (s *GitHubApp) SetInstallUrl(val string) {
 	s.InstallUrl = val
 }
 
@@ -7890,10 +7881,15 @@ func (s *GitHubApp) SetInstallations(val []GitHubAppInstallation) {
 
 // Ref: #/components/schemas/GitHubAppAccess
 type GitHubAppAccess struct {
+	// No_app_for_owner means no App on the Station belongs to the repository's owner, so none can be
+	// installed there.
 	State      GitHubAppAccessState `json:"state"`
 	Message    OptString            `json:"message"`
 	InstallUrl OptString            `json:"installUrl"`
 	AppSlug    OptString            `json:"appSlug"`
+	// The account that owns the App this answer is about, or for no_app_for_owner the repository owner
+	// that has no App.
+	AppOwner OptString `json:"appOwner"`
 }
 
 // GetState returns the value of State.
@@ -7916,6 +7912,11 @@ func (s *GitHubAppAccess) GetAppSlug() OptString {
 	return s.AppSlug
 }
 
+// GetAppOwner returns the value of AppOwner.
+func (s *GitHubAppAccess) GetAppOwner() OptString {
+	return s.AppOwner
+}
+
 // SetState sets the value of State.
 func (s *GitHubAppAccess) SetState(val GitHubAppAccessState) {
 	s.State = val
@@ -7936,12 +7937,20 @@ func (s *GitHubAppAccess) SetAppSlug(val OptString) {
 	s.AppSlug = val
 }
 
+// SetAppOwner sets the value of AppOwner.
+func (s *GitHubAppAccess) SetAppOwner(val OptString) {
+	s.AppOwner = val
+}
+
+// No_app_for_owner means no App on the Station belongs to the repository's owner, so none can be
+// installed there.
 type GitHubAppAccessState string
 
 const (
 	GitHubAppAccessStateReady         GitHubAppAccessState = "ready"
 	GitHubAppAccessStateFalse         GitHubAppAccessState = "false"
 	GitHubAppAccessStateNotConfigured GitHubAppAccessState = "not_configured"
+	GitHubAppAccessStateNoAppForOwner GitHubAppAccessState = "no_app_for_owner"
 	GitHubAppAccessStateNotInstalled  GitHubAppAccessState = "not_installed"
 	GitHubAppAccessStateSuspended     GitHubAppAccessState = "suspended"
 	GitHubAppAccessStateUnavailable   GitHubAppAccessState = "unavailable"
@@ -7954,6 +7963,7 @@ func (GitHubAppAccessState) AllValues() []GitHubAppAccessState {
 		GitHubAppAccessStateReady,
 		GitHubAppAccessStateFalse,
 		GitHubAppAccessStateNotConfigured,
+		GitHubAppAccessStateNoAppForOwner,
 		GitHubAppAccessStateNotInstalled,
 		GitHubAppAccessStateSuspended,
 		GitHubAppAccessStateUnavailable,
@@ -7969,6 +7979,8 @@ func (s GitHubAppAccessState) MarshalText() ([]byte, error) {
 	case GitHubAppAccessStateFalse:
 		return []byte(s), nil
 	case GitHubAppAccessStateNotConfigured:
+		return []byte(s), nil
+	case GitHubAppAccessStateNoAppForOwner:
 		return []byte(s), nil
 	case GitHubAppAccessStateNotInstalled:
 		return []byte(s), nil
@@ -7994,6 +8006,9 @@ func (s *GitHubAppAccessState) UnmarshalText(data []byte) error {
 		return nil
 	case GitHubAppAccessStateNotConfigured:
 		*s = GitHubAppAccessStateNotConfigured
+		return nil
+	case GitHubAppAccessStateNoAppForOwner:
+		*s = GitHubAppAccessStateNoAppForOwner
 		return nil
 	case GitHubAppAccessStateNotInstalled:
 		*s = GitHubAppAccessStateNotInstalled
@@ -8127,6 +8142,45 @@ func (s *GitHubAppSetup) GetHandoffUrl() string {
 // SetHandoffUrl sets the value of HandoffUrl.
 func (s *GitHubAppSetup) SetHandoffUrl(val string) {
 	s.HandoffUrl = val
+}
+
+// Ref: #/components/schemas/GitHubApps
+type GitHubApps struct {
+	// Whether the caller may create, refresh, or delete Apps.
+	CanManage bool `json:"canManage"`
+	// The most Apps this Station stores.
+	Limit int         `json:"limit"`
+	Apps  []GitHubApp `json:"apps"`
+}
+
+// GetCanManage returns the value of CanManage.
+func (s *GitHubApps) GetCanManage() bool {
+	return s.CanManage
+}
+
+// GetLimit returns the value of Limit.
+func (s *GitHubApps) GetLimit() int {
+	return s.Limit
+}
+
+// GetApps returns the value of Apps.
+func (s *GitHubApps) GetApps() []GitHubApp {
+	return s.Apps
+}
+
+// SetCanManage sets the value of CanManage.
+func (s *GitHubApps) SetCanManage(val bool) {
+	s.CanManage = val
+}
+
+// SetLimit sets the value of Limit.
+func (s *GitHubApps) SetLimit(val int) {
+	s.Limit = val
+}
+
+// SetApps sets the value of Apps.
+func (s *GitHubApps) SetApps(val []GitHubApp) {
+	s.Apps = val
 }
 
 // GitHub connection metadata. The token is never included.

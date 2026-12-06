@@ -348,7 +348,7 @@ func (s *Service) processSubagentPRFeedback(
 	var eligible bool
 	var threadID domain.ThreadID
 	var processed map[string]domain.PRFeedbackOutcome
-	var appSlug string
+	var appSlugs []string
 	if err := s.store.View(ctx, func(reader ports.Reader) error {
 		_, eligible = s.loadSubagentPRContext(ctx, reader, capsule, s.clock.Now())
 		if !eligible {
@@ -363,8 +363,10 @@ func (s *Service) processSubagentPRFeedback(
 		if err != nil {
 			return err
 		}
-		if appRow, err := reader.GetGitHubApp(ctx); err == nil {
-			appSlug = strings.ToLower(strings.TrimSpace(appRow.Slug))
+		if apps, err := reader.ListGitHubApps(ctx); err == nil {
+			for _, appRow := range apps {
+				appSlugs = append(appSlugs, strings.ToLower(strings.TrimSpace(appRow.Slug)))
+			}
 		}
 		return nil
 	}); err != nil || !eligible || threadID == "" {
@@ -389,7 +391,7 @@ func (s *Service) processSubagentPRFeedback(
 		if _, seen := processed[item.ID]; seen {
 			continue
 		}
-		if item.AuthorBot || isSelfAppAuthor(item.Author, appSlug) {
+		if item.AuthorBot || isSelfAppAuthor(item.Author, appSlugs) {
 			ignored = append(ignored, struct {
 				id      string
 				outcome domain.PRFeedbackOutcome
@@ -490,12 +492,15 @@ func (s *Service) processSubagentPRFeedback(
 		})
 }
 
-func isSelfAppAuthor(author, appSlug string) bool {
-	if appSlug == "" {
-		return false
-	}
+// isSelfAppAuthor reports whether author is one of the Station's own Apps.
+func isSelfAppAuthor(author string, appSlugs []string) bool {
 	lower := strings.ToLower(strings.TrimSpace(author))
-	return lower == appSlug || lower == appSlug+"[bot]"
+	for _, appSlug := range appSlugs {
+		if appSlug != "" && (lower == appSlug || lower == appSlug+"[bot]") {
+			return true
+		}
+	}
+	return false
 }
 
 func isAuthorizedPRReviewerPermission(permission string) bool {

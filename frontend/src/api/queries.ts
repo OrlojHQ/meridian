@@ -350,10 +350,10 @@ export const queries = {
       enabled: Boolean(timelineId),
       staleTime: 10_000,
     }),
-  githubApp: () =>
+  githubApps: () =>
     queryOptions({
-      queryKey: ["github-app"],
-      queryFn: ({ signal }) => api.githubApp(signal),
+      queryKey: ["github-apps"],
+      queryFn: ({ signal }) => api.githubApps(signal),
       staleTime: 15_000,
     }),
   githubAppAccess: (projectId: string) =>

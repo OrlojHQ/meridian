@@ -6,16 +6,33 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
 
-func (r *repository) GetGitHubApp(ctx context.Context) (domain.GitHubApp, error) {
-	return scanGitHubApp(r.q.QueryRowContext(ctx, `
-		SELECT id, app_id, slug, name, client_id, html_url, owner_login, owner_type,
-			webhook_active, created_by, envelope_version, kek_id, kek_version,
-			nonce, ciphertext, created_at, updated_at, resource_version
-		FROM github_app WHERE id = ?`, domain.GitHubAppRowID))
+const githubAppColumns = `id, app_id, slug, name, client_id, html_url, owner_login, owner_type,
+	webhook_active, created_by, envelope_version, kek_id, kek_version,
+	nonce, ciphertext, created_at, updated_at, resource_version`
+
+func (r *repository) ListGitHubApps(ctx context.Context) ([]domain.GitHubApp, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT `+githubAppColumns+` FROM github_apps ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []domain.GitHubApp
+	for rows.Next() {
+		item, err := scanGitHubApp(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (r *repository) GetGitHubApp(ctx context.Context, id string) (domain.GitHubApp, error) {
+	return scanGitHubApp(r.q.QueryRowContext(ctx, `SELECT `+githubAppColumns+` FROM github_apps WHERE id = ?`, id))
 }
 
 func (r *repository) PutGitHubApp(ctx context.Context, item domain.GitHubApp) error {
-	if item.ID != domain.GitHubAppRowID || item.AppID <= 0 || item.Slug == "" ||
+	if !domain.ValidGitHubAppRowID(item.ID) || item.AppID <= 0 || item.Slug == "" || item.OwnerLogin == "" ||
 		item.ResourceVersion <= 0 || len(item.Nonce) == 0 || len(item.Ciphertext) == 0 {
 		return domain.ErrInvalid
 	}
@@ -25,11 +42,7 @@ func (r *repository) PutGitHubApp(ctx context.Context, item domain.GitHubApp) er
 	}
 	if item.ResourceVersion == 1 {
 		_, err := r.q.ExecContext(ctx, `
-			INSERT INTO github_app (
-				id, app_id, slug, name, client_id, html_url, owner_login, owner_type,
-				webhook_active, created_by, envelope_version, kek_id, kek_version,
-				nonce, ciphertext, created_at, updated_at, resource_version
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO github_apps (`+githubAppColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.ID, item.AppID, item.Slug, item.Name, item.ClientID, item.HTMLURL,
 			item.OwnerLogin, item.OwnerType, webhook, item.CreatedBy,
 			item.EnvelopeVersion, item.KEKID, item.KEKVersion, item.Nonce, item.Ciphertext,
@@ -38,7 +51,7 @@ func (r *repository) PutGitHubApp(ctx context.Context, item domain.GitHubApp) er
 		return mapError(err)
 	}
 	result, err := r.q.ExecContext(ctx, `
-		UPDATE github_app SET
+		UPDATE github_apps SET
 			app_id = ?, slug = ?, name = ?, client_id = ?, html_url = ?,
 			owner_login = ?, owner_type = ?, webhook_active = ?, created_by = ?,
 			envelope_version = ?, kek_id = ?, kek_version = ?, nonce = ?, ciphertext = ?,
@@ -60,9 +73,11 @@ func (r *repository) PutGitHubApp(ctx context.Context, item domain.GitHubApp) er
 	return nil
 }
 
-func (r *repository) DeleteGitHubApp(ctx context.Context, expected domain.ResourceVersion) error {
-	result, err := r.q.ExecContext(ctx, `DELETE FROM github_app WHERE id = ? AND resource_version = ?`,
-		domain.GitHubAppRowID, expected)
+func (r *repository) DeleteGitHubApp(ctx context.Context, id string, expected domain.ResourceVersion) error {
+	if _, err := r.q.ExecContext(ctx, `DELETE FROM github_app_installations WHERE github_app_id = ?`, id); err != nil {
+		return err
+	}
+	result, err := r.q.ExecContext(ctx, `DELETE FROM github_apps WHERE id = ? AND resource_version = ?`, id, expected)
 	if err != nil {
 		return mapError(err)
 	}
@@ -70,15 +85,12 @@ func (r *repository) DeleteGitHubApp(ctx context.Context, expected domain.Resour
 	if affected != 1 {
 		return domain.ErrConflict
 	}
-	if _, err := r.q.ExecContext(ctx, `DELETE FROM github_app_installations`); err != nil {
-		return err
-	}
 	return nil
 }
 
 func (r *repository) ListGitHubAppInstallations(ctx context.Context) ([]domain.GitHubAppInstallation, error) {
 	rows, err := r.q.QueryContext(ctx, `
-		SELECT installation_id, account_login, account_type, repository_selection, suspended, updated_at
+		SELECT installation_id, github_app_id, account_login, account_type, repository_selection, suspended, updated_at
 		FROM github_app_installations ORDER BY account_login, installation_id`)
 	if err != nil {
 		return nil, err
@@ -89,7 +101,7 @@ func (r *repository) ListGitHubAppInstallations(ctx context.Context) ([]domain.G
 		var item domain.GitHubAppInstallation
 		var suspended int
 		var updated string
-		if err := rows.Scan(&item.ID, &item.AccountLogin, &item.AccountType, &item.RepositorySelection, &suspended, &updated); err != nil {
+		if err := rows.Scan(&item.ID, &item.AppRowID, &item.AccountLogin, &item.AccountType, &item.RepositorySelection, &suspended, &updated); err != nil {
 			return nil, err
 		}
 		item.Suspended = suspended != 0
@@ -102,8 +114,11 @@ func (r *repository) ListGitHubAppInstallations(ctx context.Context) ([]domain.G
 	return items, rows.Err()
 }
 
-func (r *repository) ReplaceGitHubAppInstallations(ctx context.Context, items []domain.GitHubAppInstallation) error {
-	if _, err := r.q.ExecContext(ctx, `DELETE FROM github_app_installations`); err != nil {
+func (r *repository) ReplaceGitHubAppInstallations(ctx context.Context, appRowID string, items []domain.GitHubAppInstallation) error {
+	if !domain.ValidGitHubAppRowID(appRowID) {
+		return domain.ErrInvalid
+	}
+	if _, err := r.q.ExecContext(ctx, `DELETE FROM github_app_installations WHERE github_app_id = ?`, appRowID); err != nil {
 		return err
 	}
 	for _, item := range items {
@@ -124,9 +139,9 @@ func (r *repository) ReplaceGitHubAppInstallations(ctx context.Context, items []
 		}
 		if _, err := r.q.ExecContext(ctx, `
 			INSERT INTO github_app_installations (
-				installation_id, account_login, account_type, repository_selection, suspended, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?)`,
-			item.ID, item.AccountLogin, accountType, selection, suspended, formatTime(item.UpdatedAt),
+				installation_id, github_app_id, account_login, account_type, repository_selection, suspended, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			item.ID, appRowID, item.AccountLogin, accountType, selection, suspended, formatTime(item.UpdatedAt),
 		); err != nil {
 			return mapError(err)
 		}

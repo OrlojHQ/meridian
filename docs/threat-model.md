@@ -211,9 +211,12 @@ when that stored login came from `gh`, to replace an expired or
 re-authenticated token. Team mode and remote requests never read it. The
 device-flow device code stays in
 memory. The connection token is never returned by the API or placed in a
-Capsule environment. A Station may also store one GitHub App (ADR 0061).
-The private key, webhook secret, and client secret are a separate envelope
-under the same installation KEK. They are not returned by the API and do
+Capsule environment. A Station may also store up to ten GitHub Apps, at most
+one per GitHub account (ADR 0061, ADR 0074). Each App's private key, webhook
+secret, and client secret are a separate envelope under the same
+installation KEK, bound to that App's row id, so one App's ciphertext does
+not open as another's. A token for a repository comes from the App owned by
+the repository's owner first, then from any other App that covers it. They are not returned by the API and do
 not enter a Capsule. A Capsule session may receive a short-lived
 installation token scoped to its repository. That token is redacted from
 run output and structured frames. Setup, preparation, and project checks
@@ -1199,6 +1202,11 @@ they are not a statement that every planned path is already implemented.
   landing page (`/github/app/setup-complete`) — the handoff and callback are
   authorized by a one-time state — and the GitHub App webhook (authorized by
   its signature) are open, and PTY/preview redemption stays ticket-scoped.
+  Every Station App posts to the same webhook path. The
+  `X-GitHub-Hook-Installation-Target-ID` header only chooses which App's
+  secret checks the signature; a missing or unknown App id is refused, and
+  a delivery signed with one App's secret is refused under another App's id
+  (ADR 0074).
 - Authorization and policy are checked at the control plane for every object and privileged action; Meridian does not claim RBAC or multi-tenant isolation.
 - Team mode (ADR 0046): every object has exactly one owner, stamped at
   create. Authorization runs in `internal/app` and fails closed without a
@@ -2344,7 +2352,7 @@ conflicts, and terminal merge/close transitions. Controls and boundaries:
 - **Collaborator authorization before untrusted review text enters a Capsule.**
   Before any PR review or comment is delivered to a subagent, `meridiand`
   queries the author's GitHub repository permission and accepts only `admin`,
-  `maintain`, or `write`. Bot accounts (including the Station's own GitHub App)
+  `maintain`, or `write`. Bot accounts (including every one of the Station's GitHub Apps)
   and permission lookup errors fail closed, are recorded as ignored by ID only,
   and write a denied `subagent_pr.review_wake` audit record without exposing
   comment text to any agent.
