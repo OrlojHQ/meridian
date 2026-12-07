@@ -60,12 +60,16 @@ describe("MCP servers", () => {
 
   it("authorizes a server for a project", async () => {
     vi.spyOn(api, "mcpServers").mockResolvedValue({ items: [server] });
+    vi.spyOn(api, "project").mockResolvedValue({ id: "project-1", resourceVersion: 3, lazyNpxMcp: false } as never);
     vi.spyOn(api, "projectMcpServers").mockResolvedValue({ items: [] });
+    const lazy = vi.spyOn(api, "setProjectLazyNpx").mockResolvedValue({ id: "project-1", resourceVersion: 4, lazyNpxMcp: true } as never);
     const put = vi.spyOn(api, "putProjectMcpServers").mockResolvedValue({ items: [{ serverId: server.id }] });
     renderWith(<ProjectMCPServers projectId="project-1" />);
     expect(await screen.findByRole("checkbox", { name: "mail" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: "mail" }));
     expect(put).toHaveBeenCalledWith("project-1", [{ serverId: "mcp_mail" }]);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lazy local npx servers" }));
+    expect(lazy).toHaveBeenCalledWith("project-1", true, 3);
   });
 
   it("is searchable from settings and formats cold-start progress", () => {

@@ -5150,6 +5150,32 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/DefaultError"}
+  /projects/{projectId}/lazy-npx:
+    put:
+      operationId: setProjectLazyNpx
+      summary: Opt a Project into the lazy npx MCP wrapper
+      tags: [projects, mcp]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, expectedResourceVersion]
+              properties:
+                enabled: {type: boolean}
+                expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+      responses:
+        "200":
+          description: Updated project
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
   /projects/{projectId}/mcp-servers:
     get:
       operationId: listProjectMCPServers
@@ -5592,6 +5618,12 @@ components:
             Minimum isolation class every Capsule in this Project must run
             behind (ADR 0050). Omit for no requirement. Set once at creation;
             later requests cannot change it.
+        lazyNpxMcp:
+          type: boolean
+          description: >
+            When true, imported unauthenticated npx MCP servers in this
+            Project use the in-Capsule lazy stdio wrapper (ADR 0076).
+            Omitted or false leaves those servers spawning directly.
     PatchProjectRequest:
       type: object
       required: [expectedResourceVersion, harnessImages]

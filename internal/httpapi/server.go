@@ -222,6 +222,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /mcp-oauth/finished", s.mcpOAuthFinished)
 	s.mux.HandleFunc("GET /projects/{projectId}/mcp-servers", s.listProjectMCPServers)
 	s.mux.HandleFunc("PUT /projects/{projectId}/mcp-servers", s.putProjectMCPServers)
+	s.mux.HandleFunc("PUT /projects/{projectId}/lazy-npx", s.putProjectLazyNpx)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
 	s.mux.HandleFunc("POST /provider-connections", s.putProviderConnection)
 	s.mux.HandleFunc("POST /provider-connections/models", s.listEndpointModels)
@@ -2724,6 +2725,7 @@ type projectJSON struct {
 	CommitAuthorEmail   string             `json:"commitAuthorEmail,omitempty"`
 	DefaultBaseBranch   string             `json:"defaultBaseBranch,omitempty"`
 	RequiredIsolation   string             `json:"requiredIsolation,omitempty"`
+	LazyNpxMCP          bool               `json:"lazyNpxMcp"`
 	State               string             `json:"state,omitempty"`
 	Failure             string             `json:"failure,omitempty"`
 	CreatedAt           string             `json:"createdAt"`
@@ -3056,6 +3058,7 @@ func projectResponse(project domain.Project) projectJSON {
 		CommitAuthorEmail:   project.CommitAuthorEmail,
 		DefaultBaseBranch:   project.DefaultBaseBranch,
 		RequiredIsolation:   string(project.RequiredIsolation),
+		LazyNpxMCP:          project.LazyNpxMCP,
 		State:               projectStateJSON(project.State),
 		Failure:             project.Failure,
 		CreatedAt:           project.CreatedAt.UTC().Format(time.RFC3339Nano),

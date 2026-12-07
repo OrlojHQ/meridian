@@ -113,6 +113,23 @@ func (s *Server) stopAllMCPServers(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) putProjectLazyNpx(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var input struct {
+		Enabled                 bool  `json:"enabled"`
+		ExpectedResourceVersion int64 `json:"expectedResourceVersion"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	project, err := s.service.SetProjectLazyNpx(r.Context(), domain.ProjectID(r.PathValue("projectId")), input.Enabled, domain.ResourceVersion(input.ExpectedResourceVersion))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, projectResponse(project))
+}
+
 func (s *Server) listProjectMCPServers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	items, err := s.service.ListProjectMCPServers(r.Context(), domain.ProjectID(r.PathValue("projectId")))

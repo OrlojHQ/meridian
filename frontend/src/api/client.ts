@@ -112,7 +112,7 @@ import {
   getThreadWorkQueue, updateThreadWorkQueue, addWorkQueueItem, updateWorkQueueItem, reorderWorkQueue,
   listMcpServers, createMcpServer, getMcpServer, updateMcpServer, deleteMcpServer,
   probeMcpServer, stopMcpServer, stopAllMcpServers, listProjectMcpServers, putProjectMcpServers,
-  beginMcpoAuth, completeMcpoAuth, disconnectMcpoAuth,
+  beginMcpoAuth, completeMcpoAuth, disconnectMcpoAuth, setProjectLazyNpx,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -540,6 +540,10 @@ export const api = {
     call<McpServer>(completeMcpoAuth({ ...generatedOptions(), path: { serverId }, body: { loginId, code } })),
   disconnectMcpOAuth: (serverId: string, expectedResourceVersion: number) =>
     call<McpServer>(disconnectMcpoAuth({ ...generatedOptions(), path: { serverId }, body: { expectedResourceVersion } })),
+  project: (projectId: string, signal?: AbortSignal) =>
+    call<Project>(getProject({ ...generatedOptions(signal), path: { projectId } })),
+  setProjectLazyNpx: (projectId: string, enabled: boolean, expectedResourceVersion: number) =>
+    call<Project>(setProjectLazyNpx({ ...generatedOptions(), path: { projectId }, body: { enabled, expectedResourceVersion } })),
   board: (expand: BoardExpand, signal?: AbortSignal) =>
     call<BoardPage>(getBoard({ ...generatedOptions(signal), query: { expand } })),
   threadLinks: (threadId: string, signal?: AbortSignal) =>

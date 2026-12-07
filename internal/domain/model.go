@@ -112,11 +112,14 @@ type Project struct {
 	// Project must run behind (ADR 0050). Empty means no requirement. It is
 	// set at creation and never updated.
 	RequiredIsolation IsolationClass
-	State             ProjectState
-	Failure           string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	ResourceVersion   ResourceVersion
+	// LazyNpxMCP opts this Project into the in-Capsule lazy stdio wrapper
+	// for imported unauthenticated npx MCP servers (ADR 0076).
+	LazyNpxMCP      bool
+	State           ProjectState
+	Failure         string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	ResourceVersion ResourceVersion
 }
 
 // ProjectState is the deletion lifecycle of a Project. Empty is treated as

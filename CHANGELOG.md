@@ -14,6 +14,15 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   Capsules answer `tools/list` from that catalog and wake a hardened container
   only for a tool call. Secrets stay on the Station. `meridian-coord` still
   skips harness prompts; these servers do not (ADR 0075).
+- Agent Sandbox Stations run those MCP servers as hardened Sandboxes, with
+  digest-pinned images, secrets that exist only for that sandbox, and an
+  optional warm pool that is off unless `--mcp-warm-pool` is set (ADR 0076).
+- Station-brokered OAuth for an MCP server. The Station seals the refresh
+  token, injects a short-lived access token at spawn, and shows
+  `needs_reconnect` when a refresh fails. Tokens are not returned by the API.
+- An opt-in per Project lazy wrapper for imported npx MCP servers that have
+  no credentials. `tools/list` is answered from a cached catalog; the process
+  starts on the first tool call and exits when idle. It is off by default.
 
 ### Fixed
 

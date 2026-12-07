@@ -192,6 +192,7 @@ var operationRolesBearerAuth = map[string][]string{
 	SetCapsuleCheckAutoReworkOperation:      []string{},
 	SetMemberRoleOperation:                  []string{},
 	SetProjectHarnessSetupOperation:         []string{},
+	SetProjectLazyNpxOperation:              []string{},
 	SetProjectNotesDeliveryOperation:        []string{},
 	SetThreadEffortOperation:                []string{},
 	SetThreadModelOperation:                 []string{},

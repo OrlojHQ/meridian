@@ -191,6 +191,7 @@ const (
 	SetCapsuleCheckAutoReworkOperation      OperationName = "SetCapsuleCheckAutoRework"
 	SetMemberRoleOperation                  OperationName = "SetMemberRole"
 	SetProjectHarnessSetupOperation         OperationName = "SetProjectHarnessSetup"
+	SetProjectLazyNpxOperation              OperationName = "SetProjectLazyNpx"
 	SetProjectNotesDeliveryOperation        OperationName = "SetProjectNotesDelivery"
 	SetThreadEffortOperation                OperationName = "SetThreadEffort"
 	SetThreadModelOperation                 OperationName = "SetThreadModel"

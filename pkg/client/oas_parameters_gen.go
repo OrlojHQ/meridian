@@ -889,6 +889,11 @@ type SetProjectHarnessSetupParams struct {
 	Harness   string
 }
 
+// SetProjectLazyNpxParams is parameters of setProjectLazyNpx operation.
+type SetProjectLazyNpxParams struct {
+	ProjectId string
+}
+
 // SetProjectNotesDeliveryParams is parameters of setProjectNotesDelivery operation.
 type SetProjectNotesDeliveryParams struct {
 	ProjectId      string

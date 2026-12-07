@@ -43,7 +43,7 @@ type Store struct {
 // subagent PRs (ADR 0070), 0048 adds standing lead work queues (ADR 0071),
 // 0049 adds remote CI performance indexes, and 0050 allows one GitHub App
 // per GitHub account (ADR 0074).
-const CurrentSchemaVersion = 52
+const CurrentSchemaVersion = 53
 
 func Open(ctx context.Context, dataDir string) (*Store, error) {
 	return open(ctx, dataDir, testing.Testing())
@@ -304,7 +304,7 @@ const projectColumns = `id, name, repository_url, setup_argv, image_reference, h
 			git_secret_name, harness_secret_names,
 			git_push_secret_name, github_api_secret_name, commit_author_name,
 			commit_author_email, default_base_branch, required_isolation,
-			created_at, updated_at, resource_version, state, failure, owner_user_id`
+			created_at, updated_at, resource_version, state, failure, owner_user_id, lazy_npx_mcp`
 
 func (r *repository) InsertProject(ctx context.Context, project domain.Project) error {
 	setup, err := json.Marshal(project.Setup)
@@ -333,15 +333,15 @@ func (r *repository) InsertProject(ctx context.Context, project domain.Project) 
 			git_secret_name, harness_secret_names,
 			git_push_secret_name, github_api_secret_name, commit_author_name,
 			commit_author_email, default_base_branch, required_isolation,
-			created_at, updated_at, resource_version, state, failure, owner_user_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			created_at, updated_at, resource_version, state, failure, owner_user_id, lazy_npx_mcp
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		project.ID, project.Name, project.RepositoryURL, string(setup), project.ImageReference,
 		string(harnessImages),
 		project.GitSecretName, string(harnessSecrets), project.GitPushSecretName,
 		project.GitHubAPISecretName, project.CommitAuthorName, project.CommitAuthorEmail,
 		project.DefaultBaseBranch, string(project.RequiredIsolation),
 		formatTime(project.CreatedAt), formatTime(project.UpdatedAt), project.ResourceVersion,
-		state, project.Failure, project.OwnerUserID,
+		state, project.Failure, project.OwnerUserID, boolInt(project.LazyNpxMCP),
 	)
 	return mapError(err)
 }
@@ -364,9 +364,9 @@ func (r *repository) UpdateProject(
 		return err
 	}
 	result, err := r.q.ExecContext(ctx, `
-		UPDATE projects SET harness_images = ?, setup_argv = ?, updated_at = ?, resource_version = ?
+		UPDATE projects SET harness_images = ?, setup_argv = ?, lazy_npx_mcp = ?, updated_at = ?, resource_version = ?
 		WHERE id = ? AND resource_version = ?`,
-		string(harnessImages), string(setup), formatTime(project.UpdatedAt), project.ResourceVersion,
+		string(harnessImages), string(setup), boolInt(project.LazyNpxMCP), formatTime(project.UpdatedAt), project.ResourceVersion,
 		project.ID, expected,
 	)
 	if err != nil {
@@ -434,6 +434,7 @@ func (r *repository) ListProjects(
 func scanProject(row scanner) (domain.Project, error) {
 	var project domain.Project
 	var setup, harnessImages, harnessSecrets, created, updated, state string
+	var lazy int
 	err := row.Scan(
 		&project.ID, &project.Name, &project.RepositoryURL, &setup, &project.ImageReference,
 		&harnessImages,
@@ -442,7 +443,7 @@ func scanProject(row scanner) (domain.Project, error) {
 		&project.CommitAuthorName, &project.CommitAuthorEmail, &project.DefaultBaseBranch,
 		&project.RequiredIsolation,
 		&created, &updated, &project.ResourceVersion, &state, &project.Failure,
-		&project.OwnerUserID,
+		&project.OwnerUserID, &lazy,
 	)
 	if err != nil {
 		return domain.Project{}, mapError(err)
@@ -456,6 +457,7 @@ func scanProject(row scanner) (domain.Project, error) {
 	if err := json.Unmarshal([]byte(harnessSecrets), &project.HarnessSecretNames); err != nil {
 		return domain.Project{}, fmt.Errorf("decode harness secret names: %w", err)
 	}
+	project.LazyNpxMCP = lazy != 0
 	project.State = domain.ProjectState(state)
 	if project.State == "" {
 		project.State = domain.ProjectActive

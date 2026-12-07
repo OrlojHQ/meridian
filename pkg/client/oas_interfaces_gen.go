@@ -573,6 +573,10 @@ type SetMemberRoleRes interface {
 	setMemberRoleRes()
 }
 
+type SetProjectLazyNpxRes interface {
+	setProjectLazyNpxRes()
+}
+
 type SetProjectNotesDeliveryRes interface {
 	setProjectNotesDeliveryRes()
 }

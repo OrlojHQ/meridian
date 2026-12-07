@@ -121,6 +121,11 @@ export type CreateProjectRequest = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+     *
+     */
+    lazyNpxMcp?: boolean;
 };
 
 export type PatchProjectRequest = {
@@ -3060,6 +3065,11 @@ export type CreateProjectRequestWritable = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+     *
+     */
+    lazyNpxMcp?: boolean;
 };
 
 export type PatchProjectRequestWritable = {
@@ -11036,6 +11046,44 @@ export type CompleteMcpoAuthResponses = {
 };
 
 export type CompleteMcpoAuthResponse = CompleteMcpoAuthResponses[keyof CompleteMcpoAuthResponses];
+
+export type SetProjectLazyNpxData = {
+    body: {
+        enabled: boolean;
+        expectedResourceVersion: number;
+    };
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/lazy-npx';
+};
+
+export type SetProjectLazyNpxErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type SetProjectLazyNpxError = SetProjectLazyNpxErrors[keyof SetProjectLazyNpxErrors];
+
+export type SetProjectLazyNpxResponses = {
+    /**
+     * Updated project
+     */
+    200: Project;
+};
+
+export type SetProjectLazyNpxResponse = SetProjectLazyNpxResponses[keyof SetProjectLazyNpxResponses];
 
 export type ListProjectMcpServersData = {
     body?: never;

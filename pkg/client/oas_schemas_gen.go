@@ -5679,6 +5679,9 @@ type CreateProjectRequest struct {
 	// Minimum isolation class every Capsule in this Project must run behind (ADR 0050). Omit for no
 	// requirement. Set once at creation; later requests cannot change it.
 	RequiredIsolation OptIsolationClass `json:"requiredIsolation"`
+	// When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio
+	// wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+	LazyNpxMcp OptBool `json:"lazyNpxMcp"`
 }
 
 // GetName returns the value of Name.
@@ -5746,6 +5749,11 @@ func (s *CreateProjectRequest) GetRequiredIsolation() OptIsolationClass {
 	return s.RequiredIsolation
 }
 
+// GetLazyNpxMcp returns the value of LazyNpxMcp.
+func (s *CreateProjectRequest) GetLazyNpxMcp() OptBool {
+	return s.LazyNpxMcp
+}
+
 // SetName sets the value of Name.
 func (s *CreateProjectRequest) SetName(val string) {
 	s.Name = val
@@ -5809,6 +5817,11 @@ func (s *CreateProjectRequest) SetDefaultBaseBranch(val OptString) {
 // SetRequiredIsolation sets the value of RequiredIsolation.
 func (s *CreateProjectRequest) SetRequiredIsolation(val OptIsolationClass) {
 	s.RequiredIsolation = val
+}
+
+// SetLazyNpxMcp sets the value of LazyNpxMcp.
+func (s *CreateProjectRequest) SetLazyNpxMcp(val OptBool) {
+	s.LazyNpxMcp = val
 }
 
 type CreateProjectRoutineBadRequest ErrorEnvelope
@@ -18730,6 +18743,8 @@ func (s *Project) SetResourceVersion(val int64) {
 	s.ResourceVersion = val
 }
 
+func (*Project) setProjectLazyNpxRes() {}
+
 // Ref: #/components/schemas/ProjectChecks
 type ProjectChecks struct {
 	Checks     []CheckCommand `json:"checks"`
@@ -23006,6 +23021,39 @@ func (s *SetMemberRoleReqRole) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+type SetProjectLazyNpxConflict ErrorEnvelope
+
+func (*SetProjectLazyNpxConflict) setProjectLazyNpxRes() {}
+
+type SetProjectLazyNpxNotFound ErrorEnvelope
+
+func (*SetProjectLazyNpxNotFound) setProjectLazyNpxRes() {}
+
+type SetProjectLazyNpxReq struct {
+	Enabled                 bool  `json:"enabled"`
+	ExpectedResourceVersion int64 `json:"expectedResourceVersion"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *SetProjectLazyNpxReq) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *SetProjectLazyNpxReq) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *SetProjectLazyNpxReq) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *SetProjectLazyNpxReq) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
 }
 
 type SetProjectNotesDeliveryBadRequest ErrorEnvelope

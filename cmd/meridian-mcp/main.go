@@ -7,7 +7,10 @@ import (
 	"os"
 	"strings"
 
+	"time"
+
 	"github.com/OrlojHQ/meridian/internal/buildinfo"
+	"github.com/OrlojHQ/meridian/internal/mcplazy"
 	"github.com/OrlojHQ/meridian/internal/mcpshim"
 	"github.com/spf13/cobra"
 )
@@ -28,7 +31,7 @@ func newRootCommand() *cobra.Command {
 		SilenceErrors: true,
 	}
 	command.SetVersionTemplate("meridian-mcp {{.Version}}\n")
-	command.AddCommand(newStdioCommand(), newListCommand(), newCallCommand())
+	command.AddCommand(newStdioCommand(), newListCommand(), newCallCommand(), newLazyCommand())
 	return command
 }
 
@@ -39,6 +42,24 @@ func configFromEnv(server string) mcpshim.Config {
 		Lease:      os.Getenv("MERIDIAN_MCP_LEASE"),
 		LeaseFile:  os.Getenv("MERIDIAN_MCP_LEASE_FILE"),
 	}
+}
+
+func newLazyCommand() *cobra.Command {
+	var catalog string
+	var idle time.Duration
+	command := &cobra.Command{
+		Use:   "lazy -- <command> [args...]",
+		Short: "Answer catalog methods locally and spawn the command on the first call",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return mcplazy.Run(cmd.Context(), mcplazy.Options{
+				CatalogPath: catalog, Idle: idle, Command: args,
+			}, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+	command.Flags().StringVar(&catalog, "catalog", "", "cached catalog path")
+	command.Flags().DurationVar(&idle, "idle", mcplazy.DefaultIdle, "exit after the spawned server is idle for this long")
+	return command
 }
 
 func newStdioCommand() *cobra.Command {

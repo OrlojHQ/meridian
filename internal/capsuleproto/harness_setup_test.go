@@ -12,6 +12,25 @@ import (
 	"testing"
 )
 
+func TestLazyNpxSetupRewritesUnauthenticatedServers(t *testing.T) {
+	content := `{"mcp":{"docs":{"type":"local","command":["npx","-y","@example/tool@1.2.3"]}}}`
+	file := harnesssetup.File{Path: ".config/opencode/opencode.json", Content: content}
+	rendered, _, err := renderSetupBundleFile("/home/capsule", file, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rendered, "meridian-mcp") || !strings.Contains(rendered, "/home/capsule/.meridian-mcp-catalog/docs.json") || !strings.Contains(rendered, "--offline") {
+		t.Fatalf("rewritten = %s", rendered)
+	}
+	direct, _, err := renderSetupBundleFile("/home/capsule", file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(direct, "meridian-mcp") || !strings.Contains(direct, "--offline") {
+		t.Fatalf("disabled project wrapped npx: %s", direct)
+	}
+}
+
 func TestHarnessSetupPrivateHomesAndRehydrate(t *testing.T) {
 	setup := &harnesssetup.RuntimeSetup{Revision: "rev-1", Bundle: harnesssetup.Bundle{Harness: "codex", Files: []harnesssetup.File{{Path: ".codex/AGENTS.md", Content: "personal instructions"}}}}
 	a := &Server{config: ServerConfig{HarnessHome: t.TempDir()}}

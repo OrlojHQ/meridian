@@ -32,6 +32,8 @@ type Bundle struct {
 type RuntimeSetup struct {
 	Revision string `json:"revision"`
 	Bundle   Bundle `json:"bundle"`
+	// LazyNpx is the Project opt-in for the in-Capsule npx shim (ADR 0076).
+	LazyNpx bool `json:"lazyNpx,omitempty"`
 }
 
 // Supported reports whether a harness has a pack manifest (ADR 0040).
