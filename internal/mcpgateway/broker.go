@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -54,7 +55,7 @@ type Broker struct {
 	open     SecretOpener
 	audit    func(CallRecord)
 	maxWarm  int
-	now      func() time.Time
+	clock    atomic.Value // func() time.Time
 	mu       sync.Mutex
 	warm     map[instanceKey]*warmInstance
 	starting map[instanceKey]*startSlot
@@ -97,11 +98,13 @@ func NewBroker(store ports.Store, runtime ports.MCPRuntime, maxWarm int) *Broker
 	if maxWarm <= 0 {
 		maxWarm = defaultMaxWarm
 	}
-	return &Broker{
-		store: store, runtime: runtime, maxWarm: maxWarm, now: time.Now,
+	broker := &Broker{
+		store: store, runtime: runtime, maxWarm: maxWarm,
 		warm: map[instanceKey]*warmInstance{}, starting: map[instanceKey]*startSlot{},
 		subs: map[chan Status]struct{}{},
 	}
+	broker.clock.Store(time.Now)
+	return broker
 }
 
 // SetSecretOpener installs the function that unseals env and file secrets.
@@ -113,8 +116,12 @@ func (b *Broker) SetAuditor(audit func(CallRecord)) { b.audit = audit }
 // SetClock overrides the idle clock. Tests use it.
 func (b *Broker) SetClock(now func() time.Time) {
 	if now != nil {
-		b.now = now
+		b.clock.Store(now)
 	}
+}
+
+func (b *Broker) now() time.Time {
+	return b.clock.Load().(func() time.Time)()
 }
 
 // Subscribe returns live status updates. Cancel removes the subscription.

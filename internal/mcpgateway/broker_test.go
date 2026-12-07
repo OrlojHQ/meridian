@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,12 +29,12 @@ func TestBrokerAnswersCatalogWithoutWakingAndRejectsHiddenTools(t *testing.T) {
 	if strings.Contains(body, "send") || !strings.Contains(body, "list") {
 		t.Fatalf("tools/list = %s", body)
 	}
-	if runtime.starts != 0 {
-		t.Fatalf("catalog woke %d containers", runtime.starts)
+	if runtime.starts.Load() != 0 {
+		t.Fatalf("catalog woke %d containers", runtime.starts.Load())
 	}
 	hidden := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send"}}`, false)
-	if !strings.Contains(hidden, "-32601") || runtime.starts != 0 {
-		t.Fatalf("hidden call = %s, starts %d", hidden, runtime.starts)
+	if !strings.Contains(hidden, "-32601") || runtime.starts.Load() != 0 {
+		t.Fatalf("hidden call = %s, starts %d", hidden, runtime.starts.Load())
 	}
 	other := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`, false)
 	_ = other
@@ -53,14 +54,17 @@ func TestColdStartCoalescesAndIdleEvictsWhenIdle(t *testing.T) {
 	release := make(chan struct{})
 	runtime := &scriptRuntime{hold: release}
 	broker := NewBroker(store, runtime, 4)
-	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	broker.SetClock(func() time.Time { return now })
+	clock := &testClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	broker.SetClock(clock.Now)
+	var recordsMu sync.Mutex
 	var records []CallRecord
 	broker.SetAuditor(func(record CallRecord) {
 		if strings.Contains(record.Tool, "secret") || record.Tool == "" && false {
 			t.Errorf("audit recorded an unexpected tool %q", record.Tool)
 		}
+		recordsMu.Lock()
 		records = append(records, record)
+		recordsMu.Unlock()
 	})
 	gateway := NewGateway(broker)
 	token := issueLease(t, gateway, server.ID)
@@ -83,7 +87,7 @@ func TestColdStartCoalescesAndIdleEvictsWhenIdle(t *testing.T) {
 		}(i)
 	}
 	deadline := time.After(2 * time.Second)
-	for runtime.starts == 0 {
+	for runtime.starts.Load() == 0 {
 		select {
 		case <-deadline:
 			t.Fatal("container did not start")
@@ -93,8 +97,8 @@ func TestColdStartCoalescesAndIdleEvictsWhenIdle(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
-	if runtime.starts != 1 {
-		t.Fatalf("starts = %d, want 1", runtime.starts)
+	if runtime.starts.Load() != 1 {
+		t.Fatalf("starts = %d, want 1", runtime.starts.Load())
 	}
 	sawProgress := false
 	for i := range bodies {
@@ -108,18 +112,20 @@ func TestColdStartCoalescesAndIdleEvictsWhenIdle(t *testing.T) {
 	if !sawProgress {
 		t.Fatalf("cold start did not report progress: %q", bodies)
 	}
-	if len(records) != 2 || !records[0].ColdStart || records[0].Tool != "list" {
-		t.Fatalf("audit = %+v", records)
+	recordsMu.Lock()
+	got := append([]CallRecord(nil), records...)
+	recordsMu.Unlock()
+	if len(got) != 2 || !got[0].ColdStart || got[0].Tool != "list" {
+		t.Fatalf("audit = %+v", got)
 	}
 	broker.Reap()
-	if runtime.closed != 0 {
+	if runtime.closed.Load() != 0 {
 		t.Fatal("reaped a container with time still inside the idle window")
 	}
-	now = now.Add(6 * time.Minute)
-	broker.SetClock(func() time.Time { return now })
+	clock.Advance(6 * time.Minute)
 	broker.Reap()
-	if runtime.closed != 1 {
-		t.Fatalf("closed = %d, want 1", runtime.closed)
+	if runtime.closed.Load() != 1 {
+		t.Fatalf("closed = %d, want 1", runtime.closed.Load())
 	}
 }
 
@@ -129,8 +135,8 @@ func TestInFlightCallBlocksIdleEviction(t *testing.T) {
 	release := make(chan struct{})
 	runtime := &scriptRuntime{hold: release}
 	broker := NewBroker(store, runtime, 2)
-	now := time.Now()
-	broker.SetClock(func() time.Time { return now })
+	clock := &testClock{t: time.Now()}
+	broker.SetClock(clock.Now)
 	gateway := NewGateway(broker)
 	token := issueLease(t, gateway, server.ID)
 	done := make(chan struct{})
@@ -139,7 +145,7 @@ func TestInFlightCallBlocksIdleEviction(t *testing.T) {
 		close(done)
 	}()
 	deadline := time.After(2 * time.Second)
-	for runtime.starts == 0 {
+	for runtime.starts.Load() == 0 {
 		select {
 		case <-deadline:
 			t.Fatal("did not start")
@@ -147,19 +153,35 @@ func TestInFlightCallBlocksIdleEviction(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	now = now.Add(time.Hour)
-	broker.SetClock(func() time.Time { return now })
+	clock.Advance(time.Hour)
 	broker.Reap()
-	if runtime.closed != 0 {
+	if runtime.closed.Load() != 0 {
 		t.Fatal("evicted a container with a call in flight")
 	}
 	close(release)
 	<-done
-	now = now.Add(time.Hour)
+	clock.Advance(time.Hour)
 	broker.Reap()
-	if runtime.closed != 1 {
-		t.Fatalf("closed after the call = %d", runtime.closed)
+	if runtime.closed.Load() != 1 {
+		t.Fatalf("closed after the call = %d", runtime.closed.Load())
 	}
+}
+
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
 }
 
 func openMCPStore(t *testing.T) *sqlite.Store {
@@ -243,9 +265,9 @@ func postMCPStatus(t *testing.T, gateway *Gateway, token, name, body string) int
 // scriptRuntime is an MCP container that answers initialize and tools/call
 // without Docker. hold, when set, blocks the first tools/call.
 type scriptRuntime struct {
+	starts atomic.Int32
+	closed atomic.Int32
 	mu     sync.Mutex
-	starts int
-	closed int
 	hold   chan struct{}
 	held   bool
 }
@@ -255,8 +277,8 @@ func (r *scriptRuntime) Stop(context.Context, string) error                   { 
 func (r *scriptRuntime) CleanupOrphans(context.Context) error                 { return nil }
 
 func (r *scriptRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProcess, error) {
+	r.starts.Add(1)
 	r.mu.Lock()
-	r.starts++
 	hold := r.hold
 	first := !r.held
 	r.held = true
@@ -265,9 +287,7 @@ func (r *scriptRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProces
 	outR, outW := io.Pipe()
 	go serveScript(inR, outW, hold, first)
 	return &scriptProcess{stdin: inW, stdout: outR, onClose: func() {
-		r.mu.Lock()
-		r.closed++
-		r.mu.Unlock()
+		r.closed.Add(1)
 		_ = inW.Close()
 		_ = outW.Close()
 	}}, nil
