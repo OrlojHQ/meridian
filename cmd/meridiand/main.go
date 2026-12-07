@@ -160,6 +160,12 @@ func newRootCommand() *cobra.Command {
 		16,
 		"maximum number of warm Station MCP containers (ADR 0075)",
 	)
+	command.Flags().IntVar(
+		&config.AgentSandbox.MCPWarmPool,
+		"mcp-warm-pool",
+		0,
+		"standby Agent Sandbox MCP sandboxes to keep per image so the runtime class has already pulled it (0 disables; ADR 0076)",
+	)
 	command.Flags().StringVar(&config.Docker.Host, "docker-host", "", "Docker endpoint (empty uses official client environment)")
 	defaultCapsule := domain.DefaultCapsuleImage(buildinfo.Version)
 	command.Flags().StringVar(&config.Docker.Image, "docker-image", defaultCapsule, "default Capsule image (release binaries use the matching GHCR tag)")

@@ -110,4 +110,36 @@ spec:
     - to:
         - ipBlock: {cidr: {{ . | quote }}}
     {{- end }}
+---
+# ADR 0076: MCP sandboxes may reach DNS and the operator's upstream CIDRs.
+# They have no ingress, and they are not granted the control-plane API or
+# Capsule pod selectors. An empty mcpEgressCIDRs list leaves them with DNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "meridian.fullname" . }}-mcp
+  namespace: {{ include "meridian.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: meridian
+      meridian.orloj.io/role: mcp
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsNamespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsPodSelector | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range .Values.networkPolicy.mcpEgressCIDRs }}
+    - to:
+        - ipBlock: {cidr: {{ . | quote }}}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
 {{- end }}

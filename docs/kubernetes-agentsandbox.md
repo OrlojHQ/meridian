@@ -44,6 +44,29 @@ Sandbox TTL. A readiness failure is reported as
 controller and kubelet message text is never copied into Capsule-facing
 errors.
 
+## Ephemeral MCP sandboxes
+
+When the Station's provider is Agent Sandbox, `ports.MCPRuntime` is the same
+cluster (ADR 0076). MCP workloads are Sandboxes, not Capsules: no workspace
+volume, no Capsule token, and no service account token. They run non-root
+(uid 65534), drop all capabilities, set `no-new-privileges`, and use a
+read-only root filesystem plus a 64Mi memory-backed `/tmp`. The image must
+already be `name@sha256:…`. A tag is resolved through the registry; a digest
+is never pulled. Env and file secrets are a namespace Secret mounted only
+into that sandbox and deleted when it stops.
+
+The Sandbox `ShutdownTime` is the idle timeout plus a minute (or the Station
+TTL when the server is tied to the Capsule). Meridian's idle reaper still
+deletes the sandbox first. If the controller expires it anyway, the broker
+drops the warm entry instead of leaving a call stuck on a dead stream.
+
+`--mcp-warm-pool` (Helm `agentSandbox.mcpWarmPool`, default `0`) keeps that
+many standby sandboxes per digest so the RuntimeClass has already pulled the
+image. Standby sandboxes have no secrets. `networkPolicy.mcpEgressCIDRs`
+(default empty) is the only non-DNS egress those sandboxes get. They have no
+ingress and are not granted Capsule or API-server selectors. Kubernetes has
+no portable per-pod PID limit; `podPidsLimit` still applies.
+
 ## Install
 
 Install the upstream controller from its pinned release asset:

@@ -615,6 +615,40 @@ func TestDeleteRequiresALease(t *testing.T) {
 	}
 }
 
+func TestReapDropsSandboxesTheRuntimeNoLongerHas(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	runtime := &missingRuntime{}
+	broker := NewBroker(store, runtime, 2)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`, false)
+	if runtime.starts.Load() != 1 {
+		t.Fatalf("starts = %d", runtime.starts.Load())
+	}
+	runtime.missing.Store(true)
+	broker.Reap()
+	if runtime.closed.Load() != 1 {
+		t.Fatal("expired sandbox stayed warm")
+	}
+	postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list"}}`, false)
+	if runtime.starts.Load() != 2 {
+		t.Fatalf("next call did not cold-start, starts = %d", runtime.starts.Load())
+	}
+}
+
+type missingRuntime struct {
+	scriptRuntime
+	missing atomic.Bool
+}
+
+func (r *missingRuntime) Missing(_ context.Context, ids []string) ([]string, error) {
+	if !r.missing.Load() {
+		return nil, nil
+	}
+	return append([]string(nil), ids...), nil
+}
+
 func TestRunReaperEvictsIdleContainers(t *testing.T) {
 	store := openMCPStore(t)
 	server := insertMailServer(t, store)
