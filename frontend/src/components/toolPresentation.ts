@@ -26,6 +26,22 @@ export function mcpColdStartLine(message: string) {
   return match ? `Starting ${match[1]} MCP server…` : "";
 }
 
+export type MCPColdStart = { server: string; line: string };
+
+// nextMCPColdStart applies one status event. An event for another Capsule
+// leaves the current line alone. This Capsule's own warm or error event,
+// which has no cold-start message, clears it.
+export function nextMCPColdStart(
+  current: MCPColdStart | null,
+  event: { capsuleId?: string; name?: string; message?: string },
+  capsuleId: string,
+): MCPColdStart | null {
+  if (event.capsuleId && event.capsuleId !== capsuleId) return current;
+  if (!event.capsuleId || !event.name) return null;
+  const line = mcpColdStartLine(event.message ?? "");
+  return line ? { server: event.name, line } : null;
+}
+
 export function mcpToolMatchesServer(toolName: string, server: string) {
   if (!server) return false;
   const name = toolName.toLowerCase();

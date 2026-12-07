@@ -77,8 +77,8 @@ import {
 } from "./threadPlan";
 import {
   formatToolRowSummary,
-  mcpColdStartLine,
   mcpToolMatchesServer,
+  nextMCPColdStart,
   parseToolDetails,
   summarizeTurnFileChanges,
 } from "./toolPresentation";
@@ -1606,12 +1606,7 @@ export function ThreadConversation({
           } catch {
             payload = {};
           }
-          if (!payload.capsuleId || payload.capsuleId !== thread.capsuleId || !payload.name) {
-            setMcpLine(null);
-            continue;
-          }
-          const line = mcpColdStartLine(payload.message ?? "");
-          setMcpLine(line ? { server: payload.name, line } : null);
+          setMcpLine((current) => nextMCPColdStart(current, payload, thread.capsuleId));
         }
       } catch {
         // The Station MCP gateway is optional.

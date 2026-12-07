@@ -53,16 +53,17 @@ type SecretOpener func(context.Context, domain.MCPServer) (map[string]string, ma
 
 // Broker answers catalog methods from SQLite and wakes a container for calls.
 type Broker struct {
-	store    ports.Store
-	runtime  ports.MCPRuntime
-	open     SecretOpener
-	audit    func(CallRecord)
-	maxWarm  int
-	clock    atomic.Value // func() time.Time
-	mu       sync.Mutex
-	warm     map[instanceKey]*warmInstance
-	starting map[instanceKey]*startSlot
-	subs     map[chan Status]struct{}
+	store        ports.Store
+	runtime      ports.MCPRuntime
+	open         SecretOpener
+	audit        func(CallRecord)
+	maxWarm      int
+	clock        atomic.Value // func() time.Time
+	mu           sync.Mutex
+	warm         map[instanceKey]*warmInstance
+	starting     map[instanceKey]*startSlot
+	subs         map[chan Status]struct{}
+	beforeNotify func()
 }
 
 type instanceKey struct {
@@ -421,9 +422,6 @@ func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServ
 	b.mu.Unlock()
 	slot.inst, slot.cold, slot.err = inst, true, err
 	close(slot.done)
-	if ctx.Err() != nil && err == nil {
-		return nil, true, ctx.Err()
-	}
 	if err != nil {
 		b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, State: domain.MCPStatusError, Message: "MCP server failed to start"})
 		return nil, true, err
@@ -432,13 +430,21 @@ func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServ
 	if inst.idle > 0 {
 		expires = inst.lastUsed.Add(inst.idle)
 	}
+	// Publish warm before honoring this caller's cancel. The container is
+	// already serving anyone who coalesced onto the start.
 	b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID, State: domain.MCPStatusWarm, ExpiresAt: expires})
+	if ctx.Err() != nil {
+		return nil, true, ctx.Err()
+	}
 	return inst, true, nil
 }
 
 func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPServer, lease Lease, slot *startSlot) (*warmInstance, error) {
 	if b.runtime == nil {
 		return nil, domain.ErrUnsupported
+	}
+	if b.beforeNotify != nil {
+		b.beforeNotify()
 	}
 	message := progressMessage(server.Name)
 	slot.notify(message)

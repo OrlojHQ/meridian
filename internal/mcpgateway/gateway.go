@@ -169,6 +169,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stream := &liveSSE{w: w}
+	// A coalesced waiter can cancel and return before the starter sends
+	// progress. Close first so that late call does not write on a
+	// ResponseWriter net/http has already recycled.
+	defer stream.close()
 	result, callErr := g.broker.Handle(r.Context(), lease, name, request, func(message string) {
 		if wantsStream(r) {
 			stream.progress(message)
@@ -245,6 +249,7 @@ type liveSSE struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
 	started bool
+	closed  bool
 }
 
 func (s *liveSSE) active() bool {
@@ -253,9 +258,18 @@ func (s *liveSSE) active() bool {
 	return s.started
 }
 
+func (s *liveSSE) close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+}
+
 func (s *liveSSE) progress(message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.begin()
 	s.writeData(map[string]any{
 		"jsonrpc": "2.0", "method": "notifications/progress",

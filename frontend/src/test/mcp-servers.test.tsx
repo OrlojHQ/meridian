@@ -9,7 +9,7 @@ import type { McpServer } from "../api/generated/types.gen";
 import { MCPServers } from "../components/MCPServers";
 import { ProjectMCPServers } from "../components/ProjectMCPServers";
 import { filterSettings, settingsRegistry } from "../settings/registry";
-import { mcpColdStartLine, mcpToolMatchesServer } from "../components/toolPresentation";
+import { mcpColdStartLine, mcpToolMatchesServer, nextMCPColdStart } from "../components/toolPresentation";
 
 const server: McpServer = {
   id: "mcp_mail",
@@ -74,6 +74,9 @@ describe("MCP servers", () => {
     expect(mcpColdStartLine("Starting mail MCP server…")).toBe("Starting mail MCP server…");
     expect(mcpToolMatchesServer("mcp__mail__list", "mail")).toBe(true);
     expect(mcpToolMatchesServer("Bash", "mail")).toBe(false);
+    const current = { server: "mail", line: "Starting mail MCP server…" };
+    expect(nextMCPColdStart(current, { capsuleId: "other", name: "mail", message: "Starting files MCP server…" }, "capsule-1")).toBe(current);
+    expect(nextMCPColdStart(current, { capsuleId: "capsule-1", name: "mail", message: "warm" }, "capsule-1")).toBeNull();
   });
 
   it("replaces every typed env secret and can cancel an edit", async () => {

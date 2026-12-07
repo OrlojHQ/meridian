@@ -442,6 +442,8 @@ func TestCancelledCallerDoesNotFailTheCoalescedStart(t *testing.T) {
 	runtime := &scriptRuntime{blockStart: block}
 	broker := NewBroker(store, runtime, 2)
 	gateway := NewGateway(broker)
+	events, unsubscribe := broker.Subscribe()
+	defer unsubscribe()
 	token := issueLease(t, gateway, server.ID)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -474,6 +476,93 @@ func TestCancelledCallerDoesNotFailTheCoalescedStart(t *testing.T) {
 		t.Fatalf("starts = %d, want 1", runtime.starts.Load())
 	}
 	<-firstDone
+	deadline = time.After(2 * time.Second)
+	for {
+		select {
+		case event := <-events:
+			if event.State == domain.MCPStatusWarm && event.Name == "mail" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("cancelled cold start left the UI on Starting")
+		}
+	}
+}
+
+func TestCancelledWaiterDoesNotWriteARecycledResponse(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	releaseNotify := make(chan struct{})
+	entered := make(chan struct{})
+	runtime := &scriptRuntime{}
+	broker := NewBroker(store, runtime, 2)
+	broker.beforeNotify = func() {
+		close(entered)
+		<-releaseNotify
+	}
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	starterDone := make(chan struct{})
+	go func() {
+		postMCPContext(gateway, context.Background(), token, "mail", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`)
+		close(starterDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("starter did not reach notify")
+	}
+	writer := &recyclingWriter{header: http.Header{}}
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	waiterDone := make(chan struct{})
+	go func() {
+		request := httptest.NewRequestWithContext(waiterCtx, http.MethodPost, "/mcp-gateway/mail", strings.NewReader(
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list"}}`,
+		))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Accept", "text/event-stream")
+		gateway.ServeHTTP(writer, request)
+		close(waiterDone)
+	}()
+	deadline := time.After(2 * time.Second)
+	for {
+		broker.mu.Lock()
+		waiters := 0
+		for _, slot := range broker.starting {
+			slot.mu.Lock()
+			waiters = len(slot.waiters)
+			slot.mu.Unlock()
+		}
+		broker.mu.Unlock()
+		if waiters >= 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("waiter did not join the cold start")
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	cancelWaiter()
+	select {
+	case <-waiterDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled waiter did not return")
+	}
+	written := writer.writes.Load()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		writer.recycle()
+	}()
+	close(releaseNotify)
+	wg.Wait()
+	if got := writer.writes.Load(); got != written {
+		t.Fatalf("progress wrote after the handler returned: %d -> %d", written, got)
+	}
+	<-starterDone
 }
 
 func TestProgressStreamsBeforeTheCallReturns(t *testing.T) {
@@ -583,3 +672,30 @@ func (w *captureWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (w *captureWriter) Flush() {}
+
+// recyclingWriter is the stand-in for a ResponseWriter net/http reuses after
+// the handler returns. Writes and recycle touch the same fields on purpose,
+// so the race detector fails if progress runs after close.
+type recyclingWriter struct {
+	header http.Header
+	buf    []byte
+	code   int
+	writes atomic.Int32
+}
+
+func (w *recyclingWriter) Header() http.Header  { return w.header }
+func (w *recyclingWriter) WriteHeader(code int) { w.code = code }
+func (w *recyclingWriter) Write(p []byte) (int, error) {
+	w.writes.Add(1)
+	w.buf = append(w.buf, p...)
+	return len(p), nil
+}
+func (w *recyclingWriter) Flush() {}
+func (w *recyclingWriter) recycle() {
+	for i := 0; i < 1000; i++ {
+		w.header = http.Header{"X-Recycled": []string{"1"}}
+		w.code = i
+		w.buf = append(w.buf[:0], 'x')
+		w.buf = nil
+	}
+}
