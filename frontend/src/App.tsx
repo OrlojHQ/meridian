@@ -87,6 +87,7 @@ import {
   relativeTime,
   TERMINAL_SESSION,
 } from "./shell/capsuleActivity";
+import { pullRequestNumberFromUrl, safeHttpsUrl } from "./shell/checks";
 import { agentMayEditWorkspace, deliveryHasChanges } from "./shell/deliveryDraft";
 import {
   displayThreadTitle,
@@ -952,14 +953,26 @@ export function CapsuleDetail() {
   const cliSelected = selected === TERMINAL_SESSION;
   const selectedSession = sessions.find((session) => session.id === selected);
   const attention = headerAttention(value.state, selectedSession, value.desiredState);
-  const pullRequest = deliveries.data?.items.find((item) => item.resultPullRequestUrl);
+  const deliveryPullRequest = deliveries.data?.items.find((item) => item.resultPullRequestUrl);
+  const remoteCI = value.checks?.remoteCI;
+  const pullRequestUrl =
+    safeHttpsUrl(deliveryPullRequest?.resultPullRequestUrl) ??
+    safeHttpsUrl(remoteCI?.pullRequestUrl);
+  const pullRequestNumber =
+    deliveryPullRequest?.resultPullRequestNumber ?? pullRequestNumberFromUrl(pullRequestUrl);
+  const pullRequestState = remoteCI?.pullState;
+  const pullRequestClosed = pullRequestState === "merged" || pullRequestState === "closed";
+  const hasOpenPullRequest = Boolean(pullRequestUrl) && !pullRequestClosed;
+  const existingBranch =
+    deliveryPullRequest?.remoteBranch ??
+    (pullRequestUrl ? (inspection.data?.branch ?? "") : "");
   const threadTarget = threads.data?.items.find(
     (item) => item.state !== "deleted" && item.state !== "archived",
   );
   const firstMessage = firstUserText(titleBlocks.data?.items);
   const title = displayThreadTitle(value.name, firstMessage);
   const canDeliver = capabilities.data?.delivery === true && value.state === "Ready";
-  const hasChanges = deliveryHasChanges(inspection.data, pullRequest ? "update" : "create");
+  const hasChanges = deliveryHasChanges(inspection.data, pullRequestUrl ? "update" : "create");
   const suggestion = {
     title: pullRequestTitleFromMessage(firstMessage, title),
     body: pullRequestBodyFromMessage(firstMessage),
@@ -1085,14 +1098,25 @@ export function CapsuleDetail() {
           </span>
         </div>
         <div className="capsule-bar-actions">
-          {pullRequest?.resultPullRequestUrl && (
-            <a className="capsule-pr" href={pullRequest.resultPullRequestUrl} target="_blank" rel="noreferrer">
-              PR #{pullRequest.resultPullRequestNumber ?? ""}
+          <CapsuleChecks capsule={value} tree={inspection.data?.tree} />
+          {pullRequestUrl && (
+            <a
+              className={`capsule-pr${pullRequestState ? ` capsule-pr-${pullRequestState}` : ""}`}
+              href={pullRequestUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={
+                pullRequestNumber
+                  ? `Pull request #${pullRequestNumber}${pullRequestState ? ` (${pullRequestState})` : ""}`
+                  : "Pull request"
+              }
+            >
+              PR #{pullRequestNumber ?? ""}
             </a>
           )}
           {canDeliver && hasChanges && (
             <button type="button" className="primary-button" onClick={() => setPrOpen(true)}>
-              {pullRequest ? "Push update" : "Create PR"}
+              {hasOpenPullRequest ? "Push update" : "Create PR"}
             </button>
           )}
           <CapsuleMenu
@@ -1140,22 +1164,21 @@ export function CapsuleDetail() {
       {prOpen && createPortal(
         <Dialog
           labelledBy="create-pr-title"
-          title={pullRequest ? "Push update" : "Create pull request"}
+          title={hasOpenPullRequest ? "Push update" : "Create pull request"}
           closeLabel="Close"
           onClose={() => setPrOpen(false)}
           className="pr-sheet"
         >
           <ShipPanel
             capsule={value}
-            mode={pullRequest ? "update" : "create"}
-            existingBranch={pullRequest?.remoteBranch ?? ""}
+            mode={hasOpenPullRequest ? "update" : "create"}
+            existingBranch={hasOpenPullRequest ? existingBranch : ""}
             suggestion={suggestion}
             onCreated={() => setPrOpen(false)}
           />
         </Dialog>,
         document.body,
       )}
-      <CapsuleChecks capsule={value} tree={inspection.data?.tree} />
       {(sessions.length > 0 || subagentTabs.length > 0) && (
         <div className="session-tabs" role="tablist" aria-label="Sessions">
           {sessions.map((session) => (

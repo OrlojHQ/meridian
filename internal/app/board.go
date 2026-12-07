@@ -363,6 +363,9 @@ func remoteCIBoard(item BoardItem) (BoardStatus, time.Time, BoardAttention, bool
 		return "", time.Time{}, "", false
 	}
 	ci := item.Checks.RemoteCI
+	if !domain.PullRequestState(ci.PullState).Active() {
+		return "", time.Time{}, "", false
+	}
 	since := item.Capsule.UpdatedAt
 	switch domain.RemoteCIState(ci.State) {
 	case domain.RemoteCIWaiting:
@@ -382,7 +385,10 @@ func remoteCIBoard(item BoardItem) (BoardStatus, time.Time, BoardAttention, bool
 		if item.Attention.Turn == ThreadTurnWorking {
 			return "", time.Time{}, "", false
 		}
-		return BoardNeedsYou, since, BoardAttentionCIPassed, true
+		if ci.PullRequestURL != "" {
+			return BoardPROpen, since, "", true
+		}
+		return BoardReadyForReview, since, "", true
 	default:
 		return "", time.Time{}, "", false
 	}
@@ -454,7 +460,10 @@ func boardStatus(item BoardItem) (BoardStatus, time.Time, BoardAttention) {
 		case domain.CheckPhaseError:
 			return BoardNeedsYou, since, BoardAttentionChecksError
 		case domain.CheckPhasePassed:
-			return BoardNeedsYou, since, BoardAttentionChecksPassed
+			if delivered(item.LatestDelivery) {
+				return BoardPROpen, item.LatestDelivery.UpdatedAt, ""
+			}
+			return BoardReadyForReview, since, ""
 		}
 	}
 	sessionIdle := item.Attention.Turn == ThreadTurnIdle
