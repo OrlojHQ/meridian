@@ -296,6 +296,12 @@ func TestGitHubRefreshFailureIsSurfacedUntilAPushLands(t *testing.T) {
 	if issues[f.capsule.ID].ExpiresAt != f.now.Add(-time.Minute).Format(time.RFC3339) {
 		t.Fatalf("issue = %+v", issues[f.capsule.ID])
 	}
+	// The event is written after the issue is published, so wait for it.
+	waitFor(t, "failing event", func() bool {
+		return len(capsuleEventTypes(t, f.store, f.capsule.ID)) > 0
+	})
+	// Later failed attempts must not add more events.
+	time.Sleep(30 * time.Millisecond)
 	if types := capsuleEventTypes(t, f.store, f.capsule.ID); len(types) != 1 || types[0] != githubAccessFailingEvent {
 		t.Fatalf("events while failing = %v", types)
 	}
