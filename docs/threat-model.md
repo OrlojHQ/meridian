@@ -2492,17 +2492,24 @@ workload is a separate Sandbox from any Capsule. Controls and boundaries:
   `meridian.orloj.io/role: mcp` may reach DNS and the CIDRs in
   `networkPolicy.mcpEgressCIDRs`. The default list is empty, so they have
   DNS only. They have no ingress rule and are not granted Capsule or
-  API-server selectors. Standby warm-pool sandboxes are not selected by that
-  policy.
-- **Controller TTL cannot wedge a session.** `ShutdownTime` follows the idle
-  timeout. If the controller deletes the Sandbox first, the broker drops the
-  warm entry and the next call starts a new one.
+  API-server selectors. Standby warm-pool pods (`role: mcp-warm`) have a
+  policy with no ingress and no egress rules.
+- **Registry and token dials are not an SSRF path.** Image resolution and
+  the OAuth token client do not follow redirects and refuse loopback,
+  link-local, and private addresses, including the cloud metadata address.
+- **Controller TTL cannot wedge a session.** `ShutdownTime` is the Station
+  TTL. The idle reaper is the sliding timer. If the controller deletes the
+  Sandbox at the TTL, the broker drops the warm entry and the next call
+  starts a new one.
 - **OAuth refresh tokens stay on the Station.** They are sealed with the
   installation KEK and associated data bound to the owner, the server id, and
   the server name. Spawn injects only a short-lived access token into that
   MCP workload. The API, audit log, callback page, and Capsule do not receive
-  the refresh token, the access token, or the authorization code. A failed
-  refresh is `needs_reconnect` and later spawns do not inject a token.
+  the refresh token, the access token, or the authorization code. A provider
+  refusal is `needs_reconnect` and later spawns do not inject a token. A
+  transport failure leaves the grant connected. Disconnect and a new connect
+  stop the warm sandbox. The redirect for a non-loopback daemon is the
+  configured public URL.
 - **The lazy npx wrapper is inside the Capsule and off by default.** It
   applies only when the Project opts in, and only to imported npx servers
   with no env, headers, or URL. A fresh catalog answers `tools/list` without

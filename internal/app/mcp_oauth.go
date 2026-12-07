@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -56,7 +59,7 @@ type mcpOAuthCeremony struct {
 
 // BeginMCPOAuth starts a PKCE connect. host is the daemon host the browser
 // used. The verifier stays in memory until it expires or the code is exchanged.
-func (s *Service) BeginMCPOAuth(ctx context.Context, id domain.MCPServerID, host string, secure bool, input MCPOAuthInput) (MCPOAuthStart, error) {
+func (s *Service) BeginMCPOAuth(ctx context.Context, id domain.MCPServerID, host string, input MCPOAuthInput) (MCPOAuthStart, error) {
 	starter, err := principal.Require(ctx)
 	if err != nil {
 		return MCPOAuthStart{}, err
@@ -90,9 +93,9 @@ func (s *Service) BeginMCPOAuth(ctx context.Context, id domain.MCPServerID, host
 	if server.ResourceVersion != input.ExpectedVersion {
 		return MCPOAuthStart{}, domain.ErrConflict
 	}
-	redirect, manual := mcpOAuthRedirect(host, secure)
+	redirect, manual := s.mcpOAuthRedirect(host)
 	if redirect == "" {
-		return MCPOAuthStart{}, fmt.Errorf("%w: MCP OAuth needs a loopback or HTTPS daemon", domain.ErrInvalid)
+		return MCPOAuthStart{}, fmt.Errorf("%w: MCP OAuth needs a loopback daemon or --public-url", domain.ErrInvalid)
 	}
 	challenge, err := mcpoauth.Begin(input.AuthorizeURL, input.ClientID, input.Scopes, redirect)
 	if err != nil {
@@ -200,6 +203,7 @@ func (s *Service) DisconnectMCPOAuth(ctx context.Context, id domain.MCPServerID,
 	if err != nil {
 		return MCPServerView{}, err
 	}
+	s.stopMCPServer(owner, id)
 	return s.mcpView(ctx, stored)
 }
 
@@ -247,12 +251,19 @@ func (s *Service) storeMCPOAuth(ctx context.Context, item *mcpOAuthCeremony, sec
 	if err != nil {
 		return MCPServerView{}, err
 	}
+	s.stopMCPServer(item.owner, item.server)
 	return s.mcpView(ctx, stored)
 }
 
+func (s *Service) stopMCPServer(owner domain.UserID, id domain.MCPServerID) {
+	if s.mcpGateway != nil {
+		s.mcpGateway.Broker().StopServer(owner, id)
+	}
+}
+
 // openMCPSecrets unseals env and file secrets and, when the server is
-// connected, the current access token. A failed refresh is stored as
-// needs_reconnect and returned as a fixed error that does not contain a token.
+// connected, the current access token. A refused refresh is stored as
+// needs_reconnect. A transient refresh error leaves the status alone.
 func (s *Service) openMCPSecrets(ctx context.Context, server domain.MCPServer) (map[string]string, map[string][]byte, error) {
 	if s.secretKey == nil {
 		return nil, nil, domain.ErrUnsupported
@@ -291,7 +302,23 @@ func (s *Service) openMCPSecrets(ctx context.Context, server domain.MCPServer) (
 }
 
 func (s *Service) currentMCPAccessToken(ctx context.Context, server domain.MCPServer) (string, error) {
-	opened, err := s.secretKey.OpenMCPOAuth(server)
+	mu := s.mcpRefreshLock(server.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	sys := principal.WithSystem(context.WithoutCancel(ctx))
+	var current domain.MCPServer
+	err := s.store.View(sys, func(reader ports.Reader) error {
+		var err error
+		current, err = reader.GetMCPServer(sys, server.ID)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if current.OwnerUserID != server.OwnerUserID || current.OAuthStatus != domain.MCPOAuthConnected {
+		return "", fmt.Errorf("%w: MCP server needs to be reconnected", domain.ErrConflict)
+	}
+	opened, err := s.secretKey.OpenMCPOAuth(current)
 	if err != nil {
 		return "", err
 	}
@@ -299,15 +326,32 @@ func (s *Service) currentMCPAccessToken(ctx context.Context, server domain.MCPSe
 	if !secret.NeedsRefresh(s.clock.Now()) {
 		return secret.AccessToken(), nil
 	}
-	refreshed, err := mcpoauth.Refresh(ctx, server.OAuthTokenURL, server.OAuthClientID, secret, s.clock.Now())
+	refreshed, err := mcpoauth.Refresh(ctx, current.OAuthTokenURL, current.OAuthClientID, secret, s.clock.Now())
 	if err != nil {
-		_ = s.markMCPOAuthReconnect(server.ID)
-		return "", fmt.Errorf("%w: MCP server needs to be reconnected", domain.ErrConflict)
+		if errors.Is(err, mcpoauth.ErrReconnect) {
+			_ = s.markMCPOAuthReconnect(current.ID)
+			return "", fmt.Errorf("%w: MCP server needs to be reconnected", domain.ErrConflict)
+		}
+		return "", err
 	}
-	if err := s.resealMCPAccess(server, refreshed); err != nil {
-		return "", fmt.Errorf("%w: MCP server needs to be reconnected", domain.ErrConflict)
+	if err := s.resealMCPAccess(current, refreshed); err != nil {
+		return "", err
 	}
 	return refreshed.AccessToken(), nil
+}
+
+func (s *Service) mcpRefreshLock(id domain.MCPServerID) *sync.Mutex {
+	s.mcpRefreshMu.Lock()
+	defer s.mcpRefreshMu.Unlock()
+	if s.mcpRefresh == nil {
+		s.mcpRefresh = map[domain.MCPServerID]*sync.Mutex{}
+	}
+	mu := s.mcpRefresh[id]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.mcpRefresh[id] = mu
+	}
+	return mu
 }
 
 func (s *Service) resealMCPAccess(server domain.MCPServer, secret mcpoauth.Secret) error {
@@ -393,7 +437,14 @@ func (s *Service) sweepMCPOAuth(now time.Time) {
 
 func (s *Service) countMCPOAuth() int { return len(s.mcpOAuth) }
 
-func mcpOAuthRedirect(host string, secure bool) (string, bool) {
+// ConfigureMCPOAuthPublicURL is the external origin browsers use. The OAuth
+// redirect is that origin plus /mcp-oauth/callback. Loopback requests keep
+// the localhost callback. The request host is not used for a remote redirect.
+func (s *Service) ConfigureMCPOAuthPublicURL(raw string) {
+	s.mcpOAuthPublicURL = strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func (s *Service) mcpOAuthRedirect(host string) (string, bool) {
 	hostname, port, err := net.SplitHostPort(host)
 	if err != nil {
 		hostname = host
@@ -405,10 +456,12 @@ func mcpOAuthRedirect(host string, secure bool) (string, bool) {
 		}
 		return "http://localhost:" + port + "/mcp-oauth/callback", false
 	}
-	if secure && hostname != "" && !strings.ContainsAny(host, " \t\r\n") {
-		return "https://" + host + "/mcp-oauth/callback", true
+	public := s.mcpOAuthPublicURL
+	parsed, err := url.Parse(public)
+	if err != nil || public == "" || parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", true
 	}
-	return "", true
+	return public + "/mcp-oauth/callback", false
 }
 
 func mcpOAuthID() (string, error) {

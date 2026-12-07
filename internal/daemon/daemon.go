@@ -458,6 +458,7 @@ func run(ctx context.Context, config Config) error {
 	githubClient := githubauth.New(nil)
 	service.ConfigureGitHub(config.GitHubOAuthClientID, githubauth.HostCommands{Path: config.GitHubCLIPath}, githubClient)
 	service.ConfigureGitHubApp(config.OIDC.PublicURL, nil)
+	service.ConfigureMCPOAuthPublicURL(config.OIDC.PublicURL)
 	reconciler.UseInstallationClone(service.CloneInstallationToken)
 	reconciler.OnGitHubRefreshStop(service.StopGitHubRefresh)
 	reconciler.OnGitHubRefreshStart(service.EnsureGitHubRefresh)

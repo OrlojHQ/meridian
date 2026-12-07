@@ -5,7 +5,6 @@
 package mcpoauth
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,9 +15,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/OrlojHQ/meridian/internal/dialpolicy"
 )
 
 const refreshSkew = time.Minute
@@ -169,15 +171,15 @@ func postToken(ctx context.Context, endpoint string, payload map[string]string) 
 	if err := AllowedEndpoint(endpoint); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(payload)
+	form := url.Values{}
+	for key, value := range payload {
+		form.Set(key, value)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "application/json")
 	response, err := tokenClient.Do(request)
 	if err != nil {
@@ -232,13 +234,25 @@ func AllowedEndpoint(raw string) error {
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path == "" {
 		return errors.New("invalid oauth endpoint")
 	}
+	if literalBlocked(parsed.Hostname()) {
+		return errors.New("invalid oauth endpoint")
+	}
 	if parsed.Scheme == "https" {
 		return nil
 	}
-	if parsed.Scheme == "http" && loopback(parsed.Hostname()) {
+	if parsed.Scheme == "http" && loopback(parsed.Hostname()) && dialpolicy.AllowLoopbackHTTP() {
 		return nil
 	}
 	return errors.New("invalid oauth endpoint")
+}
+
+func literalBlocked(host string) bool {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	return ok && dialpolicy.Blocked(addr)
 }
 
 func validateRedirect(raw string) error {
@@ -280,11 +294,11 @@ func randomToken(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// tokenClient does not follow redirects. A redirect would send the code or
-// the refresh token to a host the operator did not name.
-var tokenClient = &http.Client{
-	Timeout: 15 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return errors.New("oauth token endpoint redirected")
-	},
-}
+// AllowLoopbackForTests permits http://127.0.0.1 token endpoints. Production
+// leaves this unset.
+func AllowLoopbackForTests(allow bool) { dialpolicy.SetAllowLoopbackHTTP(allow) }
+
+// tokenClient does not follow redirects and refuses private, link-local, and
+// loopback addresses. A redirect would send the code or the refresh token to
+// a host the operator did not name.
+var tokenClient = dialpolicy.PublicClient()

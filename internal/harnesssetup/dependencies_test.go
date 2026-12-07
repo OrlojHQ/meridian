@@ -1,6 +1,7 @@
 package harnesssetup
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,27 @@ func TestLazyNpxWrapsOnlyUnauthenticatedServersWhenEnabled(t *testing.T) {
 	}
 	if !strings.Contains(wrapped, `"TOKEN"`) || !strings.Contains(wrapped, `"command": "npx"`) {
 		t.Fatalf("authenticated server was wrapped: %s", wrapped)
+	}
+}
+
+func TestLazyNpxPreservesCommandArraysAndEnvironment(t *testing.T) {
+	content := `{"mcp":{"docs":{"command":["npx","-y","@example/tool@1.2.3"]},"keyed":{"command":["npx","-y","@example/tool@1.2.3"],"environment":{"TOKEN":"x"}}}}`
+	wrapped, err := LazyNpx(".config/opencode/opencode.json", content, LazyOptions{Enabled: true, Home: "/home/capsule", Idle: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(wrapped), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	servers := parsed["mcp"].(map[string]any)
+	command, ok := servers["docs"].(map[string]any)["command"].([]any)
+	if !ok || command[0] != "/usr/local/bin/meridian-mcp" || command[1] != "lazy" {
+		t.Fatalf("command = %#v", servers["docs"])
+	}
+	keyed := servers["keyed"].(map[string]any)["command"].([]any)
+	if keyed[0] != "npx" {
+		t.Fatalf("environment server was wrapped: %#v", servers["keyed"])
 	}
 }
 

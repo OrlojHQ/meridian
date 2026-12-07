@@ -72,6 +72,23 @@ describe("MCP servers", () => {
     expect(lazy).toHaveBeenCalledWith("project-1", true, 3);
   });
 
+  it("refreshes the project list when lazy npx changes", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "project").mockResolvedValue({ id: "project-1", resourceVersion: 3, lazyNpxMcp: false } as never);
+    vi.spyOn(api, "projectMcpServers").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "setProjectLazyNpx").mockResolvedValue({ id: "project-1", resourceVersion: 4, lazyNpxMcp: true } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter><ProjectMCPServers projectId="project-1" /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Lazy local npx servers" }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "project-1"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["projects"] });
+  });
+
   it("is searchable from settings and formats cold-start progress", () => {
     expect(filterSettings("ephemeral").map((item) => item.id)).toContain("mcp-servers");
     expect(settingsRegistry.some((item) => item.section === "mcp")).toBe(true);
@@ -103,6 +120,23 @@ describe("MCP servers", () => {
     const body = JSON.stringify(begin.mock.calls[0][1]);
     expect(body).not.toContain("access-token");
     expect(body).not.toContain("refresh-token");
+    const link = await screen.findByRole("link", { name: "https://idp.example/authorize?state=abc" });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("shows an OAuth connect error and keeps the form", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ items: [server] });
+    vi.spyOn(api, "beginMcpOAuth").mockRejectedValue({ error: { message: "idp unreachable", code: "upstream" } });
+    renderWith(<MCPServers />);
+    await userEvent.click(await screen.findByRole("button", { name: "OAuth" }));
+    await userEvent.type(screen.getByLabelText("mail authorize url"), "https://idp.example/authorize");
+    await userEvent.type(screen.getByLabelText("mail token url"), "https://idp.example/token");
+    await userEvent.type(screen.getByLabelText("mail client id"), "public-client");
+    await userEvent.type(screen.getByLabelText("mail inject target"), "MCP_TOKEN");
+    await userEvent.click(screen.getByRole("button", { name: "Connect OAuth" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("idp unreachable");
+    expect(screen.getByLabelText("mail oauth code")).toBeInTheDocument();
   });
 
   it("replaces every typed env secret and can cancel an edit", async () => {

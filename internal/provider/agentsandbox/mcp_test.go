@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OrlojHQ/meridian/internal/dialpolicy"
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -79,7 +81,7 @@ func testMCPCluster(t *testing.T, pool int) (*MCPRuntime, *sandboxfake.Clientset
 			_, _ = io.Copy(outW, inR)
 			_ = outW.Close()
 		}()
-		return inW, outR, &ringWriter{max: 32}, nil
+		return inW, outR, mcpgateway.NewByteRing(32), nil
 	}
 	return runtime, agents, core
 }
@@ -147,8 +149,8 @@ func TestMCPStartHardensAndKeepsSecretsOffTheSandboxSpec(t *testing.T) {
 	if sandbox.Labels[labelRole] != mcpRole || sandbox.Annotations[mcpAnnOwner] != "usr_owner" {
 		t.Fatalf("labels = %v annotations = %v", sandbox.Labels, sandbox.Annotations)
 	}
-	if sandbox.Spec.Lifecycle.ShutdownTime == nil || !sandbox.Spec.Lifecycle.ShutdownTime.After(time.Now().Add(4*time.Minute)) {
-		t.Fatalf("shutdown = %v", sandbox.Spec.Lifecycle.ShutdownTime)
+	if sandbox.Spec.Lifecycle.ShutdownTime == nil || !sandbox.Spec.Lifecycle.ShutdownTime.After(time.Now().Add(30*time.Minute)) {
+		t.Fatalf("shutdown = %v, want the station TTL rather than the idle timeout", sandbox.Spec.Lifecycle.ShutdownTime)
 	}
 	stored, err := core.CoreV1().Secrets("meridian").Get(context.Background(), sandbox.Name+"-sec", metav1.GetOptions{})
 	if err != nil || string(stored.Data["TOKEN"]) != secret || string(stored.Data["f0"]) != secret {
@@ -211,8 +213,8 @@ func TestMCPWarmPoolPrepullsWithoutSecrets(t *testing.T) {
 		if sandbox.Labels[labelRole] == mcpRoleWarm {
 			warm++
 			container := sandbox.Spec.PodTemplate.Spec.Containers[0]
-			if len(container.Command) != 2 || container.Command[0] != "sleep" || len(container.Env) != 0 {
-				t.Fatalf("warm container = %#v", container)
+			if len(container.Command) != 0 || !container.Stdin || sandbox.Spec.PodTemplate.Spec.RestartPolicy != corev1.RestartPolicyNever || len(container.Env) != 0 {
+				t.Fatalf("warm container = %#v restart %s", container, sandbox.Spec.PodTemplate.Spec.RestartPolicy)
 			}
 			for _, volume := range sandbox.Spec.PodTemplate.Spec.Volumes {
 				if volume.Secret != nil {
@@ -331,6 +333,34 @@ func TestResolveImagePinsTagsAndLeavesDigestsAlone(t *testing.T) {
 	}
 }
 
+func TestDockerHubResolvesThroughTheRegistryAPIHost(t *testing.T) {
+	host, repo, tag, err := splitImageRef("mcp/gmail:1.2.0")
+	if err != nil || host != "docker.io" || repo != "mcp/gmail" || tag != "1.2.0" {
+		t.Fatalf("split = %s %s %s %v", host, repo, tag, err)
+	}
+	if registryAPIHost(host) != "registry-1.docker.io" {
+		t.Fatal(registryAPIHost(host))
+	}
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	if pinnedName(host, repo, digest) != "mcp/gmail@"+digest {
+		t.Fatalf("pinned = %s", pinnedName(host, repo, digest))
+	}
+}
+
+func TestResolveImageDoesNotDialALoopbackRegistry(t *testing.T) {
+	dialpolicy.SetAllowLoopbackHTTP(false)
+	t.Cleanup(func() { dialpolicy.SetAllowLoopbackHTTP(false) })
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("loopback registry was contacted: %s", r.URL.Path)
+		w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("ab", 32))
+	}))
+	t.Cleanup(server.Close)
+	host := strings.TrimPrefix(server.URL, "https://")
+	if _, err := resolveRegistryDigest(context.Background(), nil, host+"/acme/mcp:1.2.3"); err == nil {
+		t.Fatal("loopback registry lookup succeeded")
+	}
+}
+
 func serverURL(r *http.Request) string {
 	return "https://" + r.Host
 }
@@ -348,8 +378,8 @@ func TestHelmMCPRBACAndEgressAreScoped(t *testing.T) {
 	if !strings.Contains(rbac, `pods/attach`) || !strings.Contains(rbac, `resourceNames:`) {
 		t.Fatal("rbac lost the narrow runtimeclass grant or the attach verb")
 	}
-	if !strings.Contains(policy, "meridian.orloj.io/role: mcp") || !strings.Contains(policy, "mcpEgressCIDRs") {
-		t.Fatal("network policy does not select MCP pods")
+	if !strings.Contains(policy, "meridian.orloj.io/role: mcp") || !strings.Contains(policy, "meridian.orloj.io/role: mcp-warm") || !strings.Contains(policy, "mcpEgressCIDRs") {
+		t.Fatal("network policy does not select MCP pods and standby pods")
 	}
 	if !strings.Contains(values, "mcpWarmPool: 0") || !strings.Contains(values, "mcpEgressCIDRs: []") {
 		t.Fatal("warm pool or MCP egress is not off by default")

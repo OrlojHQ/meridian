@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/OrlojHQ/meridian/internal/dialpolicy"
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
 
@@ -17,13 +18,13 @@ import (
 // and is not included in errors.
 func resolveRegistryDigest(ctx context.Context, client *http.Client, ref string) (string, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = dialpolicy.PublicClient()
 	}
 	host, repo, tag, err := splitImageRef(ref)
 	if err != nil {
 		return "", err
 	}
-	endpoint := "https://" + host + "/v2/" + repo + "/manifests/" + tag
+	endpoint := "https://" + registryAPIHost(host) + "/v2/" + repo + "/manifests/" + tag
 	digest, challenge, status, err := registryManifestDigest(ctx, client, endpoint, "")
 	if err != nil {
 		return "", err
@@ -159,6 +160,15 @@ func splitImageRef(ref string) (host, repo, tag string, err error) {
 func firstIsRegistry(name string) bool {
 	first, _, _ := strings.Cut(name, "/")
 	return strings.Contains(first, ".") || strings.Contains(first, ":") || first == "localhost"
+}
+
+// registryAPIHost is the host that serves the registry HTTP API. Docker Hub
+// accepts image names as docker.io but serves the API at registry-1.docker.io.
+func registryAPIHost(host string) string {
+	if host == "docker.io" {
+		return "registry-1.docker.io"
+	}
+	return host
 }
 
 func pinnedName(host, repo, digest string) string {

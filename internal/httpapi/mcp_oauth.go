@@ -21,7 +21,7 @@ func (s *Server) beginMCPOAuth(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	started, err := s.service.BeginMCPOAuth(r.Context(), domain.MCPServerID(r.PathValue("serverId")), r.Host, r.TLS != nil, app.MCPOAuthInput{
+	started, err := s.service.BeginMCPOAuth(r.Context(), domain.MCPServerID(r.PathValue("serverId")), r.Host, app.MCPOAuthInput{
 		AuthorizeURL: body.AuthorizeURL, TokenURL: body.TokenURL, ClientID: body.ClientID, Scopes: body.Scopes,
 		Mode: body.Mode, Target: body.Target, ExpectedVersion: domain.ResourceVersion(body.ExpectedResourceVersion),
 	})

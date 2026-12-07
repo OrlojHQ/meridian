@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { api } from "../api/client";
+import { api, normalizeAPIError } from "../api/client";
 import { streamMcpServerEvents } from "../api/generated/sdk.gen";
 import type { McpServer, McpServerWrite } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
@@ -237,7 +237,9 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
                     </label>
                     <label>Target<input aria-label={`${server.name} inject target`} value={injectTarget} onChange={(event) => setInjectTarget(event.target.value)} /></label>
                     <button type="submit">Connect OAuth</button>
-                    {oauthLink && <p>Open <a href={oauthLink}>{oauthLink}</a></p>}
+                    {connectOAuth.isError && <p role="alert">{normalizeAPIError(connectOAuth.error).message}</p>}
+                    {finishOAuth.isError && <p role="alert">{normalizeAPIError(finishOAuth.error).message}</p>}
+                    {oauthLink && <p>Open <a href={oauthLink} target="_blank" rel="noopener noreferrer">{oauthLink}</a></p>}
                     <label>Code<input aria-label={`${server.name} oauth code`} type="password" value={oauthCode} autoComplete="off" onChange={(event) => setOauthCode(event.target.value)} /></label>
                     <button type="button" onClick={() => finishOAuth.mutate(server)}>Finish OAuth</button>
                   </form>

@@ -119,13 +119,27 @@ func serveCached(ctx context.Context, opt Options, lines <-chan []byte, stdout i
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-idle:
-			return nil
+			if child != nil {
+				child.close()
+				child = nil
+			}
+			if timer != nil {
+				timer.Stop()
+			}
+			idle = nil
+			continue
 		case line, ok := <-lines:
 			if !ok {
 				return nil
 			}
 			var message rpcMessage
 			if json.Unmarshal(line, &message) != nil || message.Method == "" {
+				continue
+			}
+			if child == nil && message.Method == "server/discover" {
+				if err := writeError(stdout, message.ID, -32601, "Method not found"); err != nil {
+					return err
+				}
 				continue
 			}
 			if child == nil && catalogMethod(message.Method) {
@@ -153,7 +167,7 @@ func serveCached(ctx context.Context, opt Options, lines <-chan []byte, stdout i
 			if len(message.ID) == 0 {
 				continue
 			}
-			if _, err := child.copyOne(stdout); err != nil {
+			if _, err := child.copyResponse(stdout, message.ID); err != nil {
 				return err
 			}
 		}
@@ -174,10 +188,12 @@ func serveDirect(ctx context.Context, opt Options, lines <-chan []byte, stdout i
 		select {
 		case <-ctx.Done():
 			writeCatalog(opt, captured)
+			child.close()
 			return ctx.Err()
 		case <-timer.C:
 			writeCatalog(opt, captured)
-			return nil
+			child.close()
+			return serveCached(ctx, opt, lines, stdout, captured)
 		case line, ok := <-lines:
 			if !ok {
 				writeCatalog(opt, captured)
@@ -194,7 +210,7 @@ func serveDirect(ctx context.Context, opt Options, lines <-chan []byte, stdout i
 			if len(message.ID) == 0 {
 				continue
 			}
-			response, err := child.copyOne(stdout)
+			response, err := child.copyResponse(stdout, message.ID)
 			if err != nil {
 				return err
 			}
@@ -206,9 +222,16 @@ func serveDirect(ctx context.Context, opt Options, lines <-chan []byte, stdout i
 func catalogResult(method string, cat catalogFile) any {
 	switch method {
 	case "initialize":
+		capabilities := map[string]any{"tools": map[string]any{}}
+		if listPresent(cat.Resources) {
+			capabilities["resources"] = map[string]any{}
+		}
+		if listPresent(cat.Prompts) {
+			capabilities["prompts"] = map[string]any{}
+		}
 		return map[string]any{
 			"protocolVersion": cat.ProtocolVersion,
-			"capabilities":    map[string]any{},
+			"capabilities":    capabilities,
 			"serverInfo":      map[string]any{"name": cat.ServerName, "version": cat.ServerVersion},
 		}
 	case "ping":
@@ -222,6 +245,25 @@ func catalogResult(method string, cat catalogFile) any {
 	default:
 		return map[string]any{}
 	}
+}
+
+func listPresent(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null" && string(raw) != "[]"
+}
+
+func writeError(out io.Writer, id json.RawMessage, code int, message string) error {
+	if len(id) == 0 {
+		return nil
+	}
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": json.RawMessage(id),
+		"error": map[string]any{"code": code, "message": message},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(body, '\n'))
+	return err
 }
 
 func writeResult(out io.Writer, id json.RawMessage, result any) error {
@@ -299,6 +341,7 @@ type childProc struct {
 	stdout *bufio.Reader
 	wait   func() error
 	cancel context.CancelFunc
+	closed bool
 }
 
 func (c *childProc) prime() error {
@@ -316,7 +359,7 @@ func (c *childProc) prime() error {
 	if err := c.send(body); err != nil {
 		return err
 	}
-	if _, err := c.readLine(); err != nil {
+	if _, err := c.readResponse(json.RawMessage("1")); err != nil {
 		return err
 	}
 	note, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -334,15 +377,39 @@ func (c *childProc) send(line []byte) error {
 	return err
 }
 
-func (c *childProc) copyOne(out io.Writer) ([]byte, error) {
-	line, err := c.readLine()
-	if err != nil {
-		return nil, err
+// copyResponse reads until the response with id, forwarding notifications
+// (and any other unmatched line) so a progress message cannot be returned
+// as the tool result.
+func (c *childProc) copyResponse(out io.Writer, id json.RawMessage) ([]byte, error) {
+	return c.readResponse(id, out)
+}
+
+func (c *childProc) readResponse(id json.RawMessage, forward ...io.Writer) ([]byte, error) {
+	want := string(id)
+	for {
+		line, err := c.readLine()
+		if err != nil {
+			return nil, err
+		}
+		var message rpcMessage
+		if json.Unmarshal(line, &message) != nil || string(message.ID) != want {
+			for _, writer := range forward {
+				if _, err := writer.Write(append(append([]byte(nil), line...), '\n')); err != nil {
+					return nil, err
+				}
+			}
+			if err != nil && len(line) == 0 {
+				return nil, err
+			}
+			continue
+		}
+		for _, writer := range forward {
+			if _, err := writer.Write(append(append([]byte(nil), line...), '\n')); err != nil {
+				return nil, err
+			}
+		}
+		return line, nil
 	}
-	if _, err := out.Write(append(line, '\n')); err != nil {
-		return nil, err
-	}
-	return line, nil
 }
 
 func (c *childProc) readLine() ([]byte, error) {
@@ -357,6 +424,10 @@ func (c *childProc) readLine() ([]byte, error) {
 }
 
 func (c *childProc) close() {
+	if c == nil || c.closed {
+		return
+	}
+	c.closed = true
 	_ = c.stdin.Close()
 	c.cancel()
 	if c.wait != nil {

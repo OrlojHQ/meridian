@@ -32,30 +32,36 @@ all capabilities, sets `allowPrivilegeEscalation: false`, uses a read-only
 root filesystem, and mounts a 64Mi memory-backed `/tmp`. The RuntimeClass is
 the one ADR 0050 already verified for the provider. Launch rejects an image
 that is not `name@sha256:…`. A tag is resolved through the registry; a digest
-is never pulled. Registry bodies are discarded, and a registry error does not
-include the body.
+is never pulled. `docker.io` names are queried at `registry-1.docker.io` and
+stay `docker.io` in the pinned reference. Registry requests do not follow
+redirects and refuse loopback, link-local, and private addresses. Registry
+bodies are discarded, and a registry error does not include the body.
 
 Env and file secrets are one namespace Secret referenced by the sandbox. The
 pod spec does not contain the values. The Secret is deleted when the sandbox
 stops, when start fails, and by orphan cleanup. It is not mounted into a
 Capsule.
 
-The Sandbox `ShutdownTime` is the server's idle timeout plus one minute, or
-the Station TTL when the idle timeout is the Capsule's lifetime. Meridian's
-idle reaper still deletes the sandbox. If the controller deletes it first, or
-the pod is no longer running, the broker drops the warm entry so the next
-call starts again instead of writing to a dead stream.
+The Sandbox `ShutdownTime` is the Station TTL. Meridian's idle reaper is the
+sliding timer and deletes the sandbox when it has been unused. A
+`ShutdownTime` of idle plus a minute would delete a server that is still in
+use. If the controller deletes it at the TTL, or the pod is no longer
+running, the broker drops the warm entry. A closed stdio stream drops it on
+the next reap. The runtime poll that asks which sandboxes are gone runs at
+most every 30 seconds.
 
 `--mcp-warm-pool` (Helm `agentSandbox.mcpWarmPool`, default 0, maximum 8)
 keeps that many secret-free standby sandboxes per digest so the RuntimeClass
-has already pulled the image. Helm grants `list` on sandboxes, `get` on pods,
-and `create` on `pods/attach`. Secret verbs stay `create`, `get`, and
-`delete`. It does not grant `pods/exec` or secret `list`. The Secret's owner
-reference removes it when the controller deletes the Sandbox.
+has already pulled the image. The standby uses the MCP image's own
+entrypoint with stdin open and `RestartPolicy: Never`. It does not assume
+the image contains `sleep` or a shell. Helm grants `list` on sandboxes,
+`get` on pods, and `create` on `pods/attach`. Secret verbs stay `create`,
+`get`, and `delete`. It does not grant `pods/exec` or secret `list`. The
+Secret's owner reference removes it when the controller deletes the Sandbox.
 `networkPolicy.mcpEgressCIDRs` (default empty) is the only non-DNS egress for
 pods labeled `meridian.orloj.io/role: mcp`. Those pods have no ingress rule.
-Standby sandboxes are not selected by that policy, so they stay on the
-namespace default deny.
+Standby pods (`role: mcp-warm`) have their own policy with no ingress and no
+egress rules.
 
 Kubernetes has no portable per-pod PID field. The kubelet `podPidsLimit`
 still applies. The image user is not read from a registry config; the
@@ -66,10 +72,12 @@ sandbox always runs as uid 65534.
 An operator connects an OAuth provider for one MCP server from the API, the
 CLI, or Settings. The daemon runs the authorization-code flow with PKCE. The
 verifier and `state` stay in daemon memory for ten minutes and are not
-written to SQLite, logs, or the API. The redirect is chosen by the daemon:
-loopback `http://localhost:<port>/mcp-oauth/callback`, or `https://<host>/mcp-oauth/callback`
-when the browser is on HTTPS. The client cannot supply a redirect. The
-callback page does not echo the code or the tokens.
+written to SQLite, logs, or the API. The redirect is chosen by the daemon. A loopback daemon uses
+`http://localhost:<port>/mcp-oauth/callback`. Any other host uses the
+daemon's configured public URL (`--public-url`) plus `/mcp-oauth/callback`,
+and the connect fails when that URL is missing or is not HTTPS. The request
+host is not used for a non-loopback redirect. The client cannot supply a
+redirect. The callback page does not echo the code or the tokens.
 
 The refresh token and the current access token are sealed with the
 installation credential KEK. The authenticated data binds the server id, the
@@ -81,14 +89,22 @@ does not return tokens.
 
 At spawn, a connected server's access token is refreshed when it is within a
 minute of expiry and injected only into that MCP workload, as the configured
-env var or read-only file. The refresh token is not injected. A refresh
-refusal is stored as `needs_reconnect`. Later spawns fail with a fixed error
-that does not contain the token, until the operator connects again.
-Disconnect deletes the envelope.
+env var or read-only file. The refresh token is not injected. Refresh for one
+server is serialized, and the row is read again inside that lock so two
+Capsules cannot rotate one refresh token at the same time. A provider
+refusal (`invalid_grant` and the other token-endpoint 400 and 401 responses)
+is stored as `needs_reconnect`. A transport or 5xx error leaves the status
+`connected`. Later spawns fail with a fixed error that does not contain the
+token, until the operator connects again. Disconnect, and a new connect,
+delete the envelope and stop the warm sandbox so it cannot keep the previous
+access token.
 
-The token endpoint must be HTTPS, or HTTP on a loopback address for tests.
-Redirects are not followed. A non-success body is reduced to the HTTP status
-and, when present, a standard OAuth error code.
+Token requests use `application/x-www-form-urlencoded`. The token endpoint
+must be HTTPS and must not be a loopback, link-local, or private address.
+HTTP loopback is available only to tests. Redirects are not followed, and
+the dialer refuses those same addresses when a name resolves to them. A
+non-success body is reduced to the HTTP status and, when present, a standard
+OAuth error code.
 
 ### Lazy npx wrapper
 
@@ -98,13 +114,20 @@ env, headers, or URL so the harness starts `/usr/local/bin/meridian-mcp lazy`
 instead of npx. Servers with credentials are left as a direct npx command.
 
 The shim answers `initialize`, `tools/list`, `resources/list`, `prompts/list`,
-and `ping` from a catalog file under the setup home. The first `tools/call`,
-`resources/read`, `prompts/get`, or any other method starts the npx command,
-replays `initialize`, and forwards stdio. The shim exits when that process
-has been idle (default five minutes). If the catalog is missing, invalid, or
-older than 24 hours, the shim starts npx immediately and records a new
-catalog from that process's `initialize` and `tools/list` replies. The
-catalog holds tool schemas, not credentials.
+and `ping` from a catalog file under the setup home. `initialize` advertises
+a tools capability, and resources or prompts when the catalog has them.
+`server/discover` is answered as method-not-found and does not start npx.
+The first `tools/call`, `resources/read`, `prompts/get`, or any other method
+starts the npx command, replays `initialize`, and forwards stdio, including
+notifications that arrive before the matching response. When that process
+has been idle (default five minutes) the shim closes it and keeps serving
+from the catalog. If the catalog is missing, invalid, or older than 24
+hours, the shim starts npx immediately, records a new catalog from that
+process's `initialize` and `tools/list` replies, and switches to the cached
+mode when the child goes idle. The catalog holds tool schemas, not
+credentials. An OpenCode server whose `command` is an array keeps that
+shape. A non-empty `environment` map is treated as credentials and is not
+wrapped.
 
 ## Consequences
 

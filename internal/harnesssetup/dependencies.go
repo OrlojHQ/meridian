@@ -163,10 +163,14 @@ func LazyNpx(p, content string, opt LazyOptions) (string, error) {
 				continue
 			}
 			catalog := home + "/.meridian-mcp-catalog/" + name + ".json"
-			entry["command"] = "/usr/local/bin/meridian-mcp"
-			entry["args"] = append([]any{
-				"lazy", "--catalog", catalog, "--idle", opt.Idle.String(), "--",
-			}, command...)
+			prefix := []any{"/usr/local/bin/meridian-mcp", "lazy", "--catalog", catalog, "--idle", opt.Idle.String(), "--"}
+			if _, array := entry["command"].([]any); array {
+				entry["command"] = append(prefix, command...)
+				delete(entry, "args")
+			} else {
+				entry["command"] = "/usr/local/bin/meridian-mcp"
+				entry["args"] = append(prefix[1:], command...)
+			}
 			changed = true
 		}
 	}
@@ -182,6 +186,9 @@ func unauthenticatedMCP(server any) bool {
 		return false
 	}
 	if env, ok := object["env"].(map[string]any); ok && len(env) > 0 {
+		return false
+	}
+	if env, ok := object["environment"].(map[string]any); ok && len(env) > 0 {
 		return false
 	}
 	if headers, ok := object["headers"].(map[string]any); ok && len(headers) > 0 {

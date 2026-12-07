@@ -204,9 +204,12 @@ type Service struct {
 	claudeByState    map[string]string
 	claudeTokenURL   string
 
-	mcpOAuthMu      sync.Mutex
-	mcpOAuth        map[string]*mcpOAuthCeremony
-	mcpOAuthByState map[string]string
+	mcpOAuthMu        sync.Mutex
+	mcpOAuth          map[string]*mcpOAuthCeremony
+	mcpOAuthByState   map[string]string
+	mcpOAuthPublicURL string
+	mcpRefreshMu      sync.Mutex
+	mcpRefresh        map[domain.MCPServerID]*sync.Mutex
 
 	githubOAuthClientID string
 	githubHost          GitHubHost

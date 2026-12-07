@@ -16,11 +16,14 @@ resource at all.
 the daemon refuses to start unless the provider verified at least that class.
 
 `agentSandbox.mcpWarmPool` (default `0`) keeps that many secret-free standby
-sandboxes per MCP image digest. MCP sandboxes are selected by
+sandboxes per MCP image digest. The standby runs the image entrypoint with
+`RestartPolicy: Never`. MCP sandboxes are selected by
 `meridian.orloj.io/role: mcp`. Their only non-DNS egress is
 `networkPolicy.mcpEgressCIDRs` (default empty). They are not granted Capsule
-or API-server CIDRs. The Role adds `list` on sandboxes, `get` on pods, and
-`create` on `pods/attach`. Secrets stay `create`, `get`, and `delete`.
+or API-server CIDRs. Standby pods (`role: mcp-warm`) have a policy with no
+ingress and no egress rules. The Role adds `list` on sandboxes, `get` on
+pods, and `create` on `pods/attach`. Secrets stay `create`, `get`, and
+`delete`.
 
 Safe defaults deny API-server, model-provider, and Capsule internet egress
 until CIDRs are configured. Capsules may reach the in-namespace provider

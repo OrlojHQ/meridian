@@ -21,6 +21,7 @@ const (
 	defaultMaxWarm  = 16
 	protocolVersion = "2025-06-18"
 	mcpStartTimeout = 2 * time.Minute
+	missingInterval = 30 * time.Second
 )
 
 // CallRecord is the content-free trace of one forwarded MCP call.
@@ -64,6 +65,7 @@ type Broker struct {
 	starting     map[instanceKey]*startSlot
 	subs         map[chan Status]struct{}
 	beforeNotify func()
+	lastMissing  time.Time
 }
 
 type instanceKey struct {
@@ -284,6 +286,7 @@ func (b *Broker) RunReaper(ctx context.Context, every time.Duration) {
 // has, so a controller TTL cannot leave a session that will never answer.
 // The daemon calls it about once a second.
 func (b *Broker) Reap() {
+	b.dropClosed()
 	b.dropMissing()
 	now := b.now()
 	b.mu.Lock()
@@ -585,6 +588,20 @@ func (b *Broker) record(lease Lease, server domain.MCPServerID, tool string, col
 // deletes a Sandbox at ShutdownTime even when meridiand's idle timer has not
 // fired; leaving that entry in the map would wedge the next call on a dead
 // stdio stream.
+func (b *Broker) dropClosed() {
+	b.mu.Lock()
+	var drop []instanceKey
+	for key, inst := range b.warm {
+		if inst.client != nil && inst.client.Closed() {
+			drop = append(drop, key)
+		}
+	}
+	b.dropLocked(drop)
+}
+
+// dropMissing asks the runtime which warm sandboxes are gone. It runs at
+// most every missingInterval so a one-second idle reap does not list pods
+// for every warm server on every tick.
 func (b *Broker) dropMissing() {
 	type presence interface {
 		Missing(context.Context, []string) ([]string, error)
@@ -593,6 +610,14 @@ func (b *Broker) dropMissing() {
 	if !ok || watcher == nil {
 		return
 	}
+	now := b.now()
+	b.mu.Lock()
+	if !b.lastMissing.IsZero() && now.Sub(b.lastMissing) < missingInterval {
+		b.mu.Unlock()
+		return
+	}
+	b.lastMissing = now
+	b.mu.Unlock()
 	b.mu.Lock()
 	ids := make([]string, 0, len(b.warm))
 	index := make(map[string]instanceKey, len(b.warm))
@@ -614,7 +639,7 @@ func (b *Broker) dropMissing() {
 		return
 	}
 	b.mu.Lock()
-	var drop []*warmInstance
+	var drop []instanceKey
 	for _, id := range gone {
 		key, ok := index[id]
 		if !ok {
@@ -624,11 +649,23 @@ func (b *Broker) dropMissing() {
 		if !ok || inst.instanceID != id {
 			continue
 		}
+		drop = append(drop, key)
+	}
+	b.dropLocked(drop)
+}
+
+func (b *Broker) dropLocked(keys []instanceKey) {
+	instances := make([]*warmInstance, 0, len(keys))
+	for _, key := range keys {
+		inst, ok := b.warm[key]
+		if !ok {
+			continue
+		}
 		delete(b.warm, key)
-		drop = append(drop, inst)
+		instances = append(instances, inst)
 	}
 	b.mu.Unlock()
-	for _, inst := range drop {
+	for _, inst := range instances {
 		_ = inst.proc.Close()
 		b.publish(Status{
 			ServerID: inst.server, Name: inst.name, Owner: inst.owner,

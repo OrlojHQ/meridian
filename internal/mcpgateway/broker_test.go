@@ -640,13 +640,64 @@ func TestReapDropsSandboxesTheRuntimeNoLongerHas(t *testing.T) {
 type missingRuntime struct {
 	scriptRuntime
 	missing atomic.Bool
+	checks  atomic.Int32
 }
 
 func (r *missingRuntime) Missing(_ context.Context, ids []string) ([]string, error) {
+	r.checks.Add(1)
 	if !r.missing.Load() {
 		return nil, nil
 	}
 	return append([]string(nil), ids...), nil
+}
+
+func TestReapThrottlesRuntimePollsAndEvictsClosedStdio(t *testing.T) {
+	store := openMCPStore(t)
+	runtime := &missingRuntime{}
+	broker := NewBroker(store, runtime, 2)
+	clock := &testClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	broker.SetClock(clock.Now)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	_ = inR
+	client := newStdioClient(inW, outR)
+	proc := &scriptProcess{stdin: inW, stdout: outR, onClose: func() {}}
+	key := instanceKey{owner: "usr", server: "mcp_mail"}
+	broker.mu.Lock()
+	broker.warm[key] = &warmInstance{
+		proc: proc, client: client, instanceID: "m0123456789ab", idle: time.Hour,
+		lastUsed: clock.t, name: "mail", owner: "usr", server: "mcp_mail",
+	}
+	broker.mu.Unlock()
+	broker.Reap()
+	broker.Reap()
+	if runtime.checks.Load() != 1 {
+		t.Fatalf("runtime polls = %d", runtime.checks.Load())
+	}
+	clock.Advance(31 * time.Second)
+	broker.Reap()
+	if runtime.checks.Load() != 2 {
+		t.Fatalf("runtime polls after the interval = %d", runtime.checks.Load())
+	}
+	_ = outW.Close()
+	deadline := time.Now().Add(time.Second)
+	for !client.Closed() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !client.Closed() {
+		t.Fatal("stdio client did not notice EOF")
+	}
+	before := runtime.checks.Load()
+	broker.Reap()
+	broker.mu.Lock()
+	left := len(broker.warm)
+	broker.mu.Unlock()
+	if left != 0 {
+		t.Fatal("closed stdio stayed warm")
+	}
+	if runtime.checks.Load() != before {
+		t.Fatal("EOF eviction polled the runtime")
+	}
 }
 
 func TestRunReaperEvictsIdleContainers(t *testing.T) {

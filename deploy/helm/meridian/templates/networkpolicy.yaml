@@ -142,4 +142,18 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+---
+# Standby image-pull sandboxes have no workload traffic. An explicit deny
+# keeps them closed even if the namespace default deny is narrowed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "meridian.fullname" . }}-mcp-warm
+  namespace: {{ include "meridian.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: meridian
+      meridian.orloj.io/role: mcp-warm
+  policyTypes: [Ingress, Egress]
 {{- end }}

@@ -19,10 +19,12 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   optional warm pool that is off unless `--mcp-warm-pool` is set (ADR 0076).
 - Station-brokered OAuth for an MCP server. The Station seals the refresh
   token, injects a short-lived access token at spawn, and shows
-  `needs_reconnect` when a refresh fails. Tokens are not returned by the API.
+  `needs_reconnect` when the provider refuses the refresh. Tokens are not
+  returned by the API.
 - An opt-in per Project lazy wrapper for imported npx MCP servers that have
   no credentials. `tools/list` is answered from a cached catalog; the process
-  starts on the first tool call and exits when idle. It is off by default.
+  starts on the first tool call and stops when idle while the shim keeps
+  serving. It is off by default.
 
 ### Fixed
 

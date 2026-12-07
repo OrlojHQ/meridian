@@ -77,6 +77,7 @@ var principalExempt = map[string]string{
 	"SetClaudeTokenURL":              "startup wiring",
 	"ConfigureGitGateway":            "startup wiring",
 	"ConfigureMCPGateway":            "startup wiring",
+	"ConfigureMCPOAuthPublicURL":     "startup wiring",
 	"ConfigureDeliveryPushInCapsule": "startup wiring",
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",

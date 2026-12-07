@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -337,9 +338,13 @@ func (r *MCPRuntime) sandbox(launch ports.MCPLaunch, secretName string, warm boo
 		}},
 		VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
 	}
+	restart := corev1.RestartPolicyAlways
 	if warm {
-		container.Command = []string{"sleep", "infinity"}
-		container.Stdin = false
+		// Do not assume the image contains sleep or a shell. The image
+		// entrypoint runs with stdin open. RestartPolicy Never keeps an
+		// entrypoint that exits from crash-looping after the pull.
+		container.Stdin = true
+		restart = corev1.RestartPolicyNever
 	} else {
 		if len(launch.Command) > 0 {
 			container.Command = append([]string(nil), launch.Command...)
@@ -405,6 +410,7 @@ func (r *MCPRuntime) sandbox(launch ports.MCPLaunch, secretName string, warm boo
 						HostNetwork:                  false,
 						HostPID:                      false,
 						HostIPC:                      false,
+						RestartPolicy:                restart,
 						SecurityContext: &corev1.PodSecurityContext{
 							RunAsNonRoot: &runAsNonRoot, RunAsUser: &uid, RunAsGroup: &gid,
 							FSGroup: &gid, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
@@ -420,19 +426,10 @@ func (r *MCPRuntime) sandbox(launch ports.MCPLaunch, secretName string, warm boo
 	}
 }
 
-func (r *MCPRuntime) shutdownAt(idle time.Duration) time.Time {
-	now := r.now()
-	if idle <= 0 {
-		return now.Add(r.config.TTL)
-	}
-	deadline := now.Add(idle + time.Minute)
-	if deadline.Before(now.Add(2 * time.Minute)) {
-		deadline = now.Add(2 * time.Minute)
-	}
-	if cap := now.Add(r.config.TTL); deadline.After(cap) {
-		return cap
-	}
-	return deadline
+// shutdownAt is the controller's hard ceiling. Sliding idle is meridiand's
+// reaper; a ShutdownTime of idle+1m would delete a server that is still in use.
+func (r *MCPRuntime) shutdownAt(time.Duration) time.Time {
+	return r.now().Add(r.config.TTL)
 }
 
 func (r *MCPRuntime) createSecret(ctx context.Context, launch ports.MCPLaunch, owner *sandboxv1beta1.Sandbox) (string, error) {
@@ -533,8 +530,8 @@ func (r *MCPRuntime) waitPod(ctx context.Context, instanceID string) (*corev1.Po
 	}
 }
 
-func (r *MCPRuntime) openAttach(ctx context.Context, pod string) (io.WriteCloser, io.ReadCloser, *ringWriter, error) {
-	stderr := &ringWriter{max: mcpStderrLimit}
+func (r *MCPRuntime) openAttach(ctx context.Context, pod string) (io.WriteCloser, io.ReadCloser, *mcpgateway.ByteRing, error) {
+	stderr := mcpgateway.NewByteRing(mcpStderrLimit)
 	if r.attach != nil {
 		stdin, stdout, errWriter, err := r.attach(ctx, r.config.Namespace, pod, mcpContainer)
 		if err != nil {
@@ -543,7 +540,7 @@ func (r *MCPRuntime) openAttach(ctx context.Context, pod string) (io.WriteCloser
 		if errWriter != nil {
 			// The test attacher owns stderr. Keep the ring for Diagnostics
 			// by tee-ing when the attacher returns a writer that is the ring.
-			if ring, ok := errWriter.(*ringWriter); ok {
+			if ring, ok := errWriter.(*mcpgateway.ByteRing); ok {
 				stderr = ring
 			}
 		}
@@ -647,7 +644,7 @@ type mcpProcess struct {
 	id      string
 	stdin   io.WriteCloser
 	stdout  io.Reader
-	stderr  *ringWriter
+	stderr  *mcpgateway.ByteRing
 	once    sync.Once
 	err     error
 }
@@ -659,7 +656,7 @@ func (p *mcpProcess) Diagnostics() string {
 	if p.stderr == nil {
 		return ""
 	}
-	return p.stderr.text()
+	return p.stderr.Text()
 }
 
 func (p *mcpProcess) Close() error {
@@ -672,26 +669,4 @@ func (p *mcpProcess) Close() error {
 		p.err = p.runtime.Stop(ctx, p.id)
 	})
 	return p.err
-}
-
-type ringWriter struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
-}
-
-func (w *ringWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.buf = append(w.buf, p...)
-	if len(w.buf) > w.max {
-		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.max:]...)
-	}
-	return len(p), nil
-}
-
-func (w *ringWriter) text() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return string(w.buf)
 }

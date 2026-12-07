@@ -14,7 +14,10 @@ export function ProjectMCPServers({ projectId }: { projectId: string }) {
   const cache = useQueryClient();
   const lazy = useMutation({
     mutationFn: (enabled: boolean) => api.setProjectLazyNpx(projectId, enabled, project.data?.resourceVersion ?? 0),
-    onSuccess: () => cache.invalidateQueries({ queryKey: ["project", projectId] }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["project", projectId] });
+      void cache.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
   const save = useMutation({
     mutationFn: (serverIds: string[]) =>
