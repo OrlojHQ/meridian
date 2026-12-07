@@ -24,6 +24,7 @@ import {
   TEAM_SIGN_IN_PATH,
 } from "../components/Authentication";
 import { DeleteProjectDialog } from "../components/DeleteProjectDialog";
+import { PullRequestsRailButton } from "../components/PullRequestsPane";
 import { openSubagentIds, useLinkedSubagents } from "../components/subagentTabs";
 import { safeInline } from "../components/threadText";
 import { GitHubReconnectBanner } from "../components/GitHubConnect";
@@ -1158,10 +1159,17 @@ export function AppShell() {
             <ChevronIcon />
           </button>
           {leadThreadId && (
-            <button type="button" onClick={() => openContext("queue")}>
-              <QueueIcon />
-              Queue
-            </button>
+            <>
+              <button type="button" onClick={() => openContext("queue")}>
+                <QueueIcon />
+                Queue
+              </button>
+              <PullRequestsRailButton
+                leadThreadId={leadThreadId}
+                leadCapsule={items.find((item) => item.capsule.id === capsuleId)?.capsule}
+                onOpen={() => openContext("prs")}
+              />
+            </>
           )}
           <button type="button" onClick={() => openContext("changes")}>
             <ChangesIcon />

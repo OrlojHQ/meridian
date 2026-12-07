@@ -83,12 +83,39 @@ const subDocs = {
   role: "sub",
   leadThreadId: "thread-lead",
   linkId: "link-docs",
+  checks: {
+    configured: false,
+    autoRework: true,
+    remoteCI: {
+      state: "failing",
+      label: "CI failing (2/3)",
+      head: "b".repeat(40),
+      attempt: 2,
+      maxAttempts: 3,
+      passed: 8,
+      failed: 1,
+      pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/357",
+      pullState: "open",
+    },
+  },
 };
 const subExamples = {
-  ...capsule("cap-sub-examples", "examples", "codex", "Ready", ago(5 * minute)),
+  ...capsule("cap-sub-examples", "sandbox-idle-ttl", "codex", "Ready", ago(5 * minute)),
   role: "sub",
   leadThreadId: "thread-lead",
   linkId: "link-examples",
+  checks: {
+    configured: false,
+    autoRework: true,
+    remoteCI: {
+      state: "passed",
+      label: "CI passed",
+      head: "a".repeat(40),
+      passed: 10,
+      pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/358",
+      pullState: "open",
+    },
+  },
 };
 const capsules = [
   notes,
@@ -299,12 +326,46 @@ function leadLink(
 }
 
 const leadLinks = [
-  leadLink("link-docs", subDocs, "thread-sub-docs", "api-reference", "working", { files: 3, insertions: 48, deletions: 6 }),
-  leadLink("link-examples", subExamples, "thread-sub-examples", "examples", "idle", {
-    files: 2,
-    insertions: 31,
-    deletions: 0,
-  }),
+  {
+    ...leadLink("link-docs", subDocs, "thread-sub-docs", "api-reference", "working", { files: 3, insertions: 48, deletions: 6 }),
+    pullRequest: {
+      number: 357,
+      url: "https://github.com/OrlojHQ/meridian/pull/357",
+      state: "open",
+      ciState: "failing",
+      ciLabel: "CI failing (2/3)",
+    },
+  },
+  {
+    ...leadLink("link-examples", subExamples, "thread-sub-examples", "sandbox-idle-ttl", "idle", {
+      files: 2,
+      insertions: 31,
+      deletions: 0,
+    }),
+    pullRequest: {
+      number: 358,
+      url: "https://github.com/OrlojHQ/meridian/pull/358",
+      state: "open",
+      ciState: "passed",
+      ciLabel: "CI passed",
+    },
+  },
+  {
+    ...leadLink("link-cleanup", subExamples, "thread-sub-cleanup", "header-cleanup", "ended", {
+      files: 1,
+      insertions: 14,
+      deletions: 9,
+    }),
+    state: "closed",
+    capsuleRemoved: true,
+    pullRequest: {
+      number: 350,
+      url: "https://github.com/OrlojHQ/meridian/pull/350",
+      state: "merged",
+      ciState: "passed",
+      ciLabel: "CI passed",
+    },
+  },
 ];
 
 function block(
@@ -780,6 +841,42 @@ function route(pathname: string): unknown {
     }
     return withCI(withAccessFailure(capsules.find((item) => item.id === capsuleMatch[1]))) ?? jsonMissing();
   }
+  if (pathname === `/capsules/${subExamples.id}/remote-ci`) {
+    return {
+      state: "passed",
+      label: "CI passed",
+      passed: 10,
+      pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/358",
+      pullState: "open",
+      checks: [
+        { name: "Build, test, and lint", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/101" },
+        { name: "Build desktop (macOS)", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/102" },
+        { name: "Test and lint", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/103" },
+        { name: "Validate snapshot release", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/104" },
+        { name: "Race test", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/105" },
+        { name: "Build desktop bundle (macOS)", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/106" },
+        { name: "Build desktop (Linux)", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/107" },
+        { name: "Detect desktop changes", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/108" },
+        { name: "Secret scan", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/109" },
+        { name: "Detect code changes", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/110" },
+      ],
+    };
+  }
+  if (pathname === `/capsules/${subDocs.id}/remote-ci`) {
+    return {
+      state: "failing",
+      label: "CI failing (2/3)",
+      passed: 8,
+      failed: 1,
+      pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/357",
+      pullState: "open",
+      checks: [
+        { name: "Build, test, and lint", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/201" },
+        { name: "Docs link check", source: "check_run", conclusion: "failure", url: "https://github.com/OrlojHQ/meridian/runs/202", output: "ERROR docs/api.md:42 broken link /capsules/stream\n" },
+        { name: "Secret scan", source: "check_run", conclusion: "success", url: "https://github.com/OrlojHQ/meridian/runs/203" },
+      ],
+    };
+  }
   if (pathname.endsWith("/remote-ci") && ciShot()) {
     const shot = ciShot();
     const conclusion = shot === "passed" ? "success" : shot === "waiting" ? "pending" : "failure";
@@ -830,6 +927,19 @@ function route(pathname: string): unknown {
     return { items: [{ name: "default", structured: true, pty: true, protocol: "meridian.adapter.v1" }] };
   }
   if (pathname.endsWith("/deliveries/inspection")) {
+    if (pathname === `/capsules/${subExamples.id}/deliveries/inspection`) {
+      return {
+        capsuleResourceVersion: 2,
+        head: "a".repeat(40),
+        branch: "fix/agentsandbox-idle-ttl",
+        dirty: false,
+        defaultBranch: "main",
+        tree: "b".repeat(40),
+        aheadCount: 2,
+        unpushedCount: 0,
+        hasDeliverableChanges: true,
+      };
+    }
     const delivery = new URLSearchParams(window.location.search).get("delivery");
     if (delivery === "clean") {
       return {
