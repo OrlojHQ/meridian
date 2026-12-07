@@ -38,11 +38,12 @@ type StructuredStartRequest struct {
 	GitHub     *harnesssetup.GitHubAccess `json:"github,omitempty"`
 	// Notes are the note sets this session receives as files (ADR 0060).
 	// Nil leaves the directories as they are.
-	Notes   *NotesDelivery     `json:"notes,omitempty"`
-	RunID   string             `json:"runId"`
-	Harness string             `json:"harness"`
-	Frame   adapterproto.Frame `json:"frame"`
-	Secrets map[string]string  `json:"secrets,omitempty"`
+	Notes      *NotesDelivery      `json:"notes,omitempty"`
+	StationMCP *StationMCPDelivery `json:"stationMcp,omitempty"`
+	RunID      string              `json:"runId"`
+	Harness    string              `json:"harness"`
+	Frame      adapterproto.Frame  `json:"frame"`
+	Secrets    map[string]string   `json:"secrets,omitempty"`
 }
 
 type StructuredStatusResponse struct {
@@ -187,6 +188,7 @@ type structuredSession struct {
 	ready          chan struct{}
 	done           chan struct{}
 	secrets        map[string]string
+	stationMCP     *StationMCPDelivery
 	tokens         *tokenVault
 	onExit         func()
 }
@@ -233,6 +235,9 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 	if err == nil {
 		setupEnv, err = s.prepareSessionGit(input.Git, input.GitHub, setupEnv)
 	}
+	if err == nil {
+		setupEnv, err = s.prepareStationMCP(input.StationMCP, input.Harness, setupEnv)
+	}
 	if input.GitHub != nil {
 		input.GitHub.Wipe()
 	}
@@ -276,7 +281,7 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 		eventLimit: s.config.EventLimit, outputLimit: s.config.OutputLimit,
 		controllerIDs: make(map[string]bool),
 		notify:        make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{}),
-		secrets: resolved, tokens: s.githubTokens,
+		secrets: resolved, stationMCP: input.StationMCP, tokens: s.githubTokens,
 	}
 	if strings.TrimSuffix(input.Harness, "-structured") == "agy" {
 		session.onExit = func() {
@@ -492,7 +497,11 @@ func (s *structuredSession) execute() {
 	}
 
 	adapter := s.profile.Adapter
-	command := exec.Command(adapter.Executable, append([]string(nil), adapter.Arguments...)...)
+	arguments := injectUntrustedMCP(append([]string(nil), adapter.Arguments...), s.stationMCP)
+	if s.stationMCP != nil {
+		s.stationMCP.wipe()
+	}
+	command := exec.Command(adapter.Executable, arguments...)
 	command.Dir = s.directory
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Env = setupEnvironment(childEnvironment(s.secrets), s.setupEnv)

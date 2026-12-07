@@ -110,6 +110,8 @@ import {
   setProjectNotesDelivery, listProjectNoteProposals, listPendingNoteProposals,
   getNoteProposal, approveNoteProposal, rejectNoteProposal, getThreadNotes,
   getThreadWorkQueue, updateThreadWorkQueue, addWorkQueueItem, updateWorkQueueItem, reorderWorkQueue,
+  listMcpServers, createMcpServer, getMcpServer, updateMcpServer, deleteMcpServer,
+  probeMcpServer, stopMcpServer, stopAllMcpServers, listProjectMcpServers, putProjectMcpServers,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -118,6 +120,7 @@ import type {
   MemberPage,
 } from "./generated/types.gen";
 import type { Profile, UpdateProfileRequest, ProfileDiagnostic, EndpointModelList, ListEndpointModelsRequestWritable } from "./generated/types.gen";
+import type { McpServer, McpServerPage, McpServerWrite, ProjectMcpServer, ProjectMcpServerPage } from "./generated/types.gen";
 import type {
   CheckAutoReworkRequest, CheckRun, CheckRunPage, CheckRunRequest, CheckSuggestion,
   ProjectChecks, ProjectChecksUpdate, RemoteCi,
@@ -473,13 +476,14 @@ export const api = {
     harness: string,
     signal?: AbortSignal,
     setup?: string,
+    mcpServerIds?: string[],
   ) =>
     call<Capsule>(
       createCapsule({
         ...generatedOptions(signal),
         path: { projectId },
         headers: idempotencyHeaders(),
-        body: { name, harness, ...(setup ? {setup} : {}) },
+        body: { name, harness, ...(setup ? {setup} : {}), ...(mcpServerIds ? { mcpServerIds } : {}) },
       }),
     ),
   createProjectThread: (
@@ -493,6 +497,7 @@ export const api = {
     // Sent only when the operator's choice differs from the Project's
     // notesDelivery default (ADR 0060 section 4); absent follows the Project.
     includeProjectNotes?: boolean,
+    mcpServerIds?: string[],
   ) =>
     call<ProjectThreadIntent>(
       createProjectThread({
@@ -505,9 +510,29 @@ export const api = {
           ...(name ? { name } : {}),
           ...(coordination ? { coordination } : {}),
           ...(includeProjectNotes === undefined ? {} : { includeProjectNotes }),
+          ...(mcpServerIds ? { mcpServerIds } : {}),
         },
       }),
     ),
+  mcpServers: (signal?: AbortSignal) =>
+    call<McpServerPage>(listMcpServers({ ...generatedOptions(signal) })),
+  mcpServer: (serverId: string, signal?: AbortSignal) =>
+    call<McpServer>(getMcpServer({ ...generatedOptions(signal), path: { serverId } })),
+  createMcpServer: (body: McpServerWrite) =>
+    call<McpServer>(createMcpServer({ ...generatedOptions(), body })),
+  updateMcpServer: (serverId: string, body: McpServerWrite) =>
+    call<McpServer>(updateMcpServer({ ...generatedOptions(), path: { serverId }, body })),
+  deleteMcpServer: (serverId: string, expectedResourceVersion: number) =>
+    call<void>(deleteMcpServer({ ...generatedOptions(), path: { serverId }, body: { expectedResourceVersion } })),
+  probeMcpServer: (serverId: string, expectedResourceVersion: number, refreshDigest = false) =>
+    call<McpServer>(probeMcpServer({ ...generatedOptions(), path: { serverId }, body: { expectedResourceVersion, refreshDigest } })),
+  stopMcpServer: (serverId: string) =>
+    call<void>(stopMcpServer({ ...generatedOptions(), path: { serverId } })),
+  stopAllMcpServers: () => call<void>(stopAllMcpServers({ ...generatedOptions() })),
+  projectMcpServers: (projectId: string, signal?: AbortSignal) =>
+    call<ProjectMcpServerPage>(listProjectMcpServers({ ...generatedOptions(signal), path: { projectId } })),
+  putProjectMcpServers: (projectId: string, items: ProjectMcpServer[]) =>
+    call<ProjectMcpServerPage>(putProjectMcpServers({ ...generatedOptions(), path: { projectId }, body: { items } })),
   board: (expand: BoardExpand, signal?: AbortSignal) =>
     call<BoardPage>(getBoard({ ...generatedOptions(signal), query: { expand } })),
   threadLinks: (threadId: string, signal?: AbortSignal) =>

@@ -27,6 +27,17 @@ export const queryClient = new QueryClient({
 });
 
 export const queries = {
+  mcpServers: () =>
+    queryOptions({
+      queryKey: ["mcp-servers"],
+      queryFn: ({ signal }) => api.mcpServers(signal),
+    }),
+  projectMcpServers: (projectId: string) =>
+    queryOptions({
+      queryKey: ["project-mcp-servers", projectId],
+      queryFn: ({ signal }) => api.projectMcpServers(projectId, signal),
+      enabled: Boolean(projectId),
+    }),
   authenticationMode: () =>
     queryOptions({
       queryKey: ["authentication-mode"],

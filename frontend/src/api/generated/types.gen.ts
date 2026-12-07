@@ -181,6 +181,10 @@ export type CreateCapsuleRequest = {
      * Optional Project-allowlisted native harness pack to freeze on the Capsule and launch when Ready.
      */
     harness?: string;
+    /**
+     * When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized server. An empty array pins none.
+     */
+    mcpServerIds?: Array<string>;
 };
 
 export type LifecycleMutationRequest = {
@@ -1004,6 +1008,13 @@ export type Capsule = {
      */
     imageReference?: string;
     /**
+     * Station MCP servers pinned when this Capsule was created.
+     */
+    pinnedMCPServers?: Array<{
+        name: string;
+        status?: 'sleeping' | 'starting' | 'warm' | 'error';
+    }>;
+    /**
      * Harness setup revisions pinned when this Capsule was created. Absent when the Capsule started without a saved setup. A later edit in Settings does not change this Capsule.
      */
     pinnedHarnessSetups?: Array<PinnedHarnessSetup>;
@@ -1533,6 +1544,10 @@ export type CreateProjectThreadRequest = {
      * Include Project notes in this Thread's sessions. Absent follows the Project's notesDelivery; a Project with notesDelivery off delivers to no Thread.
      */
     includeProjectNotes?: boolean;
+    /**
+     * When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to pin every authorized server.
+     */
+    mcpServerIds?: Array<string>;
     coordination?: CoordinationPolicy;
 };
 
@@ -2372,6 +2387,13 @@ export type ProfileDiagnostic = {
     matchesProfile: boolean;
     harnesses: Array<HarnessProfileDiagnostic>;
     commitAuthor: CommitAuthorDiagnostic;
+    /**
+     * Station MCP servers pinned on this Capsule, separate from imported in-Capsule MCP config.
+     */
+    stationMcps?: Array<{
+        name: string;
+        status: 'sleeping' | 'starting' | 'warm' | 'error';
+    }>;
 };
 
 export type MutateHarnessSetupRequest = {
@@ -2798,6 +2820,105 @@ export type UpdateWorkQueueItemRequest = {
 export type ReorderWorkQueueRequest = {
     itemIds: Array<string>;
     expectedResourceVersion: number;
+};
+
+export type McpServerPage = {
+    items: Array<McpServer>;
+};
+
+export type McpServer = {
+    id: string;
+    name: string;
+    /**
+     * The reference the operator typed.
+     */
+    image: string;
+    /**
+     * Immutable name@sha256 digest used to launch.
+     */
+    resolvedImage: string;
+    command: Array<string>;
+    args: Array<string>;
+    /**
+     * Zero ties the container to the Capsule lifetime.
+     */
+    idleTimeoutSeconds: number;
+    /**
+     * Secret env names. Values are never returned.
+     */
+    envKeys: Array<string>;
+    /**
+     * Secret mount paths. Contents are never returned.
+     */
+    filePaths: Array<string>;
+    tools: Array<McpTool>;
+    toolPolicies: {
+        [key: string]: 'allow' | 'ask' | 'hidden';
+    };
+    projects: Array<string>;
+    status: 'sleeping' | 'starting' | 'warm' | 'error';
+    expiresAt?: string;
+    catalogProbedAt?: string;
+    resourceVersion: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type McpTool = {
+    name: string;
+    description?: string;
+    inputSchema?: {
+        [key: string]: unknown;
+    };
+};
+
+export type McpServerWrite = {
+    name?: string;
+    image?: string;
+    command?: Array<string>;
+    args?: Array<string>;
+    idleTimeoutSeconds?: number;
+    /**
+     * Write-only env secrets. Never returned.
+     */
+    env?: {
+        [key: string]: string;
+    };
+    /**
+     * Write-only mount-path file secrets, keyed by absolute path. Never returned.
+     */
+    files?: {
+        [key: string]: string;
+    };
+    toolPolicies?: {
+        [key: string]: 'allow' | 'ask' | 'hidden';
+    };
+    replaceEnv?: boolean;
+    replaceFiles?: boolean;
+    expectedResourceVersion?: number;
+};
+
+export type ProbeMcpServerRequest = {
+    /**
+     * Re-resolve the image tag to a digest before probing.
+     */
+    refreshDigest?: boolean;
+    expectedResourceVersion: number;
+};
+
+export type ProjectMcpServerPage = {
+    items: Array<ProjectMcpServer>;
+};
+
+export type ProjectMcpServer = {
+    serverId: string;
+    policyOverrides?: {
+        [key: string]: 'allow' | 'ask' | 'hidden';
+    };
+};
+
+export type PutProjectMcpServers = {
+    items: Array<ProjectMcpServer>;
 };
 
 export type CapabilitiesWritable = {
@@ -10486,3 +10607,346 @@ export type CreateBrowserSessionResponses = {
 };
 
 export type CreateBrowserSessionResponse = CreateBrowserSessionResponses[keyof CreateBrowserSessionResponses];
+
+export type ListMcpServersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/mcp-servers';
+};
+
+export type ListMcpServersErrors = {
+    /**
+     * Missing or invalid installation authentication
+     */
+    401: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListMcpServersError = ListMcpServersErrors[keyof ListMcpServersErrors];
+
+export type ListMcpServersResponses = {
+    /**
+     * MCP servers, without secret values
+     */
+    200: McpServerPage;
+};
+
+export type ListMcpServersResponse = ListMcpServersResponses[keyof ListMcpServersResponses];
+
+export type CreateMcpServerData = {
+    body: McpServerWrite;
+    path?: never;
+    query?: never;
+    url: '/mcp-servers';
+};
+
+export type CreateMcpServerErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CreateMcpServerError = CreateMcpServerErrors[keyof CreateMcpServerErrors];
+
+export type CreateMcpServerResponses = {
+    /**
+     * Created server
+     */
+    201: McpServer;
+};
+
+export type CreateMcpServerResponse = CreateMcpServerResponses[keyof CreateMcpServerResponses];
+
+export type StopAllMcpServersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/mcp-servers/stop-all';
+};
+
+export type StopAllMcpServersErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StopAllMcpServersError = StopAllMcpServersErrors[keyof StopAllMcpServersErrors];
+
+export type StopAllMcpServersResponses = {
+    /**
+     * Stopped
+     */
+    204: void;
+};
+
+export type StopAllMcpServersResponse = StopAllMcpServersResponses[keyof StopAllMcpServersResponses];
+
+export type StreamMcpServerEventsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/mcp-servers/events';
+};
+
+export type StreamMcpServerEventsErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StreamMcpServerEventsError = StreamMcpServerEventsErrors[keyof StreamMcpServerEventsErrors];
+
+export type StreamMcpServerEventsResponses = {
+    /**
+     * SSE status events
+     */
+    200: string;
+};
+
+export type StreamMcpServerEventsResponse = StreamMcpServerEventsResponses[keyof StreamMcpServerEventsResponses];
+
+export type DeleteMcpServerData = {
+    body: {
+        expectedResourceVersion: number;
+    };
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}';
+};
+
+export type DeleteMcpServerErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type DeleteMcpServerError = DeleteMcpServerErrors[keyof DeleteMcpServerErrors];
+
+export type DeleteMcpServerResponses = {
+    /**
+     * Deleted
+     */
+    204: void;
+};
+
+export type DeleteMcpServerResponse = DeleteMcpServerResponses[keyof DeleteMcpServerResponses];
+
+export type GetMcpServerData = {
+    body?: never;
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}';
+};
+
+export type GetMcpServerErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetMcpServerError = GetMcpServerErrors[keyof GetMcpServerErrors];
+
+export type GetMcpServerResponses = {
+    /**
+     * Server
+     */
+    200: McpServer;
+};
+
+export type GetMcpServerResponse = GetMcpServerResponses[keyof GetMcpServerResponses];
+
+export type UpdateMcpServerData = {
+    body: McpServerWrite;
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}';
+};
+
+export type UpdateMcpServerErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type UpdateMcpServerError = UpdateMcpServerErrors[keyof UpdateMcpServerErrors];
+
+export type UpdateMcpServerResponses = {
+    /**
+     * Updated server
+     */
+    200: McpServer;
+};
+
+export type UpdateMcpServerResponse = UpdateMcpServerResponses[keyof UpdateMcpServerResponses];
+
+export type ProbeMcpServerData = {
+    body: ProbeMcpServerRequest;
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}/probe';
+};
+
+export type ProbeMcpServerErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ProbeMcpServerError = ProbeMcpServerErrors[keyof ProbeMcpServerErrors];
+
+export type ProbeMcpServerResponses = {
+    /**
+     * Probed server
+     */
+    200: McpServer;
+};
+
+export type ProbeMcpServerResponse = ProbeMcpServerResponses[keyof ProbeMcpServerResponses];
+
+export type StopMcpServerData = {
+    body?: never;
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}/stop';
+};
+
+export type StopMcpServerErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StopMcpServerError = StopMcpServerErrors[keyof StopMcpServerErrors];
+
+export type StopMcpServerResponses = {
+    /**
+     * Stopped
+     */
+    204: void;
+};
+
+export type StopMcpServerResponse = StopMcpServerResponses[keyof StopMcpServerResponses];
+
+export type ListProjectMcpServersData = {
+    body?: never;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/mcp-servers';
+};
+
+export type ListProjectMcpServersErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListProjectMcpServersError = ListProjectMcpServersErrors[keyof ListProjectMcpServersErrors];
+
+export type ListProjectMcpServersResponses = {
+    /**
+     * Project MCP bindings
+     */
+    200: ProjectMcpServerPage;
+};
+
+export type ListProjectMcpServersResponse = ListProjectMcpServersResponses[keyof ListProjectMcpServersResponses];
+
+export type PutProjectMcpServersData = {
+    body: PutProjectMcpServers;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/mcp-servers';
+};
+
+export type PutProjectMcpServersErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type PutProjectMcpServersError = PutProjectMcpServersErrors[keyof PutProjectMcpServersErrors];
+
+export type PutProjectMcpServersResponses = {
+    /**
+     * Updated bindings
+     */
+    200: ProjectMcpServerPage;
+};
+
+export type PutProjectMcpServersResponse = PutProjectMcpServersResponses[keyof PutProjectMcpServersResponses];

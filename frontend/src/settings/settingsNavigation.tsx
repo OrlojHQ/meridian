@@ -6,6 +6,7 @@ import { isApplePlatform } from "../shell/paletteCommands";
 export type SettingsSectionId =
   | "general"
   | "models"
+  | "mcp"
   | "projects"
   | "agents"
   | "routines"
@@ -17,6 +18,7 @@ export type SettingsSectionId =
 const SETTINGS_SECTION_IDS = new Set<string>([
   "general",
   "models",
+  "mcp",
   "projects",
   "agents",
   "routines",

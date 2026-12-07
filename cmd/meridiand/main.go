@@ -154,6 +154,12 @@ func newRootCommand() *cobra.Command {
 		0,
 		"skip routine runs and refuse coordinated subagent spawns while this many Capsules are live (0 disables)",
 	)
+	command.Flags().IntVar(
+		&config.MaxWarmMCPs,
+		"max-warm-mcps",
+		16,
+		"maximum number of warm Station MCP containers (ADR 0075)",
+	)
 	command.Flags().StringVar(&config.Docker.Host, "docker-host", "", "Docker endpoint (empty uses official client environment)")
 	defaultCapsule := domain.DefaultCapsuleImage(buildinfo.Version)
 	command.Flags().StringVar(&config.Docker.Image, "docker-image", defaultCapsule, "default Capsule image (release binaries use the matching GHCR tag)")

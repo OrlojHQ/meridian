@@ -1,4 +1,5 @@
 import { useId, useState, useRef, type ChangeEvent } from "react";
+import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import type { HarnessSetup, HarnessSetupPreview } from "../api/generated/types.gen";
@@ -146,7 +147,7 @@ export function HarnessSetupImport({ title = "Import your setup", initialHarness
       {!!preview.bundle.dependencies?.length && <><h3>Tools to install inside the Capsule</h3><ul>{preview.bundle.dependencies.map(pkg => <li key={pkg}>{pkg}</li>)}</ul></>}
     </>}
     {!!preview?.warnings?.length && <details open><summary>{preview.warnings.length} portability warnings — settings kept</summary><ul>{preview.warnings.map((warning,index) => <li key={index}><code>{warning.path}</code>: {warning.reason}</li>)}</ul></details>}
-    {issues.length > 0 && <details open={Boolean(preview)}><summary>{issues.length} exclusions</summary><ul>{issues.map((issue,index) => <li key={index}><code>{issue.path}</code>: {issue.reason}</li>)}</ul></details>}
+    {issues.length > 0 && <details open={Boolean(preview)}><summary>{issues.length} exclusions</summary><ul>{issues.map((issue,index) => <li key={index}><code>{issue.path}</code>: {issue.reason}{(issue.path.toLowerCase().includes("mcp") || issue.reason.toLowerCase().includes("credential")) && <> <Link to="/ui/?settings=mcp">Add it under Settings → MCP Servers</Link></>}</li>)}</ul></details>}
     {preview && <>
       {!!issues.length && <label><input type="checkbox" checked={acceptExclusions} disabled={busy} onChange={event => setAcceptExclusions(event.target.checked)} />I reviewed the exclusions</label>}
       <button type="button" disabled={busy || !name.trim() || !preview.bundle.files.length || (!!issues.length && !acceptExclusions)} onClick={() => void save()}>{busy ? "Saving…" : "Save setup"}</button>{" "}

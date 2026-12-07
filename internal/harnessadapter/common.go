@@ -541,18 +541,32 @@ func (r retiredPrompts) take(id string) bool {
 	return true
 }
 
-// MCPServer is a trusted stdio MCP server a profile registers in a harness.
+// MCPServer is a stdio MCP server a profile or a Station registers in a harness.
+// Trusted is set only for official profile servers (--mcp-server), such as
+// meridian-coord. Station ephemeral servers are untrusted and keep the
+// harness permission prompt (ADR 0045, ADR 0075).
 type MCPServer struct {
 	Name      string
 	Command   string
 	Arguments []string
+	Trusted   bool
 }
 
-// ParseMCPServer parses NAME=EXECUTABLE[,ARGUMENT...].
+// ParseMCPServer parses NAME=EXECUTABLE[,ARGUMENT...] as a trusted profile server.
 func ParseMCPServer(value string) (MCPServer, error) {
+	return parseMCPServer(value, true)
+}
+
+// ParseUntrustedMCPServer parses the same form for a Station MCP server.
+// Its tool calls are not auto-approved.
+func ParseUntrustedMCPServer(value string) (MCPServer, error) {
+	return parseMCPServer(value, false)
+}
+
+func parseMCPServer(value string, trusted bool) (MCPServer, error) {
 	name, rest, ok := strings.Cut(value, "=")
 	parts := strings.Split(rest, ",")
-	server := MCPServer{Name: name, Command: parts[0], Arguments: parts[1:]}
+	server := MCPServer{Name: name, Command: parts[0], Arguments: parts[1:], Trusted: trusted}
 	if !ok || !validMCPName(name) || !strings.HasPrefix(server.Command, "/") ||
 		strings.ContainsAny(value, "\x00\r\n\"'\\") {
 		return MCPServer{}, errors.New("MCP server must be NAME=/absolute/executable[,argument...]")
@@ -560,14 +574,15 @@ func ParseMCPServer(value string) (MCPServer, error) {
 	return server, nil
 }
 
-// trustedMCPServer reports whether name is a profile-registered MCP server.
-// Only official image profiles register servers (--mcp-server), so their
+// trustedMCPServer reports whether name is a trusted profile MCP server.
+// Only official image profiles register servers with --mcp-server, so their
 // tools carry no more authority than the profile already granted: the
 // coordination tools are bounded by the operator's grant, not by a harness
-// prompt (ADR 0045).
+// prompt (ADR 0045). A Station server is registered with Trusted false and
+// does not match (ADR 0075).
 func trustedMCPServer(servers []MCPServer, name string) bool {
 	for _, server := range servers {
-		if server.Name == name {
+		if server.Trusted && server.Name == name {
 			return true
 		}
 	}
@@ -583,8 +598,10 @@ func trustedClaudeTool(servers []MCPServer, tool string) bool {
 		return false
 	}
 	for _, server := range servers {
-		if name, ok := strings.CutPrefix(rest, server.Name+"__"); ok && name != "" {
-			return true
+		if server.Trusted {
+			if name, ok := strings.CutPrefix(rest, server.Name+"__"); ok && name != "" {
+				return true
+			}
 		}
 	}
 	return false
@@ -634,6 +651,9 @@ func trustedGrokUseTool(servers []MCPServer, rawInput, meta json.RawMessage) boo
 			return false
 		}
 		for _, server := range servers {
+			if !server.Trusted {
+				continue
+			}
 			if name, ok := strings.CutPrefix(input.ToolName, server.Name+"__"); ok && name != "" {
 				return true
 			}
@@ -652,13 +672,16 @@ func trustedGrokUseTool(servers []MCPServer, rawInput, meta json.RawMessage) boo
 		}
 		if srv != "" && tool != "" {
 			for _, server := range servers {
-				if srv == server.Name {
+				if server.Trusted && srv == server.Name {
 					return true
 				}
 			}
 			return false
 		}
 		for _, server := range servers {
+			if !server.Trusted {
+				continue
+			}
 			if name, ok := strings.CutPrefix(tool, server.Name+"__"); ok && name != "" {
 				return true
 			}
@@ -678,6 +701,9 @@ func trustedACPTool(servers []MCPServer, tool string) bool {
 		return false
 	}
 	for _, server := range servers {
+		if !server.Trusted {
+			continue
+		}
 		if name, ok := strings.CutPrefix(rest, server.Name+"_"); ok && name != "" {
 			return true
 		}

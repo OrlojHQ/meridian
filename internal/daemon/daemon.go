@@ -25,6 +25,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/githubauth"
 	"github.com/OrlojHQ/meridian/internal/githubci"
 	"github.com/OrlojHQ/meridian/internal/httpapi"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/observability"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
@@ -53,6 +54,7 @@ type Config struct {
 	IdleScanInterval  time.Duration
 	RuntimeRefresh    time.Duration
 	MaxLiveCapsules   int
+	MaxWarmMCPs       int
 	OfficialPackTag   string
 	Logger            *log.Logger
 	Docker            dockerprovider.Config
@@ -468,6 +470,17 @@ func run(ctx context.Context, config Config) error {
 	var gatewayServer *http.Server
 	pushInCapsule := config.DeliveryPush == DeliveryPushCapsule
 	service.ConfigureDeliveryPushInCapsule(pushInCapsule)
+	var mcpRuntime ports.MCPRuntime
+	if source, ok := provider.(interface{ MCPRuntime() ports.MCPRuntime }); ok {
+		mcpRuntime = source.MCPRuntime()
+	}
+	mcpBroker := mcpgateway.NewBroker(store, mcpRuntime, config.MaxWarmMCPs)
+	mcpGW := mcpgateway.NewGateway(mcpBroker)
+	if mcpRuntime != nil {
+		if err := mcpRuntime.CleanupOrphans(ctx); err != nil {
+			config.Logger.Printf("WARNING: leftover MCP containers could not be removed: %v", err)
+		}
+	}
 	if gatewayListener != nil {
 		authority, err := gatewaytls.NewAuthority(nil, providergateway.LeaseLifetime)
 		if err != nil {
@@ -481,8 +494,12 @@ func run(ctx context.Context, config Config) error {
 				return err
 			}
 		}
+		if err := service.ConfigureMCPGateway(mcpGW, mcpRuntime, gatewayOrigin, authority.Trust); err != nil {
+			return err
+		}
 		gatewayServer = gatewaytls.Server(authority, service.ProviderGateway(),
-			gatewaytls.Route{Prefix: gitgateway.Prefix, Handler: service.GitGatewayHandler()})
+			gatewaytls.Route{Prefix: gitgateway.Prefix, Handler: service.GitGatewayHandler()},
+			gatewaytls.Route{Prefix: mcpgateway.Prefix, Handler: mcpGW})
 	} else {
 		if err := service.ConfigureProviderGateway(config.ProviderGatewayURL, config.ProviderGatewayAllowPrivateHTTP); err != nil {
 			return err
@@ -492,8 +509,15 @@ func run(ctx context.Context, config Config) error {
 				return err
 			}
 		}
+		if config.ProviderGatewayURL != "" {
+			if err := service.ConfigureMCPGateway(mcpGW, mcpRuntime, config.ProviderGatewayURL, nil); err != nil {
+				return err
+			}
+		}
 	}
 	defer service.CloseGitGateway()
+	defer service.CloseMCPGateway()
+	reconciler.SetMCPRevoker(service.RevokeCapsuleMCP)
 	switch {
 	case pushInCapsule:
 		config.Logger.Printf("WARNING: --delivery-push=capsule sends each push credential into its Capsule; " +

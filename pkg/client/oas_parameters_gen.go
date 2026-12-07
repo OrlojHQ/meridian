@@ -191,6 +191,11 @@ type DeleteGitHubAppParams struct {
 	AppId string
 }
 
+// DeleteMCPServerParams is parameters of deleteMCPServer operation.
+type DeleteMCPServerParams struct {
+	ServerId string
+}
+
 // DeleteMemberObjectsParams is parameters of deleteMemberObjects operation.
 type DeleteMemberObjectsParams struct {
 	UserId string
@@ -349,6 +354,11 @@ type GetGrokSignInParams struct {
 // GetHarnessSetupContentsParams is parameters of getHarnessSetupContents operation.
 type GetHarnessSetupContentsParams struct {
 	SetupId string
+}
+
+// GetMCPServerParams is parameters of getMCPServer operation.
+type GetMCPServerParams struct {
+	ServerId string
 }
 
 // GetMomentParams is parameters of getMoment operation.
@@ -536,6 +546,11 @@ type ListMomentsParams struct {
 	Limit     OptInt    `json:",omitempty,omitzero"`
 }
 
+// ListProjectMCPServersParams is parameters of listProjectMCPServers operation.
+type ListProjectMCPServersParams struct {
+	ProjectId string
+}
+
 // ListProjectNoteProposalsParams is parameters of listProjectNoteProposals operation.
 type ListProjectNoteProposalsParams struct {
 	ProjectId string
@@ -656,6 +671,11 @@ type PinThreadParams struct {
 	IdempotencyKey string
 }
 
+// ProbeMCPServerParams is parameters of probeMCPServer operation.
+type ProbeMCPServerParams struct {
+	ServerId string
+}
+
 // PromoteCapsuleParams is parameters of promoteCapsule operation.
 type PromoteCapsuleParams struct {
 	CapsuleId      string
@@ -678,6 +698,11 @@ type ProxyProviderInferenceParams struct {
 	// Capsule lease for Anthropic native clients.
 	XAPIKey       OptString `json:",omitempty,omitzero"`
 	AnthropicBeta OptString `json:",omitempty,omitzero"`
+}
+
+// PutProjectMCPServersParams is parameters of putProjectMCPServers operation.
+type PutProjectMCPServersParams struct {
+	ProjectId string
 }
 
 // PutProjectNoteParams is parameters of putProjectNote operation.
@@ -901,6 +926,11 @@ type StartThreadParams struct {
 	IdempotencyKey string
 }
 
+// StopMCPServerParams is parameters of stopMCPServer operation.
+type StopMCPServerParams struct {
+	ServerId string
+}
+
 // StreamRunEventsParams is parameters of streamRunEvents operation.
 type StreamRunEventsParams struct {
 	RunId       string
@@ -948,6 +978,11 @@ type UpdateCapsuleProfileParams struct {
 type UpdateCoordinationGrantParams struct {
 	GrantId        string
 	IdempotencyKey string
+}
+
+// UpdateMCPServerParams is parameters of updateMCPServer operation.
+type UpdateMCPServerParams struct {
+	ServerId string
 }
 
 // UpdateProfileParams is parameters of updateProfile operation.

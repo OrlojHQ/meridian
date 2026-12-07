@@ -55,6 +55,7 @@ type RunStartRequest struct {
 	Columns    uint16                     `json:"columns,omitempty"`
 	Rows       uint16                     `json:"rows,omitempty"`
 	Secrets    map[string]string          `json:"secrets,omitempty"`
+	StationMCP *StationMCPDelivery        `json:"stationMcp,omitempty"`
 }
 
 type RunStatusResponse struct {
@@ -286,6 +287,12 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 	}
 	if err == nil {
 		setupEnv, err = s.prepareSessionGit(input.Git, input.GitHub, setupEnv)
+	}
+	if err == nil {
+		setupEnv, err = s.prepareStationMCP(input.StationMCP, input.Harness, setupEnv)
+		if input.StationMCP != nil {
+			input.StationMCP.wipe()
+		}
 	}
 	if input.GitHub != nil {
 		input.GitHub.Wipe()

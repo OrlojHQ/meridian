@@ -84,6 +84,16 @@ const (
 	AuditSubagentPRConflictWake AuditAction = "subagent_pr.conflict_wake"
 	AuditSubagentPRTerminalWake AuditAction = "subagent_pr.terminal_wake"
 	AuditSubagentPRCleanup      AuditAction = "subagent_pr.cleanup"
+
+	// Ephemeral Station MCP servers (ADR 0075). Records carry ids, tool
+	// names, and outcomes only — never arguments, outputs, or secret values.
+	AuditMCPServerCreate AuditAction = "mcp_server.create"
+	AuditMCPServerUpdate AuditAction = "mcp_server.update"
+	AuditMCPServerDelete AuditAction = "mcp_server.delete"
+	AuditMCPServerProbe  AuditAction = "mcp_server.probe"
+	AuditMCPServerStop   AuditAction = "mcp_server.stop"
+	AuditMCPServerCall   AuditAction = "mcp_server.call"
+	AuditProjectMCPGrant AuditAction = "project.grant_mcp"
 )
 
 // AuditRecord is one append-only audit line. It holds ids only: no secret

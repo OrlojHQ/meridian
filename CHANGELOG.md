@@ -7,6 +7,14 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Station MCP servers. An operator registers an image once; meridiand resolves
+  the tag to a digest, probes the tool catalog, and stops the container.
+  Capsules answer `tools/list` from that catalog and wake a hardened container
+  only for a tool call. Secrets stay on the Station. `meridian-coord` still
+  skips harness prompts; these servers do not (ADR 0075).
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

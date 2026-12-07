@@ -76,6 +76,7 @@ var principalExempt = map[string]string{
 	"StartRoutines":                  "daemon loop",
 	"SetClaudeTokenURL":              "startup wiring",
 	"ConfigureGitGateway":            "startup wiring",
+	"ConfigureMCPGateway":            "startup wiring",
 	"ConfigureDeliveryPushInCapsule": "startup wiring",
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",
@@ -87,18 +88,23 @@ var principalExempt = map[string]string{
 	"ProviderGatewayOnAPIListener":     "capability flag",
 	"ProviderGatewayAllowsPrivateHTTP": "capability flag",
 	"GitGatewayOnAPIListener":          "capability flag",
+	"MCPGatewayOnAPIListener":          "capability flag",
 	// The gateway handler authenticates each Capsule lease itself, and the
 	// request then acts as that Capsule.
 	"ProviderGateway": "lease-authenticated handler",
 	// The Git gateway handler authenticates each one-time push capability
 	// itself and acts on no object beyond the approved push (ADR 0054).
 	"GitGatewayHandler": "capability-authenticated handler",
+	// The MCP gateway authenticates each Capsule lease itself (ADR 0075).
+	"MCPGateway": "lease-authenticated handler",
 	// Daemon shutdown.
 	"CloseChatGPT":         "shutdown",
 	"CloseGrok":            "shutdown",
 	"CloseCursor":          "shutdown",
 	"CloseProviderGateway": "shutdown",
 	"CloseGitGateway":      "shutdown",
+	"CloseMCPGateway":      "shutdown",
+	"RevokeCapsuleMCP":     "in-memory lease revoke after an authorized Capsule pause or delete",
 	// The unauthenticated loopback callback. Its single-use state is what
 	// authorizes it, and it acts as the principal that began the sign-in.
 	"CompleteClaudeCallback": "state-authorized; acts as the sign-in's starter",

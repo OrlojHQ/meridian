@@ -1,0 +1,653 @@
+package mcpgateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/ports"
+	"github.com/OrlojHQ/meridian/internal/principal"
+)
+
+const (
+	defaultMaxWarm  = 16
+	protocolVersion = "2025-06-18"
+)
+
+// CallRecord is the content-free trace of one forwarded MCP call.
+type CallRecord struct {
+	OwnerUserID domain.UserID
+	CapsuleID   domain.CapsuleID
+	ProjectID   domain.ProjectID
+	ServerID    domain.MCPServerID
+	Tool        string
+	ColdStart   bool
+	Duration    time.Duration
+	OK          bool
+}
+
+// Status is a live runtime transition for the UI.
+type Status struct {
+	ServerID  domain.MCPServerID
+	Name      string
+	Owner     domain.UserID
+	CapsuleID domain.CapsuleID
+	ProjectID domain.ProjectID
+	State     domain.MCPServerRuntimeStatus
+	ExpiresAt time.Time
+	Message   string
+}
+
+// SecretOpener returns the sealed env and files for one server. Values must
+// not be logged. Nil maps mean the server has no secrets of that kind.
+type SecretOpener func(context.Context, domain.MCPServer) (map[string]string, map[string][]byte, error)
+
+// Broker answers catalog methods from SQLite and wakes a container for calls.
+type Broker struct {
+	store    ports.Store
+	runtime  ports.MCPRuntime
+	open     SecretOpener
+	audit    func(CallRecord)
+	maxWarm  int
+	now      func() time.Time
+	mu       sync.Mutex
+	warm     map[instanceKey]*warmInstance
+	starting map[instanceKey]*startSlot
+	subs     map[chan Status]struct{}
+}
+
+type instanceKey struct {
+	owner   domain.UserID
+	project domain.ProjectID
+	capsule domain.CapsuleID
+	server  domain.MCPServerID
+}
+
+type warmInstance struct {
+	proc     ports.MCPProcess
+	client   *stdioClient
+	inFlight int
+	lastUsed time.Time
+	idle     time.Duration
+	name     string
+	server   domain.MCPServerID
+	owner    domain.UserID
+	project  domain.ProjectID
+	capsule  domain.CapsuleID
+}
+
+type startSlot struct {
+	mu      sync.Mutex
+	waiters []func(string)
+	message string
+	done    chan struct{}
+	inst    *warmInstance
+	cold    bool
+	err     error
+}
+
+// NewBroker builds a broker. runtime may be nil until Docker is configured;
+// catalog methods still succeed and calls fail closed.
+func NewBroker(store ports.Store, runtime ports.MCPRuntime, maxWarm int) *Broker {
+	if maxWarm <= 0 {
+		maxWarm = defaultMaxWarm
+	}
+	return &Broker{
+		store: store, runtime: runtime, maxWarm: maxWarm, now: time.Now,
+		warm: map[instanceKey]*warmInstance{}, starting: map[instanceKey]*startSlot{},
+		subs: map[chan Status]struct{}{},
+	}
+}
+
+// SetSecretOpener installs the function that unseals env and file secrets.
+func (b *Broker) SetSecretOpener(open SecretOpener) { b.open = open }
+
+// SetAuditor receives one record per forwarded call. It must not retain tool arguments.
+func (b *Broker) SetAuditor(audit func(CallRecord)) { b.audit = audit }
+
+// SetClock overrides the idle clock. Tests use it.
+func (b *Broker) SetClock(now func() time.Time) {
+	if now != nil {
+		b.now = now
+	}
+}
+
+// Subscribe returns live status updates. Cancel removes the subscription.
+func (b *Broker) Subscribe() (<-chan Status, func()) {
+	ch := make(chan Status, 16)
+	b.mu.Lock()
+	b.subs[ch] = struct{}{}
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		if _, ok := b.subs[ch]; ok {
+			delete(b.subs, ch)
+			close(ch)
+		}
+		b.mu.Unlock()
+	}
+}
+
+// Probe starts one container, reads the catalog, and removes the container.
+func (b *Broker) Probe(ctx context.Context, server domain.MCPServer) (domain.MCPCatalog, error) {
+	if b.runtime == nil {
+		return domain.MCPCatalog{}, domain.ErrUnsupported
+	}
+	env, files, err := b.secrets(ctx, server)
+	if err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	defer wipeFiles(files)
+	proc, err := b.runtime.Start(ctx, ports.MCPLaunch{
+		InstanceID: newInstanceID(), Image: server.ResolvedImage,
+		Command: server.Command, Args: server.Args, Env: env, Files: files,
+		Owner: string(server.OwnerUserID), Server: string(server.ID),
+	})
+	if err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	defer proc.Close()
+	client := newStdioClient(proc.Stdin(), proc.Stdout())
+	catalog, err := readCatalog(ctx, client, server.Name)
+	if err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	if err := domain.ValidateCatalog(catalog); err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	return catalog, nil
+}
+
+// Handle answers one JSON-RPC request for a leased Capsule.
+func (b *Broker) Handle(ctx context.Context, lease Lease, serverName string, request rpcRequest, progress func(string)) (any, error) {
+	server, overrides, err := b.lookup(ctx, lease, serverName)
+	if err != nil {
+		return nil, err
+	}
+	switch request.Method {
+	case "initialize":
+		return initializeResult(server), nil
+	case "notifications/initialized", "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		return map[string]any{"tools": visibleTools(server, overrides)}, nil
+	case "resources/list":
+		return map[string]any{"resources": server.Catalog.Resources}, nil
+	case "prompts/list":
+		return map[string]any{"prompts": server.Catalog.Prompts}, nil
+	case "server/discover":
+		return nil, &rpcError{Code: -32601, Message: "Method not found"}
+	case "tools/call", "resources/read", "prompts/get":
+		return b.forward(ctx, lease, server, overrides, request, progress)
+	default:
+		return nil, &rpcError{Code: -32601, Message: "Method not found"}
+	}
+}
+
+// StopCapsule drops warm containers tied to one Capsule's lifetime.
+func (b *Broker) StopCapsule(capsule domain.CapsuleID) {
+	b.mu.Lock()
+	var drop []*warmInstance
+	for key, inst := range b.warm {
+		if key.capsule == capsule {
+			drop = append(drop, inst)
+			delete(b.warm, key)
+		}
+	}
+	b.mu.Unlock()
+	for _, inst := range drop {
+		_ = inst.proc.Close()
+		b.publish(Status{ServerID: inst.server, Name: inst.name, Owner: inst.owner, CapsuleID: inst.capsule, ProjectID: inst.project, State: domain.MCPStatusSleeping})
+	}
+}
+
+// StopServer removes warm containers for one owner's server. It returns how
+// many were stopped.
+func (b *Broker) StopServer(owner domain.UserID, id domain.MCPServerID) int {
+	b.mu.Lock()
+	var drop []instanceKey
+	for key := range b.warm {
+		if key.owner == owner && key.server == id {
+			drop = append(drop, key)
+		}
+	}
+	instances := make([]*warmInstance, 0, len(drop))
+	for _, key := range drop {
+		instances = append(instances, b.warm[key])
+		delete(b.warm, key)
+	}
+	b.mu.Unlock()
+	for _, inst := range instances {
+		_ = inst.proc.Close()
+		b.publish(Status{ServerID: inst.server, Name: inst.name, Owner: inst.owner, State: domain.MCPStatusSleeping, ProjectID: inst.project, CapsuleID: inst.capsule})
+	}
+	return len(instances)
+}
+
+// StopAll removes every warm container. Shutdown calls it.
+func (b *Broker) StopAll() {
+	b.mu.Lock()
+	instances := b.warm
+	b.warm = map[instanceKey]*warmInstance{}
+	b.mu.Unlock()
+	for _, inst := range instances {
+		_ = inst.proc.Close()
+	}
+	if b.runtime != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = b.runtime.CleanupOrphans(ctx)
+		cancel()
+	}
+}
+
+// Reap stops idle containers whose timeout has elapsed and that have no call
+// in flight. The daemon calls it about once a second.
+func (b *Broker) Reap() {
+	now := b.now()
+	b.mu.Lock()
+	var drop []instanceKey
+	for key, inst := range b.warm {
+		if inst.idle <= 0 || inst.inFlight > 0 {
+			continue
+		}
+		if now.Sub(inst.lastUsed) >= inst.idle {
+			drop = append(drop, key)
+		}
+	}
+	instances := make([]*warmInstance, 0, len(drop))
+	for _, key := range drop {
+		instances = append(instances, b.warm[key])
+		delete(b.warm, key)
+	}
+	b.mu.Unlock()
+	for _, inst := range instances {
+		_ = inst.proc.Close()
+		b.publish(Status{ServerID: inst.server, Name: inst.name, Owner: inst.owner, State: domain.MCPStatusSleeping, ProjectID: inst.project, CapsuleID: inst.capsule})
+	}
+}
+
+// Runtime returns the live status of one server for its owner.
+func (b *Broker) Runtime(owner domain.UserID, id domain.MCPServerID) (domain.MCPServerRuntimeStatus, time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for key, inst := range b.warm {
+		if key.owner == owner && key.server == id {
+			expires := time.Time{}
+			if inst.idle > 0 {
+				expires = inst.lastUsed.Add(inst.idle)
+			}
+			return domain.MCPStatusWarm, expires
+		}
+	}
+	for key := range b.starting {
+		if key.owner == owner && key.server == id {
+			return domain.MCPStatusStarting, time.Time{}
+		}
+	}
+	return domain.MCPStatusSleeping, time.Time{}
+}
+
+func (b *Broker) forward(ctx context.Context, lease Lease, server domain.MCPServer, overrides map[string]domain.MCPToolPolicy, request rpcRequest, progress func(string)) (any, error) {
+	tool := toolOf(request)
+	if request.Method == "tools/call" {
+		if tool == "" {
+			return nil, &rpcError{Code: -32602, Message: "Invalid params"}
+		}
+		if domain.EffectiveToolPolicy(server.ToolPolicies, overrides, tool) == domain.MCPToolHidden {
+			return nil, &rpcError{Code: -32601, Message: "Method not found"}
+		}
+	}
+	started := b.now()
+	inst, cold, err := b.acquire(ctx, lease, server, progress)
+	if err != nil {
+		b.record(lease, server.ID, tool, cold, b.now().Sub(started), false)
+		if errors.Is(err, domain.ErrResourceExhausted) {
+			return nil, &rpcError{Code: -32000, Message: "Too many MCP servers are running"}
+		}
+		return nil, &rpcError{Code: -32000, Message: "MCP server failed to start"}
+	}
+	b.mu.Lock()
+	inst.inFlight++
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		inst.inFlight--
+		inst.lastUsed = b.now()
+		b.mu.Unlock()
+	}()
+	raw, err := inst.client.Call(ctx, request.Method, json.RawMessage(request.Params))
+	ok := err == nil && !isErrorResult(raw)
+	b.record(lease, server.ID, tool, cold, b.now().Sub(started), ok)
+	if err != nil {
+		return nil, &rpcError{Code: -32000, Message: "MCP server call failed"}
+	}
+	if isErrorResult(raw) {
+		var wrapped struct {
+			Error *rpcError `json:"error"`
+		}
+		if json.Unmarshal(raw, &wrapped) == nil && wrapped.Error != nil {
+			return nil, wrapped.Error
+		}
+	}
+	var result any
+	if len(raw) == 0 || string(raw) == "null" {
+		return map[string]any{}, nil
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return nil, &rpcError{Code: -32603, Message: "Invalid MCP response"}
+	}
+	return result, nil
+}
+
+func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServer, progress func(string)) (*warmInstance, bool, error) {
+	key := keyFor(server, lease)
+	b.mu.Lock()
+	if inst, ok := b.warm[key]; ok {
+		b.mu.Unlock()
+		return inst, false, nil
+	}
+	if slot, ok := b.starting[key]; ok {
+		slot.mu.Lock()
+		slot.waiters = append(slot.waiters, progress)
+		message := slot.message
+		slot.mu.Unlock()
+		b.mu.Unlock()
+		if message != "" && progress != nil {
+			progress(message)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, true, ctx.Err()
+		case <-slot.done:
+			return slot.inst, true, slot.err
+		}
+	}
+	if len(b.warm)+len(b.starting) >= b.maxWarm {
+		b.mu.Unlock()
+		return nil, false, domain.ErrResourceExhausted
+	}
+	slot := &startSlot{done: make(chan struct{}), waiters: []func(string){progress}}
+	b.starting[key] = slot
+	b.mu.Unlock()
+	b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID, State: domain.MCPStatusStarting, Message: progressMessage(server.Name)})
+
+	inst, err := b.start(ctx, key, server, lease, slot)
+	b.mu.Lock()
+	delete(b.starting, key)
+	if err == nil {
+		b.warm[key] = inst
+	}
+	b.mu.Unlock()
+	slot.inst, slot.cold, slot.err = inst, true, err
+	close(slot.done)
+	if err != nil {
+		b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, State: domain.MCPStatusError, Message: "MCP server failed to start"})
+		return nil, true, err
+	}
+	expires := time.Time{}
+	if inst.idle > 0 {
+		expires = inst.lastUsed.Add(inst.idle)
+	}
+	b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID, State: domain.MCPStatusWarm, ExpiresAt: expires})
+	return inst, true, nil
+}
+
+func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPServer, lease Lease, slot *startSlot) (*warmInstance, error) {
+	if b.runtime == nil {
+		return nil, domain.ErrUnsupported
+	}
+	message := progressMessage(server.Name)
+	slot.notify(message)
+	env, files, err := b.secrets(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	defer wipeFiles(files)
+	proc, err := b.runtime.Start(ctx, ports.MCPLaunch{
+		InstanceID: newInstanceID(), Image: server.ResolvedImage,
+		Command: server.Command, Args: server.Args, Env: env, Files: files,
+		Owner: string(server.OwnerUserID), Server: string(server.ID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	client := newStdioClient(proc.Stdin(), proc.Stdout())
+	if err := initialize(ctx, client); err != nil {
+		_ = proc.Close()
+		return nil, err
+	}
+	return &warmInstance{
+		proc: proc, client: client, lastUsed: b.now(), idle: server.IdleTimeout,
+		name: server.Name, server: server.ID, owner: server.OwnerUserID,
+		project: lease.ProjectID, capsule: key.capsule,
+	}, nil
+}
+
+func (s *startSlot) notify(message string) {
+	s.mu.Lock()
+	s.message = message
+	waiters := append([]func(string){}, s.waiters...)
+	s.mu.Unlock()
+	for _, wait := range waiters {
+		if wait != nil {
+			wait(message)
+		}
+	}
+}
+
+func (b *Broker) lookup(ctx context.Context, lease Lease, name string) (domain.MCPServer, map[string]domain.MCPToolPolicy, error) {
+	if !domain.ValidMCPServerName(name) {
+		return domain.MCPServer{}, nil, domain.ErrNotFound
+	}
+	sys := principal.WithSystem(ctx)
+	var server domain.MCPServer
+	var overrides map[string]domain.MCPToolPolicy
+	err := b.store.View(sys, func(reader ports.Reader) error {
+		var err error
+		server, err = reader.GetMCPServerByName(sys, lease.OwnerUserID, name)
+		if err != nil {
+			return err
+		}
+		if !lease.allows(server.ID) {
+			return domain.ErrNotFound
+		}
+		bindings, err := reader.ListProjectMCPServers(sys, lease.ProjectID)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			if binding.MCPServerID == server.ID {
+				overrides = binding.PolicyOverrides
+			}
+		}
+		return nil
+	})
+	return server, overrides, err
+}
+
+func (b *Broker) secrets(ctx context.Context, server domain.MCPServer) (map[string]string, map[string][]byte, error) {
+	if b.open == nil {
+		if len(server.EnvCiphertext) == 0 && len(server.FilesCiphertext) == 0 {
+			return nil, nil, nil
+		}
+		return nil, nil, domain.ErrUnsupported
+	}
+	return b.open(ctx, server)
+}
+
+func (b *Broker) record(lease Lease, server domain.MCPServerID, tool string, cold bool, duration time.Duration, ok bool) {
+	if b.audit == nil {
+		return
+	}
+	b.audit(CallRecord{
+		OwnerUserID: lease.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID,
+		ServerID: server, Tool: tool, ColdStart: cold, Duration: duration, OK: ok,
+	})
+}
+
+func (b *Broker) publish(status Status) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ch := range b.subs {
+		select {
+		case ch <- status:
+		default:
+		}
+	}
+}
+
+func keyFor(server domain.MCPServer, lease Lease) instanceKey {
+	key := instanceKey{owner: lease.OwnerUserID, server: server.ID}
+	if server.IdleTimeout == 0 {
+		key.capsule = lease.CapsuleID
+		return key
+	}
+	key.project = lease.ProjectID
+	return key
+}
+
+func progressMessage(name string) string {
+	return "Starting " + name + " MCP server…"
+}
+
+func initializeResult(server domain.MCPServer) map[string]any {
+	info := map[string]any{"name": server.Name, "version": server.Catalog.ServerVersion}
+	if info["version"] == "" {
+		info["version"] = "0"
+	}
+	return map[string]any{
+		"protocolVersion": protocolVersion,
+		"capabilities":    map[string]any{"tools": map[string]any{}},
+		"serverInfo":      info,
+	}
+}
+
+func visibleTools(server domain.MCPServer, overrides map[string]domain.MCPToolPolicy) []map[string]any {
+	tools := make([]map[string]any, 0, len(server.Catalog.Tools))
+	for _, tool := range server.Catalog.Tools {
+		if domain.EffectiveToolPolicy(server.ToolPolicies, overrides, tool.Name) == domain.MCPToolHidden {
+			continue
+		}
+		item := map[string]any{"name": tool.Name, "description": tool.Description}
+		if len(tool.InputSchema) > 0 {
+			var schema any
+			if json.Unmarshal(tool.InputSchema, &schema) == nil {
+				item["inputSchema"] = schema
+			}
+		} else {
+			item["inputSchema"] = map[string]any{"type": "object"}
+		}
+		tools = append(tools, item)
+	}
+	return tools
+}
+
+func toolOf(request rpcRequest) string {
+	var params struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(request.Params, &params)
+	return params.Name
+}
+
+func isErrorResult(raw json.RawMessage) bool {
+	var wrapped struct {
+		Error *rpcError `json:"error"`
+	}
+	return json.Unmarshal(raw, &wrapped) == nil && wrapped.Error != nil
+}
+
+func initialize(ctx context.Context, client *stdioClient) error {
+	if _, err := client.Call(ctx, "initialize", map[string]any{
+		"protocolVersion": protocolVersion,
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "meridian", "version": "1"},
+	}); err != nil {
+		return err
+	}
+	return client.Notify("notifications/initialized", map[string]any{})
+}
+
+func readCatalog(ctx context.Context, client *stdioClient, fallbackName string) (domain.MCPCatalog, error) {
+	initRaw, err := client.Call(ctx, "initialize", map[string]any{
+		"protocolVersion": protocolVersion,
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "meridian", "version": "1"},
+	})
+	if err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	if err := client.Notify("notifications/initialized", map[string]any{}); err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	var init struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		ServerInfo      struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"serverInfo"`
+		Instructions string `json:"instructions"`
+	}
+	_ = json.Unmarshal(initRaw, &init)
+	catalog := domain.MCPCatalog{
+		ProtocolVersion: init.ProtocolVersion, ServerName: init.ServerInfo.Name,
+		ServerVersion: init.ServerInfo.Version, Instructions: init.Instructions,
+	}
+	if catalog.ServerName == "" {
+		catalog.ServerName = fallbackName
+	}
+	toolsRaw, err := client.Call(ctx, "tools/list", map[string]any{})
+	if err != nil {
+		return domain.MCPCatalog{}, err
+	}
+	var tools struct {
+		Tools []struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			InputSchema json.RawMessage `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if json.Unmarshal(toolsRaw, &tools) != nil {
+		return domain.MCPCatalog{}, domain.ErrInvalid
+	}
+	for _, tool := range tools.Tools {
+		catalog.Tools = append(catalog.Tools, domain.MCPToolDefinition{
+			Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+		})
+	}
+	if raw, err := client.Call(ctx, "resources/list", map[string]any{}); err == nil {
+		var listed struct {
+			Resources []domain.MCPResourceDefinition `json:"resources"`
+		}
+		_ = json.Unmarshal(raw, &listed)
+		catalog.Resources = listed.Resources
+	}
+	if raw, err := client.Call(ctx, "prompts/list", map[string]any{}); err == nil {
+		var listed struct {
+			Prompts []domain.MCPPromptDefinition `json:"prompts"`
+		}
+		_ = json.Unmarshal(raw, &listed)
+		catalog.Prompts = listed.Prompts
+	}
+	return catalog, nil
+}
+
+func wipeFiles(files map[string][]byte) {
+	for path, value := range files {
+		for i := range value {
+			value[i] = 0
+		}
+		files[path] = nil
+	}
+}
+
+func newInstanceID() string {
+	buf := make([]byte, 6)
+	_, _ = rand.Read(buf)
+	return "m" + hex.EncodeToString(buf)
+}

@@ -26,6 +26,9 @@ type CreateProjectThreadInput struct {
 	// NoteChoice is the "Include Project notes" choice (ADR 0060). Empty
 	// follows the Project's notesDelivery.
 	NoteChoice domain.NoteChoice
+	// MCPServerIDs, when set, pins only these Project-authorized servers.
+	// Nil pins every server the Project authorizes.
+	MCPServerIDs *[]domain.MCPServerID
 }
 
 // projectThreadSpec is everything needed to insert a provisioning Project
@@ -41,6 +44,7 @@ type projectThreadSpec struct {
 	LinkID         domain.ThreadLinkID
 	Origin         *ThreadOrigin
 	NoteChoice     domain.NoteChoice
+	MCPServerIDs   *[]domain.MCPServerID
 }
 
 type ProjectThreadResult struct {
@@ -108,7 +112,7 @@ func (s *Service) CreateProjectThread(
 		result.Intent, err = s.insertProjectThreadTx(ctx, tx, projectThreadSpec{
 			ProjectID: input.ProjectID, Name: input.Name, Harness: input.Harness,
 			Prompt: input.Prompt, IdempotencyKey: input.IdempotencyKey, Role: domain.CapsuleMain,
-			NoteChoice: input.NoteChoice,
+			NoteChoice: input.NoteChoice, MCPServerIDs: input.MCPServerIDs,
 		})
 		if err != nil {
 			return err
@@ -205,6 +209,9 @@ func (s *Service) insertProjectThreadTx(
 		return domain.ProjectThreadIntent{}, err
 	}
 	if err := s.pinHarnessSetups(ctx, tx, capsule.ID, ""); err != nil {
+		return domain.ProjectThreadIntent{}, err
+	}
+	if err := s.pinCapsuleMCP(ctx, tx, capsule, spec.MCPServerIDs); err != nil {
 		return domain.ProjectThreadIntent{}, err
 	}
 	if err := tx.InsertTimeline(ctx, domain.Timeline{

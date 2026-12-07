@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/OrlojHQ/meridian/internal/gitgateway"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 )
 
 const gzipMinBytes = 1024
@@ -78,6 +79,8 @@ func shouldCompressRequest(request *http.Request) bool {
 	case strings.HasPrefix(p, "/provider-gateway/"):
 		return false
 	case strings.HasPrefix(p, gitgateway.Prefix):
+		return false
+	case strings.HasPrefix(p, mcpgateway.Prefix):
 		return false
 	case p == "/auth" || strings.HasPrefix(p, "/auth/"):
 		return false

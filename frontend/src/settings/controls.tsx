@@ -12,6 +12,8 @@ import { notesDeliveryLabels } from "../components/notesText";
 import { ProjectChecks } from "../components/ProjectChecks";
 import { ProjectEnvironment } from "../components/ProjectEnvironment";
 import { ProjectHarnesses } from "../components/ProjectHarnesses";
+import { MCPServers, WarmMCPSummary } from "../components/MCPServers";
+import { ProjectMCPServers } from "../components/ProjectMCPServers";
 import { ProviderConnections, connectableHarnesses, connectionSupports, defaultConnectionOptions } from "../components/ProviderConnections";
 import { Routines } from "../components/Routines";
 import { profileQuery } from "../components/WorkstationProfile";
@@ -412,6 +414,20 @@ export function HarnessSetupsSetting() {
 
 export function ProviderConnectionsSetting() {
   return <ProviderConnections embedded />;
+}
+
+export function MCPServersSetting() {
+  return <MCPServers embedded />;
+}
+
+export function ProjectMCPServersSetting() {
+  const project = useContext(SettingsProjectContext);
+  if (!project) return <p>Create a project to authorize MCP servers.</p>;
+  return <ProjectMCPServers projectId={project.id} />;
+}
+
+export function WarmMCPSetting() {
+  return <WarmMCPSummary />;
 }
 
 export function ProjectHarnessesSetting() {

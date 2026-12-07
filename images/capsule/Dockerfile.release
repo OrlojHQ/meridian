@@ -18,6 +18,7 @@ RUN groupadd --gid 10001 capsule \
 COPY capsuled /usr/local/bin/capsuled
 COPY meridian-harness-adapter /usr/local/bin/meridian-harness-adapter
 COPY meridian-coord /usr/local/bin/meridian-coord
+COPY meridian-mcp /usr/local/bin/meridian-mcp
 LABEL org.opencontainers.image.title="Meridian Capsule" \
       org.opencontainers.image.description="Non-root Meridian Capsule supervisor image" \
       org.opencontainers.image.source="https://github.com/OrlojHQ/meridian" \

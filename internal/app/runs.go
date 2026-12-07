@@ -136,12 +136,18 @@ func (s *Service) StartRun(
 		return s.transitionRun(ctx, result.ID, domain.RunFailed, &runCompletion{Failure: "Saved harness setup could not be prepared"})
 	}
 	githubAccess, _ := s.runtimeGitHubAccess(ctx, capsule.OwnerUserID, project.RepositoryURL)
+	stationMCP, mcpErr := s.stationMCPDelivery(ctx, capsule)
+	if mcpErr != nil {
+		wipeConnectionProfile(connection)
+		clearStringMap(secretValues)
+		return s.transitionRun(ctx, result.ID, domain.RunFailed, &runCompletion{Failure: "Station MCP servers could not be prepared"})
+	}
 	started := time.Now()
 	runtimeRun, err := s.runtime.StartRun(ctx, ports.RuntimeRunRequest{
 		RunID: result.ID, ResourceID: capsule.ProviderResourceID, Harness: harnessName,
 		Prompt: prompt, Columns: columns, Rows: rows,
 		Secrets: cloneStringMap(secretValues), Setup: setup, Git: gitIdentity, Connection: connection,
-		GitHub: githubAccess,
+		GitHub: githubAccess, StationMCP: stationMCP,
 	})
 	wipeConnectionProfile(connection)
 	if err == nil && githubAccess != nil {

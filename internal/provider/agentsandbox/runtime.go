@@ -346,7 +346,7 @@ func (p *Provider) StartRun(ctx context.Context, request ports.RuntimeRunRequest
 			RunID: string(request.RunID), Harness: request.Harness, Prompt: request.Prompt,
 			Columns: request.Columns, Rows: request.Rows,
 			Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
-			GitHub: request.GitHub,
+			GitHub: request.GitHub, StationMCP: stationMCPDelivery(request.StationMCP),
 		})
 		return callErr
 	})
@@ -368,7 +368,7 @@ func (p *Provider) StartStructured(
 		result, callErr = client.StartStructured(ctx, capsuleproto.StructuredStartRequest{
 			RunID: string(request.RunID), Harness: request.Harness, Frame: request.Frame,
 			Secrets: request.Secrets, Setup: request.Setup, Git: request.Git, Connection: request.Connection,
-			Notes: request.Notes, GitHub: request.GitHub,
+			Notes: request.Notes, GitHub: request.GitHub, StationMCP: stationMCPDelivery(request.StationMCP),
 		})
 		return callErr
 	})

@@ -21,6 +21,11 @@ export type TurnFileChanges = {
   deletions: number;
 };
 
+export function mcpColdStartLine(message: string) {
+  const match = /Starting ([a-z0-9-]{1,48}) MCP server/.exec(message);
+  return match ? `Starting ${match[1]} MCP server…` : "";
+}
+
 const MAX_MINI_DIFF_LINES = 60;
 const MAX_FORMATTED_INPUT_CHARS = 8_192;
 

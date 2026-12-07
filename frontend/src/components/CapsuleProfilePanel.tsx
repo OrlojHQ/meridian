@@ -86,6 +86,13 @@ export function ProfileDiagnosticView({ diagnostic }: { diagnostic: ProfileDiagn
           <HarnessRow key={row.harness} row={row} />
         ))}
       </ul>
+      {(diagnostic.stationMcps?.length ?? 0) > 0 && (
+        <ul aria-label="Station MCP servers">
+          {diagnostic.stationMcps!.map((server) => (
+            <li key={server.name}>{server.name} · {server.status}</li>
+          ))}
+        </ul>
+      )}
       <p>
         {author.source === "project" && `Delivery commits as the Project's author, ${author.name} <${author.email}>.`}
         {author.source === "capsule" && `Commits are made as ${author.name} <${author.email}>, pinned from your profile.`}

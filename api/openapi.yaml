@@ -4925,6 +4925,183 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         default:
           $ref: "#/components/responses/DefaultError"
+  /mcp-servers:
+    get:
+      operationId: listMCPServers
+      summary: List the caller's Station MCP servers
+      tags: [mcp]
+      responses:
+        "200":
+          description: MCP servers, without secret values
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServerPage"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    post:
+      operationId: createMCPServer
+      summary: Register a Station MCP server and probe its catalog
+      tags: [mcp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MCPServerWrite"}
+      responses:
+        "201":
+          description: Created server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/stop-all:
+    post:
+      operationId: stopAllMCPServers
+      summary: Stop every warm MCP container the caller owns
+      tags: [mcp]
+      responses:
+        "204": {description: Stopped}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/events:
+    get:
+      operationId: streamMCPServerEvents
+      summary: Follow live MCP runtime status
+      tags: [mcp]
+      responses:
+        "200":
+          description: SSE status events
+          content:
+            text/event-stream:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/{serverId}:
+    parameters:
+      - name: serverId
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+    get:
+      operationId: getMCPServer
+      summary: Read one Station MCP server
+      tags: [mcp]
+      responses:
+        "200":
+          description: Server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    patch:
+      operationId: updateMCPServer
+      summary: Update a Station MCP server
+      tags: [mcp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MCPServerWrite"}
+      responses:
+        "200":
+          description: Updated server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    delete:
+      operationId: deleteMCPServer
+      summary: Delete a Station MCP server
+      tags: [mcp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedResourceVersion]
+              properties:
+                expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+      responses:
+        "204": {description: Deleted}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/{serverId}/probe:
+    post:
+      operationId: probeMCPServer
+      summary: Refresh the cached tool catalog
+      tags: [mcp]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProbeMCPServerRequest"}
+      responses:
+        "200":
+          description: Probed server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/{serverId}/stop:
+    post:
+      operationId: stopMCPServer
+      summary: Stop one warm MCP container
+      tags: [mcp]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "204": {description: Stopped}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /projects/{projectId}/mcp-servers:
+    get:
+      operationId: listProjectMCPServers
+      summary: List Station MCP servers authorized for a Project
+      tags: [mcp]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Project MCP bindings
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectMCPServerPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    put:
+      operationId: putProjectMCPServers
+      summary: Replace the Project's authorized Station MCP servers
+      tags: [mcp]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PutProjectMCPServers"}
+      responses:
+        "200":
+          description: Updated bindings
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectMCPServerPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
 components:
   securitySchemes:
     bearerAuth:
@@ -5425,6 +5602,10 @@ components:
           minLength: 1
           maxLength: 128
           description: Optional Project-allowlisted native harness pack to freeze on the Capsule and launch when Ready.
+        mcpServerIds:
+          type: array
+          description: When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized server. An empty array pins none.
+          items: {type: string}
     LifecycleMutationRequest:
       type: object
       required: [expectedResourceVersion]
@@ -6432,6 +6613,15 @@ components:
             the release of the daemon that created it (ADR 0041), and the Capsule
             keeps the resolved image digest until it is deleted. Absent for
             Capsules created before Capsules recorded their image.
+        pinnedMCPServers:
+          description: Station MCP servers pinned when this Capsule was created.
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: {type: string}
+              status: {type: string, enum: [sleeping, starting, warm, error]}
         pinnedHarnessSetups:
           description: >-
             Harness setup revisions pinned when this Capsule was created.
@@ -7231,6 +7421,10 @@ components:
             Include Project notes in this Thread's sessions. Absent follows the
             Project's notesDelivery; a Project with notesDelivery off delivers
             to no Thread.
+        mcpServerIds:
+          type: array
+          description: When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to pin every authorized server.
+          items: {type: string}
         coordination:
           $ref: "#/components/schemas/CoordinationPolicy"
     CoordinationPolicy:
@@ -8403,6 +8597,15 @@ components:
           type: array
           items: {$ref: "#/components/schemas/HarnessProfileDiagnostic"}
         commitAuthor: {$ref: "#/components/schemas/CommitAuthorDiagnostic"}
+        stationMcps:
+          type: array
+          description: Station MCP servers pinned on this Capsule, separate from imported in-Capsule MCP config.
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: {type: string}
+              status: {type: string, enum: [sleeping, starting, warm, error]}
     MutateHarnessSetupRequest:
       type: object
       required: [expectedResourceVersion]
@@ -8962,6 +9165,96 @@ components:
           type: array
           items: { type: string }
         expectedResourceVersion: { type: integer, format: int64, minimum: 1 }
+    MCPServerPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/MCPServer"}
+    MCPServer:
+      type: object
+      required: [id, name, image, resolvedImage, command, args, idleTimeoutSeconds, envKeys, filePaths, tools, toolPolicies, projects, status, resourceVersion, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        image: {type: string, description: The reference the operator typed.}
+        resolvedImage: {type: string, description: Immutable name@sha256 digest used to launch.}
+        command: {type: array, items: {type: string}}
+        args: {type: array, items: {type: string}}
+        idleTimeoutSeconds: {type: integer, minimum: 0, description: Zero ties the container to the Capsule lifetime.}
+        envKeys: {type: array, items: {type: string}, description: Secret env names. Values are never returned.}
+        filePaths: {type: array, items: {type: string}, description: Secret mount paths. Contents are never returned.}
+        tools:
+          type: array
+          items: {$ref: "#/components/schemas/MCPTool"}
+        toolPolicies:
+          type: object
+          additionalProperties: {type: string, enum: [allow, ask, hidden]}
+        projects: {type: array, items: {type: string}}
+        status: {type: string, enum: [sleeping, starting, warm, error]}
+        expiresAt: {type: string, format: date-time}
+        catalogProbedAt: {type: string, format: date-time}
+        resourceVersion: {type: integer, format: int64}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    MCPTool:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        inputSchema: {type: object, additionalProperties: true}
+    MCPServerWrite:
+      type: object
+      properties:
+        name: {type: string, pattern: "^[a-z0-9-]{1,48}$"}
+        image: {type: string, maxLength: 512}
+        command: {type: array, maxItems: 16, items: {type: string, maxLength: 256}}
+        args: {type: array, maxItems: 16, items: {type: string, maxLength: 256}}
+        idleTimeoutSeconds: {type: integer, minimum: 0, maximum: 86400}
+        env:
+          type: object
+          additionalProperties: {type: string, maxLength: 262144}
+          description: Write-only env secrets. Never returned.
+        files:
+          type: object
+          additionalProperties: {type: string, maxLength: 262144}
+          description: Write-only mount-path file secrets, keyed by absolute path. Never returned.
+        toolPolicies:
+          type: object
+          additionalProperties: {type: string, enum: [allow, ask, hidden]}
+        replaceEnv: {type: boolean}
+        replaceFiles: {type: boolean}
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    ProbeMCPServerRequest:
+      type: object
+      required: [expectedResourceVersion]
+      properties:
+        refreshDigest: {type: boolean, description: Re-resolve the image tag to a digest before probing.}
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    ProjectMCPServerPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/ProjectMCPServer"}
+    ProjectMCPServer:
+      type: object
+      required: [serverId]
+      properties:
+        serverId: {type: string}
+        policyOverrides:
+          type: object
+          additionalProperties: {type: string, enum: [allow, ask, hidden]}
+    PutProjectMCPServers:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/ProjectMCPServer"}
 tags:
   - name: probes
     description: Process health and readiness.
@@ -8973,6 +9266,8 @@ tags:
     description: Effective provider-backed UI features.
   - name: secrets
     description: Encrypted purpose-scoped named secret metadata and mutation.
+  - name: mcp
+    description: Ephemeral Station MCP servers (ADR 0075). Secret values are write-only.
   - name: projects
     description: Project metadata.
   - name: capsules

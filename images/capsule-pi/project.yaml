@@ -33,6 +33,8 @@ harnesses:
         - /usr/local/bin/pi
         - --skill
         - /usr/local/share/meridian/pi/skills/meridian-coord
+        - --skill
+        - /usr/local/share/meridian/pi/skills/meridian-mcp
     workingDirectory: .
     pty: false
     timeout: 24h

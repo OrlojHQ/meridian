@@ -2305,11 +2305,15 @@ func (s *Service) startStructuredRuntime(
 	}
 	var runtimeRun ports.RuntimeRun
 	if err == nil {
-		runtimeRun, err = s.structured.StartStructured(ctx, ports.RuntimeStructuredStartRequest{
-			RunID: run.ID, ResourceID: capsule.ProviderResourceID, Harness: thread.AdapterID, Frame: frame,
-			Secrets: cloneStringMap(secretValues), Setup: setup, Git: gitIdentity, Connection: connection,
-			Notes: notesDelivery, GitHub: githubAccess,
-		})
+		var stationMCP *ports.StationMCPDelivery
+		stationMCP, err = s.stationMCPDelivery(ctx, capsule)
+		if err == nil {
+			runtimeRun, err = s.structured.StartStructured(ctx, ports.RuntimeStructuredStartRequest{
+				RunID: run.ID, ResourceID: capsule.ProviderResourceID, Harness: thread.AdapterID, Frame: frame,
+				Secrets: cloneStringMap(secretValues), Setup: setup, Git: gitIdentity, Connection: connection,
+				Notes: notesDelivery, GitHub: githubAccess, StationMCP: stationMCP,
+			})
+		}
 	}
 	wipeConnectionProfile(connection)
 	if err == nil && githubAccess != nil {

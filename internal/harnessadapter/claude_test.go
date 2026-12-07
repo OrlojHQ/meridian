@@ -339,12 +339,22 @@ func sendTestMessage(t *testing.T, encoder *adapterproto.Encoder, id, content st
 	})
 }
 
+func TestUntrustedClaudeMCPServerDoesNotSkipThePrompt(t *testing.T) {
+	servers := []MCPServer{{Name: "mail", Trusted: false}, {Name: "meridian-coord", Trusted: true}}
+	if trustedClaudeTool(servers, "mcp__mail__send") {
+		t.Fatal("untrusted Station MCP server skipped the harness prompt")
+	}
+	if !trustedClaudeTool(servers, "mcp__meridian-coord__meridian_wait") {
+		t.Fatal("meridian-coord must stay trusted")
+	}
+}
+
 func TestClaudeStreamContract(t *testing.T) {
 	decoder, encoder, argumentsPath, done := runClaudeFixture(t, ClaudeConfig{
 		Command:     []string{"--model", "sonnet"},
 		Permissions: true,
 		MCPServers: []MCPServer{{
-			Name: "meridian-coord", Command: "/usr/local/bin/meridian-coord", Arguments: []string{"mcp"},
+			Name: "meridian-coord", Command: "/usr/local/bin/meridian-coord", Arguments: []string{"mcp"}, Trusted: true,
 		}},
 	}, adapterproto.KindStart, "")
 	_ = readStatus(t, decoder, adapterproto.StatusStarting)

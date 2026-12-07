@@ -22,6 +22,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/buildinfo"
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/gitgateway"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/observability"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
@@ -116,6 +117,12 @@ func (s *Server) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.service.GitGatewayHandler().ServeHTTP(writer, request)
 		return
 	}
+	if strings.HasPrefix(request.URL.Path, mcpgateway.Prefix) && s.service.MCPGatewayOnAPIListener() {
+		if handler := s.service.MCPGateway(); handler != nil {
+			handler.ServeHTTP(writer, request)
+			return
+		}
+	}
 	if request.URL.Path == "/" || request.URL.Path == "/ui" ||
 		request.URL.Path == "/ui/" || strings.HasPrefix(request.URL.Path, "/ui/") {
 		// In team mode a page load mints nothing: any local process on a
@@ -199,6 +206,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /claude-login/{loginId}", s.getClaudeLogin)
 	s.mux.HandleFunc("POST /claude-login/{loginId}", s.completeClaudeLogin)
 	s.mux.HandleFunc("GET /callback", s.claudeLoginCallback)
+	s.mux.HandleFunc("GET /mcp-servers", s.listMCPServers)
+	s.mux.HandleFunc("POST /mcp-servers", s.createMCPServer)
+	s.mux.HandleFunc("POST /mcp-servers/stop-all", s.stopAllMCPServers)
+	s.mux.HandleFunc("GET /mcp-servers/events", s.streamMCPServers)
+	s.mux.HandleFunc("GET /mcp-servers/{serverId}", s.getMCPServer)
+	s.mux.HandleFunc("PATCH /mcp-servers/{serverId}", s.updateMCPServer)
+	s.mux.HandleFunc("DELETE /mcp-servers/{serverId}", s.deleteMCPServer)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/probe", s.probeMCPServer)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/stop", s.stopMCPServer)
+	s.mux.HandleFunc("GET /projects/{projectId}/mcp-servers", s.listProjectMCPServers)
+	s.mux.HandleFunc("PUT /projects/{projectId}/mcp-servers", s.putProjectMCPServers)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
 	s.mux.HandleFunc("POST /provider-connections", s.putProviderConnection)
 	s.mux.HandleFunc("POST /provider-connections/models", s.listEndpointModels)
@@ -595,6 +613,14 @@ func (s *Server) createProjectThread(writer http.ResponseWriter, request *http.R
 		writeError(writer, err)
 		return
 	}
+	var mcpIDs *[]domain.MCPServerID
+	if input.MCPServerIDs != nil {
+		ids := make([]domain.MCPServerID, 0, len(*input.MCPServerIDs))
+		for _, id := range *input.MCPServerIDs {
+			ids = append(ids, domain.MCPServerID(id))
+		}
+		mcpIDs = &ids
+	}
 	result, err := s.service.CreateProjectThread(
 		request.Context(),
 		app.CreateProjectThreadInput{
@@ -603,6 +629,7 @@ func (s *Server) createProjectThread(writer http.ResponseWriter, request *http.R
 			IdempotencyKey: request.Header.Get("Idempotency-Key"),
 			Coordination:   coordination,
 			NoteChoice:     noteChoiceOf(input.IncludeProjectNotes),
+			MCPServerIDs:   mcpIDs,
 		},
 	)
 	if err != nil {
@@ -1325,8 +1352,16 @@ func (s *Server) createCapsule(writer http.ResponseWriter, request *http.Request
 	if !decode(writer, request, &input) {
 		return
 	}
+	ctx := request.Context()
+	if input.MCPServerIDs != nil {
+		ids := make([]domain.MCPServerID, 0, len(*input.MCPServerIDs))
+		for _, id := range *input.MCPServerIDs {
+			ids = append(ids, domain.MCPServerID(id))
+		}
+		ctx = app.ContextWithMCPServers(ctx, ids)
+	}
 	capsule, err := s.service.CreateCapsuleForHarness(
-		request.Context(),
+		ctx,
 		domain.ProjectID(request.PathValue("projectId")),
 		input.Name,
 		input.Harness,
@@ -2504,9 +2539,10 @@ type capabilitiesJSON struct {
 }
 
 type createRequest struct {
-	Setup   string `json:"setup,omitempty"`
-	Name    string `json:"name"`
-	Harness string `json:"harness,omitempty"`
+	Setup        string    `json:"setup,omitempty"`
+	Name         string    `json:"name"`
+	Harness      string    `json:"harness,omitempty"`
+	MCPServerIDs *[]string `json:"mcpServerIds,omitempty"`
 }
 
 type createProjectRequest struct {
@@ -2621,6 +2657,7 @@ type createProjectThreadRequest struct {
 	Prompt              string                  `json:"prompt"`
 	Coordination        *coordinationPolicyJSON `json:"coordination,omitempty"`
 	IncludeProjectNotes *bool                   `json:"includeProjectNotes,omitempty"`
+	MCPServerIDs        *[]string               `json:"mcpServerIds,omitempty"`
 }
 
 type harnessProfileJSON struct {

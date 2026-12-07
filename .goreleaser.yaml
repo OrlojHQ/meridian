@@ -72,6 +72,20 @@ builds:
         -X github.com/OrlojHQ/meridian/internal/buildinfo.Commit={{.FullCommit}}
         -X github.com/OrlojHQ/meridian/internal/buildinfo.Date={{.CommitDate}}
     mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: meridian-mcp
+    main: ./cmd/meridian-mcp
+    binary: meridian-mcp
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -buildvcs=false]
+    ldflags:
+      - >-
+        -s -w -buildid=
+        -X github.com/OrlojHQ/meridian/internal/buildinfo.Version={{.Version}}
+        -X github.com/OrlojHQ/meridian/internal/buildinfo.Commit={{.FullCommit}}
+        -X github.com/OrlojHQ/meridian/internal/buildinfo.Date={{.CommitDate}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - id: meridian
@@ -87,7 +101,7 @@ archives:
       - SECURITY.md
       - docs/operations.md
   - id: capsule
-    ids: [capsuled, meridian-harness-adapter, meridian-coord]
+    ids: [capsuled, meridian-harness-adapter, meridian-coord, meridian-mcp]
     formats: [tar.gz]
     name_template: "meridian-capsule_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
@@ -151,7 +165,7 @@ dockers:
       - "--build-arg=COMMIT={{.FullCommit}}"
       - "--build-arg=BUILD_DATE={{.CommitDate}}"
   - id: capsule-amd64
-    ids: [capsuled, meridian-harness-adapter, meridian-coord]
+    ids: [capsuled, meridian-harness-adapter, meridian-coord, meridian-mcp]
     goos: linux
     goarch: amd64
     use: buildx
@@ -168,7 +182,7 @@ dockers:
       - "--build-arg=COMMIT={{.FullCommit}}"
       - "--build-arg=BUILD_DATE={{.CommitDate}}"
   - id: capsule-arm64
-    ids: [capsuled, meridian-harness-adapter, meridian-coord]
+    ids: [capsuled, meridian-harness-adapter, meridian-coord, meridian-mcp]
     goos: linux
     goarch: arm64
     use: buildx

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext } from "react";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -7,6 +8,7 @@ import {
   type ReactNode,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,6 +18,8 @@ import {
 } from "react";
 
 import { api, normalizeAPIError, type SendMessageOptions } from "../api/client";
+import { streamMcpServerEvents } from "../api/generated/sdk.gen";
+import { streamFetch } from "../api/streamFetch";
 import { trackComposerDraft } from "../shell/composerDraft";
 import { nameThreadFromFirstMessage } from "../shell/nameThread";
 import { awaitingFirstMessage } from "../shell/threadTitle";
@@ -120,7 +124,10 @@ function toolIcon(name: string) {
   return <ToolIcon />;
 }
 
+const MCPColdStart = createContext("");
+
 function ToolRow({ call }: { call: ToolCall }) {
+  const coldStart = useContext(MCPColdStart);
   const [open, setOpen] = useState(false);
   const outputId = useId();
   const displaySummary = useMemo(
@@ -138,6 +145,7 @@ function ToolRow({ call }: { call: ToolCall }) {
       <span className="tool-icon">{toolIcon(call.name)}</span>
       <span className="tool-name">{call.name}</span>
       {displaySummary && <span className="tool-summary">{displaySummary}</span>}
+      {call.state === "running" && coldStart && <span className="tool-progress">{coldStart}</span>}
       <span className={`tool-state ${call.state}`}>
         {call.state === "running" && <span className="spinner" aria-hidden="true" />}
         {call.state === "done" && <CheckIcon />}
@@ -1573,6 +1581,31 @@ export function ThreadConversation({
   const models = useMemo(() => latestThreadModels(blocks), [blocks]);
   const isLead = Boolean(thread.coordinationGrantId && !thread.parentThreadId);
   const profiles = useQuery(queries.harnessProfiles(thread.capsuleId));
+  const [mcpLine, setMcpLine] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let stopped = false;
+    void (async () => {
+      try {
+        const result = await streamMcpServerEvents({
+          signal: controller.signal,
+          fetch: streamFetch(controller.signal),
+        });
+        for await (const event of result.stream) {
+          if (stopped) return;
+          const text = typeof event === "string" ? event : JSON.stringify(event);
+          const match = text.match(/Starting ([a-z0-9-]{1,48}) MCP server/);
+          setMcpLine(match ? `Starting ${match[1]} MCP server…` : "");
+        }
+      } catch {
+        // The Station MCP gateway is optional.
+      }
+    })();
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [thread.capsuleId]);
   const adapterKind = profileAdapterKind(profiles.data?.items, thread.harness);
   const links = useQuery({
     ...queries.threadLinks(thread.id),
@@ -1699,6 +1732,7 @@ export function ThreadConversation({
     setDropOver(true);
   };
   return (
+    <MCPColdStart.Provider value={mcpLine}>
     <div
       className={dropOver ? "thread-conversation drop-target" : "thread-conversation"}
       onDragOver={onDragOver}
@@ -1811,5 +1845,6 @@ export function ThreadConversation({
         />
       )}
     </div>
+    </MCPColdStart.Provider>
   );
 }
