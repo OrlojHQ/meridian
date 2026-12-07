@@ -183,11 +183,73 @@ func (s *Service) TransferDepartedMember(ctx context.Context, from, to domain.Us
 				wipe(key.dek)
 			}
 		}()
+		mcpServers, err := tx.ListMCPServers(system, from)
+		if err != nil {
+			return err
+		}
+		if len(mcpServers) > 0 {
+			held, err := tx.ListMCPServers(system, to)
+			if err != nil {
+				return err
+			}
+			names := map[string]bool{}
+			for _, server := range held {
+				names[server.Name] = true
+			}
+			var clashes []string
+			for _, server := range mcpServers {
+				if names[server.Name] {
+					clashes = append(clashes, server.Name)
+				}
+			}
+			if len(clashes) > 0 {
+				sort.Strings(clashes)
+				return fmt.Errorf("%w: the receiving member already has MCP servers named %s", domain.ErrConflict, strings.Join(clashes, ", "))
+			}
+		}
+		mcpPayloads := make([]secrets.MCPSecrets, len(mcpServers))
+		mcpReadable := make([]bool, len(mcpServers))
+		if len(mcpServers) > 0 && s.secretKey == nil {
+			return domain.ErrUnsupported
+		}
+		for index, server := range mcpServers {
+			if len(server.EnvCiphertext) == 0 && len(server.FilesCiphertext) == 0 {
+				continue
+			}
+			opened, err := s.secretKey.OpenMCP(server)
+			if err != nil {
+				continue
+			}
+			mcpReadable[index] = true
+			mcpPayloads[index] = opened
+		}
+		defer func() {
+			for _, payload := range mcpPayloads {
+				secrets.ZeroMCPSecrets(payload)
+			}
+		}()
 		if err := tx.TransferOwnership(system, from, to); err != nil {
 			return err
 		}
 		if err := s.rewrapNoteKeysTx(system, tx, noteKeys); err != nil {
 			return err
+		}
+		for index, server := range mcpServers {
+			if !mcpReadable[index] {
+				continue
+			}
+			next := server
+			next.OwnerUserID = to
+			next, err = s.sealMCP(next, mcpPayloads[index])
+			if err != nil {
+				return err
+			}
+			previous := next.ResourceVersion
+			next.ResourceVersion++
+			next.UpdatedAt = s.clock.Now().UTC()
+			if err := tx.UpdateMCPServer(system, next, previous); err != nil {
+				return err
+			}
 		}
 		for index, secret := range moving {
 			if !readable[index] {

@@ -36,6 +36,7 @@ build:
 	go build -ldflags "$(LDFLAGS)" -o bin/capsuled ./cmd/capsuled
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-harness-adapter ./cmd/meridian-harness-adapter
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-coord ./cmd/meridian-coord
+	go build -ldflags "$(LDFLAGS)" -o bin/meridian-mcp ./cmd/meridian-mcp
 
 test:
 	go test ./... -count=1
@@ -227,6 +228,9 @@ release-docker-validate:
 		CGO_ENABLED=0 GOOS=linux GOARCH="$$arch" go build -trimpath \
 			-ldflags "$(LDFLAGS)" -o "$$tmp/capsule-$$arch/meridian-coord" \
 			./cmd/meridian-coord; \
+		CGO_ENABLED=0 GOOS=linux GOARCH="$$arch" go build -trimpath \
+			-ldflags "$(LDFLAGS)" -o "$$tmp/capsule-$$arch/meridian-mcp" \
+			./cmd/meridian-mcp; \
 		docker buildx build --load --platform="linux/$$arch" \
 			-t "meridiand:release-validation-$$arch" \
 			--build-arg VERSION="$(VERSION)" --build-arg COMMIT="$(COMMIT)" \

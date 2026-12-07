@@ -135,6 +135,7 @@ func (r *repository) PurgeProjectContents(
 		`DELETE FROM project_preparation_policy WHERE project_id = ?`,
 		`DELETE FROM project_provider_connections WHERE project_id = ?`,
 		`DELETE FROM project_harness_setups WHERE project_id = ?`,
+		`DELETE FROM project_mcp_servers WHERE project_id = ?`,
 	} {
 		if _, err := r.q.ExecContext(ctx, statement, project.ID); err != nil {
 			return domain.Project{}, nil, mapError(err)

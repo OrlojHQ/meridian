@@ -321,6 +321,12 @@ export function NewSessionDialog({
   const [message, setMessage] = useState("");
 
   const chosenProject = projectItems.find((project) => project.id === projectId);
+  const [disabledMcp, setDisabledMcp] = useState<string[]>([]);
+  const projectMcp = useQuery({
+    ...queries.projectMcpServers(chosenProject?.id ?? ""),
+    enabled: Boolean(chosenProject),
+  });
+  const stationMcp = useQuery(queries.mcpServers());
   const pinned = useMemo(
     () => (chosenProject ? pinnedLeads(items, chosenProject.id) : []),
     [chosenProject, items],
@@ -410,8 +416,21 @@ export function NewSessionDialog({
           : undefined;
         // includeProjectNotes goes only when it differs from the default.
         const includeProjectNotes = includeNotesRequest(notesDelivery, asLead, includeNotesChecked);
-        const intent = includeProjectNotes === undefined
-          ? await api.createProjectThread(chosenProject.id, harnessId, "", undefined, coordination)
+        const mcpServerIds = disabledMcp.length === 0
+          ? undefined
+          : (projectMcp.data?.items ?? []).map((item) => item.serverId).filter((id) => !disabledMcp.includes(id));
+        const intent = mcpServerIds === undefined
+          ? includeProjectNotes === undefined
+            ? await api.createProjectThread(chosenProject.id, harnessId, "", undefined, coordination)
+            : await api.createProjectThread(
+                chosenProject.id,
+                harnessId,
+                "",
+                undefined,
+                coordination,
+                undefined,
+                includeProjectNotes,
+              )
           : await api.createProjectThread(
               chosenProject.id,
               harnessId,
@@ -420,14 +439,17 @@ export function NewSessionDialog({
               coordination,
               undefined,
               includeProjectNotes,
+              mcpServerIds,
             );
         return { path: sessionPath(intent.capsuleId, intent.threadId), projectId: chosenProject.id };
       }
-      const capsule = await api.createCapsule(
-        chosenProject.id,
-        `${harnessId}-${crypto.randomUUID().slice(0, 8)}`,
-        harnessId,
-      );
+      const mcpServerIds = disabledMcp.length === 0
+        ? undefined
+        : (projectMcp.data?.items ?? []).map((item) => item.serverId).filter((id) => !disabledMcp.includes(id));
+      const capsuleName = `${harnessId}-${crypto.randomUUID().slice(0, 8)}`;
+      const capsule = mcpServerIds === undefined
+        ? await api.createCapsule(chosenProject.id, capsuleName, harnessId)
+        : await api.createCapsule(chosenProject.id, capsuleName, harnessId, undefined, undefined, mcpServerIds);
       return { path: sessionPath(capsule.id, TERMINAL_SESSION), projectId: chosenProject.id, capsule };
     },
     onSuccess: (created) => {
@@ -651,6 +673,29 @@ export function NewSessionDialog({
                 : "This Project gives its notes to every Thread."}{" "}
               They arrive as files the agent reads when it needs them.
             </p>
+          </fieldset>
+        )}
+        {(projectMcp.data?.items.length ?? 0) > 0 && (
+          <fieldset className="lead-options mcp-options">
+            <legend>MCP servers</legend>
+            {projectMcp.data!.items.map((binding) => {
+              const server = stationMcp.data?.items.find((item) => item.id === binding.serverId);
+              const label = server?.name ?? binding.serverId;
+              return (
+                <label key={binding.serverId} className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={!disabledMcp.includes(binding.serverId)}
+                    onChange={(event) => setDisabledMcp((current) =>
+                      event.currentTarget.checked
+                        ? current.filter((id) => id !== binding.serverId)
+                        : [...current, binding.serverId],
+                    )}
+                  />
+                  {label}
+                </label>
+              );
+            })}
           </fieldset>
         )}
         {blocked && (

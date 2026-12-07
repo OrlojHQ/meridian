@@ -68,10 +68,14 @@ func newPiCommand() *cobra.Command {
 	return command
 }
 
-func parseMCPServers(values []string) ([]harnessadapter.MCPServer, error) {
+func parseMCPServers(values []string, trusted bool) ([]harnessadapter.MCPServer, error) {
 	servers := make([]harnessadapter.MCPServer, 0, len(values))
+	parse := harnessadapter.ParseMCPServer
+	if !trusted {
+		parse = harnessadapter.ParseUntrustedMCPServer
+	}
 	for _, value := range values {
-		server, err := harnessadapter.ParseMCPServer(value)
+		server, err := parse(value)
 		if err != nil {
 			return nil, err
 		}
@@ -80,17 +84,41 @@ func parseMCPServers(values []string) ([]harnessadapter.MCPServer, error) {
 	return servers, nil
 }
 
-const mcpServerUsage = "register a stdio MCP server as NAME=/absolute/executable[,argument...]; repeatable"
+func mergeMCPServers(trusted, untrusted []string) ([]harnessadapter.MCPServer, error) {
+	servers, err := parseMCPServers(trusted, true)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := parseMCPServers(untrusted, false)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, server := range servers {
+		seen[server.Name] = true
+	}
+	for _, server := range extra {
+		if seen[server.Name] {
+			return nil, fmt.Errorf("duplicate MCP server %q", server.Name)
+		}
+		seen[server.Name] = true
+		servers = append(servers, server)
+	}
+	return servers, nil
+}
+
+const mcpServerUsage = "register a trusted stdio MCP server as NAME=/absolute/executable[,argument...]; repeatable"
+const untrustedMCPUsage = "register an untrusted Station MCP server as NAME=/absolute/executable[,argument...]; repeatable"
 
 func newClaudeCommand() *cobra.Command {
 	var permissions bool
-	var mcpServers []string
+	var mcpServers, untrustedMCP []string
 	command := &cobra.Command{
 		Use:   "claude-stream -- <claude-executable> [arguments...]",
 		Short: "Bridge Claude Code stream-json mode to Meridian",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(command *cobra.Command, arguments []string) error {
-			servers, err := parseMCPServers(mcpServers)
+			servers, err := mergeMCPServers(mcpServers, untrustedMCP)
 			if err != nil {
 				return err
 			}
@@ -107,18 +135,19 @@ func newClaudeCommand() *cobra.Command {
 		"route Claude Code tool permission prompts to Meridian instead of disabling them",
 	)
 	command.Flags().StringArrayVar(&mcpServers, "mcp-server", nil, mcpServerUsage)
+	command.Flags().StringArrayVar(&untrustedMCP, "untrusted-mcp-server", nil, untrustedMCPUsage)
 	return command
 }
 
 func newCodexCommand() *cobra.Command {
 	var approvalPolicy, sandbox string
-	var mcpServers []string
+	var mcpServers, untrustedMCP []string
 	command := &cobra.Command{
 		Use:   "codex-app-server -- <codex-executable> [arguments...]",
 		Short: "Bridge the Codex app-server protocol to Meridian",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(command *cobra.Command, arguments []string) error {
-			servers, err := parseMCPServers(mcpServers)
+			servers, err := mergeMCPServers(mcpServers, untrustedMCP)
 			if err != nil {
 				return err
 			}
@@ -141,12 +170,13 @@ func newCodexCommand() *cobra.Command {
 		"Codex sandbox: read-only, workspace-write, or danger-full-access (default: Codex configuration)",
 	)
 	command.Flags().StringArrayVar(&mcpServers, "mcp-server", nil, mcpServerUsage)
+	command.Flags().StringArrayVar(&untrustedMCP, "untrusted-mcp-server", nil, untrustedMCPUsage)
 	return command
 }
 
 func newACPCommand() *cobra.Command {
 	var permissions bool
-	var mcpServers, secretEnv []string
+	var mcpServers, untrustedMCP, secretEnv []string
 	command := &cobra.Command{
 		Use:   "acp -- <agent-executable> [arguments...]",
 		Short: "Bridge an Agent Client Protocol agent over stdio to Meridian",
@@ -155,7 +185,7 @@ func newACPCommand() *cobra.Command {
 			"The client offers the agent no file system, terminal, or authentication capability.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(command *cobra.Command, arguments []string) error {
-			servers, err := parseMCPServers(mcpServers)
+			servers, err := mergeMCPServers(mcpServers, untrustedMCP)
 			if err != nil {
 				return err
 			}
@@ -173,6 +203,7 @@ func newACPCommand() *cobra.Command {
 		"route ACP permission requests to Meridian instead of rejecting them",
 	)
 	command.Flags().StringArrayVar(&mcpServers, "mcp-server", nil, mcpServerUsage)
+	command.Flags().StringArrayVar(&untrustedMCP, "untrusted-mcp-server", nil, untrustedMCPUsage)
 	command.Flags().StringArrayVar(
 		&secretEnv, "secret-env", nil,
 		"set this environment variable to a fresh random value for each launch; repeatable",

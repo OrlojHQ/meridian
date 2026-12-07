@@ -204,6 +204,14 @@ type Reader interface {
 	GetWorkQueueItemByCapsule(context.Context, domain.CapsuleID) (domain.WorkQueueItem, error)
 	GetWorkQueueItemByLink(context.Context, domain.ThreadLinkID) (domain.WorkQueueItem, error)
 	CountWorkQueueLeadAddsSince(context.Context, domain.CoordinationGrantID, time.Time) (int, error)
+	// MCP servers are owner-scoped (ADR 0075). The empty owner lists every
+	// owner's servers, for daemon-internal work. GetMCPServer is by id.
+	GetMCPServer(context.Context, domain.MCPServerID) (domain.MCPServer, error)
+	GetMCPServerByName(context.Context, domain.UserID, string) (domain.MCPServer, error)
+	ListMCPServers(context.Context, domain.UserID) ([]domain.MCPServer, error)
+	ListProjectMCPServers(context.Context, domain.ProjectID) ([]domain.ProjectMCPServer, error)
+	ListOwnerProjectMCPServers(context.Context, domain.UserID) ([]domain.ProjectMCPServer, error)
+	ListCapsuleMCPServers(context.Context, domain.CapsuleID) ([]domain.CapsuleMCPServer, error)
 }
 
 type Transaction interface {
@@ -359,12 +367,68 @@ type Transaction interface {
 	PutWorkQueue(context.Context, domain.WorkQueue, domain.ResourceVersion) error
 	InsertWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem, domain.ResourceVersion) error
+	// MCP servers (ADR 0075).
+	InsertMCPServer(context.Context, domain.MCPServer) error
+	UpdateMCPServer(context.Context, domain.MCPServer, domain.ResourceVersion) error
+	DeleteMCPServer(context.Context, domain.MCPServerID, domain.ResourceVersion) error
+	ReplaceProjectMCPServers(context.Context, domain.ProjectID, []domain.ProjectMCPServer) error
+	InsertCapsuleMCPServers(context.Context, []domain.CapsuleMCPServer) error
 }
 
 type Store interface {
 	View(context.Context, func(Reader) error) error
 	Transact(context.Context, func(Transaction) error) error
 	Close() error
+}
+
+// StationMCPServer is one pinned Station MCP server name (ADR 0075).
+type StationMCPServer struct {
+	Name string `json:"name"`
+}
+
+// StationMCPDelivery is handed to a Capsule so its harness can reach the
+// Station MCP gateway. Lease is a gateway credential, not an MCP secret.
+type StationMCPDelivery struct {
+	GatewayURL string             `json:"gatewayUrl"`
+	Lease      string             `json:"lease,omitempty"`
+	CA         string             `json:"ca,omitempty"`
+	Servers    []StationMCPServer `json:"servers,omitempty"`
+}
+
+// MCPLaunch is one ephemeral MCP container (ADR 0075). Image must already be
+// a digest-pinned reference. Env and Files are injected only into that
+// container. Callers must not log them.
+type MCPLaunch struct {
+	InstanceID  string
+	Image       string
+	Command     []string
+	Args        []string
+	Env         map[string]string
+	Files       map[string][]byte
+	Owner       string
+	Server      string
+	MemoryBytes int64
+	NanoCPUs    int64
+	PIDs        int64
+}
+
+// MCPProcess is a running MCP container's stdio. Close stops and removes the
+// container and deletes any secret mounts.
+type MCPProcess interface {
+	Stdin() io.WriteCloser
+	Stdout() io.Reader
+	Close() error
+}
+
+// MCPRuntime runs ephemeral Station MCP containers. Docker implements it.
+// A Kubernetes implementation is a later phase of the same interface.
+type MCPRuntime interface {
+	// ResolveImage pins ref to name@sha256:…. forcePull pulls a tagged
+	// reference before inspecting it. A digest reference is never pulled.
+	ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error)
+	Start(ctx context.Context, launch MCPLaunch) (MCPProcess, error)
+	Stop(ctx context.Context, instanceID string) error
+	CleanupOrphans(ctx context.Context) error
 }
 
 // IdempotencyRecord is one caller's outcome. Owner is the caller's user, or
@@ -433,7 +497,10 @@ type RuntimeRunRequest struct {
 	// GitHub is a short-lived installation token for this repository
 	// (ADR 0061). Nil when the App is not set up, not installed, or the
 	// owner turned Capsule GitHub access off. It is never the user's login.
-	GitHub     *harnesssetup.GitHubAccess `json:"github,omitempty"`
+	GitHub *harnesssetup.GitHubAccess `json:"github,omitempty"`
+	// StationMCP is the Capsule's pinned Station MCP servers and a gateway
+	// lease (ADR 0075). Nil when the Capsule pinned none.
+	StationMCP *StationMCPDelivery `json:"stationMcp,omitempty"`
 	RunID      domain.RunID
 	ResourceID string
 	Harness    string
@@ -471,6 +538,7 @@ type RuntimeStructuredStartRequest struct {
 	GitHub *harnesssetup.GitHubAccess `json:"github,omitempty"`
 	// Notes are written as files before the harness starts (ADR 0060).
 	Notes      *coordproto.NotesDelivery `json:"notes,omitempty"`
+	StationMCP *StationMCPDelivery       `json:"stationMcp,omitempty"`
 	RunID      domain.RunID
 	ResourceID string
 	Harness    string

@@ -276,6 +276,20 @@ func encodeCreateCapsuleDeliveryRequest(
 	return nil
 }
 
+func encodeCreateMCPServerRequest(
+	req *MCPServerWrite,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeCreateProjectRequest(
 	req *CreateProjectRequest,
 	r *http.Request,
@@ -376,6 +390,20 @@ func encodeDeleteCapsuleRequest(
 
 func encodeDeleteGitHubAppRequest(
 	req *DeleteGitHubAppRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeDeleteMCPServerRequest(
+	req *DeleteMCPServerReq,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"
@@ -668,6 +696,20 @@ func encodePreviewHarnessSetupRequest(
 	return nil
 }
 
+func encodeProbeMCPServerRequest(
+	req *ProbeMCPServerRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodePromoteCapsuleRequest(
 	req *PromoteCapsuleRequest,
 	r *http.Request,
@@ -684,6 +726,20 @@ func encodePromoteCapsuleRequest(
 
 func encodeProxyProviderInferenceRequest(
 	req ProxyProviderInferenceReq,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodePutProjectMCPServersRequest(
+	req *PutProjectMCPServers,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"
@@ -1160,6 +1216,20 @@ func encodeUnpinThreadRequest(
 
 func encodeUpdateCoordinationGrantRequest(
 	req *UpdateCoordinationGrantRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeUpdateMCPServerRequest(
+	req *MCPServerWrite,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"

@@ -9,6 +9,7 @@ import { GitHubAppNotice } from "./GitHubApp";
 import { ProjectChecks } from "./ProjectChecks";
 import { ProjectEnvironment } from "./ProjectEnvironment";
 import { ProjectHarnesses } from "./ProjectHarnesses";
+import { ProjectMCPServers } from "./ProjectMCPServers";
 import { ProjectNotes } from "./ProjectNotes";
 import { ProjectRoutines } from "./Routines";
 import { Tabs } from "./ui/Tabs";
@@ -96,6 +97,7 @@ export function ProjectSettings() {
           </dl>
           <GitHubAppNotice projectId={project.id} />
           <ProjectHarnesses key={project.id} project={project} />
+          <ProjectMCPServers projectId={project.id} />
           <ProjectChecks projectId={project.id} />
           <ProjectRoutines project={project} />
           <ProjectEnvironment projectId={project.id} />

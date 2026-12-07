@@ -56,7 +56,7 @@ func newRootCommand() *cobra.Command {
 		newMomentCommand(config), newTimelineCommand(config), newShardCommand(config),
 		newRewindCommand(config), newSealCommand(config), newTUICommand(config),
 		newAdminCommand(config), newGrantCommand(config), newApprovalsCommand(config), newBoardCommand(config),
-		newAuditCommand(config), newMemberCommand(config), newLoginCommand(config), newRoutineCommand(config), newNotesCommand(config), newQueueCommand(config),
+		newAuditCommand(config), newMemberCommand(config), newLoginCommand(config), newRoutineCommand(config), newNotesCommand(config), newQueueCommand(config), newMCPCommand(config),
 	)
 	return command
 }
@@ -447,7 +447,7 @@ func newProjectCommand(config *cliConfig) *cobra.Command {
 	deleteProject.Flags().BoolVar(&deleteYes, "yes", false, "confirm deletion of the project and everything it owns")
 	deleteProject.Flags().StringVar(&deleteKey, "idempotency-key", "", "mutation replay key (generated if omitted)")
 
-	project.AddCommand(create, list, get, apply, deleteProject, newProjectChecksCommand(config))
+	project.AddCommand(create, list, get, apply, deleteProject, newProjectChecksCommand(config), newProjectMCPCommand(config))
 	return project
 }
 

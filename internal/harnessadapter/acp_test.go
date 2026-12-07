@@ -672,6 +672,13 @@ func TestACPDisabledPermissionsRejectWithoutPrompt(t *testing.T) {
 	}
 }
 
+func TestUntrustedACPServerDoesNotSkipThePrompt(t *testing.T) {
+	servers := []MCPServer{{Name: "mail", Trusted: false}, {Name: "meridian-coord", Trusted: true}}
+	if trustedACPTool(servers, "mcp_mail_send") || !trustedACPTool(servers, "mcp_meridian-coord_meridian_whoami") {
+		t.Fatal("ACP trust matched the wrong MCP servers")
+	}
+}
+
 func TestACPAllowsProfileMCPToolsWithoutPrompt(t *testing.T) {
 	for _, shape := range []struct {
 		prompt   string
@@ -683,7 +690,7 @@ func TestACPAllowsProfileMCPToolsWithoutPrompt(t *testing.T) {
 		for _, permissions := range []bool{true, false} {
 			decoder, encoder, log, _ := runACPFixture(t, "new", ACPConfig{
 				Permissions: permissions,
-				MCPServers:  []MCPServer{{Name: "tools", Command: "/usr/local/bin/tools"}},
+				MCPServers:  []MCPServer{{Name: "tools", Command: "/usr/local/bin/tools", Trusted: true}},
 			}, adapterproto.KindStart, "")
 			_ = readStatus(t, decoder, adapterproto.StatusIdle)
 			sendTestMessage(t, encoder, "message-1", shape.prompt)

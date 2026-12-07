@@ -41,6 +41,7 @@ type Reconciler struct {
 	repoProbe           RepositoryProbe
 	sessionReady        func(context.Context, domain.Capsule) error
 	launcherReady       func(context.Context, domain.Capsule) error
+	revokeMCP           func(domain.CapsuleID)
 	onSettled           func(context.Context, domain.Capsule)
 	// runtimeStopped fails the Runs a stopped runtime lost, before the
 	// reconciler starts that runtime again.
@@ -140,6 +141,9 @@ func (r *Reconciler) ConfigureTemporal(
 	r.snapshotter = snapshotter
 	r.artifacts = artifacts
 }
+
+// SetMCPRevoker drops Station MCP leases when a Capsule pauses or is deleted.
+func (r *Reconciler) SetMCPRevoker(fn func(domain.CapsuleID)) { r.revokeMCP = fn }
 
 func NewReconciler(
 	store ports.Store,
@@ -876,6 +880,9 @@ func (r *Reconciler) saveCapsule(
 	}
 	if capsule.State == domain.CapsuleReady || capsule.State == domain.CapsuleDeleted {
 		r.clearStartupMark(capsule.ID)
+	}
+	if r.revokeMCP != nil && (capsule.State == domain.CapsulePaused || capsule.State == domain.CapsuleDeleted || capsule.DesiredState == domain.IntentDeleted) {
+		r.revokeMCP(capsule.ID)
 	}
 	if r.stopGitHubRefresh != nil && capsule.ProviderResourceID != "" &&
 		(capsule.State == domain.CapsulePaused || capsule.State == domain.CapsuleSealed ||

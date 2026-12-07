@@ -17,6 +17,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/githubapp"
 	"github.com/OrlojHQ/meridian/internal/githubci"
 	"github.com/OrlojHQ/meridian/internal/localrepo"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
 	"github.com/OrlojHQ/meridian/internal/providergateway"
@@ -92,6 +93,10 @@ type Service struct {
 	gitGateway            GitGateway
 	gitGatewayURL         string
 	gitGatewayTrust       func() (string, error)
+	mcpGateway            *mcpgateway.Gateway
+	mcpRuntime            ports.MCPRuntime
+	mcpURL                string
+	mcpTrust              func() (string, error)
 	deliveryPushInCapsule bool
 	store                 ports.Store
 	clock                 ports.Clock
@@ -779,6 +784,9 @@ func (s *Service) CreateCapsuleForHarness(
 		if err := s.pinHarnessSetups(ctx, tx, result.ID, selection); err != nil {
 			return err
 		}
+		if err := s.pinCapsuleMCP(ctx, tx, result, mcpSelectionFrom(ctx)); err != nil {
+			return err
+		}
 		if err := tx.InsertTimeline(ctx, domain.Timeline{
 			ID: timelineID, ProjectID: projectID, CapsuleID: result.ID,
 			Reason: domain.TimelineRoot, CreatedAt: now,
@@ -1046,6 +1054,9 @@ func (s *Service) mutateCapsule(
 	})
 	if err == nil {
 		err = s.queue.Enqueue(ctx, id)
+		if operation == "pause" || operation == "delete" {
+			s.RevokeCapsuleMCP(id)
+		}
 	}
 	return result, err
 }

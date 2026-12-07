@@ -135,6 +135,12 @@ type profileDiagnosticResponse struct {
 	MatchesProfile bool                        `json:"matchesProfile"`
 	Harnesses      []harnessDiagnosticResponse `json:"harnesses"`
 	CommitAuthor   commitAuthorResponse        `json:"commitAuthor"`
+	StationMCPs    []stationMCPJSON            `json:"stationMcps,omitempty"`
+}
+
+type stationMCPJSON struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
 }
 
 func revisionRefJSON(ref *app.SetupRevisionRef) *setupRevisionRefResponse {
@@ -190,7 +196,14 @@ func (s *Server) capsuleProfileDiagnostic(w http.ResponseWriter, r *http.Request
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, diagnosticJSON(diagnostic))
+	body := diagnosticJSON(diagnostic)
+	if pins, err := s.service.CapsuleStationMCP(r.Context(), diagnostic.CapsuleID); err == nil && len(pins) > 0 {
+		body.StationMCPs = make([]stationMCPJSON, 0, len(pins))
+		for _, pin := range pins {
+			body.StationMCPs = append(body.StationMCPs, stationMCPJSON{Name: pin.Name, Status: pin.Status})
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) updateCapsuleProfile(w http.ResponseWriter, r *http.Request) {
@@ -200,5 +213,12 @@ func (s *Server) updateCapsuleProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, diagnosticJSON(diagnostic))
+	body := diagnosticJSON(diagnostic)
+	if pins, err := s.service.CapsuleStationMCP(r.Context(), diagnostic.CapsuleID); err == nil && len(pins) > 0 {
+		body.StationMCPs = make([]stationMCPJSON, 0, len(pins))
+		for _, pin := range pins {
+			body.StationMCPs = append(body.StationMCPs, stationMCPJSON{Name: pin.Name, Status: pin.Status})
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }

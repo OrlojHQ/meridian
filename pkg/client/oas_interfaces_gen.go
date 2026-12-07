@@ -85,6 +85,10 @@ type CreateCapsuleRes interface {
 	createCapsuleRes()
 }
 
+type CreateMCPServerRes interface {
+	createMCPServerRes()
+}
+
 type CreateProjectRes interface {
 	createProjectRes()
 }
@@ -115,6 +119,10 @@ type CreateThreadRes interface {
 
 type DeleteCapsuleRes interface {
 	deleteCapsuleRes()
+}
+
+type DeleteMCPServerRes interface {
+	deleteMCPServerRes()
 }
 
 type DeleteMemberObjectsRes interface {
@@ -207,6 +215,10 @@ type GetDeliveryRes interface {
 
 type GetHealthRes interface {
 	getHealthRes()
+}
+
+type GetMCPServerRes interface {
+	getMCPServerRes()
 }
 
 type GetMomentRes interface {
@@ -309,6 +321,10 @@ type ListHarnessProfilesRes interface {
 	listHarnessProfilesRes()
 }
 
+type ListMCPServersRes interface {
+	listMCPServersRes()
+}
+
 type ListMembersRes interface {
 	listMembersRes()
 }
@@ -323,6 +339,10 @@ type ListPendingNoteProposalsRes interface {
 
 type ListPersonalAccessTokensRes interface {
 	listPersonalAccessTokensRes()
+}
+
+type ListProjectMCPServersRes interface {
+	listProjectMCPServersRes()
 }
 
 type ListProjectNoteProposalsRes interface {
@@ -417,6 +437,10 @@ type PollGitHubDeviceRes interface {
 	pollGitHubDeviceRes()
 }
 
+type ProbeMCPServerRes interface {
+	probeMCPServerRes()
+}
+
 type PromoteCapsuleRes interface {
 	promoteCapsuleRes()
 }
@@ -427,6 +451,10 @@ type PromoteWorkingNoteRes interface {
 
 type ProxyProviderInferenceRes interface {
 	proxyProviderInferenceRes()
+}
+
+type PutProjectMCPServersRes interface {
+	putProjectMCPServersRes()
 }
 
 type PutProjectNoteRes interface {
@@ -565,6 +593,10 @@ type StartThreadRes interface {
 	startThreadRes()
 }
 
+type StopMCPServerRes interface {
+	stopMCPServerRes()
+}
+
 type StreamRunEventsRes interface {
 	streamRunEventsRes()
 }
@@ -587,6 +619,10 @@ type UpdateCapsuleProfileRes interface {
 
 type UpdateCoordinationGrantRes interface {
 	updateCoordinationGrantRes()
+}
+
+type UpdateMCPServerRes interface {
+	updateMCPServerRes()
 }
 
 type UpdateProfileRes interface {

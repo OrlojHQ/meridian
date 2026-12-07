@@ -1694,6 +1694,8 @@ type Capsule struct {
 	// created it (ADR 0041), and the Capsule keeps the resolved image digest until it is deleted. Absent
 	// for Capsules created before Capsules recorded their image.
 	ImageReference OptString `json:"imageReference"`
+	// Station MCP servers pinned when this Capsule was created.
+	PinnedMCPServers []CapsulePinnedMCPServersItem `json:"pinnedMCPServers"`
 	// Harness setup revisions pinned when this Capsule was created. Absent when the Capsule started
 	// without a saved setup. A later edit in Settings does not change this Capsule.
 	PinnedHarnessSetups []PinnedHarnessSetup `json:"pinnedHarnessSetups"`
@@ -1772,6 +1774,11 @@ func (s *Capsule) GetHarness() OptString {
 // GetImageReference returns the value of ImageReference.
 func (s *Capsule) GetImageReference() OptString {
 	return s.ImageReference
+}
+
+// GetPinnedMCPServers returns the value of PinnedMCPServers.
+func (s *Capsule) GetPinnedMCPServers() []CapsulePinnedMCPServersItem {
+	return s.PinnedMCPServers
 }
 
 // GetPinnedHarnessSetups returns the value of PinnedHarnessSetups.
@@ -1902,6 +1909,11 @@ func (s *Capsule) SetHarness(val OptString) {
 // SetImageReference sets the value of ImageReference.
 func (s *Capsule) SetImageReference(val OptString) {
 	s.ImageReference = val
+}
+
+// SetPinnedMCPServers sets the value of PinnedMCPServers.
+func (s *Capsule) SetPinnedMCPServers(val []CapsulePinnedMCPServersItem) {
+	s.PinnedMCPServers = val
 }
 
 // SetPinnedHarnessSetups sets the value of PinnedHarnessSetups.
@@ -2272,6 +2284,86 @@ func (s *CapsulePage) SetNextCursor(val OptString) {
 }
 
 func (*CapsulePage) listCapsulesRes() {}
+
+type CapsulePinnedMCPServersItem struct {
+	Name   string                               `json:"name"`
+	Status OptCapsulePinnedMCPServersItemStatus `json:"status"`
+}
+
+// GetName returns the value of Name.
+func (s *CapsulePinnedMCPServersItem) GetName() string {
+	return s.Name
+}
+
+// GetStatus returns the value of Status.
+func (s *CapsulePinnedMCPServersItem) GetStatus() OptCapsulePinnedMCPServersItemStatus {
+	return s.Status
+}
+
+// SetName sets the value of Name.
+func (s *CapsulePinnedMCPServersItem) SetName(val string) {
+	s.Name = val
+}
+
+// SetStatus sets the value of Status.
+func (s *CapsulePinnedMCPServersItem) SetStatus(val OptCapsulePinnedMCPServersItemStatus) {
+	s.Status = val
+}
+
+type CapsulePinnedMCPServersItemStatus string
+
+const (
+	CapsulePinnedMCPServersItemStatusSleeping CapsulePinnedMCPServersItemStatus = "sleeping"
+	CapsulePinnedMCPServersItemStatusStarting CapsulePinnedMCPServersItemStatus = "starting"
+	CapsulePinnedMCPServersItemStatusWarm     CapsulePinnedMCPServersItemStatus = "warm"
+	CapsulePinnedMCPServersItemStatusError    CapsulePinnedMCPServersItemStatus = "error"
+)
+
+// AllValues returns all CapsulePinnedMCPServersItemStatus values.
+func (CapsulePinnedMCPServersItemStatus) AllValues() []CapsulePinnedMCPServersItemStatus {
+	return []CapsulePinnedMCPServersItemStatus{
+		CapsulePinnedMCPServersItemStatusSleeping,
+		CapsulePinnedMCPServersItemStatusStarting,
+		CapsulePinnedMCPServersItemStatusWarm,
+		CapsulePinnedMCPServersItemStatusError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsulePinnedMCPServersItemStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsulePinnedMCPServersItemStatusSleeping:
+		return []byte(s), nil
+	case CapsulePinnedMCPServersItemStatusStarting:
+		return []byte(s), nil
+	case CapsulePinnedMCPServersItemStatusWarm:
+		return []byte(s), nil
+	case CapsulePinnedMCPServersItemStatusError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsulePinnedMCPServersItemStatus) UnmarshalText(data []byte) error {
+	switch CapsulePinnedMCPServersItemStatus(data) {
+	case CapsulePinnedMCPServersItemStatusSleeping:
+		*s = CapsulePinnedMCPServersItemStatusSleeping
+		return nil
+	case CapsulePinnedMCPServersItemStatusStarting:
+		*s = CapsulePinnedMCPServersItemStatusStarting
+		return nil
+	case CapsulePinnedMCPServersItemStatusWarm:
+		*s = CapsulePinnedMCPServersItemStatusWarm
+		return nil
+	case CapsulePinnedMCPServersItemStatusError:
+		*s = CapsulePinnedMCPServersItemStatusError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Main Capsules are operator-created; sub Capsules were spawned by a lead Thread.
 // Ref: #/components/schemas/CapsuleRole
@@ -5279,6 +5371,9 @@ type CreateCapsuleRequest struct {
 	Name  string    `json:"name"`
 	// Optional Project-allowlisted native harness pack to freeze on the Capsule and launch when Ready.
 	Harness OptString `json:"harness"`
+	// When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized
+	// server. An empty array pins none.
+	McpServerIds []string `json:"mcpServerIds"`
 }
 
 // GetSetup returns the value of Setup.
@@ -5296,6 +5391,11 @@ func (s *CreateCapsuleRequest) GetHarness() OptString {
 	return s.Harness
 }
 
+// GetMcpServerIds returns the value of McpServerIds.
+func (s *CreateCapsuleRequest) GetMcpServerIds() []string {
+	return s.McpServerIds
+}
+
 // SetSetup sets the value of Setup.
 func (s *CreateCapsuleRequest) SetSetup(val OptString) {
 	s.Setup = val
@@ -5309,6 +5409,11 @@ func (s *CreateCapsuleRequest) SetName(val string) {
 // SetHarness sets the value of Harness.
 func (s *CreateCapsuleRequest) SetHarness(val OptString) {
 	s.Harness = val
+}
+
+// SetMcpServerIds sets the value of McpServerIds.
+func (s *CreateCapsuleRequest) SetMcpServerIds(val []string) {
+	s.McpServerIds = val
 }
 
 type CreateCapsuleUnprocessableEntity ErrorEnvelope
@@ -5484,6 +5589,18 @@ func (s *CreateDescendantRequest) GetName() string {
 func (s *CreateDescendantRequest) SetName(val string) {
 	s.Name = val
 }
+
+type CreateMCPServerBadRequest ErrorEnvelope
+
+func (*CreateMCPServerBadRequest) createMCPServerRes() {}
+
+type CreateMCPServerConflict ErrorEnvelope
+
+func (*CreateMCPServerConflict) createMCPServerRes() {}
+
+type CreateMCPServerUnprocessableEntity ErrorEnvelope
+
+func (*CreateMCPServerUnprocessableEntity) createMCPServerRes() {}
 
 type CreateProjectBadRequest ErrorEnvelope
 
@@ -5688,8 +5805,11 @@ type CreateProjectThreadRequest struct {
 	Prompt OptString `json:"prompt"`
 	// Include Project notes in this Thread's sessions. Absent follows the Project's notesDelivery; a
 	// Project with notesDelivery off delivers to no Thread.
-	IncludeProjectNotes OptBool               `json:"includeProjectNotes"`
-	Coordination        OptCoordinationPolicy `json:"coordination"`
+	IncludeProjectNotes OptBool `json:"includeProjectNotes"`
+	// When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to
+	// pin every authorized server.
+	McpServerIds []string              `json:"mcpServerIds"`
+	Coordination OptCoordinationPolicy `json:"coordination"`
 }
 
 // GetName returns the value of Name.
@@ -5710,6 +5830,11 @@ func (s *CreateProjectThreadRequest) GetPrompt() OptString {
 // GetIncludeProjectNotes returns the value of IncludeProjectNotes.
 func (s *CreateProjectThreadRequest) GetIncludeProjectNotes() OptBool {
 	return s.IncludeProjectNotes
+}
+
+// GetMcpServerIds returns the value of McpServerIds.
+func (s *CreateProjectThreadRequest) GetMcpServerIds() []string {
+	return s.McpServerIds
 }
 
 // GetCoordination returns the value of Coordination.
@@ -5735,6 +5860,11 @@ func (s *CreateProjectThreadRequest) SetPrompt(val OptString) {
 // SetIncludeProjectNotes sets the value of IncludeProjectNotes.
 func (s *CreateProjectThreadRequest) SetIncludeProjectNotes(val OptBool) {
 	s.IncludeProjectNotes = val
+}
+
+// SetMcpServerIds sets the value of McpServerIds.
+func (s *CreateProjectThreadRequest) SetMcpServerIds(val []string) {
+	s.McpServerIds = val
 }
 
 // SetCoordination sets the value of Coordination.
@@ -6202,6 +6332,33 @@ func (s *DeleteGitHubAppRequest) GetExpectedResourceVersion() int64 {
 
 // SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
 func (s *DeleteGitHubAppRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
+type DeleteMCPServerConflict ErrorEnvelope
+
+func (*DeleteMCPServerConflict) deleteMCPServerRes() {}
+
+// DeleteMCPServerNoContent is response for DeleteMCPServer operation.
+type DeleteMCPServerNoContent struct{}
+
+func (*DeleteMCPServerNoContent) deleteMCPServerRes() {}
+
+type DeleteMCPServerNotFound ErrorEnvelope
+
+func (*DeleteMCPServerNotFound) deleteMCPServerRes() {}
+
+type DeleteMCPServerReq struct {
+	ExpectedResourceVersion int64 `json:"expectedResourceVersion"`
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *DeleteMCPServerReq) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *DeleteMCPServerReq) SetExpectedResourceVersion(val int64) {
 	s.ExpectedResourceVersion = val
 }
 
@@ -7641,6 +7798,7 @@ func (*ErrorEnvelope) getCapsuleRemoteCIRes()          {}
 func (*ErrorEnvelope) getCapsuleRes()                  {}
 func (*ErrorEnvelope) getCoordinationGrantRes()        {}
 func (*ErrorEnvelope) getDeliveryRes()                 {}
+func (*ErrorEnvelope) getMCPServerRes()                {}
 func (*ErrorEnvelope) getMomentRes()                   {}
 func (*ErrorEnvelope) getNoteProposalRes()             {}
 func (*ErrorEnvelope) getProjectNoteRes()              {}
@@ -7660,6 +7818,7 @@ func (*ErrorEnvelope) listCapsuleDeliveriesRes()       {}
 func (*ErrorEnvelope) listCoordinationRequestsRes()    {}
 func (*ErrorEnvelope) listMembersRes()                 {}
 func (*ErrorEnvelope) listMomentsRes()                 {}
+func (*ErrorEnvelope) listProjectMCPServersRes()       {}
 func (*ErrorEnvelope) listProjectNoteProposalsRes()    {}
 func (*ErrorEnvelope) listProjectNoteRevisionsRes()    {}
 func (*ErrorEnvelope) listProjectNotesRes()            {}
@@ -7673,12 +7832,15 @@ func (*ErrorEnvelope) listWorkingNoteRevisionsRes()    {}
 func (*ErrorEnvelope) listWorkingNotesRes()            {}
 func (*ErrorEnvelope) mintPersonalAccessTokenRes()     {}
 func (*ErrorEnvelope) pollGitHubDeviceRes()            {}
+func (*ErrorEnvelope) probeMCPServerRes()              {}
 func (*ErrorEnvelope) promoteWorkingNoteRes()          {}
+func (*ErrorEnvelope) putProjectMCPServersRes()        {}
 func (*ErrorEnvelope) revokePersonalAccessTokenRes()   {}
 func (*ErrorEnvelope) revokeSessionRes()               {}
 func (*ErrorEnvelope) searchGitHubReposRes()           {}
 func (*ErrorEnvelope) shredProjectNotesRes()           {}
 func (*ErrorEnvelope) shredWorkingNotesRes()           {}
+func (*ErrorEnvelope) stopMCPServerRes()               {}
 
 type ExportCapsuleWorkspaceConflict ErrorEnvelope
 
@@ -10504,6 +10666,607 @@ type ListThreadBlocksNotFound ErrorEnvelope
 
 func (*ListThreadBlocksNotFound) listThreadBlocksRes() {}
 
+// Ref: #/components/schemas/MCPServer
+type MCPServer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// The reference the operator typed.
+	Image string `json:"image"`
+	// Immutable name@sha256 digest used to launch.
+	ResolvedImage string   `json:"resolvedImage"`
+	Command       []string `json:"command"`
+	Args          []string `json:"args"`
+	// Zero ties the container to the Capsule lifetime.
+	IdleTimeoutSeconds int `json:"idleTimeoutSeconds"`
+	// Secret env names. Values are never returned.
+	EnvKeys []string `json:"envKeys"`
+	// Secret mount paths. Contents are never returned.
+	FilePaths       []string              `json:"filePaths"`
+	Tools           []MCPTool             `json:"tools"`
+	ToolPolicies    MCPServerToolPolicies `json:"toolPolicies"`
+	Projects        []string              `json:"projects"`
+	Status          MCPServerStatus       `json:"status"`
+	ExpiresAt       OptDateTime           `json:"expiresAt"`
+	CatalogProbedAt OptDateTime           `json:"catalogProbedAt"`
+	ResourceVersion int64                 `json:"resourceVersion"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
+}
+
+// GetID returns the value of ID.
+func (s *MCPServer) GetID() string {
+	return s.ID
+}
+
+// GetName returns the value of Name.
+func (s *MCPServer) GetName() string {
+	return s.Name
+}
+
+// GetImage returns the value of Image.
+func (s *MCPServer) GetImage() string {
+	return s.Image
+}
+
+// GetResolvedImage returns the value of ResolvedImage.
+func (s *MCPServer) GetResolvedImage() string {
+	return s.ResolvedImage
+}
+
+// GetCommand returns the value of Command.
+func (s *MCPServer) GetCommand() []string {
+	return s.Command
+}
+
+// GetArgs returns the value of Args.
+func (s *MCPServer) GetArgs() []string {
+	return s.Args
+}
+
+// GetIdleTimeoutSeconds returns the value of IdleTimeoutSeconds.
+func (s *MCPServer) GetIdleTimeoutSeconds() int {
+	return s.IdleTimeoutSeconds
+}
+
+// GetEnvKeys returns the value of EnvKeys.
+func (s *MCPServer) GetEnvKeys() []string {
+	return s.EnvKeys
+}
+
+// GetFilePaths returns the value of FilePaths.
+func (s *MCPServer) GetFilePaths() []string {
+	return s.FilePaths
+}
+
+// GetTools returns the value of Tools.
+func (s *MCPServer) GetTools() []MCPTool {
+	return s.Tools
+}
+
+// GetToolPolicies returns the value of ToolPolicies.
+func (s *MCPServer) GetToolPolicies() MCPServerToolPolicies {
+	return s.ToolPolicies
+}
+
+// GetProjects returns the value of Projects.
+func (s *MCPServer) GetProjects() []string {
+	return s.Projects
+}
+
+// GetStatus returns the value of Status.
+func (s *MCPServer) GetStatus() MCPServerStatus {
+	return s.Status
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *MCPServer) GetExpiresAt() OptDateTime {
+	return s.ExpiresAt
+}
+
+// GetCatalogProbedAt returns the value of CatalogProbedAt.
+func (s *MCPServer) GetCatalogProbedAt() OptDateTime {
+	return s.CatalogProbedAt
+}
+
+// GetResourceVersion returns the value of ResourceVersion.
+func (s *MCPServer) GetResourceVersion() int64 {
+	return s.ResourceVersion
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *MCPServer) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *MCPServer) GetUpdatedAt() time.Time {
+	return s.UpdatedAt
+}
+
+// SetID sets the value of ID.
+func (s *MCPServer) SetID(val string) {
+	s.ID = val
+}
+
+// SetName sets the value of Name.
+func (s *MCPServer) SetName(val string) {
+	s.Name = val
+}
+
+// SetImage sets the value of Image.
+func (s *MCPServer) SetImage(val string) {
+	s.Image = val
+}
+
+// SetResolvedImage sets the value of ResolvedImage.
+func (s *MCPServer) SetResolvedImage(val string) {
+	s.ResolvedImage = val
+}
+
+// SetCommand sets the value of Command.
+func (s *MCPServer) SetCommand(val []string) {
+	s.Command = val
+}
+
+// SetArgs sets the value of Args.
+func (s *MCPServer) SetArgs(val []string) {
+	s.Args = val
+}
+
+// SetIdleTimeoutSeconds sets the value of IdleTimeoutSeconds.
+func (s *MCPServer) SetIdleTimeoutSeconds(val int) {
+	s.IdleTimeoutSeconds = val
+}
+
+// SetEnvKeys sets the value of EnvKeys.
+func (s *MCPServer) SetEnvKeys(val []string) {
+	s.EnvKeys = val
+}
+
+// SetFilePaths sets the value of FilePaths.
+func (s *MCPServer) SetFilePaths(val []string) {
+	s.FilePaths = val
+}
+
+// SetTools sets the value of Tools.
+func (s *MCPServer) SetTools(val []MCPTool) {
+	s.Tools = val
+}
+
+// SetToolPolicies sets the value of ToolPolicies.
+func (s *MCPServer) SetToolPolicies(val MCPServerToolPolicies) {
+	s.ToolPolicies = val
+}
+
+// SetProjects sets the value of Projects.
+func (s *MCPServer) SetProjects(val []string) {
+	s.Projects = val
+}
+
+// SetStatus sets the value of Status.
+func (s *MCPServer) SetStatus(val MCPServerStatus) {
+	s.Status = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *MCPServer) SetExpiresAt(val OptDateTime) {
+	s.ExpiresAt = val
+}
+
+// SetCatalogProbedAt sets the value of CatalogProbedAt.
+func (s *MCPServer) SetCatalogProbedAt(val OptDateTime) {
+	s.CatalogProbedAt = val
+}
+
+// SetResourceVersion sets the value of ResourceVersion.
+func (s *MCPServer) SetResourceVersion(val int64) {
+	s.ResourceVersion = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *MCPServer) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *MCPServer) SetUpdatedAt(val time.Time) {
+	s.UpdatedAt = val
+}
+
+func (*MCPServer) createMCPServerRes() {}
+func (*MCPServer) getMCPServerRes()    {}
+func (*MCPServer) probeMCPServerRes()  {}
+func (*MCPServer) updateMCPServerRes() {}
+
+// Ref: #/components/schemas/MCPServerPage
+type MCPServerPage struct {
+	Items []MCPServer `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *MCPServerPage) GetItems() []MCPServer {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *MCPServerPage) SetItems(val []MCPServer) {
+	s.Items = val
+}
+
+func (*MCPServerPage) listMCPServersRes() {}
+
+type MCPServerStatus string
+
+const (
+	MCPServerStatusSleeping MCPServerStatus = "sleeping"
+	MCPServerStatusStarting MCPServerStatus = "starting"
+	MCPServerStatusWarm     MCPServerStatus = "warm"
+	MCPServerStatusError    MCPServerStatus = "error"
+)
+
+// AllValues returns all MCPServerStatus values.
+func (MCPServerStatus) AllValues() []MCPServerStatus {
+	return []MCPServerStatus{
+		MCPServerStatusSleeping,
+		MCPServerStatusStarting,
+		MCPServerStatusWarm,
+		MCPServerStatusError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s MCPServerStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case MCPServerStatusSleeping:
+		return []byte(s), nil
+	case MCPServerStatusStarting:
+		return []byte(s), nil
+	case MCPServerStatusWarm:
+		return []byte(s), nil
+	case MCPServerStatusError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *MCPServerStatus) UnmarshalText(data []byte) error {
+	switch MCPServerStatus(data) {
+	case MCPServerStatusSleeping:
+		*s = MCPServerStatusSleeping
+		return nil
+	case MCPServerStatusStarting:
+		*s = MCPServerStatusStarting
+		return nil
+	case MCPServerStatusWarm:
+		*s = MCPServerStatusWarm
+		return nil
+	case MCPServerStatusError:
+		*s = MCPServerStatusError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type MCPServerToolPolicies map[string]MCPServerToolPoliciesItem
+
+func (s *MCPServerToolPolicies) init() MCPServerToolPolicies {
+	m := *s
+	if m == nil {
+		m = map[string]MCPServerToolPoliciesItem{}
+		*s = m
+	}
+	return m
+}
+
+type MCPServerToolPoliciesItem string
+
+const (
+	MCPServerToolPoliciesItemAllow  MCPServerToolPoliciesItem = "allow"
+	MCPServerToolPoliciesItemAsk    MCPServerToolPoliciesItem = "ask"
+	MCPServerToolPoliciesItemHidden MCPServerToolPoliciesItem = "hidden"
+)
+
+// AllValues returns all MCPServerToolPoliciesItem values.
+func (MCPServerToolPoliciesItem) AllValues() []MCPServerToolPoliciesItem {
+	return []MCPServerToolPoliciesItem{
+		MCPServerToolPoliciesItemAllow,
+		MCPServerToolPoliciesItemAsk,
+		MCPServerToolPoliciesItemHidden,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s MCPServerToolPoliciesItem) MarshalText() ([]byte, error) {
+	switch s {
+	case MCPServerToolPoliciesItemAllow:
+		return []byte(s), nil
+	case MCPServerToolPoliciesItemAsk:
+		return []byte(s), nil
+	case MCPServerToolPoliciesItemHidden:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *MCPServerToolPoliciesItem) UnmarshalText(data []byte) error {
+	switch MCPServerToolPoliciesItem(data) {
+	case MCPServerToolPoliciesItemAllow:
+		*s = MCPServerToolPoliciesItemAllow
+		return nil
+	case MCPServerToolPoliciesItemAsk:
+		*s = MCPServerToolPoliciesItemAsk
+		return nil
+	case MCPServerToolPoliciesItemHidden:
+		*s = MCPServerToolPoliciesItemHidden
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/MCPServerWrite
+type MCPServerWrite struct {
+	Name               OptString `json:"name"`
+	Image              OptString `json:"image"`
+	Command            []string  `json:"command"`
+	Args               []string  `json:"args"`
+	IdleTimeoutSeconds OptInt    `json:"idleTimeoutSeconds"`
+	// Write-only env secrets. Never returned.
+	Env OptMCPServerWriteEnv `json:"env"`
+	// Write-only mount-path file secrets, keyed by absolute path. Never returned.
+	Files                   OptMCPServerWriteFiles        `json:"files"`
+	ToolPolicies            OptMCPServerWriteToolPolicies `json:"toolPolicies"`
+	ReplaceEnv              OptBool                       `json:"replaceEnv"`
+	ReplaceFiles            OptBool                       `json:"replaceFiles"`
+	ExpectedResourceVersion OptInt64                      `json:"expectedResourceVersion"`
+}
+
+// GetName returns the value of Name.
+func (s *MCPServerWrite) GetName() OptString {
+	return s.Name
+}
+
+// GetImage returns the value of Image.
+func (s *MCPServerWrite) GetImage() OptString {
+	return s.Image
+}
+
+// GetCommand returns the value of Command.
+func (s *MCPServerWrite) GetCommand() []string {
+	return s.Command
+}
+
+// GetArgs returns the value of Args.
+func (s *MCPServerWrite) GetArgs() []string {
+	return s.Args
+}
+
+// GetIdleTimeoutSeconds returns the value of IdleTimeoutSeconds.
+func (s *MCPServerWrite) GetIdleTimeoutSeconds() OptInt {
+	return s.IdleTimeoutSeconds
+}
+
+// GetEnv returns the value of Env.
+func (s *MCPServerWrite) GetEnv() OptMCPServerWriteEnv {
+	return s.Env
+}
+
+// GetFiles returns the value of Files.
+func (s *MCPServerWrite) GetFiles() OptMCPServerWriteFiles {
+	return s.Files
+}
+
+// GetToolPolicies returns the value of ToolPolicies.
+func (s *MCPServerWrite) GetToolPolicies() OptMCPServerWriteToolPolicies {
+	return s.ToolPolicies
+}
+
+// GetReplaceEnv returns the value of ReplaceEnv.
+func (s *MCPServerWrite) GetReplaceEnv() OptBool {
+	return s.ReplaceEnv
+}
+
+// GetReplaceFiles returns the value of ReplaceFiles.
+func (s *MCPServerWrite) GetReplaceFiles() OptBool {
+	return s.ReplaceFiles
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *MCPServerWrite) GetExpectedResourceVersion() OptInt64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetName sets the value of Name.
+func (s *MCPServerWrite) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetImage sets the value of Image.
+func (s *MCPServerWrite) SetImage(val OptString) {
+	s.Image = val
+}
+
+// SetCommand sets the value of Command.
+func (s *MCPServerWrite) SetCommand(val []string) {
+	s.Command = val
+}
+
+// SetArgs sets the value of Args.
+func (s *MCPServerWrite) SetArgs(val []string) {
+	s.Args = val
+}
+
+// SetIdleTimeoutSeconds sets the value of IdleTimeoutSeconds.
+func (s *MCPServerWrite) SetIdleTimeoutSeconds(val OptInt) {
+	s.IdleTimeoutSeconds = val
+}
+
+// SetEnv sets the value of Env.
+func (s *MCPServerWrite) SetEnv(val OptMCPServerWriteEnv) {
+	s.Env = val
+}
+
+// SetFiles sets the value of Files.
+func (s *MCPServerWrite) SetFiles(val OptMCPServerWriteFiles) {
+	s.Files = val
+}
+
+// SetToolPolicies sets the value of ToolPolicies.
+func (s *MCPServerWrite) SetToolPolicies(val OptMCPServerWriteToolPolicies) {
+	s.ToolPolicies = val
+}
+
+// SetReplaceEnv sets the value of ReplaceEnv.
+func (s *MCPServerWrite) SetReplaceEnv(val OptBool) {
+	s.ReplaceEnv = val
+}
+
+// SetReplaceFiles sets the value of ReplaceFiles.
+func (s *MCPServerWrite) SetReplaceFiles(val OptBool) {
+	s.ReplaceFiles = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *MCPServerWrite) SetExpectedResourceVersion(val OptInt64) {
+	s.ExpectedResourceVersion = val
+}
+
+// Write-only env secrets. Never returned.
+type MCPServerWriteEnv map[string]string
+
+func (s *MCPServerWriteEnv) init() MCPServerWriteEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// Write-only mount-path file secrets, keyed by absolute path. Never returned.
+type MCPServerWriteFiles map[string]string
+
+func (s *MCPServerWriteFiles) init() MCPServerWriteFiles {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type MCPServerWriteToolPolicies map[string]MCPServerWriteToolPoliciesItem
+
+func (s *MCPServerWriteToolPolicies) init() MCPServerWriteToolPolicies {
+	m := *s
+	if m == nil {
+		m = map[string]MCPServerWriteToolPoliciesItem{}
+		*s = m
+	}
+	return m
+}
+
+type MCPServerWriteToolPoliciesItem string
+
+const (
+	MCPServerWriteToolPoliciesItemAllow  MCPServerWriteToolPoliciesItem = "allow"
+	MCPServerWriteToolPoliciesItemAsk    MCPServerWriteToolPoliciesItem = "ask"
+	MCPServerWriteToolPoliciesItemHidden MCPServerWriteToolPoliciesItem = "hidden"
+)
+
+// AllValues returns all MCPServerWriteToolPoliciesItem values.
+func (MCPServerWriteToolPoliciesItem) AllValues() []MCPServerWriteToolPoliciesItem {
+	return []MCPServerWriteToolPoliciesItem{
+		MCPServerWriteToolPoliciesItemAllow,
+		MCPServerWriteToolPoliciesItemAsk,
+		MCPServerWriteToolPoliciesItemHidden,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s MCPServerWriteToolPoliciesItem) MarshalText() ([]byte, error) {
+	switch s {
+	case MCPServerWriteToolPoliciesItemAllow:
+		return []byte(s), nil
+	case MCPServerWriteToolPoliciesItemAsk:
+		return []byte(s), nil
+	case MCPServerWriteToolPoliciesItemHidden:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *MCPServerWriteToolPoliciesItem) UnmarshalText(data []byte) error {
+	switch MCPServerWriteToolPoliciesItem(data) {
+	case MCPServerWriteToolPoliciesItemAllow:
+		*s = MCPServerWriteToolPoliciesItemAllow
+		return nil
+	case MCPServerWriteToolPoliciesItemAsk:
+		*s = MCPServerWriteToolPoliciesItemAsk
+		return nil
+	case MCPServerWriteToolPoliciesItemHidden:
+		*s = MCPServerWriteToolPoliciesItemHidden
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/MCPTool
+type MCPTool struct {
+	Name        string                `json:"name"`
+	Description OptString             `json:"description"`
+	InputSchema OptMCPToolInputSchema `json:"inputSchema"`
+}
+
+// GetName returns the value of Name.
+func (s *MCPTool) GetName() string {
+	return s.Name
+}
+
+// GetDescription returns the value of Description.
+func (s *MCPTool) GetDescription() OptString {
+	return s.Description
+}
+
+// GetInputSchema returns the value of InputSchema.
+func (s *MCPTool) GetInputSchema() OptMCPToolInputSchema {
+	return s.InputSchema
+}
+
+// SetName sets the value of Name.
+func (s *MCPTool) SetName(val string) {
+	s.Name = val
+}
+
+// SetDescription sets the value of Description.
+func (s *MCPTool) SetDescription(val OptString) {
+	s.Description = val
+}
+
+// SetInputSchema sets the value of InputSchema.
+func (s *MCPTool) SetInputSchema(val OptMCPToolInputSchema) {
+	s.InputSchema = val
+}
+
+type MCPToolInputSchema map[string]jx.Raw
+
+func (s *MCPToolInputSchema) init() MCPToolInputSchema {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
 type MakeThreadLeadBadRequest ErrorEnvelope
 
 func (*MakeThreadLeadBadRequest) makeThreadLeadRes() {}
@@ -12816,6 +13579,52 @@ func (o OptCapsuleGitHubAccess) Or(d CapsuleGitHubAccess) CapsuleGitHubAccess {
 	return d
 }
 
+// NewOptCapsulePinnedMCPServersItemStatus returns new OptCapsulePinnedMCPServersItemStatus with value set to v.
+func NewOptCapsulePinnedMCPServersItemStatus(v CapsulePinnedMCPServersItemStatus) OptCapsulePinnedMCPServersItemStatus {
+	return OptCapsulePinnedMCPServersItemStatus{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCapsulePinnedMCPServersItemStatus is optional CapsulePinnedMCPServersItemStatus.
+type OptCapsulePinnedMCPServersItemStatus struct {
+	Value CapsulePinnedMCPServersItemStatus
+	Set   bool
+}
+
+// IsSet returns true if OptCapsulePinnedMCPServersItemStatus was set.
+func (o OptCapsulePinnedMCPServersItemStatus) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCapsulePinnedMCPServersItemStatus) Reset() {
+	var v CapsulePinnedMCPServersItemStatus
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCapsulePinnedMCPServersItemStatus) SetTo(v CapsulePinnedMCPServersItemStatus) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCapsulePinnedMCPServersItemStatus) Get() (v CapsulePinnedMCPServersItemStatus, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCapsulePinnedMCPServersItemStatus) Or(d CapsulePinnedMCPServersItemStatus) CapsulePinnedMCPServersItemStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptCapsuleRole returns new OptCapsuleRole with value set to v.
 func NewOptCapsuleRole(v CapsuleRole) OptCapsuleRole {
 	return OptCapsuleRole{
@@ -14058,6 +14867,190 @@ func (o OptIsolationClass) Or(d IsolationClass) IsolationClass {
 	return d
 }
 
+// NewOptMCPServerWriteEnv returns new OptMCPServerWriteEnv with value set to v.
+func NewOptMCPServerWriteEnv(v MCPServerWriteEnv) OptMCPServerWriteEnv {
+	return OptMCPServerWriteEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptMCPServerWriteEnv is optional MCPServerWriteEnv.
+type OptMCPServerWriteEnv struct {
+	Value MCPServerWriteEnv
+	Set   bool
+}
+
+// IsSet returns true if OptMCPServerWriteEnv was set.
+func (o OptMCPServerWriteEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptMCPServerWriteEnv) Reset() {
+	var v MCPServerWriteEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptMCPServerWriteEnv) SetTo(v MCPServerWriteEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptMCPServerWriteEnv) Get() (v MCPServerWriteEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptMCPServerWriteEnv) Or(d MCPServerWriteEnv) MCPServerWriteEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptMCPServerWriteFiles returns new OptMCPServerWriteFiles with value set to v.
+func NewOptMCPServerWriteFiles(v MCPServerWriteFiles) OptMCPServerWriteFiles {
+	return OptMCPServerWriteFiles{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptMCPServerWriteFiles is optional MCPServerWriteFiles.
+type OptMCPServerWriteFiles struct {
+	Value MCPServerWriteFiles
+	Set   bool
+}
+
+// IsSet returns true if OptMCPServerWriteFiles was set.
+func (o OptMCPServerWriteFiles) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptMCPServerWriteFiles) Reset() {
+	var v MCPServerWriteFiles
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptMCPServerWriteFiles) SetTo(v MCPServerWriteFiles) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptMCPServerWriteFiles) Get() (v MCPServerWriteFiles, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptMCPServerWriteFiles) Or(d MCPServerWriteFiles) MCPServerWriteFiles {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptMCPServerWriteToolPolicies returns new OptMCPServerWriteToolPolicies with value set to v.
+func NewOptMCPServerWriteToolPolicies(v MCPServerWriteToolPolicies) OptMCPServerWriteToolPolicies {
+	return OptMCPServerWriteToolPolicies{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptMCPServerWriteToolPolicies is optional MCPServerWriteToolPolicies.
+type OptMCPServerWriteToolPolicies struct {
+	Value MCPServerWriteToolPolicies
+	Set   bool
+}
+
+// IsSet returns true if OptMCPServerWriteToolPolicies was set.
+func (o OptMCPServerWriteToolPolicies) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptMCPServerWriteToolPolicies) Reset() {
+	var v MCPServerWriteToolPolicies
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptMCPServerWriteToolPolicies) SetTo(v MCPServerWriteToolPolicies) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptMCPServerWriteToolPolicies) Get() (v MCPServerWriteToolPolicies, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptMCPServerWriteToolPolicies) Or(d MCPServerWriteToolPolicies) MCPServerWriteToolPolicies {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptMCPToolInputSchema returns new OptMCPToolInputSchema with value set to v.
+func NewOptMCPToolInputSchema(v MCPToolInputSchema) OptMCPToolInputSchema {
+	return OptMCPToolInputSchema{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptMCPToolInputSchema is optional MCPToolInputSchema.
+type OptMCPToolInputSchema struct {
+	Value MCPToolInputSchema
+	Set   bool
+}
+
+// IsSet returns true if OptMCPToolInputSchema was set.
+func (o OptMCPToolInputSchema) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptMCPToolInputSchema) Reset() {
+	var v MCPToolInputSchema
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptMCPToolInputSchema) SetTo(v MCPToolInputSchema) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptMCPToolInputSchema) Get() (v MCPToolInputSchema, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptMCPToolInputSchema) Or(d MCPToolInputSchema) MCPToolInputSchema {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNoteProposalSummaryReason returns new OptNoteProposalSummaryReason with value set to v.
 func NewOptNoteProposalSummaryReason(v NoteProposalSummaryReason) OptNoteProposalSummaryReason {
 	return OptNoteProposalSummaryReason{
@@ -14236,6 +15229,52 @@ func (o OptPreparationProgress) Get() (v PreparationProgress, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptPreparationProgress) Or(d PreparationProgress) PreparationProgress {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptProjectMCPServerPolicyOverrides returns new OptProjectMCPServerPolicyOverrides with value set to v.
+func NewOptProjectMCPServerPolicyOverrides(v ProjectMCPServerPolicyOverrides) OptProjectMCPServerPolicyOverrides {
+	return OptProjectMCPServerPolicyOverrides{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptProjectMCPServerPolicyOverrides is optional ProjectMCPServerPolicyOverrides.
+type OptProjectMCPServerPolicyOverrides struct {
+	Value ProjectMCPServerPolicyOverrides
+	Set   bool
+}
+
+// IsSet returns true if OptProjectMCPServerPolicyOverrides was set.
+func (o OptProjectMCPServerPolicyOverrides) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptProjectMCPServerPolicyOverrides) Reset() {
+	var v ProjectMCPServerPolicyOverrides
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptProjectMCPServerPolicyOverrides) SetTo(v ProjectMCPServerPolicyOverrides) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptProjectMCPServerPolicyOverrides) Get() (v ProjectMCPServerPolicyOverrides, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptProjectMCPServerPolicyOverrides) Or(d ProjectMCPServerPolicyOverrides) ProjectMCPServerPolicyOverrides {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -16698,6 +17737,33 @@ func (s *PreviewTicketReusePolicy) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/ProbeMCPServerRequest
+type ProbeMCPServerRequest struct {
+	// Re-resolve the image tag to a digest before probing.
+	RefreshDigest           OptBool `json:"refreshDigest"`
+	ExpectedResourceVersion int64   `json:"expectedResourceVersion"`
+}
+
+// GetRefreshDigest returns the value of RefreshDigest.
+func (s *ProbeMCPServerRequest) GetRefreshDigest() OptBool {
+	return s.RefreshDigest
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *ProbeMCPServerRequest) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetRefreshDigest sets the value of RefreshDigest.
+func (s *ProbeMCPServerRequest) SetRefreshDigest(val OptBool) {
+	s.RefreshDigest = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *ProbeMCPServerRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
 // Ref: #/components/schemas/ProbeResponse
 type ProbeResponse struct {
 	Status ProbeResponseStatus `json:"status"`
@@ -16881,6 +17947,8 @@ type ProfileDiagnostic struct {
 	MatchesProfile bool                       `json:"matchesProfile"`
 	Harnesses      []HarnessProfileDiagnostic `json:"harnesses"`
 	CommitAuthor   CommitAuthorDiagnostic     `json:"commitAuthor"`
+	// Station MCP servers pinned on this Capsule, separate from imported in-Capsule MCP config.
+	StationMcps []ProfileDiagnosticStationMcpsItem `json:"stationMcps"`
 }
 
 // GetCapsuleId returns the value of CapsuleId.
@@ -16908,6 +17976,11 @@ func (s *ProfileDiagnostic) GetCommitAuthor() CommitAuthorDiagnostic {
 	return s.CommitAuthor
 }
 
+// GetStationMcps returns the value of StationMcps.
+func (s *ProfileDiagnostic) GetStationMcps() []ProfileDiagnosticStationMcpsItem {
+	return s.StationMcps
+}
+
 // SetCapsuleId sets the value of CapsuleId.
 func (s *ProfileDiagnostic) SetCapsuleId(val string) {
 	s.CapsuleId = val
@@ -16931,6 +18004,11 @@ func (s *ProfileDiagnostic) SetHarnesses(val []HarnessProfileDiagnostic) {
 // SetCommitAuthor sets the value of CommitAuthor.
 func (s *ProfileDiagnostic) SetCommitAuthor(val CommitAuthorDiagnostic) {
 	s.CommitAuthor = val
+}
+
+// SetStationMcps sets the value of StationMcps.
+func (s *ProfileDiagnostic) SetStationMcps(val []ProfileDiagnosticStationMcpsItem) {
+	s.StationMcps = val
 }
 
 // ProfileDiagnosticHeaders wraps ProfileDiagnostic with response headers.
@@ -16961,6 +18039,86 @@ func (s *ProfileDiagnosticHeaders) SetResponse(val ProfileDiagnostic) {
 
 func (*ProfileDiagnosticHeaders) getCapsuleProfileDiagnosticRes() {}
 func (*ProfileDiagnosticHeaders) updateCapsuleProfileRes()        {}
+
+type ProfileDiagnosticStationMcpsItem struct {
+	Name   string                                 `json:"name"`
+	Status ProfileDiagnosticStationMcpsItemStatus `json:"status"`
+}
+
+// GetName returns the value of Name.
+func (s *ProfileDiagnosticStationMcpsItem) GetName() string {
+	return s.Name
+}
+
+// GetStatus returns the value of Status.
+func (s *ProfileDiagnosticStationMcpsItem) GetStatus() ProfileDiagnosticStationMcpsItemStatus {
+	return s.Status
+}
+
+// SetName sets the value of Name.
+func (s *ProfileDiagnosticStationMcpsItem) SetName(val string) {
+	s.Name = val
+}
+
+// SetStatus sets the value of Status.
+func (s *ProfileDiagnosticStationMcpsItem) SetStatus(val ProfileDiagnosticStationMcpsItemStatus) {
+	s.Status = val
+}
+
+type ProfileDiagnosticStationMcpsItemStatus string
+
+const (
+	ProfileDiagnosticStationMcpsItemStatusSleeping ProfileDiagnosticStationMcpsItemStatus = "sleeping"
+	ProfileDiagnosticStationMcpsItemStatusStarting ProfileDiagnosticStationMcpsItemStatus = "starting"
+	ProfileDiagnosticStationMcpsItemStatusWarm     ProfileDiagnosticStationMcpsItemStatus = "warm"
+	ProfileDiagnosticStationMcpsItemStatusError    ProfileDiagnosticStationMcpsItemStatus = "error"
+)
+
+// AllValues returns all ProfileDiagnosticStationMcpsItemStatus values.
+func (ProfileDiagnosticStationMcpsItemStatus) AllValues() []ProfileDiagnosticStationMcpsItemStatus {
+	return []ProfileDiagnosticStationMcpsItemStatus{
+		ProfileDiagnosticStationMcpsItemStatusSleeping,
+		ProfileDiagnosticStationMcpsItemStatusStarting,
+		ProfileDiagnosticStationMcpsItemStatusWarm,
+		ProfileDiagnosticStationMcpsItemStatusError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProfileDiagnosticStationMcpsItemStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case ProfileDiagnosticStationMcpsItemStatusSleeping:
+		return []byte(s), nil
+	case ProfileDiagnosticStationMcpsItemStatusStarting:
+		return []byte(s), nil
+	case ProfileDiagnosticStationMcpsItemStatusWarm:
+		return []byte(s), nil
+	case ProfileDiagnosticStationMcpsItemStatusError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProfileDiagnosticStationMcpsItemStatus) UnmarshalText(data []byte) error {
+	switch ProfileDiagnosticStationMcpsItemStatus(data) {
+	case ProfileDiagnosticStationMcpsItemStatusSleeping:
+		*s = ProfileDiagnosticStationMcpsItemStatusSleeping
+		return nil
+	case ProfileDiagnosticStationMcpsItemStatusStarting:
+		*s = ProfileDiagnosticStationMcpsItemStatusStarting
+		return nil
+	case ProfileDiagnosticStationMcpsItemStatusWarm:
+		*s = ProfileDiagnosticStationMcpsItemStatusWarm
+		return nil
+	case ProfileDiagnosticStationMcpsItemStatusError:
+		*s = ProfileDiagnosticStationMcpsItemStatusError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/ProfileImportResult
 type ProfileImportResult struct {
@@ -17469,6 +18627,109 @@ func (*ProjectHeaders) createProjectRes() {}
 func (*ProjectHeaders) deleteProjectRes() {}
 func (*ProjectHeaders) getProjectRes()    {}
 func (*ProjectHeaders) patchProjectRes()  {}
+
+// Ref: #/components/schemas/ProjectMCPServer
+type ProjectMCPServer struct {
+	ServerId        string                             `json:"serverId"`
+	PolicyOverrides OptProjectMCPServerPolicyOverrides `json:"policyOverrides"`
+}
+
+// GetServerId returns the value of ServerId.
+func (s *ProjectMCPServer) GetServerId() string {
+	return s.ServerId
+}
+
+// GetPolicyOverrides returns the value of PolicyOverrides.
+func (s *ProjectMCPServer) GetPolicyOverrides() OptProjectMCPServerPolicyOverrides {
+	return s.PolicyOverrides
+}
+
+// SetServerId sets the value of ServerId.
+func (s *ProjectMCPServer) SetServerId(val string) {
+	s.ServerId = val
+}
+
+// SetPolicyOverrides sets the value of PolicyOverrides.
+func (s *ProjectMCPServer) SetPolicyOverrides(val OptProjectMCPServerPolicyOverrides) {
+	s.PolicyOverrides = val
+}
+
+// Ref: #/components/schemas/ProjectMCPServerPage
+type ProjectMCPServerPage struct {
+	Items []ProjectMCPServer `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ProjectMCPServerPage) GetItems() []ProjectMCPServer {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ProjectMCPServerPage) SetItems(val []ProjectMCPServer) {
+	s.Items = val
+}
+
+func (*ProjectMCPServerPage) listProjectMCPServersRes() {}
+func (*ProjectMCPServerPage) putProjectMCPServersRes()  {}
+
+type ProjectMCPServerPolicyOverrides map[string]ProjectMCPServerPolicyOverridesItem
+
+func (s *ProjectMCPServerPolicyOverrides) init() ProjectMCPServerPolicyOverrides {
+	m := *s
+	if m == nil {
+		m = map[string]ProjectMCPServerPolicyOverridesItem{}
+		*s = m
+	}
+	return m
+}
+
+type ProjectMCPServerPolicyOverridesItem string
+
+const (
+	ProjectMCPServerPolicyOverridesItemAllow  ProjectMCPServerPolicyOverridesItem = "allow"
+	ProjectMCPServerPolicyOverridesItemAsk    ProjectMCPServerPolicyOverridesItem = "ask"
+	ProjectMCPServerPolicyOverridesItemHidden ProjectMCPServerPolicyOverridesItem = "hidden"
+)
+
+// AllValues returns all ProjectMCPServerPolicyOverridesItem values.
+func (ProjectMCPServerPolicyOverridesItem) AllValues() []ProjectMCPServerPolicyOverridesItem {
+	return []ProjectMCPServerPolicyOverridesItem{
+		ProjectMCPServerPolicyOverridesItemAllow,
+		ProjectMCPServerPolicyOverridesItemAsk,
+		ProjectMCPServerPolicyOverridesItemHidden,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProjectMCPServerPolicyOverridesItem) MarshalText() ([]byte, error) {
+	switch s {
+	case ProjectMCPServerPolicyOverridesItemAllow:
+		return []byte(s), nil
+	case ProjectMCPServerPolicyOverridesItemAsk:
+		return []byte(s), nil
+	case ProjectMCPServerPolicyOverridesItemHidden:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProjectMCPServerPolicyOverridesItem) UnmarshalText(data []byte) error {
+	switch ProjectMCPServerPolicyOverridesItem(data) {
+	case ProjectMCPServerPolicyOverridesItemAllow:
+		*s = ProjectMCPServerPolicyOverridesItemAllow
+		return nil
+	case ProjectMCPServerPolicyOverridesItemAsk:
+		*s = ProjectMCPServerPolicyOverridesItemAsk
+		return nil
+	case ProjectMCPServerPolicyOverridesItemHidden:
+		*s = ProjectMCPServerPolicyOverridesItemHidden
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/ProjectPage
 type ProjectPage struct {
@@ -18471,6 +19732,21 @@ func (s *ProxyProviderInferenceReq) init() ProxyProviderInferenceReq {
 		*s = m
 	}
 	return m
+}
+
+// Ref: #/components/schemas/PutProjectMCPServers
+type PutProjectMCPServers struct {
+	Items []ProjectMCPServer `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *PutProjectMCPServers) GetItems() []ProjectMCPServer {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *PutProjectMCPServers) SetItems(val []ProjectMCPServer) {
+	s.Items = val
 }
 
 type PutProjectNoteBadRequest ErrorEnvelope
@@ -21591,6 +22867,28 @@ func (*StartThreadConflict) startThreadRes() {}
 type StartThreadUnprocessableEntity ErrorEnvelope
 
 func (*StartThreadUnprocessableEntity) startThreadRes() {}
+
+// StopAllMCPServersNoContent is response for StopAllMCPServers operation.
+type StopAllMCPServersNoContent struct{}
+
+// StopMCPServerNoContent is response for StopMCPServer operation.
+type StopMCPServerNoContent struct{}
+
+func (*StopMCPServerNoContent) stopMCPServerRes() {}
+
+type StreamMCPServerEventsOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s StreamMCPServerEventsOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
 
 type StreamRunEventsBadRequest ErrorEnvelope
 
@@ -25288,6 +26586,7 @@ func (*UnauthorizedHeaders) disableMemberRes()                {}
 func (*UnauthorizedHeaders) enableMemberRes()                 {}
 func (*UnauthorizedHeaders) getCurrentMemberRes()             {}
 func (*UnauthorizedHeaders) getProfileRes()                   {}
+func (*UnauthorizedHeaders) listMCPServersRes()               {}
 func (*UnauthorizedHeaders) listMembersRes()                  {}
 func (*UnauthorizedHeaders) listPendingNoteProposalsRes()     {}
 func (*UnauthorizedHeaders) listPersonalAccessTokensRes()     {}
@@ -25542,6 +26841,14 @@ func (s *UpdateCoordinationGrantRequestSpawnApproval) UnmarshalText(data []byte)
 type UpdateCoordinationGrantUnprocessableEntity ErrorEnvelope
 
 func (*UpdateCoordinationGrantUnprocessableEntity) updateCoordinationGrantRes() {}
+
+type UpdateMCPServerConflict ErrorEnvelope
+
+func (*UpdateMCPServerConflict) updateMCPServerRes() {}
+
+type UpdateMCPServerNotFound ErrorEnvelope
+
+func (*UpdateMCPServerNotFound) updateMCPServerRes() {}
 
 type UpdateProfileConflict ErrorEnvelope
 

@@ -30,6 +30,9 @@ import {
   ProjectEnvironmentSetting,
   ProjectHarnessesSetting,
   ProviderConnectionsSetting,
+  MCPServersSetting,
+  ProjectMCPServersSetting,
+  WarmMCPSetting,
   RoutinesSetting,
   SetupCheckSetting,
   StationSetting,
@@ -81,6 +84,12 @@ export const settingsSections: {
     id: "models",
     label: "Models & Harnesses",
     description: "Connect model providers, pick per-harness defaults, and manage harness setups.",
+    icon: ToolIcon,
+  },
+  {
+    id: "mcp",
+    label: "MCP Servers",
+    description: "Ephemeral Station MCP servers that scale to zero and keep credentials out of Capsules.",
     icon: ToolIcon,
   },
   {
@@ -204,6 +213,15 @@ export const settingsRegistry: SettingDefinition[] = [
     Control: HarnessSetupsSetting,
   },
   {
+    id: "mcp-servers",
+    section: "mcp",
+    label: "MCP Servers",
+    keywords: "mcp ephemeral tools server image secret",
+    chrome: "panel",
+    layout: "wide",
+    Control: MCPServersSetting,
+  },
+  {
     id: "project-harnesses",
     section: "projects",
     label: "Harness packs",
@@ -212,6 +230,14 @@ export const settingsRegistry: SettingDefinition[] = [
     chrome: "fields",
     layout: "wide",
     Control: ProjectHarnessesSetting,
+  },
+  {
+    id: "project-mcp-servers",
+    section: "projects",
+    label: "MCP servers",
+    keywords: "mcp server project authorize capsule",
+    chrome: "panel",
+    Control: ProjectMCPServersSetting,
   },
   {
     id: "project-checks",
@@ -425,6 +451,15 @@ export const settingsRegistry: SettingDefinition[] = [
     chrome: "fields",
     layout: "wide",
     Control: TeamModeSetting,
+  },
+  {
+    id: "warm-mcp",
+    section: "advanced",
+    label: "Warm MCP servers",
+    keywords: "mcp warm stop gateway status",
+    chrome: "fields",
+    layout: "split",
+    Control: WarmMCPSetting,
   },
 ];
 

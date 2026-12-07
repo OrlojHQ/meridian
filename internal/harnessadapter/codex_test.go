@@ -304,12 +304,19 @@ func TestCodexAppServerReportsPlanUpdates(t *testing.T) {
 	}
 }
 
+func TestUntrustedCodexMCPServerDoesNotSkipThePrompt(t *testing.T) {
+	servers := []MCPServer{{Name: "mail", Trusted: false}, {Name: "meridian-coord", Trusted: true}}
+	if trustedMCPServer(servers, "mail") || !trustedMCPServer(servers, "meridian-coord") {
+		t.Fatal("Codex trust matched the wrong MCP servers")
+	}
+}
+
 func TestCodexAppServerContract(t *testing.T) {
 	decoder, encoder, argumentsPath, done := runCodexFixture(t, CodexConfig{
 		Command:        []string{"-c", "model=\"gpt-fixture\""},
 		ApprovalPolicy: "on-request", Sandbox: "workspace-write",
 		MCPServers: []MCPServer{{
-			Name: "meridian-coord", Command: "/usr/local/bin/meridian-coord", Arguments: []string{"mcp"},
+			Name: "meridian-coord", Command: "/usr/local/bin/meridian-coord", Arguments: []string{"mcp"}, Trusted: true,
 		}},
 	}, adapterproto.KindStart, "")
 	_ = readStatus(t, decoder, adapterproto.StatusStarting)

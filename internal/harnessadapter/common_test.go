@@ -71,7 +71,8 @@ func (shortUpstreamWriter) Write(value []byte) (int, error) {
 }
 
 func TestTrustedMCPTools(t *testing.T) {
-	servers := []MCPServer{{Name: "meridian-coord"}}
+	servers := []MCPServer{{Name: "meridian-coord", Trusted: true}}
+	untrusted := []MCPServer{{Name: "meridian-coord", Trusted: false}}
 	for tool, want := range map[string]bool{
 		"mcp__meridian-coord__meridian_spawn": true,
 		"mcp__meridian-coord__meridian_wait":  true,
@@ -88,8 +89,11 @@ func TestTrustedMCPTools(t *testing.T) {
 	if trustedClaudeTool(nil, "mcp__meridian-coord__meridian_wait") {
 		t.Error("a tool is trusted with no registered servers")
 	}
-	if !trustedMCPServer(servers, "meridian-coord") || trustedMCPServer(servers, "docs") {
+	if !trustedMCPServer(servers, "meridian-coord") || trustedMCPServer(servers, "docs") || trustedMCPServer(untrusted, "meridian-coord") {
 		t.Error("trustedMCPServer matched the wrong servers")
+	}
+	if trustedClaudeTool(untrusted, "mcp__meridian-coord__meridian_wait") || trustedACPTool(untrusted, "mcp_meridian-coord_meridian_whoami") {
+		t.Error("an untrusted Station MCP server skipped the harness prompt")
 	}
 	for tool, want := range map[string]bool{
 		"mcp_meridian-coord_meridian_whoami":     true,

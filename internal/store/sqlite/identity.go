@@ -309,6 +309,7 @@ var transferredTables = []string{
 	"routines", "routine_fires",
 	"work_queues", "work_queue_items",
 	"note_scopes", "notes", "note_revisions", "note_proposals", "thread_notes",
+	"mcp_servers",
 	"capsule_preparations", "capsule_startup", "thread_messages", "thread_blocks",
 	"thread_deliveries", "thread_links", "coordination_requests", "harness_setup_revisions",
 }

@@ -2426,3 +2426,49 @@ Residual risks:
   cap and `unattendedLimit`. Operators who want manual approval before each
   queued task spawns can enable `spawnApproval = "operator"` or pause the
   queue while brainstorming.
+
+### Ephemeral Station MCP servers (ADR 0075)
+
+An operator can register MCP servers that meridiand runs as short-lived
+containers. The catalog is cached, so a Capsule's `initialize` and
+`tools/list` do not start a container. A tool call wakes one container for
+that owner and Project (or that Capsule, when the idle timeout is the
+Capsule's lifetime). Controls and boundaries:
+
+- **Credentials stay on the Station.** Env and mount-path secrets are sealed
+  with the installation KEK and associated data bound to the owner, the server
+  id, and the server name. They are injected only into the MCP container.
+  File secrets are `0400` files in a `0700` directory and are removed when the
+  container stops or fails to start. The API, audit log, and events return
+  key names, tool names, and outcomes, not values, arguments, or outputs.
+- **The Capsule holds a lease, not the secret.** `/mcp-gateway/` authenticates
+  a memory-only bearer bound to the owner, Capsule, Project, and pinned server
+  ids. The lease is revoked when the Capsule pauses or is deleted. A renewed
+  session is a new start and mints a new lease.
+- **Station servers are not profile servers.** `--mcp-server` remains trusted
+  for `meridian-coord` (ADR 0045). Station servers are registered with
+  `Trusted: false` and still raise a harness permission prompt unless general
+  auto-approve is on (ADR 0068). A hidden tool is omitted from `tools/list`
+  and a direct call is rejected.
+- **Containers are pinned and hardened.** A tag is resolved to `name@sha256:…`
+  on save. Launch rejects any unpinned reference. Containers drop all
+  capabilities, set `no-new-privileges`, use a read-only root filesystem, and
+  do not receive a Docker socket or a Capsule workspace. Warm containers are
+  not shared across users or Projects. `--max-warm-mcps` (default 16) and
+  singleflight bound cold-start load.
+- **Owner isolation.** Another user cannot read, authorize, or attach to the
+  warm container. Project authorization is per owner. A departed-member
+  transfer moves the server and re-seals the envelope for the new owner.
+
+Residual risks:
+
+- An MCP container can open outbound connections. That is required for the
+  server to do its job, and it is also an egress path for a process that
+  holds the operator's secret. It is not a Capsule and it is not a
+  multi-tenant boundary.
+- A prompt-injected agent inside a Capsule can invoke an allowed tool up to
+  the harness permission prompt (or general auto-approve) and the tool's own
+  authority. Hidden tools and the lease allowlist bound which servers it can
+  name.
+- Interactive OAuth for MCP providers and a Kubernetes runtime are not in
+  this change. Phase 1 seals env vars and mount-path files and runs on Docker.
