@@ -93,7 +93,8 @@ func spawnDescription(self *coordproto.Self) string {
 		"(spawn one per piece, in parallel) or is long enough to keep the operator waiting. Prefer it over " +
 		"any built-in subagent tool for work that changes code. The subagent cannot see this conversation, " +
 		"so the prompt must be a complete, self-contained task with what done looks like. Both harness and " +
-		"model are optional; omit them to use the current worker default. After spawning, " +
+		"model are optional; omit them to use the current worker default. Keep the default harness " +
+		"unless the operator asks for another or the task needs that harness's own tooling. After spawning, " +
 		"tell the operator and end your turn: Meridian delivers reports to you when they arrive. " +
 		"Returns a link ID. The subagent's permission and input requests go to the human operator."
 	if self == nil {
@@ -224,7 +225,7 @@ func coordinationToolsFor(self *coordproto.Self) []tool {
 		},
 		{
 			Name:        "meridian_whoami",
-			Description: "Show your coordination role, limits, allowed subagent harnesses, available models, current worker default, and deadline.",
+			Description: "Show your coordination role, limits, allowed subagent harnesses, Project harnesses not enabled on this grant, available models, current worker default, and deadline.",
 			InputSchema: object(map[string]any{}),
 		},
 		{

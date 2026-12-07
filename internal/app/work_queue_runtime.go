@@ -234,15 +234,17 @@ func (s *Service) reconcileWorkQueueLinks(ctx context.Context, grant domain.Coor
 				return nil
 			})
 			if hasWatch {
-				var mergedGrant domain.CoordinationGrantID
-				var notice string
-				_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
-					var err error
-					mergedGrant, notice, err = s.reconcileWorkQueueOnPRTx(ctx, tx, watch)
-					return err
-				})
-				if mergedGrant != "" {
-					s.onWorkQueuePRMerged(ctx, mergedGrant, notice)
+				if workQueueNeedsPRReconcile(item, watch) {
+					var mergedGrant domain.CoordinationGrantID
+					var notice string
+					_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
+						var err error
+						mergedGrant, notice, err = s.reconcileWorkQueueOnPRTx(ctx, tx, watch)
+						return err
+					})
+					if mergedGrant != "" {
+						s.onWorkQueuePRMerged(ctx, mergedGrant, notice)
+					}
 				}
 				continue
 			}
@@ -271,6 +273,24 @@ func (s *Service) reconcileWorkQueueLinks(ctx context.Context, grant domain.Coor
 			continue
 		}
 		_ = s.failWorkQueueItem(ctx, grant.ID, item.ID, failReason)
+	}
+}
+
+func workQueueNeedsPRReconcile(item domain.WorkQueueItem, watch domain.RemoteCIWatch) bool {
+	if item.State.Terminal() {
+		return false
+	}
+	if watch.PullNumber > 0 && item.PullNumber != watch.PullNumber {
+		return true
+	}
+	if watch.PullURL != "" && item.PullURL != watch.PullURL {
+		return true
+	}
+	switch watch.PullState {
+	case domain.PullRequestMerged, domain.PullRequestClosed:
+		return true
+	default:
+		return watch.PullNumber > 0 && item.State == domain.WorkQueueItemInProgress
 	}
 }
 

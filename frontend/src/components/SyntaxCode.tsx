@@ -13,49 +13,70 @@ export type SyntaxHighlighter = {
     code: string,
     options: { lang: string; theme: string },
   ) => { tokens: HighlightToken[][] };
+  loadLanguage: (lang: unknown) => Promise<void>;
+};
+
+const languageImporters: Record<string, () => Promise<{ default: unknown }>> = {
+  javascript: () => import("@shikijs/langs/javascript"),
+  typescript: () => import("@shikijs/langs/typescript"),
+  jsx: () => import("@shikijs/langs/jsx"),
+  tsx: () => import("@shikijs/langs/tsx"),
+  json: () => import("@shikijs/langs/json"),
+  yaml: () => import("@shikijs/langs/yaml"),
+  markdown: () => import("@shikijs/langs/markdown"),
+  html: () => import("@shikijs/langs/html"),
+  css: () => import("@shikijs/langs/css"),
+  scss: () => import("@shikijs/langs/scss"),
+  go: () => import("@shikijs/langs/go"),
+  rust: () => import("@shikijs/langs/rust"),
+  python: () => import("@shikijs/langs/python"),
+  shellscript: () => import("@shikijs/langs/shellscript"),
+  sql: () => import("@shikijs/langs/sql"),
+  docker: () => import("@shikijs/langs/docker"),
+  toml: () => import("@shikijs/langs/toml"),
+  xml: () => import("@shikijs/langs/xml"),
 };
 
 let highlighterPromise: Promise<SyntaxHighlighter> | undefined;
+const loadedLanguages = new Map<string, Promise<void>>();
 
-export function syntaxHighlighter() {
+export async function syntaxHighlighter(lang?: string): Promise<SyntaxHighlighter> {
   highlighterPromise ??= Promise.all([
     import("shiki/core"),
     import("shiki/engine/javascript"),
     import("@shikijs/themes/github-light"),
     import("@shikijs/themes/github-dark"),
-    import("@shikijs/langs/javascript"),
-    import("@shikijs/langs/typescript"),
-    import("@shikijs/langs/jsx"),
-    import("@shikijs/langs/tsx"),
-    import("@shikijs/langs/json"),
-    import("@shikijs/langs/yaml"),
-    import("@shikijs/langs/markdown"),
-    import("@shikijs/langs/html"),
-    import("@shikijs/langs/css"),
-    import("@shikijs/langs/scss"),
-    import("@shikijs/langs/go"),
-    import("@shikijs/langs/rust"),
-    import("@shikijs/langs/python"),
-    import("@shikijs/langs/shellscript"),
-    import("@shikijs/langs/sql"),
-    import("@shikijs/langs/docker"),
-    import("@shikijs/langs/toml"),
-    import("@shikijs/langs/xml"),
   ]).then(async ([
     { createHighlighterCore },
     { createJavaScriptRegexEngine },
     githubLight,
     githubDark,
-    ...languages
   ]) => {
     const highlighter = await createHighlighterCore({
       themes: [githubLight.default, githubDark.default],
-      langs: languages.map((language) => language.default),
+      langs: [],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
     });
-    return highlighter as SyntaxHighlighter;
+    return highlighter as unknown as SyntaxHighlighter;
   });
-  return highlighterPromise;
+  const highlighter = await highlighterPromise;
+  if (lang && typeof highlighter.loadLanguage === "function") {
+    const importer = languageImporters[lang];
+    if (importer) {
+      let pending = loadedLanguages.get(lang);
+      if (!pending) {
+        pending = importer()
+          .then((mod) => highlighter.loadLanguage(mod.default))
+          .catch((error) => {
+            loadedLanguages.delete(lang);
+            throw error;
+          });
+        loadedLanguages.set(lang, pending);
+      }
+      await pending;
+    }
+  }
+  return highlighter;
 }
 
 export function languageForFence(fence?: string): string | undefined {
@@ -200,7 +221,7 @@ export function CodeViewer({
     let active = true;
     setTokens(undefined);
     if (!language || lines.length > maxHighlightedLines) return;
-    void syntaxHighlighter()
+    void syntaxHighlighter(language)
       .then((highlighter) => {
         const highlighted = highlighter.codeToTokens(content, {
           lang: language,

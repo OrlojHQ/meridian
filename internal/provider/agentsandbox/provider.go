@@ -214,6 +214,12 @@ type Provider struct {
 
 	isolationMu sync.Mutex
 	isolation   verifiedRuntimeClass
+
+	apiDiscoveredMu sync.Mutex
+	apiDiscovered   bool
+
+	podClientMu sync.RWMutex
+	podClients  map[string]*cachedPodClient
 }
 
 func New(config Config) (*Provider, error) {
@@ -263,6 +269,7 @@ func NewWithClients(
 		config: resolved, restConfig: restConfig, sandboxes: sandboxes, core: core,
 		discovery: discoveryClient, snapshots: snapshots, forwarder: forwarder,
 		podAddress: defaultPodAddress,
+		podClients: make(map[string]*cachedPodClient),
 	}, nil
 }
 
@@ -288,30 +295,47 @@ func buildRESTConfig(config Config) (*rest.Config, error) {
 	return value, nil
 }
 
-func (p *Provider) Close() error { return nil }
+func (p *Provider) Close() error {
+	p.podClientMu.Lock()
+	clients := p.podClients
+	p.podClients = nil
+	p.podClientMu.Unlock()
+	for _, entry := range clients {
+		entry.client.CloseIdleConnections()
+	}
+	return nil
+}
 
 func (p *Provider) Capabilities(ctx context.Context) (ports.ProviderCapabilities, error) {
 	if p.discovery != nil {
-		resources, err := p.discovery.ServerResourcesForGroupVersion(
-			sandboxv1beta1.GroupVersion.String(),
-		)
-		if err != nil {
-			return ports.ProviderCapabilities{}, fmt.Errorf(
-				"discover Agent Sandbox %s API: %w", sandboxv1beta1.GroupVersion, err,
+		p.apiDiscoveredMu.Lock()
+		discovered := p.apiDiscovered
+		p.apiDiscoveredMu.Unlock()
+		if !discovered {
+			resources, err := p.discovery.ServerResourcesForGroupVersion(
+				sandboxv1beta1.GroupVersion.String(),
 			)
-		}
-		found := false
-		for _, resource := range resources.APIResources {
-			if resource.Name == "sandboxes" && resource.Kind == "Sandbox" && resource.Namespaced {
-				found = true
-				break
+			if err != nil {
+				return ports.ProviderCapabilities{}, fmt.Errorf(
+					"discover Agent Sandbox %s API: %w", sandboxv1beta1.GroupVersion, err,
+				)
 			}
-		}
-		if !found {
-			return ports.ProviderCapabilities{}, fmt.Errorf(
-				"%w: Agent Sandbox %s does not expose a namespaced Sandbox resource",
-				domain.ErrUnsupported, sandboxv1beta1.GroupVersion,
-			)
+			found := false
+			for _, resource := range resources.APIResources {
+				if resource.Name == "sandboxes" && resource.Kind == "Sandbox" && resource.Namespaced {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return ports.ProviderCapabilities{}, fmt.Errorf(
+					"%w: Agent Sandbox %s does not expose a namespaced Sandbox resource",
+					domain.ErrUnsupported, sandboxv1beta1.GroupVersion,
+				)
+			}
+			p.apiDiscoveredMu.Lock()
+			p.apiDiscovered = true
+			p.apiDiscoveredMu.Unlock()
 		}
 	}
 	// New Capsules get the pod transport in-cluster and port-forward
@@ -432,18 +456,38 @@ func (p *Provider) Create(
 	if err := p.verifySandbox(sandbox, request.CapsuleID, image); err != nil {
 		return ports.ProviderResource{}, err
 	}
-	token, err := p.ensureTokenSecret(opctx, sandbox, request.CapsuleID)
-	if err != nil {
-		return ports.ProviderResource{}, err
-	}
 	transport, err := sandboxTransport(sandbox)
 	if err != nil {
 		return ports.ProviderResource{}, err
 	}
+	var (
+		token    string
+		tokenErr error
+		tlsErr   error
+	)
 	if transport == transportPodMTLS {
-		// The Pod cannot start until its TLS projection exists, as with the
-		// token Secret.
-		if _, err := p.ensurePodTLSSecret(opctx, sandbox, request.CapsuleID); err != nil {
+		// Create token and pod TLS Secrets in parallel so the Pod can mount
+		// both projections without serial API round-trips.
+		var secretGroup sync.WaitGroup
+		secretGroup.Add(2)
+		go func() {
+			defer secretGroup.Done()
+			token, tokenErr = p.ensureTokenSecret(opctx, sandbox, request.CapsuleID)
+		}()
+		go func() {
+			defer secretGroup.Done()
+			_, tlsErr = p.ensurePodTLSSecret(opctx, sandbox, request.CapsuleID)
+		}()
+		secretGroup.Wait()
+		if tokenErr != nil {
+			return ports.ProviderResource{}, tokenErr
+		}
+		if tlsErr != nil {
+			return ports.ProviderResource{}, tlsErr
+		}
+	} else {
+		token, err = p.ensureTokenSecret(opctx, sandbox, request.CapsuleID)
+		if err != nil {
 			return ports.ProviderResource{}, err
 		}
 	}
@@ -514,15 +558,21 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 	defer cancel()
 	sandbox, err := p.sandboxes.Get(opctx, id, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		p.invalidatePodClient(id)
 		return ports.ProviderResource{ID: id, State: ports.ProviderDeleted}, nil
 	}
 	if err != nil {
 		return ports.ProviderResource{}, mapKubernetesError("get Sandbox", err)
 	}
 	if _, err := p.verifySandboxIdentity(sandbox, ""); err != nil {
+		p.invalidatePodClient(id)
 		return ports.ProviderResource{}, err
 	}
-	return p.resource(opctx, sandbox)
+	res, err := p.resource(opctx, sandbox)
+	if err != nil || res.State != ports.ProviderReady {
+		p.invalidatePodClient(id)
+	}
+	return res, err
 }
 
 func (p *Provider) Pause(ctx context.Context, id string) (ports.ProviderResource, error) {
@@ -541,6 +591,7 @@ func (p *Provider) setOperatingMode(
 	if !p.validResourceID(id) {
 		return ports.ProviderResource{}, domain.ErrNotFound
 	}
+	p.invalidatePodClient(id)
 	opctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	// Resuming runs the Capsule again, so the node's runtime must still prove
@@ -604,6 +655,7 @@ func (p *Provider) UpgradeImage(
 	if !p.validResourceID(request.ResourceID) {
 		return ports.ProviderResource{}, domain.ErrNotFound
 	}
+	p.invalidatePodClient(request.ResourceID)
 	if strings.TrimSpace(request.ImageReference) == "" || strings.ContainsAny(request.ImageReference, "\x00\r\n") {
 		return ports.ProviderResource{}, fmt.Errorf("%w: image reference is invalid", domain.ErrInvalid)
 	}
@@ -824,6 +876,7 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	if !p.validResourceID(id) {
 		return domain.ErrNotFound
 	}
+	p.invalidatePodClient(id)
 	opctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	sandbox, err := p.sandboxes.Get(opctx, id, metav1.GetOptions{})
@@ -930,6 +983,12 @@ func (p *Provider) sandbox(capsuleID domain.CapsuleID, name, image string) *sand
 								{Name: "token", MountPath: "/var/run/meridian/token", ReadOnly: true},
 								{Name: "tmp", MountPath: "/tmp"},
 								{Name: "session", MountPath: sessionDir},
+							},
+							StartupProbe: &corev1.Probe{
+								ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{
+									"/usr/local/bin/capsuled", "healthcheck",
+								}}},
+								PeriodSeconds: 1, TimeoutSeconds: 2, FailureThreshold: 30,
 							},
 							ReadinessProbe: &corev1.Probe{
 								// capsuled deliberately listens only on Pod loopback. Kubernetes
@@ -1084,8 +1143,11 @@ func (p *Provider) waitForStateHook(
 	target ports.ProviderState,
 	hook func(context.Context, *sandboxv1beta1.Sandbox) error,
 ) (ports.ProviderResource, error) {
-	var result ports.ProviderResource
-	var lastError error
+	var (
+		matchedSandbox *sandboxv1beta1.Sandbox
+		matchedState   ports.ProviderState
+		lastError      error
+	)
 	err := wait.PollUntilContextCancel(ctx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		sandbox, err := p.sandboxes.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
@@ -1103,11 +1165,16 @@ func (p *Provider) waitForStateHook(
 				return false, err
 			}
 		}
-		result, err = p.resource(ctx, sandbox)
+		state, err := sandboxState(sandbox)
 		if err != nil {
 			return false, err
 		}
-		return result.State == target, nil
+		if state == target {
+			matchedSandbox = sandbox
+			matchedState = state
+			return true, nil
+		}
+		return false, nil
 	})
 	if err != nil {
 		if lastError != nil {
@@ -1117,41 +1184,56 @@ func (p *Provider) waitForStateHook(
 		}
 		return ports.ProviderResource{}, fmt.Errorf("wait for Sandbox %s: %w", target, err)
 	}
+	result := ports.ProviderResource{ID: matchedSandbox.Name, State: matchedState}
+	if matchedState == ports.ProviderReady {
+		result.ImageDigest = p.imageIdentity(ctx, matchedSandbox)
+	} else if matchedState != ports.ProviderDeleted {
+		result.ImageDigest = matchedSandbox.Annotations[annotationImage]
+	}
 	return result, nil
 }
 
-func (p *Provider) resource(ctx context.Context, sandbox *sandboxv1beta1.Sandbox) (ports.ProviderResource, error) {
-	result := ports.ProviderResource{
-		ID: sandbox.Name, State: ports.ProviderPreparing, ImageDigest: p.imageIdentity(ctx, sandbox),
-	}
+func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) {
 	if sandbox.Spec.OperatingMode == sandboxv1beta1.SandboxOperatingModeSuspended {
 		condition := conditionFor(sandbox, sandboxv1beta1.SandboxConditionSuspended)
 		if condition != nil && condition.ObservedGeneration >= sandbox.Generation &&
 			condition.Status == metav1.ConditionTrue {
-			result.State = ports.ProviderPaused
+			return ports.ProviderPaused, nil
 		}
-		return result, nil
+		return ports.ProviderPreparing, nil
 	}
 	ready := conditionFor(sandbox, sandboxv1beta1.SandboxConditionReady)
 	if ready == nil || ready.ObservedGeneration < sandbox.Generation ||
 		ready.Status == metav1.ConditionUnknown {
-		return result, nil
+		return ports.ProviderPreparing, nil
 	}
 	if ready.Status == metav1.ConditionTrue {
-		result.State = ports.ProviderReady
-		return result, nil
+		return ports.ProviderReady, nil
 	}
 	switch ready.Reason {
 	case sandboxv1beta1.SandboxReasonDependenciesNotReady,
 		sandboxv1beta1.SandboxReasonSuspended:
-		return result, nil
+		return ports.ProviderPreparing, nil
 	case sandboxv1beta1.SandboxReasonExpired:
-		return ports.ProviderResource{ID: sandbox.Name, State: ports.ProviderDeleted}, nil
+		return ports.ProviderDeleted, nil
 	default:
-		return ports.ProviderResource{}, fmt.Errorf(
-			"Sandbox failed readiness: %s", safeReason(ready.Reason),
-		)
+		return "", fmt.Errorf("Sandbox failed readiness: %s", safeReason(ready.Reason))
 	}
+}
+
+func (p *Provider) resource(ctx context.Context, sandbox *sandboxv1beta1.Sandbox) (ports.ProviderResource, error) {
+	state, err := sandboxState(sandbox)
+	if err != nil {
+		return ports.ProviderResource{}, err
+	}
+	if state == ports.ProviderDeleted {
+		return ports.ProviderResource{ID: sandbox.Name, State: ports.ProviderDeleted}, nil
+	}
+	digest := sandbox.Annotations[annotationImage]
+	if state == ports.ProviderReady {
+		digest = p.imageIdentity(ctx, sandbox)
+	}
+	return ports.ProviderResource{ID: sandbox.Name, State: state, ImageDigest: digest}, nil
 }
 
 // safeReason keeps a condition reason that is a short identifier and

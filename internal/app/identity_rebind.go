@@ -186,6 +186,7 @@ func (i *Identity) CompleteIdentityRebind(ctx context.Context, id domain.UserID,
 	if err != nil {
 		return false, err
 	}
+	i.invalidateUserSessions(id)
 	// Drop outstanding tickets and gateway leases using the same hooks as a
 	// disable. The member's enabled/disabled state itself is preserved.
 	i.mu.Lock()

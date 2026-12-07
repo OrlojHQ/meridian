@@ -32,12 +32,20 @@ func (f *coordFixture) finishedSubagent(t *testing.T, mailbox *capsuleproto.Mail
 		t.Fatal(err)
 	}
 	f.runtime.finishTurn(thread.CurrentRunID, name+"-answer", name+" is done")
-	f.service.CoordinationTick(asSystem(f.ctx))
+	f.endSubagentTurn()
 	link, err = f.service.GetThreadLink(f.ctx, link.ID)
 	if err != nil || link.LastReportStatus != domain.ReportTurnEnded {
 		t.Fatalf("subagent %s report = %#v, %v", name, link, err)
 	}
 	return link
+}
+
+// endSubagentTurn runs the two coordination ticks a subagent's turn takes to
+// become a turn_ended report when it never calls report: the first sends
+// Meridian's nudge, and the second records the turn the nudge started.
+func (f *coordFixture) endSubagentTurn() {
+	f.service.CoordinationTick(asSystem(f.ctx))
+	f.service.CoordinationTick(asSystem(f.ctx))
 }
 
 func (f *coordFixture) leadRollup(t *testing.T, lead domain.CapsuleID) app.ChildRollup {

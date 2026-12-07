@@ -128,7 +128,16 @@ function mockAPI(capsules: Capsule[], projects: Project[] = [project, otherProje
     items: capsuleId === current.id ? [thread, { ...thread, id: "thread-2" }] : [],
   }));
   vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
-  vi.spyOn(api, "board").mockResolvedValue({ truncated: false, items: [] });
+  vi.spyOn(api, "board").mockResolvedValue({
+    truncated: false,
+    items: capsules.map((item) => ({
+      capsule: item,
+      thread: item.id === current.id ? thread : undefined,
+      status: "idle" as const,
+      since: item.updatedAt,
+      surfaced: false,
+    })),
+  });
   vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
   vi.spyOn(api, "moments").mockResolvedValue({ items: [] });
   vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });

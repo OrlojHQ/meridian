@@ -204,4 +204,130 @@ expect_fail "missing attempt" \
   env -u RUN_ATTEMPT MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" \
   "$script" "$work/jobs.json" "$work/annotations.json"
 
+release_name="Build, attest, and draft release"
+
+expect_transient() {
+  local label=$1 attempt=$2 jobs=$3 logs=$4 want=$5 max=${6:-3} ignored=${7:-}
+  local decision
+  printf '%s\n' "$jobs" >"$work/jobs.json"
+  printf '%s\n' "$none" >"$work/annotations.json"
+  printf '%s\n' "$logs" >"$work/logs.json"
+  decision=$(
+    RUN_ATTEMPT="$attempt" \
+      MAX_ATTEMPTS="$max" \
+      MACOS_JOB_NAME="$macos_name" \
+      RETRY_TRANSIENT=1 \
+      IGNORED_FAILURE_JOBS="$ignored" \
+      "$script" "$work/jobs.json" "$work/annotations.json" "$work/logs.json" 2>"$work/err"
+  ) || fail "${label} exited $?"
+  if [[ "$decision" != "$want" ]]; then
+    fail "${label}: expected ${want}, got ${decision}"
+  fi
+  printf 'ok %s\n' "$label"
+}
+
+logs_for() {
+  jq -nc --arg name "$1" --arg text "$2" '{($name): $text}'
+}
+
+registry_eof='Head https://ghcr.io/v2/orlojhq/meridiand/blobs/sha256:abc: EOF'
+goreleaser_fail=$(job "$release_name" failure "hosted" 9 '[{"name":"Build and publish draft release","conclusion":"failure"}]')
+verify_fail=$(job "Verify release source" failure "hosted" 4 '[{"name":"Race test","conclusion":"failure"}]')
+build_fail=$(job "$release_name" failure "hosted" 9 '[{"name":"Build","conclusion":"failure"}]')
+macos_skip_job=$(job "$macos_name" skipped "" null '[]')
+
+expect_transient "registry eof reruns the release job" 1 \
+  "$(combine "$goreleaser_fail" "$linux_ok" "$macos_skip_job")" \
+  "$(logs_for "$release_name" "$registry_eof")" \
+  rerun
+
+expect_transient "compile error is not retried" 1 \
+  "$(combine "$goreleaser_fail" "$linux_ok" "$macos_skip_job")" \
+  "$(logs_for "$release_name" "main.go:10: syntax error: unexpected name")" \
+  skip
+
+expect_transient "a compile step blocks even when the log looks transient" 1 \
+  "$(combine "$build_fail" "$linux_ok" "$macos_skip_job")" \
+  "$(logs_for "$release_name" "$registry_eof")" \
+  skip
+
+expect_transient "a test failure blocks a transient release failure" 1 \
+  "$(combine "$goreleaser_fail" "$verify_fail" "$macos_skip_job")" \
+  "$(jq -nc --arg release "$release_name" --arg eof "$registry_eof" '{($release): $eof, "Verify release source": "curl: (618) stream"}')" \
+  skip
+
+expect_transient "curl 618 on cosign reruns" 1 \
+  "$(combine "$(job "$release_name" failure "hosted" 9 '[{"name":"Install pinned Cosign","conclusion":"failure"}]')" "$linux_ok" "$macos_skip_job")" \
+  "$(logs_for "$release_name" "curl: (618) HTTP/2 stream 0 was not closed cleanly")" \
+  rerun
+
+expect_transient "transient retry stops at the cap" 3 \
+  "$(combine "$goreleaser_fail" "$linux_ok" "$macos_skip_job")" \
+  "$(logs_for "$release_name" "$registry_eof")" \
+  cap
+
+expect_transient "transient mode still reruns an unacquired macOS job" 1 \
+  "$(around "$unacquired")" \
+  "$(logs_for "$macos_name" "The job was not acquired by Runner of type hosted even after multiple attempts")" \
+  rerun
+
+printf '%s\n' "$(around "$unacquired")" >"$work/jobs.json"
+printf '%s\n' "$acquired" >"$work/annotations.json"
+printf '%s\n' '{}' >"$work/logs.json"
+decision=$(
+  RUN_ATTEMPT=1 MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" RETRY_TRANSIENT=1 \
+    "$script" "$work/jobs.json" "$work/annotations.json" "$work/logs.json" 2>"$work/err"
+) || fail "transient unacquired with annotations exited $?"
+if [[ "$decision" != "rerun" ]]; then
+  fail "transient unacquired with annotations: expected rerun, got ${decision}"
+fi
+printf 'ok transient mode reads the macOS annotation\n'
+
+concurrency='[{"message":"Canceling since a higher priority waiting request exists"},{"message":"The job was not acquired by Runner of type hosted"}]'
+printf '%s\n' "$(around "$unacquired")" >"$work/jobs.json"
+printf '%s\n' "$concurrency" >"$work/annotations.json"
+printf '%s\n' '{}' >"$work/logs.json"
+decision=$(
+  RUN_ATTEMPT=1 MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" RETRY_TRANSIENT=1 \
+    "$script" "$work/jobs.json" "$work/annotations.json" "$work/logs.json" 2>"$work/err"
+) || fail "concurrency cancel exited $?"
+if [[ "$decision" != "skip" ]]; then
+  fail "concurrency cancel: expected skip, got ${decision}"
+fi
+printf 'ok a superseded run is not retried\n'
+
+expect_transient "without a transient log, a started failure is not retried" 1 \
+  "$(around "$ran")" \
+  "$(logs_for "$macos_name" "Build failed: image was not acquired from the cache")" \
+  skip
+
+mirror=$(job "Mirror macOS status" failure "hosted" 2 '[{"name":"Report macOS desktop build","conclusion":"failure"}]')
+printf '%s\n' "$(combine "$unacquired" "$mirror" "$linux_ok" "$verify_ok")" >"$work/jobs.json"
+printf '%s\n' "$acquired" >"$work/annotations.json"
+decision=$(
+  RUN_ATTEMPT=1 MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" \
+    IGNORED_FAILURE_JOBS="Mirror macOS status" \
+    "$script" "$work/jobs.json" "$work/annotations.json" 2>"$work/err"
+) || fail "ignored status job exited $?"
+if [[ "$decision" != "rerun" ]]; then
+  fail "ignored status job: expected rerun, got ${decision}"
+fi
+printf 'ok an ignored status failure does not block the macOS retry\n'
+
+decision=$(
+  RUN_ATTEMPT=1 MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" \
+    "$script" "$work/jobs.json" "$work/annotations.json" 2>"$work/err"
+) || fail "unignored status job exited $?"
+if [[ "$decision" != "skip" ]]; then
+  fail "unignored status job: expected skip, got ${decision}"
+fi
+printf 'ok a status failure blocks the retry until it is ignored\n'
+
+printf '%s\n' "$(around "$unacquired")" >"$work/jobs.json"
+printf '%s\n' "$acquired" >"$work/annotations.json"
+printf '[]\n' >"$work/logs.json"
+expect_fail "logs are not an object" \
+  env RUN_ATTEMPT=1 MAX_ATTEMPTS=3 MACOS_JOB_NAME="$macos_name" RETRY_TRANSIENT=1 \
+  "$script" "$work/jobs.json" "$work/annotations.json" "$work/logs.json"
+
 printf 'ok\n'

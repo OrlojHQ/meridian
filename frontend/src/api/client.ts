@@ -10,13 +10,14 @@ import {
   listProviderConnections, createProviderConnection, updateProviderConnection, deleteProviderConnection, listEndpointModels, getProjectProviderConnection, grantProjectProviderConnection,
   startChatGptSignIn, getChatGptSignIn, completeChatGptSignIn,
   startGrokSignIn, getGrokSignIn, cancelGrokSignIn,
+  startCursorSignIn, getCursorSignIn, cancelCursorSignIn,
   startAntigravitySignIn, getAntigravitySignIn, cancelAntigravitySignIn, sendAntigravitySignInCode,
   getHarnessSetupContents, listHarnessSetups, mutateHarnessSetup, listHarnessSetupRevisions, previewHarnessSetup, importHarnessSetup,
   getProfile, updateProfile, getCapsuleProfileDiagnostic, updateCapsuleProfile,
   getGitHubConnection, checkGitHubConnection, getHostGitHubLogin, useHostGitHubLogin,
   connectGitHubToken, beginGitHubDevice, pollGitHubDevice, cancelGitHubDevice,
   disconnectGitHub, searchGitHubRepos,
-  getGitHubApp, beginGitHubAppSetup, deleteGitHubApp, syncGitHubAppInstallations, getGitHubAppAccess,
+  listGitHubApps, beginGitHubAppSetup, deleteGitHubApp, syncGitHubAppInstallations, getGitHubAppAccess,
   archiveThread,
   pinThread,
   unpinThread,
@@ -129,7 +130,7 @@ import type {
 import type { HarnessSetupUpload, HarnessSetupPreview, ImportHarnessSetupRequest, EnvironmentMutation, ProjectEnvironment,
   ProjectHarnessSetup,
   ClaudeLogin, ClaudeLoginRequest, ClaudeLoginStatus,
-  ProviderConnection, ProviderConnectionPage, ProviderConnectionRequestWritable, ProjectProviderConnection, ChatGptSignIn, GrokSignIn, AntigravitySignIn,
+  ProviderConnection, ProviderConnectionPage, ProviderConnectionRequestWritable, ProjectProviderConnection, ChatGptSignIn, GrokSignIn, CursorSignIn, AntigravitySignIn,
   HarnessSetup, HarnessSetupPage, HarnessSetupRevisionPage, MutateHarnessSetupRequest,
   AttachTicket,
   BoardPage,
@@ -174,7 +175,7 @@ import type { HarnessSetupUpload, HarnessSetupPreview, ImportHarnessSetupRequest
   WorkspaceFile,
   WorkspaceFilePage,
 } from "./generated/types.gen";
-import type { GitHubApp, GitHubAppAccess, GitHubAppSetup } from "./generated/types.gen";
+import type { GitHubAppAccess, GitHubApps, GitHubAppSetup } from "./generated/types.gen";
 import type {
   ApproveNoteProposalRequest, DeleteNoteRequest, NoteContent, NoteHistory, NoteList,
   NoteProposalList, NoteProposalReview, NoteProposalSummary, NotesDelivery, NotesDeliverySetting,
@@ -238,7 +239,15 @@ async function call<T>(
   operation: Promise<{ data: T; response: Response }>,
 ): Promise<T> {
   try {
-    return (await operation).data;
+    const result = await operation;
+    if (result.response?.status !== 204 && typeof result.data === "string") {
+      throw new MeridianAPIError(
+        "Unexpected response from Meridian",
+        "invalid_response",
+        result.response?.status,
+      );
+    }
+    return result.data;
   } catch (error) {
     throw normalizeAPIError(error);
   }
@@ -247,8 +256,13 @@ async function call<T>(
 const generatedOptions = (signal?: AbortSignal) =>
   ({ signal, throwOnError: true as const });
 
+const idempotencyKey = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 const idempotencyHeaders = () => ({
-  "Idempotency-Key": crypto.randomUUID(),
+  "Idempotency-Key": idempotencyKey(),
 });
 
 export type SendMessageOptions = {
@@ -272,6 +286,9 @@ export const api = {
  startGrokSignIn:(connectionId?:string)=>call<GrokSignIn>(startGrokSignIn({...generatedOptions(),body:{...(connectionId?{connectionId}:{}),surface:"ui"}})),
  grokSignIn:(signInId:string,signal?:AbortSignal)=>call<GrokSignIn>(getGrokSignIn({...generatedOptions(signal),path:{signInId}})),
  cancelGrokSignIn:(signInId:string)=>call<void>(cancelGrokSignIn({...generatedOptions(),path:{signInId}})),
+ startCursorSignIn:(connectionId?:string)=>call<CursorSignIn>(startCursorSignIn({...generatedOptions(),body:connectionId?{connectionId}:{}})),
+ cursorSignIn:(signInId:string,signal?:AbortSignal)=>call<CursorSignIn>(getCursorSignIn({...generatedOptions(signal),path:{signInId}})),
+ cancelCursorSignIn:(signInId:string)=>call<void>(cancelCursorSignIn({...generatedOptions(),path:{signInId}})),
  startAntigravitySignIn:(connectionId?:string)=>call<AntigravitySignIn>(startAntigravitySignIn({...generatedOptions(),body:connectionId?{connectionId}:{}})),
  antigravitySignIn:(signInId:string,signal?:AbortSignal)=>call<AntigravitySignIn>(getAntigravitySignIn({...generatedOptions(signal),path:{signInId}})),
  cancelAntigravitySignIn:(signInId:string)=>call<void>(cancelAntigravitySignIn({...generatedOptions(),path:{signInId}})),
@@ -315,12 +332,13 @@ export const api = {
     })),
   searchGitHubRepos: (q: string, signal?: AbortSignal) =>
     call<GitHubRepoPage>(searchGitHubRepos({ ...generatedOptions(signal), query: { q } })),
-  githubApp: (signal?: AbortSignal) => call<GitHubApp>(getGitHubApp(generatedOptions(signal))),
+  githubApps: (signal?: AbortSignal) => call<GitHubApps>(listGitHubApps(generatedOptions(signal))),
   beginGitHubAppSetup: (organization: string) =>
     call<GitHubAppSetup>(beginGitHubAppSetup({ ...generatedOptions(), body: { organization } })),
-  deleteGitHubApp: (expectedResourceVersion: number) =>
-    call<void>(deleteGitHubApp({ ...generatedOptions(), body: { expectedResourceVersion } })),
-  syncGitHubAppInstallations: () => call<GitHubApp>(syncGitHubAppInstallations(generatedOptions())),
+  deleteGitHubApp: (appId: string, expectedResourceVersion: number) =>
+    call<void>(deleteGitHubApp({ ...generatedOptions(), path: { appId }, body: { expectedResourceVersion } })),
+  syncGitHubAppInstallations: (appId: string) =>
+    call<GitHubApps>(syncGitHubAppInstallations({ ...generatedOptions(), path: { appId } })),
   githubAppAccess: (projectId: string, signal?: AbortSignal) =>
     call<GitHubAppAccess>(getGitHubAppAccess({ ...generatedOptions(signal), query: { projectId } })),
   baseUrl,
@@ -633,6 +651,21 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<ThreadBlockPage> => {
     const maxBlocks = 400;
+    if (initialAfter === 0) {
+      // Single-RTT tail load: fetch the newest bounded window directly from the
+      // server instead of walking forward from cursor 0 in 100-block pages.
+      const page = await call<ThreadBlockPage>(
+        listThreadBlocks({
+          ...generatedOptions(signal),
+          path: { threadId },
+          query: { tail: true, limit: maxBlocks },
+        }),
+      );
+      return {
+        ...page,
+        items: Array.isArray(page.items) ? page.items : [],
+      };
+    }
     const maxPages = 100;
     let after = initialAfter;
     let items: ThreadBlockPage["items"] = [];
@@ -645,7 +678,8 @@ export const api = {
           query: { after, limit: 100 },
         }),
       );
-      items = [...items, ...page.items].slice(-maxBlocks);
+      const pageItems = Array.isArray(page.items) ? page.items : [];
+      items = [...items, ...pageItems].slice(-maxBlocks);
       gap ??= page.gap;
       if (!page.more) {
         return { items, nextCursor: page.nextCursor, more: false, gap };

@@ -68,20 +68,37 @@ const streamProblems: Partial<Record<ThreadStreamStatus, { label: string; title:
   },
 };
 
+// The latest of these reports describes the live session, not a point in the
+// conversation: the composer's model and effort picker and its slash commands
+// come from them. A harness sends each again only when it changes, so the
+// bound keeps the latest of each, as the daemon's tail replay does.
+const SESSION_STATE_EVENTS = new Set(["models", "commands"]);
+
 export function mergeThreadBlocks(
   current: ThreadBlock[],
   incoming: ThreadBlock[],
 ): ThreadBlock[] {
   const byId = new Map(current.map((block) => [block.id, block]));
   incoming.forEach((block) => byId.set(block.id, block));
-  return [...byId.values()]
-    .sort(
-      (left, right) =>
-        left.messageSequence - right.messageSequence ||
-        left.sequence - right.sequence ||
-        left.id.localeCompare(right.id),
-    )
-    .slice(-MAX_BLOCKS);
+  const sorted = [...byId.values()].sort(
+    (left, right) =>
+      left.messageSequence - right.messageSequence ||
+      left.sequence - right.sequence ||
+      left.id.localeCompare(right.id),
+  );
+  if (sorted.length <= MAX_BLOCKS) return sorted;
+  const kept = sorted.slice(-MAX_BLOCKS);
+  const latest = new Map<string, ThreadBlock>();
+  for (const block of sorted) {
+    const type = block.event?.type;
+    if (type && SESSION_STATE_EVENTS.has(type)) latest.set(type, block);
+  }
+  const keptIds = new Set(kept.map((block) => block.id));
+  const pinned = sorted.filter(
+    (block) =>
+      !keptIds.has(block.id) && block.event && latest.get(block.event.type) === block,
+  );
+  return pinned.length === 0 ? kept : [...pinned, ...kept];
 }
 
 function threadStatus(thread: Thread): Pick<CapsuleSession, "group" | "label"> {
@@ -454,27 +471,55 @@ export function ThreadDetail({
 
   const capsuleId = threadQuery.data?.capsuleId;
   const refreshSummaries = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: ["threads", capsuleId] }),
-    [capsuleId, queryClient],
+    () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["thread", threadId] }),
+        queryClient.invalidateQueries({ queryKey: ["threads", capsuleId] }),
+      ]),
+    [capsuleId, queryClient, threadId],
   );
-  const refresh = useCallback(async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["thread", threadId] }),
-      queryClient.invalidateQueries({ queryKey: ["thread-blocks", threadId] }),
-      ...(capsuleId
-        ? [
-            queryClient.invalidateQueries({ queryKey: ["capsule", capsuleId] }),
-            queryClient.invalidateQueries({ queryKey: ["capsules"] }),
-          ]
-        : []),
-      refreshSummaries(),
-    ]);
-  }, [capsuleId, queryClient, refreshSummaries, threadId]);
+  const refreshSummariesRef = useRef(refreshSummaries);
+  refreshSummariesRef.current = refreshSummaries;
+  const activeThreadIdRef = useRef(threadId);
+  activeThreadIdRef.current = threadId;
+  const latestCursorRef = useRef(0);
+  // Targeted metadata refresh: never invalidates ["thread-blocks", threadId]
+  // (which would abort and reopen the live SSE stream) or wide ["capsules"].
+  const refreshMetadata = useCallback(
+    async (updatedThread?: Thread) => {
+      const targetThreadId = updatedThread?.id ?? threadId;
+      const targetCapsuleId = updatedThread?.capsuleId ?? capsuleId;
+      if (updatedThread) {
+        queryClient.setQueryData(queries.thread(updatedThread.id).queryKey, updatedThread);
+      }
+      await Promise.all([
+        ...(updatedThread
+          ? []
+          : [queryClient.invalidateQueries({ queryKey: ["thread", targetThreadId] })]),
+        ...(targetCapsuleId
+          ? [
+              queryClient.invalidateQueries({ queryKey: ["capsule", targetCapsuleId] }),
+              queryClient.invalidateQueries({ queryKey: ["board"] }),
+            ]
+          : []),
+        queryClient.invalidateQueries({ queryKey: ["threads", targetCapsuleId] }),
+      ]);
+    },
+    [capsuleId, queryClient, threadId],
+  );
 
+  // Seed transcript blocks only when the Thread or its initial replay changes,
+  // never when followAllowed/sessionLive toggles (e.g. archiving or pausing
+  // should keep already-streamed blocks visible).
   useEffect(() => {
     if (!replay.data) return;
     setBlocks(mergeThreadBlocks([], replay.data.items));
+    latestCursorRef.current = replay.data.nextCursor;
     setGap(undefined);
+  }, [replay.data, threadId]);
+
+  useEffect(() => {
+    if (!replay.data) return;
     if (!followAllowed) {
       setStatus("connecting");
       return;
@@ -487,16 +532,36 @@ export function ThreadDetail({
           : current,
       undefined,
     );
+    let pending: ThreadBlock[] = [];
+    let rafId: number | undefined;
+    const flushPending = () => {
+      rafId = undefined;
+      if (pending.length === 0) return;
+      const batch = pending;
+      pending = [];
+      setBlocks((current) => mergeThreadBlocks(current, batch));
+    };
+    const enqueueBlock = (block: ThreadBlock) => {
+      latestCursorRef.current = Math.max(latestCursorRef.current, block.messageSequence);
+      pending.push(block);
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        flushPending();
+        return;
+      }
+      if (rafId === undefined) {
+        rafId = window.requestAnimationFrame(flushPending);
+      }
+    };
     void followThreadBlocks(
       threadId,
-      replay.data.nextCursor,
+      latestCursorRef.current,
       controller.signal,
       (block) => {
-        setBlocks((current) => mergeThreadBlocks(current, [block]));
+        enqueueBlock(block);
         const event = block.event;
         if (event?.type === "status" || event?.type === "end") {
           const next = event.type === "status" && isBusyAdapterStatus(event.status);
-          if (busy !== undefined && next !== busy) void refreshSummaries();
+          if (event.type === "end" || next !== busy) void refreshSummariesRef.current();
           busy = next;
         }
         // Streamed blocks stay in component state. Writing them into the
@@ -507,8 +572,19 @@ export function ThreadDetail({
       (expected, received) => setGap({ expected, received }),
       () => endedRef.current,
     );
-    return () => controller.abort();
-  }, [followAllowed, refreshSummaries, replay.data, threadId, sessionLive]);
+    return () => {
+      controller.abort();
+      if (rafId !== undefined && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (activeThreadIdRef.current === threadId) {
+        flushPending();
+      } else {
+        pending = [];
+      }
+    };
+  }, [followAllowed, replay.data, threadId, sessionLive]);
 
   const session = useMutation({
     mutationFn: (action: "start" | "resume" | "cancel") => {
@@ -519,9 +595,9 @@ export function ThreadDetail({
         threadQuery.data.resourceVersion,
       );
     },
-    onSuccess: refresh,
+    onSuccess: (result) => refreshMetadata(result.thread),
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refresh();
+      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
     },
   });
   const capsuleThreads = useQuery(queries.threads(threadQuery.data?.capsuleId ?? ""));
@@ -533,9 +609,12 @@ export function ThreadDetail({
       if (!home.data) throw new Error("Capsule is not loaded");
       return api.lifecycle("resume", home.data.id, home.data.resourceVersion);
     },
-    onSuccess: refresh,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queries.capsule(updated.id).queryKey, updated);
+      return refreshMetadata();
+    },
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refresh();
+      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
     },
   });
   const fresh = useMutation({
@@ -544,17 +623,22 @@ export function ThreadDetail({
       return startFresh(threadQuery.data);
     },
     onSuccess: async (next) => {
-      await queryClient.invalidateQueries({ queryKey: ["threads", next.capsuleId] });
+      queryClient.setQueryData(queries.thread(next.id).queryKey, next);
+      void queryClient.invalidateQueries({ queryKey: ["threads", next.capsuleId] });
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
       navigate(sessionPath(next.capsuleId, next.id));
     },
-    onError: refresh,
+    onError: () => refreshMetadata(),
   });
   const archive = useMutation({
     mutationFn: () =>
       api.archiveThread(threadId, threadQuery.data?.resourceVersion ?? 0),
-    onSuccess: refresh,
+    onSuccess: async (updated) => {
+      await refreshMetadata(updated);
+      void queryClient.invalidateQueries({ queryKey: ["thread-blocks", updated.id] });
+    },
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refresh();
+      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
     },
   });
   // A pin only moves the Capsule up in the sidebar (ADR 0059).
@@ -563,13 +647,33 @@ export function ThreadDetail({
       if (!threadQuery.data) throw new Error("Thread is not loaded");
       return setThreadPinned(threadQuery.data, !threadQuery.data.pinnedAt);
     },
-    onSettled: refresh,
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: ["thread", threadId] });
+      const previous = queryClient.getQueryData<Thread>(queries.thread(threadId).queryKey);
+      if (previous) {
+        const optimistic: Thread = {
+          ...previous,
+          pinnedAt: previous.pinnedAt ? undefined : new Date().toISOString(),
+        };
+        queryClient.setQueryData(queries.thread(threadId).queryKey, optimistic);
+      }
+      return { previous };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queries.thread(threadId).queryKey, context.previous);
+      }
+    },
+    onSuccess: (updated) => refreshMetadata(updated),
   });
   const deletion = useMutation({
     mutationFn: () =>
       api.deleteThread(threadId, threadQuery.data?.resourceVersion ?? 0),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["threads"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["threads"] }),
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
+      ]);
       navigate(
         embedded
           ? `/ui/capsules/${encodeURIComponent(threadQuery.data?.capsuleId ?? "")}`
@@ -577,7 +681,7 @@ export function ThreadDetail({
       );
     },
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refresh();
+      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
     },
   });
 
@@ -912,11 +1016,13 @@ export function ThreadDetail({
         </section>
       )}
       {makingLead && (
-        <MakeLeadDialog thread={thread} onClose={() => setMakingLead(false)} onDone={refresh} />
+        <MakeLeadDialog thread={thread} onClose={() => setMakingLead(false)} onDone={refreshMetadata} />
       )}
       <ThreadSubagents thread={thread} />
       <ThreadConversation
+        key={thread.id}
         thread={thread}
+        projectId={home.data?.projectId ?? owner.data?.projectId}
         blocks={blocks}
         raw={rawEvents}
         canCompose={canCompose}
@@ -927,7 +1033,7 @@ export function ThreadDetail({
         stopPending={session.isPending}
         onStop={activeSession ? () => session.mutate("cancel") : undefined}
         onNewSession={newSession}
-        onRefresh={refresh}
+        onRefresh={refreshMetadata}
         earlier={
           <EarlierSessions
             thread={thread}

@@ -122,9 +122,13 @@ reviewer subagent for large diffs; keep running notes in
 `$HOME/.meridian/notes/`; and attach the notes a subagent needs to a spawn
 with `contextFiles` (`--context-file`) instead of retyping them. It also
 says to ask for a subagent's result in its report, not in its final
-response. The subagent brief says to finish with `report` and, since the
-report is its answer, to end with one short line at most instead of
-repeating it. The brief is trusted adapter text, never repository
+response, and to keep the default harness unless the operator asks for
+another or the task needs that harness's own tooling. The subagent brief
+says that ending a turn stops it until the lead writes, so it keeps working,
+runs long commands in the foreground, and finishes with `report`; since the
+report is its answer, it ends with one short line at most instead of
+repeating it. A subagent whose turn ends without a report gets one fixed
+nudge from meridiand per prompt before the turn is reported (ADR 0029). The brief is trusted adapter text, never repository
 content, and grants nothing; the mailbox still enforces the grant.
 
 The browser shows a subagent's report in its own thread by reading the
@@ -321,9 +325,24 @@ tools via `use_tool` with structured `toolCall._meta["x.ai/tool"].name ==
 `--mcp-server` server and relays all other permission prompts (ADR 0063,
 ADR 0072).
 
-`grok` supports four provider connection types through the provider gateway,
+`grok` supports five provider connection types through the provider gateway,
 keeping upstream API keys and OAuth2 refresh tokens off the Capsule:
 
+- `cursor` (Sign in with Cursor or Cursor API key against `https://api2.cursor.sh`,
+  ADR 0073): keeps standalone Cursor subscriptions (including legacy Cursor Pro
+  and Ultra plans) separate from xAI/Grok accounts without triggering account
+  unification. `meridiand` runs PKCE browser polling against
+  `https://cursor.com/loginDeepControl` + `POST https://api2.cursor.sh/auth/poll`
+  (or exchanges a Cursor dashboard API key via `POST /auth/exchange_user_api_key`),
+  seals and single-flight refreshes the credential, handles
+  `POST /auth/exchange_user_api_key` locally to issue lease-only JWTs, and
+  forwards only allowlisted inference, agent, repository, and read-only
+  `GetMe`/`GetTeams` ConnectRPC calls to `https://api2.cursor.sh`. `capsuled`
+  sets `GROK_AGENT_HOST_BACKEND=1`, `CURSOR_API_KEY` to the revocable gateway
+  lease, and `CURSOR_API_ENDPOINT` / `CURSOR_BACKEND_URL` / `CURSOR_API_BASE_URL`
+  to `<gateway URL>`, removes any stale `.grok/auth.json`, and disables
+  `auto_update` and `remote_fetch`. Sign in from **Settings → Provider
+  connections** or with `meridian harness connect cursor`;
 - `grok` (Sign in with Grok, RFC 8628 device-code OAuth2 against
   `https://auth.x.ai`, ADR 0072): `meridiand` keeps the rotating single-use
   refresh token encrypted in the connection envelope, serializes refreshes per
@@ -573,8 +592,10 @@ prompts.
 These drivers end every turn with exactly one `status: idle` carrying resume
 state. When the turn produced final text, an `assistant_message` precedes it;
 Claude Code text that appears only in its `result` record is emitted as one.
-A failed turn emits `error` before `idle`. Cancel interrupts the running turn
-and ends the session.
+A failed turn emits `error` before `idle` so the session stays alive for
+follow-up turns; for ACP, when a JSON-RPC error carries a generic protocol
+message such as `Invalid params`, the `error` summary uses the scrubbed detail
+from `error.data`. Cancel interrupts the running turn and ends the session.
 
 Example profiles for custom images:
 

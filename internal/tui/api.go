@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -154,31 +155,92 @@ func NewAPI(server string, security client.SecuritySource) (API, error) {
 }
 
 func (a *generatedAPI) Snapshot(ctx context.Context) (Snapshot, error) {
-	projects, err := a.projects(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	result := Snapshot{Projects: projects, LoadedAt: time.Now()}
-	if capabilities, err := a.client.GetCapabilities(ctx); err == nil {
-		if body, ok := capabilities.(*client.Capabilities); ok {
-			result.HarnessImages = body.HarnessImages
+	var (
+		projects      []client.Project
+		projectsErr   error
+		harnessImages []client.HarnessImage
+		initWG        sync.WaitGroup
+	)
+	initWG.Add(2)
+	go func() {
+		defer initWG.Done()
+		projects, projectsErr = a.projects(ctx)
+	}()
+	go func() {
+		defer initWG.Done()
+		if capabilities, err := a.client.GetCapabilities(ctx); err == nil {
+			if body, ok := capabilities.(*client.Capabilities); ok {
+				harnessImages = body.HarnessImages
+			}
 		}
+	}()
+	initWG.Wait()
+	if projectsErr != nil {
+		return Snapshot{}, projectsErr
 	}
+	result := Snapshot{
+		Projects:      projects,
+		HarnessImages: harnessImages,
+		LoadedAt:      time.Now(),
+	}
+	type capsuleWork struct {
+		project client.Project
+		capsule client.Capsule
+	}
+	var work []capsuleWork
 	for _, project := range projects {
 		capsules, err := a.capsules(ctx, project)
 		if err != nil {
 			return Snapshot{}, err
 		}
 		for index := range capsules {
-			detail, err := a.detail(ctx, project, capsules[index])
-			if err != nil {
-				return Snapshot{}, fmt.Errorf(
-					"load Capsule %q: %w", safeInline(capsules[index].Name), err,
-				)
-			}
-			result.Capsules = append(result.Capsules, detail)
+			work = append(work, capsuleWork{project: project, capsule: capsules[index]})
 		}
 	}
+	if len(work) == 0 {
+		return result, nil
+	}
+	details := make([]CapsuleDetail, len(work))
+	snapCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	const maxConcurrentCapsules = 6
+	sem := make(chan struct{}, maxConcurrentCapsules)
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	for idx, item := range work {
+		if snapCtx.Err() != nil {
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int, target capsuleWork) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if snapCtx.Err() != nil {
+				return
+			}
+			detail, err := a.detail(snapCtx, target.project, target.capsule)
+			if err != nil {
+				errOnce.Do(func() {
+					firstErr = fmt.Errorf("load Capsule %q: %w", safeInline(target.capsule.Name), err)
+					cancel()
+				})
+				return
+			}
+			details[i] = detail
+		}(idx, item)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return Snapshot{}, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	result.Capsules = details
 	return result, nil
 }
 
@@ -273,9 +335,8 @@ func (a *generatedAPI) detail(
 		return detail, responseError(timelineResponse)
 	}
 	detail.Timeline = timeline
-	// Deleted Capsules no longer have a provider resource to query. Their
-	// persisted history remains available, but runtime profile discovery does not.
-	if capsule.State != client.CapsuleStateDeleted {
+	// Only Ready Capsules have a live runtime resource to discover harness profiles from.
+	if capsule.State == client.CapsuleStateReady {
 		profileResponse, err := a.client.ListHarnessProfiles(
 			ctx, client.ListHarnessProfilesParams{CapsuleId: capsule.ID},
 		)
@@ -338,60 +399,42 @@ func (a *generatedAPI) threads(ctx context.Context, capsuleID string) ([]ThreadD
 }
 
 func (a *generatedAPI) loadThreadBlocks(ctx context.Context, detail *ThreadDetail) {
-	const (
-		pageSize      = 100
-		maxTranscript = 400
-		maxPages      = 100
-	)
-	var after int64
-	for pageNumber := 0; pageNumber < maxPages; pageNumber++ {
-		response, err := a.client.ListThreadBlocks(ctx, client.ListThreadBlocksParams{
-			ThreadId: detail.Thread.ID,
-			After:    client.NewOptInt64(after),
-			Limit:    client.NewOptInt(pageSize),
-		})
-		if err != nil {
-			detail.TranscriptCode = "transport"
-			detail.TranscriptError = transportError(err).Error()
-			return
-		}
-		switch value := response.(type) {
-		case *client.ThreadBlockPage:
-			detail.Blocks = append(detail.Blocks, value.Items...)
-			if len(detail.Blocks) > maxTranscript {
-				detail.Blocks = detail.Blocks[len(detail.Blocks)-maxTranscript:]
-				detail.Truncated = true
-			}
-			detail.Cursor = value.NextCursor
-			detail.More = value.More
-			if gap, ok := value.Gap.Get(); ok {
-				detail.Gap = &gap
-			}
-			if !value.More {
-				return
-			}
-			if value.NextCursor <= after {
-				detail.TranscriptCode = "cursor"
-				detail.TranscriptError = "Thread block cursor did not advance"
-				return
-			}
-			after = value.NextCursor
-		case *client.ListThreadBlocksLocked:
-			detail.TranscriptCode = "transcript_locked"
-			detail.TranscriptError = "Transcript key is missing or does not match"
-			return
-		case *client.ListThreadBlocksConflict:
-			detail.TranscriptCode = "transcript_corrupt"
-			detail.TranscriptError = "Encrypted transcript is corrupt"
-			return
-		default:
-			detail.TranscriptCode = "read_error"
-			detail.TranscriptError = responseError(response).Error()
-			return
-		}
+	const maxTranscript = 400
+	response, err := a.client.ListThreadBlocks(ctx, client.ListThreadBlocksParams{
+		ThreadId: detail.Thread.ID,
+		Tail:     client.NewOptBool(true),
+		Limit:    client.NewOptInt(maxTranscript),
+	})
+	if err != nil {
+		detail.TranscriptCode = "transport"
+		detail.TranscriptError = transportError(err).Error()
+		return
 	}
-	detail.More = true
-	detail.Truncated = true
+	switch value := response.(type) {
+	case *client.ThreadBlockPage:
+		detail.Blocks = value.Items
+		if len(detail.Blocks) > maxTranscript {
+			detail.Blocks = detail.Blocks[len(detail.Blocks)-maxTranscript:]
+			detail.Truncated = true
+		}
+		detail.Cursor = value.NextCursor
+		detail.More = value.More
+		if value.More {
+			detail.Truncated = true
+		}
+		if gap, ok := value.Gap.Get(); ok {
+			detail.Gap = &gap
+		}
+	case *client.ListThreadBlocksLocked:
+		detail.TranscriptCode = "transcript_locked"
+		detail.TranscriptError = "Transcript key is missing or does not match"
+	case *client.ListThreadBlocksConflict:
+		detail.TranscriptCode = "transcript_corrupt"
+		detail.TranscriptError = "Encrypted transcript is corrupt"
+	default:
+		detail.TranscriptCode = "read_error"
+		detail.TranscriptError = responseError(response).Error()
+	}
 }
 
 func (a *generatedAPI) runs(ctx context.Context, capsuleID string) ([]client.Run, error) {

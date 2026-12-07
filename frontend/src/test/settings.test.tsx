@@ -164,13 +164,7 @@ describe("settings window", () => {
     mockShell();
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
     vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
-    vi.spyOn(api, "githubApp").mockResolvedValue({
-      configured: false,
-      canManage: true,
-      webhook: false,
-      installations: [],
-      resourceVersion: 0,
-    });
+    vi.spyOn(api, "githubApps").mockResolvedValue({ canManage: true, limit: 10, apps: [] });
     const update = vi.spyOn(api, "updateProfile").mockResolvedValue({ ...profile, capsuleGitHubAccess: false, resourceVersion: 2 });
     const user = userEvent.setup();
     renderShell("/ui/?settings=account");
@@ -369,13 +363,7 @@ describe("settings window", () => {
     mockShell();
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
     vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
-    vi.spyOn(api, "githubApp").mockResolvedValue({
-      configured: false,
-      canManage: true,
-      webhook: false,
-      installations: [],
-      resourceVersion: 0,
-    });
+    vi.spyOn(api, "githubApps").mockResolvedValue({ canManage: true, limit: 10, apps: [] });
     const openImport = vi.fn().mockResolvedValue(true);
     window.__MERIDIAN_DESKTOP__ = { notify: () => undefined, setAttention: () => undefined, openImport };
     const user = userEvent.setup();
@@ -390,13 +378,7 @@ describe("settings window", () => {
     mockShell();
     vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: false });
     vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "not_found" });
-    vi.spyOn(api, "githubApp").mockResolvedValue({
-      configured: false,
-      canManage: true,
-      webhook: false,
-      installations: [],
-      resourceVersion: 0,
-    });
+    vi.spyOn(api, "githubApps").mockResolvedValue({ canManage: true, limit: 10, apps: [] });
     renderShell("/ui/?settings=account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(await within(dialog).findByRole("button", { name: "Save identity" })).toBeInTheDocument();

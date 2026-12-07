@@ -75,3 +75,20 @@ preparation prepare fresh and do not reuse the old insufficiently keyed cache.
 
 Workspace artifacts do not capture installed system packages or private homes.
 This change does not imply whole-machine snapshots or a microVM backend.
+
+### Pre-clone revision resolution addendum
+
+When a Project already has at least one unexpired preparation-v2 setup cache
+entry and reuse is enabled, staged preparation may start the Capsule without
+cloning and call `POST /v1/preparation/resolve` on `capsuled`. The supervisor
+runs `git ls-remote -- <repositoryUrl> HEAD` inside the Capsule using the same
+ephemeral `/run/meridian-session` `GIT_ASKPASS` helper (wiping credentials
+immediately) and returns `{sourceRevision, platform}`. Meridian computes the
+exact v2 `CacheKey` from `{sourceRevision, platform, imageDigest, setup}`: on a
+cache hit it restores the verified workspace archive directly without running
+`git clone`; on a cache miss, a missing/empty remote `HEAD`, or an older
+Capsule image that does not expose `/v1/preparation/resolve` (`404`), it falls
+back transparently to cloning inside the Capsule via `POST /v1/prepare`,
+inspecting `HEAD`, running `FinishPreparation`, and publishing a fresh setup
+cache entry. Projects with no unexpired cache entries skip `ls-remote` and
+clone directly.

@@ -497,13 +497,20 @@ func (r *scopedReader) GetGitHubConnection(ctx context.Context, owner domain.Use
 	return r.inner.GetGitHubConnection(ctx, owner)
 }
 
-// GetGitHubApp is station-wide. A signed-in user and the system may read it.
-// Break-glass sees nothing: the row holds a sealed key.
-func (r *scopedReader) GetGitHubApp(ctx context.Context) (domain.GitHubApp, error) {
+// GitHub Apps are station-wide. A signed-in user and the system may read
+// them. Break-glass sees nothing: each row holds a sealed key.
+func (r *scopedReader) ListGitHubApps(ctx context.Context) ([]domain.GitHubApp, error) {
+	if !r.scope.all && r.scope.owner == "" {
+		return nil, nil
+	}
+	return r.inner.ListGitHubApps(ctx)
+}
+
+func (r *scopedReader) GetGitHubApp(ctx context.Context, id string) (domain.GitHubApp, error) {
 	if !r.scope.all && r.scope.owner == "" {
 		return domain.GitHubApp{}, domain.ErrNotFound
 	}
-	return r.inner.GetGitHubApp(ctx)
+	return r.inner.GetGitHubApp(ctx, id)
 }
 
 func (r *scopedReader) ListGitHubAppInstallations(ctx context.Context) ([]domain.GitHubAppInstallation, error) {
@@ -667,6 +674,13 @@ func (r *scopedReader) GetSetupMomentCache(ctx context.Context, id domain.Projec
 	return r.inner.GetSetupMomentCache(ctx, id, hash)
 }
 
+func (r *scopedReader) HasValidSetupMomentCache(ctx context.Context, id domain.ProjectID, cutoff time.Time) (bool, error) {
+	if err := r.project(ctx, id); err != nil {
+		return false, err
+	}
+	return r.inner.HasValidSetupMomentCache(ctx, id, cutoff)
+}
+
 func (r *scopedReader) HasActiveRun(ctx context.Context, id domain.CapsuleID) (bool, error) {
 	if err := r.capsule(ctx, id); err != nil {
 		return false, err
@@ -712,6 +726,27 @@ func (r *scopedReader) ListThreadMessages(ctx context.Context, id domain.ThreadI
 		return nil, false, err
 	}
 	return r.inner.ListThreadMessages(ctx, id, after, limit)
+}
+
+func (r *scopedReader) ListThreadMessagesTail(ctx context.Context, id domain.ThreadID, limit int) ([]domain.ThreadMessage, bool, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return nil, false, err
+	}
+	return r.inner.ListThreadMessagesTail(ctx, id, limit)
+}
+
+func (r *scopedReader) GetThreadMessage(ctx context.Context, id domain.ThreadID, messageID domain.ThreadMessageID) (domain.ThreadMessage, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return domain.ThreadMessage{}, err
+	}
+	return r.inner.GetThreadMessage(ctx, id, messageID)
+}
+
+func (r *scopedReader) ListThreadStatusMessagesDesc(ctx context.Context, id domain.ThreadID, before int64, limit int) ([]domain.ThreadMessage, bool, error) {
+	if err := r.thread(ctx, id); err != nil {
+		return nil, false, err
+	}
+	return r.inner.ListThreadStatusMessagesDesc(ctx, id, before, limit)
 }
 
 func (r *scopedReader) GetThreadDelivery(ctx context.Context, id domain.ThreadMessageID) (domain.ThreadDelivery, error) {
@@ -1491,18 +1526,18 @@ func (t *scopedTx) PutGitHubApp(ctx context.Context, item domain.GitHubApp) erro
 	return t.tx.PutGitHubApp(ctx, item)
 }
 
-func (t *scopedTx) DeleteGitHubApp(ctx context.Context, expected domain.ResourceVersion) error {
+func (t *scopedTx) DeleteGitHubApp(ctx context.Context, id string, expected domain.ResourceVersion) error {
 	if err := t.githubAppAllowed(); err != nil {
 		return err
 	}
-	return t.tx.DeleteGitHubApp(ctx, expected)
+	return t.tx.DeleteGitHubApp(ctx, id, expected)
 }
 
-func (t *scopedTx) ReplaceGitHubAppInstallations(ctx context.Context, items []domain.GitHubAppInstallation) error {
+func (t *scopedTx) ReplaceGitHubAppInstallations(ctx context.Context, appRowID string, items []domain.GitHubAppInstallation) error {
 	if err := t.githubAppAllowed(); err != nil {
 		return err
 	}
-	return t.tx.ReplaceGitHubAppInstallations(ctx, items)
+	return t.tx.ReplaceGitHubAppInstallations(ctx, appRowID, items)
 }
 
 func (t *scopedTx) InsertCapsule(ctx context.Context, item domain.Capsule) error {

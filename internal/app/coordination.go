@@ -41,12 +41,15 @@ func (s *Service) validateCoordinationPolicy(
 	if err != nil {
 		return policy, err
 	}
-	if len(policy.AllowedHarnesses) == 0 {
-		policy.AllowedHarnesses = []string{leadHarness}
-	}
 	project, err := reader.GetProject(ctx, projectID)
 	if err != nil {
 		return policy, err
+	}
+	// An omitted list is the Project's structured harnesses, not only the
+	// lead's. An explicit list is kept and checked below. A Project with no
+	// harness allowlist has nothing to widen, so it stays the lead's harness.
+	if len(policy.AllowedHarnesses) == 0 {
+		policy.AllowedHarnesses = s.defaultAllowedHarnesses(project, leadHarness)
 	}
 	for _, harness := range policy.AllowedHarnesses {
 		if _, err := s.structuredHarnessImage(project, harness); err != nil {
@@ -76,6 +79,84 @@ func checkWorkerHarness(allowed []string, worker domain.WorkerModelSetting, lead
 			domain.ErrInvalid, harness)
 	}
 	return fmt.Errorf("%w: workerModel harness %q must be in allowedHarnesses", domain.ErrInvalid, harness)
+}
+
+// defaultAllowedHarnesses is the grant allowlist when the caller names none.
+// A Project allowlist contributes every structured harness on it that can run
+// a subagent, and always the lead's own harness. A Project with no allowlist
+// returns only the lead's harness: there is no list to copy, and naming every
+// known pack would let the grant use harnesses the Project never chose.
+func (s *Service) defaultAllowedHarnesses(project domain.Project, leadHarness string) []string {
+	names := s.structuredSubagentHarnesses(project)
+	if leadHarness != "" && !slices.Contains(names, leadHarness) {
+		names = append(names, leadHarness)
+	}
+	if len(names) == 0 {
+		return []string{leadHarness}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// structuredSubagentHarnesses lists harnesses on the Project allowlist that
+// can run a subagent, sorted. It is nil when the Project has no harness
+// allowlist.
+func (s *Service) structuredSubagentHarnesses(project domain.Project) []string {
+	if len(project.HarnessImages) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(project.HarnessImages))
+	for _, item := range project.HarnessImages {
+		if _, err := s.structuredHarnessImage(project, item.Name); err != nil {
+			continue
+		}
+		if slices.Contains(names, item.Name) {
+			continue
+		}
+		names = append(names, item.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// notEnabledHarnesses are structured Project harnesses this grant does not
+// allow. Empty when the Project has no allowlist, or when the grant already
+// allows every eligible harness.
+func (s *Service) notEnabledHarnesses(project domain.Project, allowed []string) []string {
+	var missing []string
+	for _, name := range s.structuredSubagentHarnesses(project) {
+		if !slices.Contains(allowed, name) {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+func (s *Service) notEnabledHarnessesForGrant(ctx context.Context, grant domain.CoordinationGrant) []string {
+	var project domain.Project
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		project, err = reader.GetProject(ctx, grant.ProjectID)
+		return err
+	})
+	if err != nil {
+		return nil
+	}
+	return s.notEnabledHarnesses(project, grant.AllowedHarnesses)
+}
+
+func harnessNotAllowedMessage(requested string, allowed, notEnabled []string) string {
+	message := fmt.Sprintf(
+		"harness %q is not allowed by the coordination grant; allowed harnesses: %s",
+		requested, strings.Join(allowed, ", "),
+	)
+	if len(notEnabled) == 0 {
+		return message
+	}
+	return message + fmt.Sprintf(
+		"; on the Project but not enabled for this grant: %s. The operator can allow them in Subagent settings",
+		strings.Join(notEnabled, ", "),
+	)
 }
 
 // insertCoordinationGrantTx records a new grant for a lead Thread. Creating
@@ -379,6 +460,28 @@ func (s *Service) closeLinkTx(
 		link.ResourceVersion, []byte(`{"reason":"`+string(reason)+`"}`))
 }
 
+// closeLinkQuietlyTx closes a link the lead itself closed. It records no
+// report, so the lead is not woken to hear about its own request; the
+// request's response already carries the closed link. A report the lead has
+// not read yet keeps its status and is still delivered.
+func (s *Service) closeLinkQuietlyTx(
+	ctx context.Context,
+	tx ports.Transaction,
+	link domain.ThreadLink,
+	reason domain.LinkCloseReason,
+	now time.Time,
+) error {
+	previous := link.ResourceVersion
+	link.State, link.CloseReason = domain.LinkClosed, reason
+	link.UpdatedAt = now
+	link.ResourceVersion++
+	if err := tx.UpdateThreadLink(ctx, link, previous); err != nil {
+		return err
+	}
+	return s.appendEvent(ctx, tx, "thread_link", string(link.ID), "thread_link.closed",
+		link.ResourceVersion, []byte(`{"reason":"`+string(reason)+`"}`))
+}
+
 // coordinationAuthority resolves what the Capsule's active Thread may do.
 // Only grant roots hold authority while depth is limited to one.
 func (s *Service) coordinationAuthority(
@@ -624,9 +727,8 @@ func (s *Service) coordSpawn(
 			return errCoordinationRejected
 		}
 		if !slices.Contains(current.AllowedHarnesses, targetHarness) {
-			return reject(coordproto.CodeHarnessNotAllowed, fmt.Sprintf(
-				"harness %q is not allowed by the coordination grant; allowed harnesses: %s",
-				targetHarness, strings.Join(current.AllowedHarnesses, ", ")))
+			return reject(coordproto.CodeHarnessNotAllowed,
+				harnessNotAllowedMessage(targetHarness, current.AllowedHarnesses, nil))
 		}
 		if current.MaxDepth < 1 {
 			return reject(coordproto.CodeLimitExceeded, "depth limit reached")
@@ -1073,6 +1175,14 @@ func (s *Service) coordPatch(
 	return response
 }
 
+const childGitRefreshInterval = 10 * time.Second
+
+type childGitStamp struct {
+	at           time.Time
+	lastActivity time.Time
+	messageCount int64
+}
+
 func (s *Service) refreshChildGit(ctx context.Context, link domain.ThreadLink) {
 	if s.runtime == nil || link.State != domain.LinkActive {
 		return
@@ -1081,15 +1191,46 @@ func (s *Service) refreshChildGit(ctx context.Context, link domain.ThreadLink) {
 	if err != nil || capsule.State != domain.CapsuleReady || capsule.ProviderResourceID == "" {
 		return
 	}
+	var messageCount int64
+	if link.ChildThreadID != "" {
+		if thread, err := s.GetThread(ctx, link.ChildThreadID); err == nil {
+			messageCount = thread.MessageCount
+		}
+	}
+	now := s.clock.Now()
+	s.childGitMu.Lock()
+	if s.childGitRefresh != nil {
+		if prev, ok := s.childGitRefresh[link.ID]; ok &&
+			prev.lastActivity.Equal(capsule.LastActivityAt) &&
+			prev.messageCount == messageCount &&
+			!now.Before(prev.at) &&
+			now.Sub(prev.at) < childGitRefreshInterval {
+			s.childGitMu.Unlock()
+			return
+		}
+	}
+	s.childGitMu.Unlock()
+
 	result, err := s.runtime.GitPatch(ctx, capsule.ProviderResourceID, ports.GitPatchRequest{
 		BaseCommit: link.BaseCommit,
 	})
 	if err != nil {
 		return
 	}
+	s.childGitMu.Lock()
+	if s.childGitRefresh == nil {
+		s.childGitRefresh = map[domain.ThreadLinkID]childGitStamp{}
+	}
+	s.childGitRefresh[link.ID] = childGitStamp{
+		at:           now,
+		lastActivity: capsule.LastActivityAt,
+		messageCount: messageCount,
+	}
+	s.childGitMu.Unlock()
+
 	s.storeGitMetadata(ctx, link, result)
 	if refreshed, err := s.GetThreadLink(ctx, link.ID); err == nil && refreshed.Head != "" && refreshed.Head != link.Head {
-		s.discoverSubagentPullRequest(ctx, refreshed, "")
+		go s.discoverSubagentPullRequest(context.WithoutCancel(ctx), refreshed, "")
 	}
 }
 
@@ -1106,29 +1247,57 @@ func (s *Service) storeGitMetadata(ctx context.Context, link domain.ThreadLink, 
 	if (head != "" && !validStoredGitSHA(head)) || (base != "" && !validStoredGitSHA(base)) {
 		return
 	}
+	filesChanged := max(result.FilesChanged, 0)
+	insertions := max(result.Insertions, 0)
+	deletions := max(result.Deletions, 0)
+	// Fast read-only check: avoid acquiring the global SQLite write mutex when
+	// git metadata is unchanged.
+	unchanged := false
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		current, err := reader.GetThreadLink(ctx, link.ID)
+		if err != nil {
+			return err
+		}
+		targetBase := current.BaseCommit
+		if targetBase == "" {
+			targetBase = base
+		}
+		if current.BaseCommit == targetBase && current.Head == head &&
+			current.FilesChanged == filesChanged && current.Insertions == insertions &&
+			current.Deletions == deletions {
+			unchanged = true
+		}
+		return nil
+	}); err == nil && unchanged {
+		return
+	}
+	updated := false
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
 		current, err := tx.GetThreadLink(ctx, link.ID)
 		if err != nil {
 			return err
 		}
 		previous := current.ResourceVersion
-		if current.BaseCommit == "" {
-			current.BaseCommit = base
+		targetBase := current.BaseCommit
+		if targetBase == "" {
+			targetBase = base
 		}
-		current.Head = head
-		current.FilesChanged = max(result.FilesChanged, 0)
-		current.Insertions = max(result.Insertions, 0)
-		current.Deletions = max(result.Deletions, 0)
-		if current.BaseCommit == link.BaseCommit && current.Head == link.Head &&
-			current.FilesChanged == link.FilesChanged && current.Insertions == link.Insertions &&
-			current.Deletions == link.Deletions {
+		if current.BaseCommit == targetBase && current.Head == head &&
+			current.FilesChanged == filesChanged && current.Insertions == insertions &&
+			current.Deletions == deletions {
 			return nil
 		}
+		current.BaseCommit = targetBase
+		current.Head = head
+		current.FilesChanged = filesChanged
+		current.Insertions = insertions
+		current.Deletions = deletions
 		current.UpdatedAt = s.clock.Now().UTC()
 		current.ResourceVersion++
+		updated = true
 		return tx.UpdateThreadLink(ctx, current, previous)
 	})
-	if err == nil {
+	if err == nil && updated {
 		s.invalidateCoordinationPush(link.ParentThreadID)
 	}
 }
@@ -1173,8 +1342,7 @@ func (s *Service) coordCancel(
 				}
 			}
 			if current.State == domain.LinkActive || current.State == domain.LinkPendingApproval {
-				if err := s.closeLinkTx(ctx, tx, current, domain.LinkCancelled,
-					domain.ReportFailed, domain.ReportCancelled, 0, now); err != nil {
+				if err := s.closeLinkQuietlyTx(ctx, tx, current, domain.LinkCancelled, now); err != nil {
 					return err
 				}
 			}
@@ -1265,7 +1433,13 @@ func (s *Service) linkView(ctx context.Context, link domain.ThreadLink) coordpro
 		LastReportStatus: string(link.LastReportStatus), MessagesForwarded: link.MessagesForwarded,
 		Head: link.Head, BaseCommit: link.BaseCommit, FilesChanged: link.FilesChanged,
 		Insertions: link.Insertions, Deletions: link.Deletions,
+		Archived: !link.ArchivedAt.IsZero(),
 	}
+	_ = s.store.View(ctx, func(reader ports.Reader) error {
+		capsule, err := reader.GetCapsule(ctx, link.ChildCapsuleID)
+		view.CapsuleRemoved = errors.Is(err, domain.ErrNotFound) || (err == nil && capsuleRemoved(capsule))
+		return nil
+	})
 	view.Phase = s.linkPhase(ctx, link)
 	return view
 }
@@ -1484,8 +1658,9 @@ func (s *Service) configureCoordinationMailbox(ctx context.Context, capsuleID do
 	if grant.RootCapsuleID != capsule.ID {
 		role = domain.CapsuleSub
 	}
-	config := s.buildCoordinationConfig(ctx, grant, role, threadID)
-	_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, config)
+	_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+		return s.buildCoordinationConfig(ctx, grant, role, threadID)
+	})
 }
 
 // lastAssistantMessage returns the sequence of the newest assistant response

@@ -20,6 +20,7 @@ func (s *Server) listProviderConnections(w http.ResponseWriter, r *http.Request)
 		"privateHttpAllowed":   s.service.ProviderGatewayAllowsPrivateHTTP(),
 		"chatgptAvailable":     s.service.ChatGPTAvailable(),
 		"grokAvailable":        s.service.GrokAvailable(),
+		"cursorAvailable":      s.service.CursorAvailable(),
 		"antigravityAvailable": s.service.AntigravityAvailable(),
 	})
 }
@@ -135,6 +136,40 @@ func (s *Server) grokSignIn(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) cancelGrokSignIn(w http.ResponseWriter, r *http.Request) {
 	if err := s.service.CancelGrokSignIn(r.Context(), r.PathValue("signInId")); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Cursor sign-in responses carry the standalone Cursor authorization URL but
+// never the PKCE verifier or OAuth tokens, and are not cached (ADR 0073).
+func (s *Server) startCursorSignIn(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ConnectionID string `json:"connectionId"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	view, err := s.service.StartCursorSignIn(r.Context(), input.ConnectionID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, view)
+}
+func (s *Server) cursorSignIn(w http.ResponseWriter, r *http.Request) {
+	view, err := s.service.CursorSignInStatus(r.Context(), r.PathValue("signInId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, view)
+}
+func (s *Server) cancelCursorSignIn(w http.ResponseWriter, r *http.Request) {
+	if err := s.service.CancelCursorSignIn(r.Context(), r.PathValue("signInId")); err != nil {
 		writeError(w, err)
 		return
 	}

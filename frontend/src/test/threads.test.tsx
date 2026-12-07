@@ -21,6 +21,7 @@ import {
   sanitizeThreadText,
 } from "../components/Threads";
 import { MAX_FAILURE_TEXT } from "../components/threadChat";
+import { latestThreadModels } from "../components/threadModels";
 import { transcript } from "./threadFixtures";
 
 const project: Project = {
@@ -476,14 +477,12 @@ describe("Thread detail transcript and controls", () => {
     expect(await screen.findByLabelText("Message")).toBeEnabled();
     await waitFor(() => expect(api.threads).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
-    const reads = vi.mocked(api.thread).mock.calls.length;
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
     expect(pin).toHaveBeenCalledWith("thread-1", 5);
-    // The pin reloads the Thread, which then offers Unpin.
-    await waitFor(() => expect(vi.mocked(api.thread).mock.calls.length).toBeGreaterThan(reads));
+    // The optimistic + server update transitions directly to Unpin without extra GETs.
     await user.click(screen.getByRole("button", { name: "Thread actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
-    expect(unpin).toHaveBeenCalledWith("thread-1", 6);
+    await waitFor(() => expect(unpin).toHaveBeenCalledWith("thread-1", 6));
   });
 
   it("makes a plain Thread a lead from its actions menu, then shows its Agents button", async () => {
@@ -1184,6 +1183,134 @@ describe("Thread detail transcript and controls", () => {
     await waitFor(() => expect(api.thread).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("alert")).toHaveTextContent("stale");
   });
+  it("optimistically appends user messages without refetching blocks or restarting SSE, and rolls back on failure", async () => {
+    vi.spyOn(api, "thread").mockResolvedValue(thread);
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    const replay = vi.spyOn(api, "threadBlocks").mockResolvedValue({
+      items: [
+        { ...block("ask", "m-ask", 1, "Initial"), role: "user", messageKind: "prompt" },
+        {
+          ...block("idle", "m-idle", 2, "", "status"),
+          event: { type: "status", messageId: "m-idle", status: "idle" },
+        },
+      ],
+      nextCursor: 2,
+      more: false,
+    });
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockImplementation(
+      async (_id, _cursor, signal, _onBlock, onStatus) => {
+        onStatus("live");
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    let resolveSend: ((value: { thread: Thread; messageId?: string }) => void) | undefined;
+    let rejectSend: ((error: unknown) => void) | undefined;
+    vi.spyOn(api, "sendThreadMessage")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSend = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+      );
+
+    const user = userEvent.setup();
+    wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    const composer = await screen.findByLabelText("Message");
+    await screen.findByText("Initial");
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    // Send first message: appears immediately while POST is still in-flight and clears composer.
+    await user.type(composer, "Ship it{Enter}");
+    expect(await screen.findByText("Ship it")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
+
+    // Resolve the send: must NOT refetch threadBlocks or tear down/restart SSE.
+    resolveSend?.({ thread: { ...thread, resourceVersion: 6 }, messageId: "m-ship" });
+    await waitFor(() => expect(api.sendThreadMessage).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    // Second send fails: optimistic bubble rolls back and composer text is restored.
+    const transcriptList = screen.getByRole("list", { name: "Thread transcript" });
+    await user.type(composer, "Failing draft{Enter}");
+    expect(await within(transcriptList).findByText("Failing draft")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
+    rejectSend?.(new MeridianAPIError("Network error", "network_error", 503));
+    await waitFor(() => expect(composer).toHaveValue("Failing draft"));
+    expect(within(transcriptList).queryByText("Failing draft")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the open Thread query when an initial status or end block streams in", async () => {
+    let currentThread: Thread = { ...thread, currentRunState: "Starting", messageCount: 0 };
+    const getThread = vi.spyOn(api, "thread").mockImplementation(async () => currentThread);
+    vi.spyOn(api, "threads").mockImplementation(async () => ({ items: [currentThread] }));
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
+    vi.spyOn(api, "capabilities").mockResolvedValue({
+      providerVersion: "docker/v1",
+      isolation: "container",
+      attach: false,
+      run: false,
+      structured: true,
+      git: false,
+      pause: false,
+      snapshot: false,
+      clone: false,
+      browse: false,
+      delivery: false,
+      preview: false,
+      resourceMetrics: false,
+    });
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 0, more: false });
+
+    let emitBlock: ((item: ThreadBlock) => void) | undefined;
+    const follow = vi
+      .spyOn(threadEvents, "followThreadBlocks")
+      .mockImplementation(async (_id, _cursor, _signal, onBlock, onStatus) => {
+        onStatus("live");
+        emitBlock = onBlock;
+      });
+
+    wrapper(
+      <Routes>
+        <Route path="/ui/threads/:threadId" element={<ThreadDetail />} />
+      </Routes>,
+    );
+
+    expect(await screen.findByText("Starting…")).toBeInTheDocument();
+    expect(follow).toHaveBeenCalledTimes(1);
+
+    currentThread = { ...currentThread, currentRunState: "Running", turn: "idle" };
+    await act(async () => {
+      emitBlock?.({
+        ...block("b-idle", "m-idle", 1, "", "status"),
+        role: "system",
+        messageKind: "status",
+        event: { type: "status", status: "idle" },
+      });
+    });
+
+    await waitFor(() => expect(screen.queryByText("Starting…")).not.toBeInTheDocument());
+    expect(getThread.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(follow).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("deduplicates and bounds the React Query transcript representation", () => {
@@ -1194,6 +1321,61 @@ it("deduplicates and bounds the React Query transcript representation", () => {
   const merged = mergeThreadBlocks([first], [first, ...many]);
   expect(merged).toHaveLength(400);
   expect(new Set(merged.map((item) => item.id)).size).toBe(400);
+});
+
+it("keeps the latest models and commands reports past the transcript bound", () => {
+  // A harness reports its models once when the session starts and again only
+  // when they change, so a long session pushed the report out of the bound
+  // and the composer lost its model and effort picker for good.
+  const report = (id: string, sequence: number, current: string): ThreadBlock => ({
+    ...block(id, `m-${id}`, sequence, "", "models"),
+    role: "system",
+    messageKind: "status",
+    kind: "json",
+    event: {
+      type: "models",
+      models: {
+        current,
+        options: [
+          { id: "sonnet", label: "Sonnet" },
+          { id: "opus", label: "Opus" },
+        ],
+        effort: {
+          current: "high",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+      },
+    },
+  });
+  const older = report("models-old", 1, "sonnet");
+  const newer = report("models-new", 2, "opus");
+  const commands = block("commands", "m-commands", 3, "", "commands");
+  const turns = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      block(`turn-${from + index}`, `m-turn-${from + index}`, from + index, "x"),
+    );
+
+  let merged = mergeThreadBlocks([], [older, newer, commands, ...turns(4, 450)]);
+  expect(merged).toHaveLength(402);
+  expect(merged.slice(0, 2).map((item) => item.id)).toEqual(["models-new", "commands"]);
+  expect(latestThreadModels(merged)?.currentLabel).toBe("Opus");
+  expect(latestThreadModels(merged)?.effort?.currentLabel).toBe("High");
+
+  // Streaming more blocks keeps them pinned without repeating them.
+  merged = mergeThreadBlocks(merged, turns(454, 50));
+  expect(merged).toHaveLength(402);
+  expect(merged.slice(0, 2).map((item) => item.id)).toEqual(["models-new", "commands"]);
+  expect(new Set(merged.map((item) => item.id)).size).toBe(402);
+
+  // A report inside the bound needs no pin.
+  merged = mergeThreadBlocks(merged, [report("models-latest", 600, "sonnet")]);
+  expect(merged.filter((item) => item.event?.type === "models").map((item) => item.id)).toEqual([
+    "models-latest",
+  ]);
+  expect(latestThreadModels(merged)?.currentLabel).toBe("Sonnet");
 });
 
 it("removes terminal control characters while preserving safe text layout", () => {

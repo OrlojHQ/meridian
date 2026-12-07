@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -99,9 +100,9 @@ func (s *Service) resolveSpawnTarget(
 		}
 	}
 	if !slices.Contains(grant.AllowedHarnesses, harness) {
-		message := fmt.Sprintf("harness %q is not allowed by the coordination grant; allowed harnesses: %s",
-			harness, strings.Join(grant.AllowedHarnesses, ", "))
-		resp := coordproto.Fail(coordproto.CodeHarnessNotAllowed, message)
+		resp := coordproto.Fail(coordproto.CodeHarnessNotAllowed, harnessNotAllowedMessage(
+			harness, grant.AllowedHarnesses, s.notEnabledHarnessesForGrant(ctx, grant),
+		))
 		return "", "", "", false, &resp
 	}
 
@@ -264,12 +265,19 @@ func (s *Service) buildCoordinationConfig(
 	config := coordinationConfigFor(grant, role)
 	if role == domain.CapsuleMain {
 		var lead domain.Thread
+		var project domain.Project
 		if err := s.store.View(ctx, func(reader ports.Reader) error {
 			var err error
-			lead, err = reader.GetThread(ctx, grant.RootThreadID)
+			if lead, err = reader.GetThread(ctx, grant.RootThreadID); err != nil {
+				return err
+			}
+			project, err = reader.GetProject(ctx, grant.ProjectID)
 			return err
 		}); err == nil {
 			config.Self.WorkerDefaults, config.Self.AvailableModels = s.buildLeadWorkerInfo(ctx, grant, lead)
+			if missing := s.notEnabledHarnesses(project, grant.AllowedHarnesses); len(missing) > 0 {
+				config.Self.NotEnabledHarnesses = missing
+			}
 		}
 	}
 	if threadID != "" {
@@ -282,9 +290,14 @@ func (s *Service) buildCoordinationConfig(
 // Thread's Start or Resume frame.
 func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *adapterproto.LeadWorkerBrief {
 	var grant domain.CoordinationGrant
+	var project domain.Project
 	if err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		grant, err = reader.GetCoordinationGrantByRootThread(ctx, thread.ID)
+		if err != nil {
+			return err
+		}
+		project, err = reader.GetProject(ctx, grant.ProjectID)
 		return err
 	}); err != nil || grant.State != domain.GrantActive {
 		return nil
@@ -292,6 +305,9 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 	defaults, available := s.buildLeadWorkerInfo(ctx, grant, thread)
 	brief := &adapterproto.LeadWorkerBrief{
 		AllowedHarnesses: slices.Clone(grant.AllowedHarnesses),
+	}
+	if missing := s.notEnabledHarnesses(project, grant.AllowedHarnesses); len(missing) > 0 {
+		brief.NotEnabledHarnesses = missing
 	}
 	if defaults != nil {
 		brief.Mode = defaults.Mode
@@ -308,6 +324,9 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 		brief.AvailableModels = append(brief.AvailableModels, entry)
 	}
 	if !brief.Valid() {
+		brief.NotEnabledHarnesses = nil
+	}
+	if !brief.Valid() {
 		// Trim model lists if a very large multi-harness catalog exceeds MaxWorkerBriefBytes.
 		brief.AvailableModels = nil
 		if !brief.Valid() {
@@ -315,6 +334,21 @@ func (s *Service) leadWorkerBrief(ctx context.Context, thread domain.Thread) *ad
 		}
 	}
 	return brief
+}
+
+const coordConfigStripes = 64
+
+// configureMailbox builds and pushes one mailbox's configuration under that
+// mailbox's lock. Building reads stored state, so without the lock a push
+// built before a model report could land after the push built from it and
+// leave the mailbox with stale worker defaults.
+func (s *Service) configureMailbox(ctx context.Context, providerID string, build func() coordproto.Config) error {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(providerID))
+	lock := &s.coordConfigLocks[hash.Sum32()%coordConfigStripes]
+	lock.Lock()
+	defer lock.Unlock()
+	return s.coordination.ConfigureCoordination(ctx, providerID, build())
 }
 
 // refreshLeadMailboxForModels re-pushes the lead's mailbox configuration when
@@ -340,8 +374,9 @@ func (s *Service) refreshLeadMailboxForModels(ctx context.Context, threadID doma
 	if capsule.State != domain.CapsuleReady || capsule.ProviderResourceID == "" {
 		return
 	}
-	config := s.buildCoordinationConfig(ctx, grant, domain.CapsuleMain, threadID)
-	_ = s.coordination.ConfigureCoordination(ctx, capsule.ProviderResourceID, config)
+	_ = s.configureMailbox(ctx, capsule.ProviderResourceID, func() coordproto.Config {
+		return s.buildCoordinationConfig(ctx, grant, domain.CapsuleMain, threadID)
+	})
 }
 
 // advanceSubagentModel drives strict pre-prompt model selection for a newly

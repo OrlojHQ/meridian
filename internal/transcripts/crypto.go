@@ -377,6 +377,17 @@ func Seal(dek []byte, metadata FrameMetadata, plaintext []byte) ([]byte, error) 
 	if len(dek) != 32 || !metadata.valid() {
 		return nil, fmt.Errorf("%w: invalid transcript frame metadata", domain.ErrInvalid)
 	}
+	aead, err := newFrameAEAD(dek)
+	if err != nil {
+		return nil, err
+	}
+	return sealWithAEAD(aead, metadata, plaintext)
+}
+
+func newFrameAEAD(dek []byte) (cipher.AEAD, error) {
+	if len(dek) != 32 {
+		return nil, fmt.Errorf("%w: invalid transcript frame metadata", domain.ErrInvalid)
+	}
 	block, err := aes.NewCipher(dek)
 	if err != nil {
 		return nil, fmt.Errorf("initialize transcript cipher: %w", err)
@@ -384,6 +395,16 @@ func Seal(dek []byte, metadata FrameMetadata, plaintext []byte) ([]byte, error) 
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, fmt.Errorf("initialize transcript envelope: %w", err)
+	}
+	return aead, nil
+}
+
+func sealWithAEAD(aead cipher.AEAD, metadata FrameMetadata, plaintext []byte) ([]byte, error) {
+	if len(plaintext) > MaxPlaintextBytes {
+		return nil, fmt.Errorf("%w: transcript frame exceeds limit", domain.ErrResourceExhausted)
+	}
+	if !metadata.valid() {
+		return nil, fmt.Errorf("%w: invalid transcript frame metadata", domain.ErrInvalid)
 	}
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
@@ -401,16 +422,19 @@ func Open(dek []byte, metadata FrameMetadata, envelope []byte) ([]byte, error) {
 	if len(dek) != 32 || !metadata.valid() {
 		return nil, fmt.Errorf("%w: invalid transcript frame metadata", domain.ErrInvalid)
 	}
+	aead, err := newFrameAEAD(dek)
+	if err != nil {
+		return nil, domain.ErrTranscriptCorrupt
+	}
+	return openWithAEAD(aead, metadata, envelope)
+}
+
+func openWithAEAD(aead cipher.AEAD, metadata FrameMetadata, envelope []byte) ([]byte, error) {
+	if !metadata.valid() {
+		return nil, fmt.Errorf("%w: invalid transcript frame metadata", domain.ErrInvalid)
+	}
 	if len(envelope) < 4+12+16 || len(envelope) > MaxFrameBytes ||
 		subtle.ConstantTimeCompare(envelope[:4], frameMagic[:]) != 1 {
-		return nil, domain.ErrTranscriptCorrupt
-	}
-	block, err := aes.NewCipher(dek)
-	if err != nil {
-		return nil, domain.ErrTranscriptCorrupt
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
 		return nil, domain.ErrTranscriptCorrupt
 	}
 	plaintext, err := aead.Open(nil, envelope[4:16], envelope[16:], metadata.aad())

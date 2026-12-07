@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,17 +31,19 @@ import (
 )
 
 type fakeEngine struct {
-	image       image.InspectResponse
-	containers  map[string]container.InspectResponse
-	networks    map[string]network.Inspect
-	volumes     map[string]volume.Volume
-	created     *client.ContainerCreateOptions
-	volumeFails int
-	imageWait   <-chan struct{}
-	missing     bool
-	pulled      []string
-	pullBody    client.ImagePullResponse
-	pullErr     error
+	mu           sync.Mutex
+	inspectCalls int
+	image        image.InspectResponse
+	containers   map[string]container.InspectResponse
+	networks     map[string]network.Inspect
+	volumes      map[string]volume.Volume
+	created      *client.ContainerCreateOptions
+	volumeFails  int
+	imageWait    <-chan struct{}
+	missing      bool
+	pulled       []string
+	pullBody     client.ImagePullResponse
+	pullErr      error
 	// startExits makes ContainerStart leave the container exited, like a
 	// Capsule that crashes on startup.
 	startExits bool
@@ -103,6 +106,8 @@ func (e *fakeEngine) ImagePull(_ context.Context, reference string, _ client.Ima
 	return nopPull{}, nil
 }
 func (e *fakeEngine) VolumeInspect(_ context.Context, id string, _ client.VolumeInspectOptions) (client.VolumeInspectResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value, ok := e.volumes[id]
 	if !ok {
 		return client.VolumeInspectResult{}, errdefs.ErrNotFound
@@ -110,11 +115,15 @@ func (e *fakeEngine) VolumeInspect(_ context.Context, id string, _ client.Volume
 	return client.VolumeInspectResult{Volume: value}, nil
 }
 func (e *fakeEngine) VolumeCreate(_ context.Context, options client.VolumeCreateOptions) (client.VolumeCreateResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value := volume.Volume{Name: options.Name, Labels: options.Labels}
 	e.volumes[options.Name] = value
 	return client.VolumeCreateResult{Volume: value}, nil
 }
 func (e *fakeEngine) VolumeRemove(_ context.Context, id string, _ client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.volumeFails > 0 {
 		e.volumeFails--
 		return client.VolumeRemoveResult{}, errors.New("injected volume removal failure")
@@ -126,6 +135,8 @@ func (e *fakeEngine) VolumeRemove(_ context.Context, id string, _ client.VolumeR
 	return client.VolumeRemoveResult{}, nil
 }
 func (e *fakeEngine) NetworkInspect(_ context.Context, id string, _ client.NetworkInspectOptions) (client.NetworkInspectResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value, ok := e.networks[id]
 	if !ok {
 		return client.NetworkInspectResult{}, errdefs.ErrNotFound
@@ -133,11 +144,15 @@ func (e *fakeEngine) NetworkInspect(_ context.Context, id string, _ client.Netwo
 	return client.NetworkInspectResult{Network: value}, nil
 }
 func (e *fakeEngine) NetworkCreate(_ context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value := network.Inspect{Network: network.Network{Name: name, ID: name, Labels: options.Labels}}
 	e.networks[name] = value
 	return client.NetworkCreateResult{ID: name}, nil
 }
 func (e *fakeEngine) NetworkRemove(_ context.Context, id string, _ client.NetworkRemoveOptions) (client.NetworkRemoveResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if _, ok := e.networks[id]; !ok {
 		return client.NetworkRemoveResult{}, errdefs.ErrNotFound
 	}
@@ -145,6 +160,9 @@ func (e *fakeEngine) NetworkRemove(_ context.Context, id string, _ client.Networ
 	return client.NetworkRemoveResult{}, nil
 }
 func (e *fakeEngine) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.inspectCalls++
 	value, ok := e.containers[id]
 	if !ok {
 		return client.ContainerInspectResult{}, errdefs.ErrNotFound
@@ -152,6 +170,8 @@ func (e *fakeEngine) ContainerInspect(_ context.Context, id string, _ client.Con
 	return client.ContainerInspectResult{Container: value}, nil
 }
 func (e *fakeEngine) ContainerCreate(_ context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.created = &options
 	e.containers[options.Name] = container.InspectResponse{
 		ID: options.Name, Config: options.Config, HostConfig: options.HostConfig,
@@ -160,6 +180,8 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, options client.Container
 	return client.ContainerCreateResult{ID: options.Name}, nil
 }
 func (e *fakeEngine) ContainerStart(_ context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.starts++
 	value := e.containers[id]
 	if e.startExits {
@@ -171,6 +193,8 @@ func (e *fakeEngine) ContainerStart(_ context.Context, id string, _ client.Conta
 	return client.ContainerStartResult{}, nil
 }
 func (e *fakeEngine) ContainerStop(_ context.Context, id string, _ client.ContainerStopOptions) (client.ContainerStopResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value, ok := e.containers[id]
 	if !ok {
 		return client.ContainerStopResult{}, errdefs.ErrNotFound
@@ -180,6 +204,8 @@ func (e *fakeEngine) ContainerStop(_ context.Context, id string, _ client.Contai
 	return client.ContainerStopResult{}, nil
 }
 func (e *fakeEngine) ContainerRename(_ context.Context, id string, options client.ContainerRenameOptions) (client.ContainerRenameResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if err := e.renameErr[id]; err != nil {
 		return client.ContainerRenameResult{}, err
 	}
@@ -196,18 +222,24 @@ func (e *fakeEngine) ContainerRename(_ context.Context, id string, options clien
 	return client.ContainerRenameResult{}, nil
 }
 func (e *fakeEngine) ContainerPause(_ context.Context, id string, _ client.ContainerPauseOptions) (client.ContainerPauseResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value := e.containers[id]
 	value.State.Paused = true
 	e.containers[id] = value
 	return client.ContainerPauseResult{}, nil
 }
 func (e *fakeEngine) ContainerUnpause(_ context.Context, id string, _ client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	value := e.containers[id]
 	value.State.Paused = false
 	e.containers[id] = value
 	return client.ContainerUnpauseResult{}, nil
 }
 func (e *fakeEngine) ContainerRemove(_ context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if _, ok := e.containers[id]; !ok {
 		return client.ContainerRemoveResult{}, errdefs.ErrNotFound
 	}
@@ -603,5 +635,82 @@ func TestNewExplainsUnreachableDocker(t *testing.T) {
 	want := "cannot reach Docker at " + host + " (is Docker running? set --docker-host or DOCKER_HOST to override): "
 	if !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("error = %q, want prefix %q", err, want)
+	}
+}
+
+func TestDockerRuntimeClientCacheReuseAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	engine := newFakeEngine()
+	provider := testProvider(t, engine)
+	newStub := func(statusText string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(capsuleproto.VersionHeader, capsuleproto.Version)
+			if r.URL.Path == capsuleproto.GitStatusPath {
+				_ = json.NewEncoder(w).Encode(capsuleproto.GitResponse{Content: statusText})
+				return
+			}
+			http.NotFound(w, r)
+		}))
+	}
+	first := newStub("first-port")
+	firstURL, _ := url.Parse(first.URL)
+	capsuleID := domain.CapsuleID("capsule-cache")
+	names := provider.resourceNames(capsuleID)
+	if _, err := provider.tokens.loadOrCreate(capsuleID); err != nil {
+		t.Fatal(err)
+	}
+	engine.containers[names.container] = container.InspectResponse{
+		ID:     names.container,
+		Config: &container.Config{Labels: provider.labels(capsuleID, "capsule", engine.image.ID)},
+		State:  &container.State{Running: true, Status: container.StateRunning},
+		NetworkSettings: &container.NetworkSettings{Ports: network.PortMap{
+			network.MustParsePort(protocolPort): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: firstURL.Port()}},
+		}},
+	}
+
+	// First call misses cache -> 1 ContainerInspect.
+	res, err := provider.GitStatus(ctx, names.container)
+	if err != nil || res.Content != "first-port" {
+		t.Fatalf("first GitStatus = %#v, %v", res, err)
+	}
+	if engine.inspectCalls != 1 {
+		t.Fatalf("inspectCalls after first call = %d, want 1", engine.inspectCalls)
+	}
+	// Second call hits cache -> 0 additional ContainerInspect calls.
+	res, err = provider.GitStatus(ctx, names.container)
+	if err != nil || res.Content != "first-port" {
+		t.Fatalf("second GitStatus = %#v, %v", res, err)
+	}
+	if engine.inspectCalls != 1 {
+		t.Fatalf("inspectCalls after cached call = %d, want 1", engine.inspectCalls)
+	}
+
+	// Simulate container restart on a new host port: old listener closes,
+	// transport error triggers cache invalidation + transparent refresh+retry.
+	first.Close()
+	second := newStub("second-port")
+	defer second.Close()
+	secondURL, _ := url.Parse(second.URL)
+	c := engine.containers[names.container]
+	c.NetworkSettings = &container.NetworkSettings{Ports: network.PortMap{
+		network.MustParsePort(protocolPort): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: secondURL.Port()}},
+	}}
+	engine.containers[names.container] = c
+
+	res, err = provider.GitStatus(ctx, names.container)
+	if err != nil || res.Content != "second-port" {
+		t.Fatalf("post-restart GitStatus = %#v, %v", res, err)
+	}
+	if engine.inspectCalls != 2 {
+		t.Fatalf("inspectCalls after transport refresh = %d, want 2", engine.inspectCalls)
+	}
+
+	// Pause invalidates cached runtimeClient immediately.
+	if _, err := provider.Pause(ctx, names.container); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.GitStatus(ctx, names.container); !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("paused GitStatus = %v, want ErrIllegalTransition", err)
 	}
 }

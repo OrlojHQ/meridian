@@ -1,12 +1,15 @@
-import { useId, useState, type FormEvent } from "react";
+import { lazy, Suspense, useId, useState, type FormEvent } from "react";
 
 import { MeridianAPIError, normalizeAPIError } from "../api/client";
 import { NoteDiff } from "./NoteDiff";
-import { NoteMarkdown } from "./NoteMarkdown";
 import { formatBytes, NOTE_MAX_BYTES, utf8Bytes, validNoteName } from "./notesText";
 import { Button } from "./ui/Button";
 import { Input, TextArea } from "./ui/Field";
 import { Tabs } from "./ui/Tabs";
+
+const NoteMarkdown = lazy(() =>
+  import("./NoteMarkdown").then((module) => ({ default: module.NoteMarkdown })),
+);
 
 export type NoteDraft = { name: string; content: string; expectedRevision: number };
 
@@ -140,7 +143,13 @@ export function NoteEditor({
         />
       ) : (
         <div className="note-editor-preview" aria-label="Rendered preview">
-          {content.trim() === "" ? <p className="muted-copy">Nothing to preview.</p> : <NoteMarkdown text={content} />}
+          {content.trim() === "" ? (
+            <p className="muted-copy">Nothing to preview.</p>
+          ) : (
+            <Suspense fallback={<p className="muted-copy">Rendering preview…</p>}>
+              <NoteMarkdown text={content} />
+            </Suspense>
+          )}
           <p className="launch-hint">The preview loads no images and follows no links.</p>
         </div>
       )}

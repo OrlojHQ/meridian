@@ -7,8 +7,29 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	publicModelsTransportOnce  sync.Once
+	publicModelsTransport      *http.Transport
+	privateModelsTransportOnce sync.Once
+	privateModelsTransport     *http.Transport
+)
+
+func pooledModelsTransport(allowPrivate bool) *http.Transport {
+	if allowPrivate {
+		privateModelsTransportOnce.Do(func() {
+			privateModelsTransport = transport(PrivateNetwork, 20*time.Second)
+		})
+		return privateModelsTransport
+	}
+	publicModelsTransportOnce.Do(func() {
+		publicModelsTransport = transport(dialable, 20*time.Second)
+	})
+	return publicModelsTransport
+}
 
 // ListModels reads model ids from an OpenAI-compatible GET /v1/models.
 // The key is sent as a bearer token and is never included in an error.
@@ -17,12 +38,8 @@ func ListModels(ctx context.Context, upstream Upstream) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	allow := dialable
-	if upstream.AllowPrivateHTTP {
-		allow = PrivateNetwork
-	}
 	client := &http.Client{
-		Transport:     transport(allow, 20*time.Second),
+		Transport:     pooledModelsTransport(upstream.AllowPrivateHTTP),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Timeout:       20 * time.Second,
 	}
@@ -80,12 +97,8 @@ func EndpointReasoning(ctx context.Context, upstream Upstream) map[string]string
 	if err != nil {
 		return nil
 	}
-	allow := dialable
-	if upstream.AllowPrivateHTTP {
-		allow = PrivateNetwork
-	}
 	client := &http.Client{
-		Transport:     transport(allow, 4*time.Second),
+		Transport:     pooledModelsTransport(upstream.AllowPrivateHTTP),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Timeout:       4 * time.Second,
 	}

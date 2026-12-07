@@ -4,46 +4,42 @@ import (
 	"context"
 	"time"
 
+	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 )
 
 func (p *Provider) ConfigureCoordination(
 	ctx context.Context, resourceID string, config coordproto.Config,
 ) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.ConfigureCoordination(ctx, config))
+	return p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		return supervisor.ConfigureCoordination(ctx, config)
+	})
 }
 
 func (p *Provider) PollCoordination(
 	ctx context.Context, resourceID string, after, consumedGeneration uint64, wait time.Duration,
 ) (coordproto.Poll, error) {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return coordproto.Poll{}, err
-	}
-	poll, err := supervisor.PollCoordination(ctx, after, consumedGeneration, wait)
-	return poll, mapRuntimeError(err)
+	var poll coordproto.Poll
+	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
+		var callErr error
+		poll, callErr = supervisor.PollCoordination(ctx, after, consumedGeneration, wait)
+		return callErr
+	})
+	return poll, err
 }
 
 func (p *Provider) ReplyCoordination(
 	ctx context.Context, resourceID string, replies []coordproto.Reply,
 ) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.ReplyCoordination(ctx, replies))
+	return p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.ReplyCoordination(ctx, replies)
+	})
 }
 
 func (p *Provider) NotifyCoordination(
 	ctx context.Context, resourceID string, notification coordproto.Notification,
 ) error {
-	supervisor, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	return mapRuntimeError(supervisor.NotifyCoordination(ctx, notification))
+	return p.callRuntime(ctx, resourceID, false, func(supervisor *capsuleproto.Client) error {
+		return supervisor.NotifyCoordination(ctx, notification)
+	})
 }

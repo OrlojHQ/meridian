@@ -20,14 +20,14 @@ const signInExchange = 150 * time.Second
 func (p *Provider) StartHarnessSignIn(ctx context.Context, resourceID, harness string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout+time.Minute)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
+	var start capsuleproto.HarnessSignInStart
+	err := p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
+		var callErr error
+		start, callErr = client.StartHarnessSignIn(ctx, harness)
+		return callErr
+	})
 	if err != nil {
-		return "", err
-	}
-	defer session.Close()
-	start, err := client.StartHarnessSignIn(ctx, harness)
-	if err != nil {
-		return "", mapSignInError(err)
+		return "", wrapSignInError(err)
 	}
 	return start.AuthorizationURL, nil
 }
@@ -35,14 +35,14 @@ func (p *Provider) StartHarnessSignIn(ctx context.Context, resourceID, harness s
 func (p *Provider) FinishHarnessSignIn(ctx context.Context, resourceID, code string) ([]antigravityauth.File, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout+signInExchange)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
+	var result capsuleproto.HarnessSignInResult
+	err := p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
+		var callErr error
+		result, callErr = client.FinishHarnessSignIn(ctx, code)
+		return callErr
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	result, err := client.FinishHarnessSignIn(ctx, code)
-	if err != nil {
-		return nil, mapSignInError(err)
+		return nil, wrapSignInError(err)
 	}
 	return result.Files, nil
 }
@@ -50,20 +50,17 @@ func (p *Provider) FinishHarnessSignIn(ctx context.Context, resourceID, code str
 func (p *Provider) CancelHarnessSignIn(ctx context.Context, resourceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	client, session, err := p.runtimeClient(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	return mapRuntimeError(client.CancelHarnessSignIn(ctx))
+	return p.callRuntime(ctx, resourceID, true, func(client *capsuleproto.Client) error {
+		return client.CancelHarnessSignIn(ctx)
+	})
 }
 
-func mapSignInError(err error) error {
+func wrapSignInError(err error) error {
 	var protocolError *capsuleproto.Error
 	if errors.As(err, &protocolError) && protocolError.Code == "sign_in_rejected" {
 		return fmt.Errorf("%w: %w", ports.ErrHarnessSignInRejected, err)
 	}
-	return mapRuntimeError(err)
+	return err
 }
 
 var _ ports.HarnessSignInRuntime = (*Provider)(nil)

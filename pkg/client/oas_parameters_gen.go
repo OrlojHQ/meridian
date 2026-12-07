@@ -59,6 +59,11 @@ type CancelCheckRunParams struct {
 	CheckRunId string
 }
 
+// CancelCursorSignInParams is parameters of cancelCursorSignIn operation.
+type CancelCursorSignInParams struct {
+	SignInId string
+}
+
 // CancelGrokSignInParams is parameters of cancelGrokSignIn operation.
 type CancelGrokSignInParams struct {
 	SignInId string
@@ -178,6 +183,12 @@ type CreateThreadParams struct {
 type DeleteCapsuleParams struct {
 	CapsuleId      string
 	IdempotencyKey string
+}
+
+// DeleteGitHubAppParams is parameters of deleteGitHubApp operation.
+type DeleteGitHubAppParams struct {
+	// The App's Meridian id, not GitHub's numeric App id.
+	AppId string
 }
 
 // DeleteMemberObjectsParams is parameters of deleteMemberObjects operation.
@@ -313,6 +324,11 @@ type GetClaudeLoginParams struct {
 // GetCoordinationGrantParams is parameters of getCoordinationGrant operation.
 type GetCoordinationGrantParams struct {
 	GrantId string
+}
+
+// GetCursorSignInParams is parameters of getCursorSignIn operation.
+type GetCursorSignInParams struct {
+	SignInId string
 }
 
 // GetDeliveryParams is parameters of getDelivery operation.
@@ -581,6 +597,10 @@ type ListThreadBlocksParams struct {
 	ThreadId string
 	After    OptInt64 `json:",omitempty,omitzero"`
 	Limit    OptInt   `json:",omitempty,omitzero"`
+	// Return the most recent limit messages in ascending order in a single round-trip instead of
+	// paginating forward from after. When earlier messages hold the latest models or commands report, that
+	// block comes first so the page still describes the live session.
+	Tail OptBool `json:",omitempty,omitzero"`
 }
 
 // ListThreadLinksParams is parameters of listThreadLinks operation.
@@ -899,6 +919,12 @@ type StreamThreadBlocksParams struct {
 type SuggestProjectChecksParams struct {
 	ProjectId string
 	CapsuleId OptString `json:",omitempty,omitzero"`
+}
+
+// SyncGitHubAppInstallationsParams is parameters of syncGitHubAppInstallations operation.
+type SyncGitHubAppInstallationsParams struct {
+	// The App's Meridian id, not GitHub's numeric App id.
+	AppId string
 }
 
 // TransferMemberObjectsParams is parameters of transferMemberObjects operation.

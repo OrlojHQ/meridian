@@ -78,6 +78,8 @@ export function NewProjectDialog({
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [repoQuery, setRepoQuery] = useState("");
   const [repoFocus, setRepoFocus] = useState(false);
+  // The blur delay lets a suggestion click land before the list closes.
+  const repoBlurTimer = useRef<number | undefined>(undefined);
   const [useToken, setUseToken] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   const [privateRepo, setPrivateRepo] = useState(false);
@@ -85,9 +87,9 @@ export function NewProjectDialog({
   const [requiredIsolation, setRequiredIsolation] = useState<IsolationClass | "">("");
   const connection = useQuery({ ...githubConnectionQuery, enabled: open, retry: false });
   const githubConnected = connection.data?.status === "active";
-  const githubApp = useQuery({ ...queries.githubApp(), enabled: open, retry: false });
+  const githubApps = useQuery({ ...queries.githubApps(), enabled: open, retry: false });
   const githubAppReady = Boolean(
-    githubApp.data?.configured && githubApp.data.installations.some((item) => !item.suspended),
+    githubApps.data?.apps.some((app) => app.installations.some((item) => !item.suspended)),
   );
   const repos = useQuery({
     queryKey: ["github-repos", repoQuery],
@@ -168,6 +170,8 @@ export function NewProjectDialog({
     setRequiredIsolation("");
   }, [open]);
 
+  useEffect(() => () => window.clearTimeout(repoBlurTimer.current), []);
+
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => setRepoQuery(repositoryUrl.trim()), 200);
@@ -234,8 +238,14 @@ export function NewProjectDialog({
             disabled={mutation.isPending}
             placeholder={githubConnected ? "Search repositories or paste a URL" : "owner/repo or https://github.com/org/repository"}
             autoComplete="off"
-            onFocus={() => setRepoFocus(true)}
-            onBlur={() => window.setTimeout(() => setRepoFocus(false), 150)}
+            onFocus={() => {
+              window.clearTimeout(repoBlurTimer.current);
+              setRepoFocus(true);
+            }}
+            onBlur={() => {
+              window.clearTimeout(repoBlurTimer.current);
+              repoBlurTimer.current = window.setTimeout(() => setRepoFocus(false), 150);
+            }}
             onChange={(event) => {
               const next = event.target.value;
               setRepositoryUrl(next);
@@ -278,7 +288,7 @@ export function NewProjectDialog({
         )}
         {!githubConnected && githubAppReady && github && !useToken && (
           <p className="field-hint">
-            Private repositories covered by your GitHub App work automatically.{" "}
+            Private repositories covered by a GitHub App on this Station work automatically.{" "}
             <button type="button" className="text-button" onClick={() => setShowConnect((value) => !value)}>
               Connect GitHub
             </button>{" "}

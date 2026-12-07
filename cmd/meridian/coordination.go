@@ -38,7 +38,7 @@ func (f *leadFlags) registerLimits(command *cobra.Command) {
 	flags.IntVar(&f.maxLiveCapsules, "max-live-capsules", 0, "subagent Capsules running at once (at most 16)")
 	flags.IntVar(&f.maxMessagesPerLink, "max-messages-per-link", 0, "lead messages per subagent (default 50)")
 	flags.StringArrayVar(&f.allowHarnesses, "allow-harness", nil,
-		"structured harness subagents may use; repeatable (default: the lead's harness)")
+		"structured harness subagents may use; repeatable (default: every structured harness on the Project allowlist, or the lead's harness when the Project has no allowlist)")
 	registerUnattendedFlags(command, &f.unattended,
 		"how long the lead keeps coordinating after your last message (default 24h, 5m to 72h)")
 	flags.StringVar(&f.onDeadline, "on-deadline", "",

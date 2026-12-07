@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -16,7 +18,7 @@ import {
 } from "react-router-dom";
 
 import { normalizeAPIError } from "../api/client";
-import type { Project, Thread } from "../api/generated/types.gen";
+import type { BoardPage, Project, Thread } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import {
   AuthenticationState,
@@ -33,6 +35,7 @@ import { GatewayIndicator, useDesktopGateway } from "./GatewayIndicator";
 import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
 import { MeridianMark } from "../components/ui/MeridianMark";
@@ -58,12 +61,12 @@ import {
 } from "../components/ui/Icons";
 import {
   closeSettingsSearch,
+  isSettingsSection,
   openSettingsSearch,
-  SettingsDialog,
   settingsShortcutKeys,
   useSettingsSection,
-} from "../settings/SettingsDialog";
-import { isSettingsSection, type SettingsSectionId } from "../settings/registry";
+  type SettingsSectionId,
+} from "../settings/settingsNavigation";
 import {
   defaultSession,
   destinationAfterProjectDelete,
@@ -109,6 +112,12 @@ import {
   type RequestedWorkspaceFile,
 } from "./capsuleToolsContext";
 import { ContextResizer, contextWidthStyle, readContextWidth } from "./ContextResizer";
+
+const SettingsDialog = lazy(() =>
+  import("../settings/SettingsDialog").then((module) => ({
+    default: module.SettingsDialog,
+  })),
+);
 
 const pathID = (pathname: string, resource: string) => {
   const match = pathname.match(new RegExp(`/ui/${resource}/([^/]+)`));
@@ -742,13 +751,36 @@ export function AppShell() {
     },
     [directCapsuleId, location.search, navigate],
   );
-  // Pinning is presentation only (ADR 0059). It reloads the Capsule's
-  // Threads, which the working set already polls, so no new request repeats.
+  // Pinning is presentation only (ADR 0059). Optimistically update the
+  // board cache so the sidebar reorders immediately, then reconcile.
   const pin = useMutation({
     mutationFn: ({ thread, pinned }: { thread: Thread; pinned: boolean }) =>
       setThreadPinned(thread, pinned),
+    onMutate: async ({ thread, pinned }) => {
+      const boardKey = queries.board("attention").queryKey;
+      await queryClient.cancelQueries({ queryKey: boardKey });
+      const previousBoard = queryClient.getQueryData<BoardPage>(boardKey);
+      if (previousBoard) {
+        const pinnedAt = pinned ? new Date().toISOString() : undefined;
+        queryClient.setQueryData<BoardPage>(boardKey, {
+          ...previousBoard,
+          items: previousBoard.items.map((item) =>
+            item.thread?.id === thread.id
+              ? { ...item, thread: { ...item.thread, pinnedAt } }
+              : item,
+          ),
+        });
+      }
+      return { previousBoard };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previousBoard) {
+        queryClient.setQueryData(queries.board("attention").queryKey, context.previousBoard);
+      }
+    },
     onSettled: async (_result, _error, { thread }) => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
         queryClient.invalidateQueries({ queryKey: ["threads", thread.capsuleId] }),
         queryClient.invalidateQueries({ queryKey: ["thread", thread.id] }),
       ]);
@@ -854,6 +886,36 @@ export function AppShell() {
     paletteOpen,
     projectItems.length,
   ]);
+  const prefetchTimerRef = useRef<number | undefined>(undefined);
+  const cancelPrefetch = useCallback(() => {
+    if (prefetchTimerRef.current !== undefined) {
+      window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = undefined;
+    }
+  }, []);
+  useEffect(() => cancelPrefetch, [cancelPrefetch]);
+  const schedulePrefetch = useCallback(
+    (targetCapsuleId: string, primaryThreadId?: string) => {
+      cancelPrefetch();
+      if (targetCapsuleId === capsuleId) return;
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = undefined;
+        void queryClient.prefetchQuery(queries.capsule(targetCapsuleId));
+        if (primaryThreadId) {
+          void queryClient.prefetchQuery(queries.thread(primaryThreadId));
+        }
+      }, 100);
+    },
+    [cancelPrefetch, capsuleId, queryClient],
+  );
+  const outletContext = useMemo<ShellOutletContext>(
+    () => ({
+      openNewProject: () => setNewProjectOpen(true),
+      openDeleteProject: setDeleteProject,
+      openNewSession,
+    }),
+    [openNewSession],
+  );
   const startCapsuleIn = (project: Project) => openNewSession(project.id);
   const renderItem = (
     { capsule, activity, sessions, rollup, threads, pinned }: WorkingSetItem,
@@ -862,6 +924,7 @@ export function AppShell() {
     const selected = capsule.id === capsuleId;
     const pinTarget = pinnableThread({ capsule, threads });
     const live = sessions.filter((session) => !session.archived);
+    const primaryThread = live.find((session) => session.kind === "thread");
     const harness = capsule.harness || live[0]?.harness;
     const kind = live.some((session) => session.kind === "thread") ? "thread" : "cli";
     const project = showProject ? projectName.get(capsule.projectId) : undefined;
@@ -873,6 +936,10 @@ export function AppShell() {
           to={sessionPath(capsule.id)}
           className={selected ? "capsule-row selected" : "capsule-row"}
           title={activity.detail}
+          onMouseEnter={() => schedulePrefetch(capsule.id, primaryThread?.id)}
+          onMouseLeave={cancelPrefetch}
+          onFocus={() => schedulePrefetch(capsule.id, primaryThread?.id)}
+          onBlur={cancelPrefetch}
         >
           <ActivityDot group={activity.group} />
           <span className="capsule-row-body">
@@ -1120,15 +1187,9 @@ export function AppShell() {
           <AuthenticationState />
         ) : (
           <CapsuleToolsContext.Provider value={capsuleToolsActions}>
-            <Outlet
-              context={
-                {
-                  openNewProject: () => setNewProjectOpen(true),
-                  openDeleteProject: setDeleteProject,
-                  openNewSession,
-                } satisfies ShellOutletContext
-              }
-            />
+            <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+              <Outlet context={outletContext} />
+            </ErrorBoundary>
           </CapsuleToolsContext.Provider>
         )}
       </main>
@@ -1148,6 +1209,7 @@ export function AppShell() {
             );
             setDeleteProject(undefined);
             void queryClient.invalidateQueries({ queryKey: ["projects"] });
+            void queryClient.invalidateQueries({ queryKey: ["board"] });
             void queryClient.invalidateQueries({ queryKey: ["capsules", deleted.id] });
           }}
         />
@@ -1207,18 +1269,20 @@ export function AppShell() {
             <ContextResizer width={contextWidth} onChange={setContextWidth} />
           )}
           {contextOpen && (
-            <WorkspaceContext
-              key={toolsCapsuleId}
-              capsuleId={toolsCapsuleId}
-              scope={toolsScope}
-              pathname={`${location.pathname}${location.hash}`}
-              session={sessionId}
-              capabilities={capabilities.data}
-              initialTab={contextTab}
-              requestedTab={requestedTab}
-              requestedFile={requestedFile}
-              leadThreadId={leadThreadId}
-            />
+            <ErrorBoundary compact resetKey={`${toolsCapsuleId}:${contextTab ?? ""}`}>
+              <WorkspaceContext
+                key={toolsCapsuleId}
+                capsuleId={toolsCapsuleId}
+                scope={toolsScope}
+                pathname={`${location.pathname}${location.hash}`}
+                session={sessionId}
+                capabilities={capabilities.data}
+                initialTab={contextTab}
+                requestedTab={requestedTab}
+                requestedFile={requestedFile}
+                leadThreadId={leadThreadId}
+              />
+            </ErrorBoundary>
           )}
         </>
       )}
@@ -1285,11 +1349,13 @@ export function AppShell() {
         </div>
       )}
       {settingsSection && (
-        <SettingsDialog
-          section={settingsSection}
-          onSection={(section) => openSettings(section)}
-          onClose={closeSettings}
-        />
+        <Suspense fallback={null}>
+          <SettingsDialog
+            section={settingsSection}
+            onSection={(section) => openSettings(section)}
+            onClose={closeSettings}
+          />
+        </Suspense>
       )}
       {paletteOpen && (
         <CommandPalette

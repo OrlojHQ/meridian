@@ -7,7 +7,7 @@
 # v1 over stdio) through the Meridian adapter.
 # meridian-coord is registered as a stdio MCP server through ACP session/new,
 # so a lead Thread gets the coordination tools.
-# Model credentials come from a Project provider connection (xai,
+# Model credentials come from a Project provider connection (cursor, grok, xai,
 # openai-compatible, or anthropic-compatible): capsuled points Grok Build at the
 # provider gateway with a revocable lease. A repository cannot define profiles
 # or secretReferences under this name.

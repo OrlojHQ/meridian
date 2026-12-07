@@ -1,9 +1,16 @@
 import { useId, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { Thread } from "../api/generated/types.gen";
+import { queries } from "../api/queries";
 import { harnessName } from "../shell/capsuleActivity";
+import {
+  LeadHarnessChoices,
+  narrowedHarnessAllowlist,
+  structuredSubagentHarnesses,
+  useExcludedHarnesses,
+} from "./LeadHarnessChoices";
 import { safeInline } from "./threadChat";
 import { LEAD_POLICY } from "./NewSessionDialog";
 import { Button } from "./ui/Button";
@@ -25,12 +32,30 @@ export function MakeLeadDialog({
   const titleId = useId();
   const [approveSpawns, setApproveSpawns] = useState(false);
   const [restarted, setRestarted] = useState<boolean>();
+  const capsule = useQuery(queries.capsule(thread.capsuleId));
+  const projects = useQuery(queries.projects());
+  const capabilities = useQuery(queries.capabilities());
+  const project = projects.data?.items.find((item) => item.id === capsule.data?.projectId);
+  const subagentHarnesses = capabilities.isSuccess
+    ? structuredSubagentHarnesses(project?.harnessImages ?? [], capabilities.data.harnessImages ?? [])
+    : [];
+  const [excludedHarnesses, setExcludedHarnesses] = useExcludedHarnesses(
+    subagentHarnesses,
+    thread.harness,
+  );
   const mutation = useMutation({
-    mutationFn: () =>
-      api.makeThreadLead(thread.id, thread.resourceVersion, {
+    mutationFn: () => {
+      const allowedHarnesses = narrowedHarnessAllowlist(
+        subagentHarnesses,
+        thread.harness,
+        excludedHarnesses,
+      );
+      return api.makeThreadLead(thread.id, thread.resourceVersion, {
         ...LEAD_POLICY,
+        ...(allowedHarnesses ? { allowedHarnesses } : {}),
         ...(approveSpawns ? { spawnApproval: "operator" as const } : {}),
-      }),
+      });
+    },
     onSuccess: async (result) => {
       setRestarted(result.restarted);
       await onDone();
@@ -75,6 +100,13 @@ export function MakeLeadDialog({
               />
               Approve each subagent spawn
             </label>
+            <LeadHarnessChoices
+              names={subagentHarnesses}
+              leadHarness={thread.harness}
+              excluded={excludedHarnesses}
+              disabled={mutation.isPending}
+              onExcludedChange={setExcludedHarnesses}
+            />
           </fieldset>
           <p className="muted-copy">
             The agent restarts its session to pick up the role. A turn in progress finishes first.

@@ -11,13 +11,13 @@ import type {
 } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { isStarting } from "../components/startup";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { WorkspaceSkeleton } from "../components/ui/loading";
 import {
   type DiffStats,
   diffStats,
-  DiffViewer,
   parseUnifiedDiff,
-} from "../components/DiffViewer";
+} from "../components/diffParser";
 import { ReviewBatch } from "../components/ReviewComments";
 import { useReviewComments } from "../components/reviewBatch";
 import {
@@ -32,8 +32,19 @@ import {
 } from "../components/ui/Icons";
 import { countOpenPullRequests, PullRequestsPane } from "../components/PullRequestsPane";
 import { WorkQueuePane } from "../components/WorkQueuePane";
-import { WorkspaceFiles } from "../components/WorkspaceFiles";
 import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
+
+const DiffViewer = lazy(() =>
+  import("../components/DiffViewer").then((module) => ({
+    default: module.DiffViewer,
+  })),
+);
+
+const WorkspaceFiles = lazy(() =>
+  import("../components/WorkspaceFiles").then((module) => ({
+    default: module.WorkspaceFiles,
+  })),
+);
 
 const TerminalView = lazy(() =>
   import("../components/Terminal").then((module) => ({
@@ -166,11 +177,13 @@ function ChangesPane({
         </Link>
       </div>
       <ReviewBatch capsule={capsule} files={files} structured={structured} />
-      <DiffViewer
-        content={diff.data.content}
-        truncated={diff.data.truncated}
-        review={review}
-      />
+      <Suspense fallback={<p className="tool-loading" role="status">Loading diff…</p>}>
+        <DiffViewer
+          content={diff.data.content}
+          truncated={diff.data.truncated}
+          review={review}
+        />
+      </Suspense>
     </div>
   );
 }
@@ -190,7 +203,11 @@ function FilesPane({
   if (capsule.state !== "Ready") {
     return <p className="tool-empty">Files are available while the Capsule is Ready.</p>;
   }
-  return <WorkspaceFiles capsuleId={capsule.id} requestedFile={requestedFile} />;
+  return (
+    <Suspense fallback={<p className="tool-loading" role="status">Loading files…</p>}>
+      <WorkspaceFiles capsuleId={capsule.id} requestedFile={requestedFile} />
+    </Suspense>
+  );
 }
 
 function PreviewPane({
@@ -312,26 +329,28 @@ function TerminalPane({
           </button>
         )}
       </div>
-      <Suspense fallback={<p className="tool-loading">Loading terminal…</p>}>
-        {showHarness ? (
-          <TerminalView
-            key={harnessRun.id}
-            runId={harnessRun.id}
-            reconnect={["Queued", "Starting", "Running", "Cancelling"].includes(harnessRun.state)}
-            supported={supported}
-            label="Harness output"
-          />
-        ) : (
-          <TerminalView
-            key="shell"
-            reconnect={false}
-            restartable
-            supported={supported && capsule.state === "Ready"}
-            requestTicket={requestTicket}
-            label="Capsule shell"
-          />
-        )}
-      </Suspense>
+      <ErrorBoundary compact resetKey={`${capsule.id}:${showHarness ? harnessRun.id : "shell"}`}>
+        <Suspense fallback={<p className="tool-loading">Loading terminal…</p>}>
+          {showHarness ? (
+            <TerminalView
+              key={harnessRun.id}
+              runId={harnessRun.id}
+              reconnect={["Queued", "Starting", "Running", "Cancelling"].includes(harnessRun.state)}
+              supported={supported}
+              label="Harness output"
+            />
+          ) : (
+            <TerminalView
+              key="shell"
+              reconnect={false}
+              restartable
+              supported={supported && capsule.state === "Ready"}
+              requestTicket={requestTicket}
+              label="Capsule shell"
+            />
+          )}
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 }

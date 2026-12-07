@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -19,7 +20,6 @@ type Reconciler struct {
 	provider     ports.CapsuleProvider
 	clock        ports.Clock
 	ids          ports.IDSource
-	queue        chan domain.CapsuleID
 	done         chan struct{}
 	retryDelay   time.Duration
 	maxRetries   int
@@ -46,7 +46,13 @@ type Reconciler struct {
 	restartWindow  time.Duration
 
 	mu          sync.Mutex
+	cond        *sync.Cond
+	workers     int
+	queue       []domain.CapsuleID
 	pending     map[domain.CapsuleID]struct{}
+	inFlight    map[domain.CapsuleID]bool
+	requeue     map[domain.CapsuleID]bool
+	closed      bool
 	idleStarted bool
 	wg          sync.WaitGroup
 
@@ -132,67 +138,118 @@ func NewReconciler(
 	clock ports.Clock,
 	ids ports.IDSource,
 ) *Reconciler {
-	return &Reconciler{
+	r := &Reconciler{
 		store:      newScopedStore(store, clock),
 		provider:   provider,
 		clock:      clock,
 		ids:        ids,
-		queue:      make(chan domain.CapsuleID, 256),
 		done:       make(chan struct{}),
 		retryDelay: 25 * time.Millisecond,
 		maxRetries: 5,
+		workers:    4,
 		pending:    make(map[domain.CapsuleID]struct{}),
+		inFlight:   make(map[domain.CapsuleID]bool),
+		requeue:    make(map[domain.CapsuleID]bool),
 		// A runtime that needs a fourth restart within ten minutes is
 		// crash looping, not recovering from an engine restart.
 		restartLimit:  3,
 		restartWindow: 10 * time.Minute,
 		restarts:      make(map[domain.CapsuleID][]time.Time),
 	}
+	r.cond = sync.NewCond(&r.mu)
+	return r
 }
 
 func (r *Reconciler) Enqueue(ctx context.Context, id domain.CapsuleID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return context.Canceled
+	}
+	if r.inFlight[id] {
+		r.requeue[id] = true
+		return nil
+	}
 	if _, exists := r.pending[id]; exists {
-		r.mu.Unlock()
 		return nil
 	}
 	r.pending[id] = struct{}{}
-	r.mu.Unlock()
+	r.queue = append(r.queue, id)
+	r.cond.Signal()
+	return nil
+}
 
-	select {
-	case r.queue <- id:
-		return nil
-	case <-ctx.Done():
-		r.forget(id)
-		if r.observer != nil && len(r.queue) == cap(r.queue) {
-			r.observer.EventBackpressure("queue_full")
+func (r *Reconciler) dequeue(ctx context.Context) (domain.CapsuleID, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for len(r.queue) == 0 && !r.closed && ctx.Err() == nil {
+		r.cond.Wait()
+	}
+	if r.closed || ctx.Err() != nil {
+		return "", false
+	}
+	id := r.queue[0]
+	r.queue[0] = ""
+	r.queue = r.queue[1:]
+	if len(r.queue) == 0 {
+		r.queue = nil
+	}
+	delete(r.pending, id)
+	r.inFlight[id] = true
+	return id, true
+}
+
+func (r *Reconciler) endWork(id domain.CapsuleID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.inFlight, id)
+	if r.requeue[id] {
+		delete(r.requeue, id)
+		if !r.closed {
+			if _, exists := r.pending[id]; !exists {
+				r.pending[id] = struct{}{}
+				r.queue = append(r.queue, id)
+				r.cond.Signal()
+			}
 		}
-		return ctx.Err()
-	case <-r.done:
-		r.forget(id)
-		return context.Canceled
 	}
 }
 
-// Start runs the reconcile worker as the system principal: it acts on one
-// Capsule at a time for whoever owns it, and no request reaches it directly.
+// Start runs the bounded reconcile worker pool as the system principal: each
+// CapsuleID remains strictly single-writer via inFlight serialization while
+// distinct Capsules reconcile concurrently.
 func (r *Reconciler) Start(ctx context.Context) {
 	ctx = principal.WithSystem(ctx)
-	r.wg.Add(1)
 	go func() {
-		defer r.wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-r.done:
-				return
-			case id := <-r.queue:
-				r.forget(id)
-				r.process(ctx, id)
-			}
+		select {
+		case <-ctx.Done():
+			r.mu.Lock()
+			r.cond.Broadcast()
+			r.mu.Unlock()
+		case <-r.done:
 		}
 	}()
+	count := r.workers
+	if count <= 0 {
+		count = 1
+	}
+	for i := 0; i < count; i++ {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			for {
+				id, ok := r.dequeue(ctx)
+				if !ok {
+					return
+				}
+				r.process(ctx, id)
+				r.endWork(id)
+			}
+		}()
+	}
 }
 
 func (r *Reconciler) Recover(ctx context.Context) error {
@@ -219,11 +276,13 @@ func (r *Reconciler) Recover(ctx context.Context) error {
 }
 
 func (r *Reconciler) Close() {
-	select {
-	case <-r.done:
-	default:
+	r.mu.Lock()
+	if !r.closed {
+		r.closed = true
 		close(r.done)
+		r.cond.Broadcast()
 	}
+	r.mu.Unlock()
 	r.wg.Wait()
 }
 
@@ -360,6 +419,10 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		ctx, cancel = r.preparationContext(ctx, capsule.ID)
 		defer cancel()
 	}
+	var (
+		resource    ports.ProviderResource
+		hasResource bool
+	)
 	if capsule.ProviderResourceID == "" {
 		var project domain.Project
 		if err := r.store.View(ctx, func(reader ports.Reader) error {
@@ -370,14 +433,29 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			return err
 		}
 		_, staged := r.provider.(ports.WorkspacePreparer)
+		preCloneResolve := false
+		var spec domain.Preparation
 		if staged && capsule.OriginMomentID == "" {
-			spec, err := r.preparationSpec(ctx, capsule, project)
+			var err error
+			spec, err = r.preparationSpec(ctx, capsule, project)
 			if err != nil {
 				return err
 			}
 			project.RepositoryURL, project.ImageReference, project.GitSecretName = spec.RepositoryURL, spec.ImageReference, spec.GitSecretName
 			capsule.ImageReference = spec.ImageReference
 			project.Setup = nil // Checkout first; setup runs after exact identity and cache lookup.
+			if _, canResolve := r.provider.(ports.PreClonePreparationResolver); canResolve &&
+				!spec.ReuseDisabled && spec.RepositoryURL != "" && r.setupCacheEnabled(ctx) {
+				var hasCache bool
+				cutoff := r.clock.Now().Add(-72 * time.Hour)
+				if err := r.store.View(ctx, func(reader ports.Reader) error {
+					var err error
+					hasCache, err = reader.HasValidSetupMomentCache(ctx, capsule.ProjectID, cutoff)
+					return err
+				}); err == nil && hasCache {
+					preCloneResolve = true
+				}
+			}
 		}
 		createRequest := r.startupRequest(ctx, capsule.ID, ports.CreateCapsuleRequest{
 			CapsuleID:      capsule.ID,
@@ -385,14 +463,32 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			Setup:          append([]string(nil), project.Setup...),
 			ImageReference: capsule.WorkspaceImage(project),
 		})
-		credential, err := openCloneCredential(ctx, r.store, r.secretKey, project.OwnerUserID, project.RepositoryURL, project.GitSecretName, r.installationClone)
-		if err != nil {
-			return fmt.Errorf("resolve project Git secret: %w", err)
-		}
-		createRequest.GitCredential = credential
-		if credential == nil && !createRequest.Restore && createRequest.RepositoryURL != "" {
-			if err := r.denyInaccessibleGitHub(ctx, createRequest.RepositoryURL); err != nil {
+		if preCloneResolve {
+			// Skip Pass 1 git clone: resolve remote HEAD inside the Capsule
+			// and restore directly from the setup cache on hit (ADR 0019).
+			createRequest.RepositoryURL = ""
+			createRequest.Setup = nil
+			createRequest.Restore = true
+			spec.Stage = "resolve"
+			if err := r.savePreparation(ctx, spec); err != nil {
 				return err
+			}
+		} else {
+			if staged && capsule.OriginMomentID == "" && spec.Stage == "resolve" {
+				spec.Stage = "checkout"
+				if err := r.savePreparation(ctx, spec); err != nil {
+					return err
+				}
+			}
+			credential, err := openCloneCredential(ctx, r.store, r.secretKey, project.OwnerUserID, project.RepositoryURL, project.GitSecretName, r.installationClone)
+			if err != nil {
+				return fmt.Errorf("resolve project Git secret: %w", err)
+			}
+			createRequest.GitCredential = credential
+			if credential == nil && !createRequest.Restore && createRequest.RepositoryURL != "" {
+				if err := r.denyInaccessibleGitHub(ctx, createRequest.RepositoryURL); err != nil {
+					return err
+				}
 			}
 		}
 		if capsule.OriginMomentID != "" {
@@ -413,7 +509,7 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			createRequest.Restore = true
 		}
 		started := time.Now()
-		resource, err := r.createBehindIsolation(ctx, capsule, createRequest)
+		resource, err = r.createBehindIsolation(ctx, capsule, createRequest)
 		if createRequest.GitCredential != nil {
 			createRequest.GitCredential.Username = ""
 			createRequest.GitCredential.Password = ""
@@ -435,14 +531,33 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		if err := r.saveCapsule(ctx, capsule, capsule.ResourceVersion-1, "capsule.preparing"); err != nil {
 			return err
 		}
-		return r.Enqueue(ctx, id)
+		// Collapse Pass 1 -> Pass 2 -> Pass 3 in the same reconcile turn when
+		// the newly created resource is already Ready and intent is unchanged.
+		if resource.State != ports.ProviderReady {
+			return r.Enqueue(ctx, id)
+		}
+		current, getErr := r.getCapsule(ctx, id)
+		if getErr != nil {
+			return getErr
+		}
+		capsule = current
+		if capsule.DesiredState != domain.IntentReady || capsule.State.Terminal() || capsule.Maintenance == "upgrading" {
+			return r.Enqueue(ctx, id)
+		}
+		// Reuse resource directly when Create returned its image identity
+		// (Docker and AgentSandbox always do); otherwise fetch once via Get.
+		if !staged || resource.ImageDigest != "" {
+			hasResource = true
+		}
 	}
 
-	started := time.Now()
-	resource, err := r.provider.Get(ctx, capsule.ProviderResourceID)
-	r.observeProvider("get", started, err)
-	if err != nil {
-		return err
+	if !hasResource {
+		started := time.Now()
+		resource, err = r.provider.Get(ctx, capsule.ProviderResourceID)
+		r.observeProvider("get", started, err)
+		if err != nil {
+			return err
+		}
 	}
 	switch capsule.DesiredState {
 	case domain.IntentReady:
@@ -450,7 +565,7 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			return r.restartStopped(ctx, capsule, resource)
 		}
 		if resource.State == ports.ProviderPaused {
-			started = time.Now()
+			started := time.Now()
 			resource, err = r.provider.Resume(ctx, resource.ID)
 			r.observeProvider("resume", started, err)
 			if err != nil {
@@ -468,12 +583,16 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			return fmt.Errorf("provider resource %s is %s", resource.ID, resource.State)
 		}
 		if capsule.OriginMomentID != "" && !capsule.RestoreComplete {
-			return r.reconcileRestore(ctx, capsule)
+			restored, err := r.reconcileRestore(ctx, capsule)
+			if err != nil {
+				return err
+			}
+			capsule = restored
 		}
 		if capsule.State != domain.CapsuleReady {
-			if completed, err := r.completePreparation(ctx, capsule, resource); err != nil {
+			if requeue, err := r.completePreparation(ctx, capsule, resource); err != nil {
 				return err
-			} else if completed {
+			} else if requeue {
 				return r.Enqueue(ctx, id)
 			}
 			previous := capsule.ResourceVersion
@@ -493,7 +612,7 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		// A stopped runtime runs nothing and keeps its workspace, which is
 		// all Paused promises; resuming starts it again.
 		if resource.State != ports.ProviderPaused && resource.State != ports.ProviderStopped {
-			started = time.Now()
+			started := time.Now()
 			resource, err = r.provider.Pause(ctx, resource.ID)
 			r.observeProvider("pause", started, err)
 			if err != nil {
@@ -598,9 +717,9 @@ func (r *Reconciler) forgetRestarts(id domain.CapsuleID) {
 	r.restartMu.Unlock()
 }
 
-func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsule) error {
+func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsule) (domain.Capsule, error) {
 	if r.snapshotter == nil || r.artifacts == nil {
-		return domain.ErrUnsupported
+		return capsule, domain.ErrUnsupported
 	}
 	var moment domain.Moment
 	if err := r.store.View(ctx, func(reader ports.Reader) error {
@@ -608,12 +727,21 @@ func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsul
 		moment, err = reader.GetMoment(ctx, capsule.OriginMomentID)
 		return err
 	}); err != nil {
-		return err
+		return capsule, err
 	}
 	if moment.ProjectID != capsule.ProjectID {
-		return fmt.Errorf("%w: restore Moment project mismatch", domain.ErrInvalid)
+		return capsule, fmt.Errorf("%w: restore Moment project mismatch", domain.ErrInvalid)
 	}
-	archive, size, err := r.artifacts.Open(ctx, moment.ArchiveSHA256)
+	var (
+		archive io.ReadCloser
+		size    int64
+		err     error
+	)
+	if streaming, ok := r.artifacts.(ports.StreamingArtifactStore); ok {
+		archive, size, err = streaming.OpenStreaming(ctx, moment.ArchiveSHA256)
+	} else {
+		archive, size, err = r.artifacts.Open(ctx, moment.ArchiveSHA256)
+	}
 	if err != nil {
 		if r.observer != nil {
 			kind := "missing"
@@ -622,14 +750,14 @@ func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsul
 			}
 			r.observer.ArtifactFailure(kind)
 		}
-		return err
+		return capsule, err
 	}
 	if size != moment.ArchiveSize {
 		_ = archive.Close()
 		if r.observer != nil {
 			r.observer.ArtifactFailure("corrupt")
 		}
-		return fmt.Errorf("%w: restore archive size mismatch", domain.ErrCorrupt)
+		return capsule, fmt.Errorf("%w: restore archive size mismatch", domain.ErrCorrupt)
 	}
 	started := time.Now()
 	restoreErr := r.snapshotter.RestoreWorkspace(
@@ -638,10 +766,16 @@ func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsul
 	r.observeProvider("restore", started, restoreErr)
 	closeErr := archive.Close()
 	if restoreErr != nil {
-		return restoreErr
+		if r.observer != nil && (errors.Is(restoreErr, domain.ErrCorrupt) || errors.Is(closeErr, domain.ErrCorrupt)) {
+			r.observer.ArtifactFailure("corrupt")
+		}
+		return capsule, restoreErr
 	}
 	if closeErr != nil {
-		return closeErr
+		if r.observer != nil && errors.Is(closeErr, domain.ErrCorrupt) {
+			r.observer.ArtifactFailure("corrupt")
+		}
+		return capsule, closeErr
 	}
 	previous := capsule.ResourceVersion
 	capsule.RestoreComplete = true
@@ -649,9 +783,9 @@ func (r *Reconciler) reconcileRestore(ctx context.Context, capsule domain.Capsul
 	capsule.UpdatedAt = r.clock.Now().UTC()
 	capsule.ResourceVersion++
 	if err := r.saveCapsule(ctx, capsule, previous, "capsule.restore_completed"); err != nil {
-		return err
+		return capsule, err
 	}
-	return r.Enqueue(ctx, capsule.ID)
+	return capsule, nil
 }
 
 func (r *Reconciler) reconcileDelete(ctx context.Context, capsule domain.Capsule) error {
@@ -785,12 +919,6 @@ func (r *Reconciler) settle(ctx context.Context, capsule domain.Capsule) {
 	if r.onSettled != nil {
 		r.onSettled(ctx, capsule)
 	}
-}
-
-func (r *Reconciler) forget(id domain.CapsuleID) {
-	r.mu.Lock()
-	delete(r.pending, id)
-	r.mu.Unlock()
 }
 
 func (r *Reconciler) observeProvider(operation string, started time.Time, err error) {

@@ -37,11 +37,30 @@ type structuredRuntime struct {
 	cancelEnds bool
 	startErr   error
 	getErr     error
+	// blockStart, when set, stalls StartStructured for blockStartKind
+	// (or every start when the kind is empty) until the channel is closed.
+	blockStart     chan struct{}
+	blockStartKind adapterproto.Kind
+	// dropStart reports success without registering the session, for
+	// dropStartKind (or every start when the kind is empty).
+	dropStart     bool
+	dropStartKind adapterproto.Kind
 }
 
 func (r *structuredRuntime) StartStructured(
-	_ context.Context, request ports.RuntimeStructuredStartRequest,
+	ctx context.Context, request ports.RuntimeStructuredStartRequest,
 ) (ports.RuntimeRun, error) {
+	r.mu.Lock()
+	gate := r.blockStart
+	kind := r.blockStartKind
+	r.mu.Unlock()
+	if gate != nil && (kind == "" || request.Frame.Type == kind) {
+		select {
+		case <-ctx.Done():
+			return ports.RuntimeRun{}, ctx.Err()
+		case <-gate:
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runs == nil {
@@ -54,6 +73,9 @@ func (r *structuredRuntime) StartStructured(
 	r.startFrames = append(r.startFrames, request.Frame)
 	if r.startErr != nil {
 		return ports.RuntimeRun{}, r.startErr
+	}
+	if r.dropStart && (r.dropStartKind == "" || request.Frame.Type == r.dropStartKind) {
+		return ports.RuntimeRun{State: domain.RunStarting, Structured: true}, nil
 	}
 	run := ports.RuntimeRun{State: domain.RunRunning, Structured: true}
 	r.runs[request.RunID] = run
@@ -1313,5 +1335,33 @@ func TestAutoApproveCapsuleToolPermissionsAndManualGates(t *testing.T) {
 		return nil
 	}); err != nil || !audited {
 		t.Fatalf("audit record for profile.tool_approval = %v, %v", audited, err)
+	}
+}
+
+func TestThreadBlocksEmptyReturnsJSONArray(t *testing.T) {
+	ctx := operatorContext()
+	store, service, _, key, capsuleID := threadService(t, ctx)
+	defer store.Close()
+	defer key.Zero()
+
+	created, err := service.CreateThread(ctx, app.CreateThreadInput{
+		CapsuleID: capsuleID, Harness: "mock", IdempotencyKey: "create-empty-blocks",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.ThreadBlocks(ctx, created.Thread.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Items == nil || len(page.Items) != 0 {
+		t.Fatalf("empty page.Items = %#v, want non-nil empty slice", page.Items)
+	}
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"items":[]`) {
+		t.Fatalf("marshaled empty ThreadBlockPage = %s, want items:[]", raw)
 	}
 }

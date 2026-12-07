@@ -370,7 +370,10 @@ describe("Board", () => {
       status: "idle",
       link: { ...link("docs", "docs"), phase: "idle", promotedAt: "2026-11-02T00:00:00Z" },
     };
-    vi.spyOn(api, "board").mockResolvedValue({ truncated: false, items: [lead, promoted] });
+    vi.spyOn(api, "board").mockResolvedValue({
+      truncated: false,
+      items: [{ ...lead, childRollup: { ...lead.childRollup!, total: 1 } }, promoted],
+    });
     renderBoard();
 
     const idle = await screen.findByRole("region", { name: /Idle/ });

@@ -16,7 +16,17 @@ import (
 	"github.com/OrlojHQ/meridian/internal/secrets"
 )
 
-const githubTokenRefreshLead = 10 * time.Minute
+const (
+	githubTokenRefreshLead = 10 * time.Minute
+	githubTokenCacheTTL    = 45 * time.Minute
+)
+
+type cachedGitHubToken struct {
+	token   string
+	expires time.Time
+	slug    string
+	until   time.Time
+}
 
 // githubRefreshFloor is the shortest wait before a refresh. Tests shorten it.
 var githubRefreshFloor = time.Minute
@@ -51,18 +61,25 @@ func (o *openedGitHubApp) close() {
 	o.key = nil
 }
 
-func (s *Service) openGitHubApp(ctx context.Context) (*openedGitHubApp, error) {
+func (s *Service) openGitHubApp(ctx context.Context, id string) (*openedGitHubApp, error) {
 	if s.secretKey == nil {
 		return nil, domain.ErrInvalid
 	}
 	var appRow domain.GitHubApp
 	err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
-		appRow, err = reader.GetGitHubApp(ctx)
+		appRow, err = reader.GetGitHubApp(ctx, id)
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return s.openGitHubAppRow(appRow)
+}
+
+func (s *Service) openGitHubAppRow(appRow domain.GitHubApp) (*openedGitHubApp, error) {
+	if s.secretKey == nil {
+		return nil, domain.ErrInvalid
 	}
 	sealed, err := s.secretKey.OpenGitHubApp(appRow)
 	if err != nil {
@@ -86,31 +103,149 @@ func (s *Service) mintInstallationToken(ctx context.Context, repositoryURL strin
 	if !ok {
 		return "", time.Time{}, "", false, nil
 	}
-	opened, err := s.openGitHubApp(ctx)
-	if errors.Is(err, domain.ErrNotFound) {
-		return "", time.Time{}, "", false, nil
+	cacheKey := strings.ToLower(owner + "/" + repo)
+	now := time.Now().UTC()
+	if s.clock != nil {
+		now = s.clock.Now()
 	}
+	s.githubAppMu.Lock()
+	if s.githubTokenCache != nil {
+		if hit, ok := s.githubTokenCache[cacheKey]; ok && now.Before(hit.until) && now.Before(hit.expires.Add(-githubTokenRefreshLead)) {
+			s.githubAppMu.Unlock()
+			return hit.token, hit.expires, hit.slug, true, nil
+		}
+		delete(s.githubTokenCache, cacheKey)
+	}
+	s.githubAppMu.Unlock()
+
+	resolved, err := s.resolveGitHubApp(ctx, owner, repo)
 	if err != nil {
 		return "", time.Time{}, "", false, err
 	}
+	if resolved.opened == nil {
+		if resolved.coverage == appUnknown && resolved.err != nil {
+			return "", time.Time{}, "", false, resolved.err
+		}
+		return "", time.Time{}, "", false, nil
+	}
+	opened := resolved.opened
 	defer opened.close()
 	slug = opened.app.Slug
-	coverage, installationID, err := s.coverageFor(ctx, opened, owner, repo)
-	if err != nil {
-		return "", time.Time{}, slug, false, err
-	}
-	if coverage != appCovered {
-		return "", time.Time{}, slug, false, nil
-	}
+	installationID := resolved.installationID
 	minted, err := s.githubAPI().CreateInstallationToken(ctx, opened.app.AppID, opened.key, installationID, repo, githubapp.TokenPermissions())
 	if err != nil {
 		return "", time.Time{}, slug, true, err
 	}
+	until := now.Add(githubTokenCacheTTL)
+	if safeExpiry := minted.Expires.Add(-githubTokenRefreshLead); !minted.Expires.IsZero() && safeExpiry.Before(until) {
+		until = safeExpiry
+	}
+	if until.After(now) {
+		s.githubAppMu.Lock()
+		if s.githubTokenCache == nil {
+			s.githubTokenCache = map[string]cachedGitHubToken{}
+		}
+		s.githubTokenCache[cacheKey] = cachedGitHubToken{
+			token:   minted.Value,
+			expires: minted.Expires,
+			slug:    slug,
+			until:   until,
+		}
+		s.githubAppMu.Unlock()
+	}
 	return minted.Value, minted.Expires, slug, true, nil
 }
 
+// githubAppResolution is which stored App, if any, covers a repository.
+// opened is set only when an App covers it; the caller closes it. Otherwise
+// coverage is the strongest reason none does: suspended, then appUnknown
+// when an App could not be opened or GitHub could not be asked, then not
+// installed. ownerApp is the App owned by the repository's owner, if any.
+type githubAppResolution struct {
+	opened         *openedGitHubApp
+	installationID int64
+	coverage       appCoverage
+	ownerApp       *domain.GitHubApp
+	apps           []domain.GitHubApp
+	err            error
+}
+
+// orderGitHubApps puts the App owned by owner first. A private App can be
+// installed only on its owner's account, so that App is the one that
+// normally covers the repository. The others follow, oldest first, so an
+// App its owner has made public still works for other accounts (ADR 0074).
+func orderGitHubApps(apps []domain.GitHubApp, owner string) ([]domain.GitHubApp, *domain.GitHubApp) {
+	ordered := make([]domain.GitHubApp, 0, len(apps))
+	var match *domain.GitHubApp
+	for i := range apps {
+		if match == nil && strings.EqualFold(apps[i].OwnerLogin, owner) {
+			found := apps[i]
+			match = &found
+			ordered = append(ordered, found)
+		}
+	}
+	for _, item := range apps {
+		if match != nil && item.ID == match.ID {
+			continue
+		}
+		ordered = append(ordered, item)
+	}
+	return ordered, match
+}
+
+// resolveGitHubApp finds the App that covers owner/repo. A store failure is
+// returned as err; a failure to open one App or to ask GitHub about it is
+// recorded and the next App is tried.
+func (s *Service) resolveGitHubApp(ctx context.Context, owner, repo string) (githubAppResolution, error) {
+	var apps []domain.GitHubApp
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		apps, err = reader.ListGitHubApps(ctx)
+		return err
+	}); err != nil {
+		return githubAppResolution{}, err
+	}
+	ordered, ownerApp := orderGitHubApps(apps, owner)
+	result := githubAppResolution{coverage: appMissing, ownerApp: ownerApp, apps: apps}
+	// When no App covers the repository, report the strongest reason:
+	// suspended, then could not ask, then not installed. An App that could
+	// not be asked might cover the repository, so "not installed" would be a
+	// guess.
+	rank := map[appCoverage]int{appMissing: 0, appNotInstalled: 1, appUnknown: 2, appSuspended: 3}
+	note := func(coverage appCoverage, err error) {
+		if rank[coverage] > rank[result.coverage] {
+			result.coverage, result.err = coverage, err
+		}
+	}
+	for _, appRow := range ordered {
+		opened, err := s.openGitHubAppRow(appRow)
+		if err != nil {
+			note(appUnknown, err)
+			continue
+		}
+		coverage, installationID, err := s.coverageFor(ctx, opened, owner, repo)
+		if err == nil && coverage == appCovered {
+			result.opened, result.installationID, result.coverage, result.err = opened, installationID, appCovered, nil
+			return result, nil
+		}
+		opened.close()
+		switch {
+		case err != nil || coverage == appUnknown:
+			if err == nil {
+				err = errors.New("github app coverage unknown")
+			}
+			note(appUnknown, err)
+		case coverage == appSuspended:
+			note(appSuspended, nil)
+		case coverage == appNotInstalled:
+			note(appNotInstalled, nil)
+		}
+	}
+	return result, nil
+}
+
 func (s *Service) coverageFor(ctx context.Context, opened *openedGitHubApp, owner, repo string) (appCoverage, int64, error) {
-	key := strings.ToLower(owner + "/" + repo)
+	key := opened.app.ID + "\x00" + strings.ToLower(owner+"/"+repo)
 	now := s.clock.Now()
 	s.githubAppMu.Lock()
 	if s.githubAppCache != nil {
@@ -225,42 +360,51 @@ func (s *Service) githubAppAccess(ctx context.Context, owner domain.UserID, repo
 	if err != nil {
 		return GitHubAppAccess{}, err
 	}
-	view, err := s.loadGitHubAppView(ctx)
-	if err != nil {
-		return GitHubAppAccess{}, err
-	}
 	if !profile.CapsuleGitHubAccess {
 		return GitHubAppAccess{
-			State: "off", AppSlug: view.Slug,
+			State:   "off",
 			Message: "GitHub access for Capsules is turned off. Turn it on under What Capsules inherit. Clone, push, and pull requests on the Station still use your GitHub login.",
 		}, nil
 	}
-	if !view.Configured {
+	resolved, err := s.resolveGitHubApp(ctx, repoOwner, repoName)
+	if err != nil {
+		return GitHubAppAccess{}, err
+	}
+	if resolved.opened != nil {
+		defer resolved.opened.close()
+		app := resolved.opened.app
+		return GitHubAppAccess{State: "ready", AppSlug: app.Slug, AppOwner: app.OwnerLogin, InstallURL: githubAppInstallURL(app.Slug)}, nil
+	}
+	if len(resolved.apps) == 0 {
 		return GitHubAppAccess{
 			State:   "not_configured",
 			Message: "This Station has no GitHub App, so Capsules cannot use gh. Create one in GitHub settings. Your GitHub login still works for clone, push, and pull requests on the Station.",
 		}, nil
 	}
-	opened, err := s.openGitHubApp(ctx)
-	if err != nil {
-		return GitHubAppAccess{State: "unavailable", AppSlug: view.Slug, InstallURL: view.InstallURL,
-			Message: "Meridian could not read the GitHub App. Capsules will not receive a token until that succeeds."}, nil
-	}
-	defer opened.close()
-	coverage, _, err := s.coverageFor(ctx, opened, repoOwner, repoName)
-	if err != nil || coverage == appUnknown {
-		return GitHubAppAccess{State: "unavailable", AppSlug: view.Slug, InstallURL: view.InstallURL,
-			Message: fmt.Sprintf("Meridian could not ask GitHub whether the App is installed on %s/%s. Capsules will not receive a token until that check succeeds.", repoOwner, repoName)}, nil
-	}
-	switch coverage {
+	repository := repoOwner + "/" + repoName
+	switch resolved.coverage {
 	case appSuspended:
-		return GitHubAppAccess{State: "suspended", AppSlug: view.Slug, InstallURL: view.InstallURL,
-			Message: fmt.Sprintf("The GitHub App installation that covers %s/%s is suspended, so Capsules cannot use gh.", repoOwner, repoName)}, nil
+		access := GitHubAppAccess{State: "suspended",
+			Message: fmt.Sprintf("The GitHub App installation that covers %s is suspended, so Capsules cannot use gh.", repository)}
+		if resolved.ownerApp != nil {
+			access.AppSlug, access.AppOwner, access.InstallURL = resolved.ownerApp.Slug, resolved.ownerApp.OwnerLogin, githubAppInstallURL(resolved.ownerApp.Slug)
+		}
+		return access, nil
 	case appNotInstalled:
-		return GitHubAppAccess{State: "not_installed", AppSlug: view.Slug, InstallURL: view.InstallURL,
-			Message: fmt.Sprintf("The GitHub App is not installed on %s/%s. Install it and include this repository, or choose All repositories. Until then, Capsules cannot use gh. Clone, push, and pull requests on the Station still use your GitHub login.", repoOwner, repoName)}, nil
+		if resolved.ownerApp == nil {
+			return GitHubAppAccess{State: "no_app_for_owner", AppOwner: repoOwner,
+				Message: fmt.Sprintf("No GitHub App on this Station belongs to %s, and a private App installs only on the account that owns it. Add a GitHub App for %s in GitHub App settings. Until then, Capsules cannot use gh. Clone, push, and pull requests on the Station still use your GitHub login.", repoOwner, repoOwner)}, nil
+		}
+		app := resolved.ownerApp
+		return GitHubAppAccess{State: "not_installed", AppSlug: app.Slug, AppOwner: app.OwnerLogin, InstallURL: githubAppInstallURL(app.Slug),
+			Message: fmt.Sprintf("The GitHub App %s is not installed on %s. Install it on %s and include this repository, or choose All repositories. Until then, Capsules cannot use gh. Clone, push, and pull requests on the Station still use your GitHub login.", app.Slug, repository, app.OwnerLogin)}, nil
 	default:
-		return GitHubAppAccess{State: "ready", AppSlug: view.Slug, InstallURL: view.InstallURL}, nil
+		access := GitHubAppAccess{State: "unavailable",
+			Message: fmt.Sprintf("Meridian could not ask GitHub whether a GitHub App is installed on %s. Capsules will not receive a token until that check succeeds.", repository)}
+		if resolved.ownerApp != nil {
+			access.AppSlug, access.AppOwner, access.InstallURL = resolved.ownerApp.Slug, resolved.ownerApp.OwnerLogin, githubAppInstallURL(resolved.ownerApp.Slug)
+		}
+		return access, nil
 	}
 }
 

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { Capsule, Delivery } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
-import { diffStats, parseUnifiedDiff } from "./DiffViewer";
+import { diffStats, parseUnifiedDiff } from "./diffParser";
 import { checkBanner } from "../shell/checks";
 import { changeSummary, suggestedBranch } from "../shell/deliveryDraft";
 
@@ -87,8 +87,12 @@ export function ShipPanel({
   const opening = mode === "create" && !pushOnly;
   const dirty = inspection.data?.dirty === true;
   const ahead = (inspection.data?.aheadCount ?? 0) > 0;
-  const files = diff.data ? parseUnifiedDiff(diff.data.content) : undefined;
-  const stats = files ? diffStats(files) : undefined;
+  const diffContent = diff.data?.content;
+  const files = useMemo(
+    () => (diffContent !== undefined ? parseUnifiedDiff(diffContent) : undefined),
+    [diffContent],
+  );
+  const stats = useMemo(() => (files ? diffStats(files) : undefined), [files]);
   const summary = changeSummary({
     files: stats?.files,
     additions: stats?.additions,

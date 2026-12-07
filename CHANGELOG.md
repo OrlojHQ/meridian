@@ -7,6 +7,231 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-05
+
+### Added
+
+- A Station can hold one GitHub App per GitHub account, up to ten
+  (ADR 0074). A private App installs only on the account that owns it, so
+  your own repositories and an organization's repositories each need their
+  own App. Under **Settings → Account → GitHub App**, **Another account**
+  adds an App for an organization or your user, and each App has its own
+  install, refresh, and remove actions. A repository uses the App owned by
+  its owner. Your existing App is kept
+  ([#357](https://github.com/OrlojHQ/meridian/pull/357)).
+- The Project page says when no GitHub App on the Station belongs to the
+  repository's owner, instead of only saying the App is not installed
+  ([#357](https://github.com/OrlojHQ/meridian/pull/357)).
+
+### Changed
+
+- The GitHub App management API is now per App: `GET /github/apps`,
+  `DELETE /github/apps/{appId}`, and
+  `POST /github/apps/{appId}/installations/sync` replace `GET /github/app`,
+  `DELETE /github/app`, and `POST /github/app/installations/sync`. The
+  generated Go client changes to match
+  ([#357](https://github.com/OrlojHQ/meridian/pull/357)).
+
+### Fixed
+
+- A subagent whose turn ends without a report, for example after
+  announcing its next step or starting a background command, is reminded
+  once to carry on or report before the lead hears from it. Before, the lead
+  received a progress line such as "starting static analysis" as the
+  subagent's report and had to send it back to work. The subagent brief now
+  also says that ending a turn stops it and to run long commands in the
+  foreground
+  ([#353](https://github.com/OrlojHQ/meridian/pull/353)).
+- Leads keep subagents on their own harness unless you ask for another or
+  the task needs that harness's own tooling, and say so when they pick a
+  different one
+  ([#353](https://github.com/OrlojHQ/meridian/pull/353)).
+- On a long Thread, the model and reasoning effort controls disappeared
+  after a reload or wake and stayed gone while the model was unchanged.
+  The harness reports them once, and only the newest part of a long
+  transcript was kept, so that report dropped out. Reloading or waking
+  the Thread still shows the latest model list, reasoning effort, and
+  commands
+  ([#354](https://github.com/OrlojHQ/meridian/pull/354)).
+- A lead that cancels a subagent is no longer woken with a report about
+  that cancel, which repeated the subagent's last message. A report the
+  lead had not read is still delivered. Stopping and removing a subagent
+  yourself still tells the lead. A subagent Meridian already stopped
+  after it sat idle, including one whose Capsule was removed, is marked
+  that way, and the lead is told not to cancel it
+  ([#355](https://github.com/OrlojHQ/meridian/pull/355)).
+- New workers set to **Match** the lead's model could miss that model
+  when the model list and the worker setup were saved out of order. The
+  later save now wins, so those workers keep the lead's model
+  ([#355](https://github.com/OrlojHQ/meridian/pull/355)).
+
+## [0.27.3] - 2026-12-04
+
+### Fixed
+
+- A Thread that is still starting is no longer marked failed when its
+  session has not been registered yet. Watching the Thread still moves it
+  on as soon as the session is running. An automatic resume after a
+  Capsule image upgrade, including one recovered after a restart, whose
+  runtime no longer has the session starts a fresh session instead of
+  leaving the Thread failed
+  ([#351](https://github.com/OrlojHQ/meridian/pull/351)).
+
+## [0.27.2] - 2026-12-04
+
+### Fixed
+
+- An open Thread no longer stays stuck on **Starting…** after its session is
+  already running, or stuck on **Running** after the session has ended.
+  Watching the Thread brings **Queued**, **Starting**, and ended runs up to
+  date, including moving **Starting** to **Running** as soon as the session
+  is live, and the Thread refreshes as soon as its status changes or the
+  session ends
+  ([#349](https://github.com/OrlojHQ/meridian/pull/349)).
+- An ACP error with a generic protocol label, such as "Invalid params", now
+  shows the harness or provider detail instead of hiding the real error.
+  Credential-shaped text is left out. A failed turn that can continue stays
+  in the session and returns to idle
+  ([#349](https://github.com/OrlojHQ/meridian/pull/349)).
+
+## [0.27.1] - 2026-12-04
+
+### Fixed
+
+- Publishing a stable tag updates the Homebrew tap. The tap job was skipped
+  on that call because it required a `workflow_call` event, and a called
+  workflow sees the caller's event instead. A manual run and a published
+  non-prerelease still update the tap. A prerelease does not
+  ([#345](https://github.com/OrlojHQ/meridian/pull/345)).
+
+- A screen or panel that fails to load shows a recovery view instead of a
+  black window. **Reload** and **Try again** bring that view back.
+  Capsules and sessions on the Station stay unaffected. A message whose
+  renderer cannot load stays as plain text. An address outside the app
+  returns to the app. A missing screen file is reported as not found
+  instead of a blank page. A Thread with no blocks yet, including a new
+  subagent, returns an empty list, so the transcript still loads. An
+  unexpected text response is treated as an error instead of breaking
+  the view
+  ([#346](https://github.com/OrlojHQ/meridian/pull/346)).
+
+## [0.27.0] - 2026-12-04
+
+### Changed
+
+- The macOS menu bar icon is a monochrome template of the mark, so the
+  system tints it for a light or dark menu bar. While Meridian needs you,
+  that icon gains a small corner badge. The dock and window icons stay
+  the color mark. Windows and Linux keep the color tray icon
+  ([#342](https://github.com/OrlojHQ/meridian/pull/342)).
+
+- A new lead's coordination grant allows every structured harness on the
+  Project's harness allowlist, including the lead's own. The New Capsule
+  dialog and **Make this a lead** start with those harnesses checked, and
+  the operator can untick any except the one new workers use by default.
+  An explicit allowlist is unchanged. Existing grants are not widened.
+  A Project with no harness allowlist still defaults to the lead's own
+  harness. `whoami` and the lead brief name Project harnesses that this
+  grant does not enable, so the lead can ask for them to be allowed
+  ([#341](https://github.com/OrlojHQ/meridian/pull/341)).
+
+- The sidebar and board stay current from the Project list and one board
+  request, instead of a separate request for every Project and Capsule.
+  A repeat of an unchanged response is not downloaded again, and
+  responses can be compressed, so a Station that is not on this computer
+  feels quicker. A Thread's live transcript updates when the session
+  changes. Sending a message, pinning, answering, changing a lead's
+  grant, or turning auto-fix on or off shows on screen immediately.
+  Settings, diffs, files, note review, routines, rendered messages, and
+  the terminal load when you open them. Hovering a Capsule or Thread
+  fetches its details ahead of the click. A Capsule starts more of its
+  setup at once, and restoring a saved artifact checks the hash while it
+  streams. Switching the desktop app from the local Station to a remote
+  one stops the local sidecar in the background. The terminal dashboard
+  loads its snapshot in parallel
+  ([#343](https://github.com/OrlojHQ/meridian/pull/343)).
+
+- Pushing a stable version tag publishes the release after the release
+  build, the harness images, and the desktop packages have all
+  succeeded. The chart `appVersion` must match the tag and the changelog
+  must have a section for that version, or the draft stays unpublished.
+  A prerelease tag stays a draft. Tool downloads, registry login, and
+  registry pushes retry a transient network failure, and a macOS release
+  job that is cancelled before a runner accepts it is retried. On a pull
+  request, the macOS desktop bundle builds only when desktop or shared
+  UI files change
+  ([#340](https://github.com/OrlojHQ/meridian/pull/340)).
+
+## [0.26.2] - 2026-12-02
+
+### Fixed
+
+- A Grok Build Thread starts when Cursor is the default connection. The New
+  Capsule dialog only treated a connection as usable when the Project had
+  already granted it, or when the harness had exactly one usable connection.
+  Grok Build with a Cursor connection plus another connection (the harness
+  settings line "2 provider connections") left Thread mode disabled even
+  though the default connection was Cursor. The dialog now preselects that
+  default, and starting the Capsule grants it to the Project. A Cursor
+  browser sign-in and a Cursor API key both count. A Project grant still
+  wins, and other harness and provider pairings are unchanged
+  ([#338](https://github.com/OrlojHQ/meridian/pull/338)).
+
+## [0.26.1] - 2026-12-02
+
+### Fixed
+
+- **Grok Build turns through a Cursor connection no longer fail after 15
+  seconds.** The provider gateway cut Cursor's streaming model calls at the
+  listener's 15-second read deadline, so every Grok Build turn on a Cursor
+  connection failed with `missing EndStreamResponse`. A streaming Cursor
+  call now runs full duplex and is bounded at 10 minutes. Other gateway
+  calls keep the short read deadline
+  ([#336](https://github.com/OrlojHQ/meridian/pull/336)).
+
+## [0.26.0] - 2026-12-01
+
+### Added
+
+- **Sign in with Cursor** (ADR 0073). **Settings → Provider connections**,
+  or `meridian harness connect cursor`, starts a browser sign-in for a
+  standalone Cursor account, including a Cursor Pro or Ultra plan. The
+  account stays separate from xAI / Grok. Meridian signs in directly to
+  Cursor and blocks account-unification calls, so a standalone Cursor
+  subscription is never unified. Meridian keeps the credentials sealed
+  on the Station. The refresh token stays there and never enters a
+  Capsule. Each authorized Grok Build Capsule receives only a
+  short-lived gateway lease. **Use a Cursor API key instead**, or
+  `meridian harness connect cursor --stdin`, saves a User API key from
+  the Cursor Dashboard. Meridian exchanges that key on the Station and
+  never sends it to a Capsule. **Sign out** revokes a browser sign-in.
+  **Revoke** clears a saved key, and **Replace key** replaces it. Grok
+  Build then uses that Cursor plan and its model catalog in terminals
+  and Threads. Settings search finds **Provider connections** and
+  **Default connection** for Cursor
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+- Harness import for Grok Build reads a personal setup from `~/.cursor`
+  (`skills/`, `commands/`, `rules/`, `agents/`, `hooks/`, `mcp.json`,
+  and `hooks.json`) as well as `~/.grok`, including when `~/.grok` does
+  not exist yet. The desktop import window offers **Add ~/.cursor
+  folder**. Import leaves out `.cursor/chats/`, `.cursor/projects/`,
+  `auth.json`, and credential-shaped values in `mcp.json`. A hook path
+  in `hooks.json` is rewritten into the Capsule home, and an imported
+  hook script keeps its executable bit
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+
+### Changed
+
+- The official `grok` harness pack runs Grok Build 2.0.6 unified
+  (ADR 0073). A Cursor connection turns on the agent-host backend. A
+  Grok account, an xAI API key, and an OpenAI-compatible or
+  Anthropic-compatible endpoint that has a default model keep working
+  when that backend is off. A Grok Build lead skips an approval on the
+  profile's own coordination tools when Grok Build reports them through
+  `CallMcpTool`, as it already does for `use_tool`. **Approve each
+  spawn** still holds each new subagent. Other tool calls still ask
+  ([#334](https://github.com/OrlojHQ/meridian/pull/334)).
+
 ## [0.25.0] - 2026-12-01
 
 ### Added
@@ -2554,7 +2779,15 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...v0.28.0
+[0.27.3]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...v0.27.3
+[0.27.2]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...v0.27.2
+[0.27.1]: https://github.com/OrlojHQ/meridian/compare/v0.27.0...v0.27.1
+[0.27.0]: https://github.com/OrlojHQ/meridian/compare/v0.26.2...v0.27.0
+[0.26.2]: https://github.com/OrlojHQ/meridian/compare/v0.26.1...v0.26.2
+[0.26.1]: https://github.com/OrlojHQ/meridian/compare/v0.26.0...v0.26.1
+[0.26.0]: https://github.com/OrlojHQ/meridian/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/OrlojHQ/meridian/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/OrlojHQ/meridian/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/OrlojHQ/meridian/compare/v0.23.0...v0.24.0

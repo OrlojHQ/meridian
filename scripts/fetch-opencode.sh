@@ -50,7 +50,8 @@ case $url in *'{'* | *'}'*) die "PACK_URL has an unknown placeholder" ;; esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+bash "$root/scripts/retry-transient.sh" -- \
+	curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
 	"$url" -o "$work/pack.tar.gz"
 if command -v sha256sum >/dev/null 2>&1; then
 	printf '%s  %s\n' "$checksum" "$work/pack.tar.gz" | sha256sum -c -

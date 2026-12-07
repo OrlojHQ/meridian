@@ -367,24 +367,41 @@ export type GitHubRepoPage = {
     items: Array<GitHubRepo>;
 };
 
-export type GitHubApp = {
-    configured: boolean;
+export type GitHubApps = {
     /**
-     * Whether the caller may create or delete the App.
+     * Whether the caller may create, refresh, or delete Apps.
      */
     canManage: boolean;
+    /**
+     * The most Apps this Station stores.
+     */
+    limit: number;
+    apps: Array<GitHubApp>;
+};
+
+export type GitHubApp = {
+    /**
+     * Meridian's id for this App.
+     */
+    id: string;
     resourceVersion: number;
-    appId?: number;
-    slug?: string;
-    name?: string;
-    htmlUrl?: string;
-    ownerLogin?: string;
-    ownerType?: string;
+    /**
+     * GitHub's numeric App id.
+     */
+    appId: number;
+    slug: string;
+    name: string;
+    htmlUrl: string;
+    /**
+     * The account that owns the App. A private App installs only there.
+     */
+    ownerLogin: string;
+    ownerType: string;
     /**
      * Whether the App was created with a webhook GitHub can reach.
      */
     webhook: boolean;
-    installUrl?: string;
+    installUrl: string;
     installations: Array<GitHubAppInstallation>;
 };
 
@@ -415,10 +432,17 @@ export type DeleteGitHubAppRequest = {
 };
 
 export type GitHubAppAccess = {
-    state: 'ready' | 'off' | 'not_configured' | 'not_installed' | 'suspended' | 'unavailable' | 'not_github';
+    /**
+     * no_app_for_owner means no App on the Station belongs to the repository's owner, so none can be installed there.
+     */
+    state: 'ready' | 'off' | 'not_configured' | 'no_app_for_owner' | 'not_installed' | 'suspended' | 'unavailable' | 'not_github';
     message?: string;
     installUrl?: string;
     appSlug?: string;
+    /**
+     * The account that owns the App this answer is about, or for no_app_for_owner the repository owner that has no App.
+     */
+    appOwner?: string;
 };
 
 export type ProjectEnvironment = {
@@ -1504,7 +1528,8 @@ export type CoordinationPolicy = {
     maxLiveCapsules?: number;
     maxMessagesPerLink?: number;
     /**
-     * Structured harnesses subagents may use; each must be on the Project allowlist. Defaults to the lead's harness.
+     * Structured harnesses subagents may use. Each must be a structured harness on the Project allowlist. When omitted, a Project with a harness allowlist defaults to every structured harness on it that can run a subagent, always including the lead's harness. A Project with no harness allowlist defaults to the lead's harness. An explicit list is kept and still checked against the allowlist.
+     *
      */
     allowedHarnesses?: Array<string>;
     /**
@@ -2539,6 +2564,29 @@ export type GrokSignIn = {
     failure?: string;
 };
 
+export type CursorSignInRequest = {
+    /**
+     * Existing Cursor connection to reauthorize; omit to create a new one.
+     */
+    connectionId?: string;
+};
+
+export type CursorSignIn = {
+    id: string;
+    /**
+     * Standalone Cursor loginDeepControl page to open in the user's browser.
+     */
+    authorizationUrl: string;
+    expiresAt: string;
+    state: 'pending' | 'completed' | 'failed';
+    connectionId?: string;
+    /**
+     * The signed-in Cursor account email or subject, once completed.
+     */
+    account?: string;
+    failure?: string;
+};
+
 export type AntigravitySignInRequest = {
     /**
      * Existing Antigravity connection whose sign-in to replace; omit to create a new one.
@@ -2588,6 +2636,10 @@ export type ProviderConnectionPage = {
      */
     grokAvailable?: boolean;
     /**
+     * Whether standalone Sign in with Cursor can create connections on this installation (ADR 0073).
+     */
+    cursorAvailable?: boolean;
+    /**
      * Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
      */
     antigravityAvailable?: boolean;
@@ -2599,9 +2651,9 @@ export type ProviderConnectionPage = {
 export type ReasoningEffortLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
- * openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
+ * openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in user's Grok / X account (ADR 0072); it is created only by Sign in with Grok and accepts only rename and revocation here. cursor uses a standalone Cursor account (Sign in with Cursor or Cursor User API key, ADR 0073) without unifying with xAI/Grok. antigravity holds Antigravity CLI's own Google sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only rename and removal here.
  */
-export type ProviderConnectionType = 'openai' | 'anthropic' | 'xai' | 'grok' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
+export type ProviderConnectionType = 'openai' | 'anthropic' | 'xai' | 'grok' | 'cursor' | 'openai-compatible' | 'anthropic-compatible' | 'chatgpt' | 'antigravity';
 
 /**
  * How the provider gateway attaches an official Anthropic Claude login. api_key sends X-Api-Key. oauth sends Authorization: Bearer for the access token from in-UI sign-in, or for a setup token. Omitted means api_key. This value is not the secret. Only the anthropic provider accepts oauth.
@@ -3380,6 +3432,85 @@ export type GetGrokSignInResponses = {
 };
 
 export type GetGrokSignInResponse = GetGrokSignInResponses[keyof GetGrokSignInResponses];
+
+export type StartCursorSignInData = {
+    body: CursorSignInRequest;
+    path?: never;
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins';
+};
+
+export type StartCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StartCursorSignInError = StartCursorSignInErrors[keyof StartCursorSignInErrors];
+
+export type StartCursorSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: CursorSignIn;
+};
+
+export type StartCursorSignInResponse = StartCursorSignInResponses[keyof StartCursorSignInResponses];
+
+export type CancelCursorSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins/{signInId}';
+};
+
+export type CancelCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CancelCursorSignInError = CancelCursorSignInErrors[keyof CancelCursorSignInErrors];
+
+export type CancelCursorSignInResponses = {
+    /**
+     * The attempt ended
+     */
+    204: void;
+};
+
+export type CancelCursorSignInResponse = CancelCursorSignInResponses[keyof CancelCursorSignInResponses];
+
+export type GetCursorSignInData = {
+    body?: never;
+    path: {
+        signInId: string;
+    };
+    query?: never;
+    url: '/provider-connections/cursor/sign-ins/{signInId}';
+};
+
+export type GetCursorSignInErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetCursorSignInError = GetCursorSignInErrors[keyof GetCursorSignInErrors];
+
+export type GetCursorSignInResponses = {
+    /**
+     * Successful operation
+     */
+    200: CursorSignIn;
+};
+
+export type GetCursorSignInResponse = GetCursorSignInResponses[keyof GetCursorSignInResponses];
 
 export type StartAntigravitySignInData = {
     body: AntigravitySignInRequest;
@@ -4418,11 +4549,41 @@ export type SearchGitHubReposResponses = {
 
 export type SearchGitHubReposResponse = SearchGitHubReposResponses[keyof SearchGitHubReposResponses];
 
-export type DeleteGitHubAppData = {
-    body: DeleteGitHubAppRequest;
+export type ListGitHubAppsData = {
+    body?: never;
     path?: never;
     query?: never;
-    url: '/github/app';
+    url: '/github/apps';
+};
+
+export type ListGitHubAppsErrors = {
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListGitHubAppsError = ListGitHubAppsErrors[keyof ListGitHubAppsErrors];
+
+export type ListGitHubAppsResponses = {
+    /**
+     * The Apps, possibly none
+     */
+    200: GitHubApps;
+};
+
+export type ListGitHubAppsResponse = ListGitHubAppsResponses[keyof ListGitHubAppsResponses];
+
+export type DeleteGitHubAppData = {
+    body: DeleteGitHubAppRequest;
+    path: {
+        /**
+         * The App's Meridian id, not GitHub's numeric App id.
+         */
+        appId: string;
+    };
+    query?: never;
+    url: '/github/apps/{appId}';
 };
 
 export type DeleteGitHubAppErrors = {
@@ -4443,30 +4604,35 @@ export type DeleteGitHubAppResponses = {
 
 export type DeleteGitHubAppResponse = DeleteGitHubAppResponses[keyof DeleteGitHubAppResponses];
 
-export type GetGitHubAppData = {
+export type SyncGitHubAppInstallationsData = {
     body?: never;
-    path?: never;
+    path: {
+        /**
+         * The App's Meridian id, not GitHub's numeric App id.
+         */
+        appId: string;
+    };
     query?: never;
-    url: '/github/app';
+    url: '/github/apps/{appId}/installations/sync';
 };
 
-export type GetGitHubAppErrors = {
+export type SyncGitHubAppInstallationsErrors = {
     /**
      * Unexpected error
      */
     default: ErrorEnvelope;
 };
 
-export type GetGitHubAppError = GetGitHubAppErrors[keyof GetGitHubAppErrors];
+export type SyncGitHubAppInstallationsError = SyncGitHubAppInstallationsErrors[keyof SyncGitHubAppInstallationsErrors];
 
-export type GetGitHubAppResponses = {
+export type SyncGitHubAppInstallationsResponses = {
     /**
-     * The App, or configured false when none is stored
+     * Every App, including the installations GitHub reported for this one
      */
-    200: GitHubApp;
+    200: GitHubApps;
 };
 
-export type GetGitHubAppResponse = GetGitHubAppResponses[keyof GetGitHubAppResponses];
+export type SyncGitHubAppInstallationsResponse = SyncGitHubAppInstallationsResponses[keyof SyncGitHubAppInstallationsResponses];
 
 export type BeginGitHubAppSetupData = {
     body: BeginGitHubAppSetupRequest;
@@ -4492,31 +4658,6 @@ export type BeginGitHubAppSetupResponses = {
 };
 
 export type BeginGitHubAppSetupResponse = BeginGitHubAppSetupResponses[keyof BeginGitHubAppSetupResponses];
-
-export type SyncGitHubAppInstallationsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/github/app/installations/sync';
-};
-
-export type SyncGitHubAppInstallationsErrors = {
-    /**
-     * Unexpected error
-     */
-    default: ErrorEnvelope;
-};
-
-export type SyncGitHubAppInstallationsError = SyncGitHubAppInstallationsErrors[keyof SyncGitHubAppInstallationsErrors];
-
-export type SyncGitHubAppInstallationsResponses = {
-    /**
-     * The App, including the installations GitHub reported
-     */
-    200: GitHubApp;
-};
-
-export type SyncGitHubAppInstallationsResponse = SyncGitHubAppInstallationsResponses[keyof SyncGitHubAppInstallationsResponses];
 
 export type GetGitHubAppAccessData = {
     body?: never;
@@ -7253,6 +7394,10 @@ export type ListThreadBlocksData = {
     query?: {
         after?: number;
         limit?: number;
+        /**
+         * Return the most recent limit messages in ascending order in a single round-trip instead of paginating forward from after. When earlier messages hold the latest models or commands report, that block comes first so the page still describes the live session.
+         */
+        tail?: boolean;
     };
     url: '/threads/{threadId}/blocks';
 };

@@ -211,9 +211,12 @@ when that stored login came from `gh`, to replace an expired or
 re-authenticated token. Team mode and remote requests never read it. The
 device-flow device code stays in
 memory. The connection token is never returned by the API or placed in a
-Capsule environment. A Station may also store one GitHub App (ADR 0061).
-The private key, webhook secret, and client secret are a separate envelope
-under the same installation KEK. They are not returned by the API and do
+Capsule environment. A Station may also store up to ten GitHub Apps, at most
+one per GitHub account (ADR 0061, ADR 0074). Each App's private key, webhook
+secret, and client secret are a separate envelope under the same
+installation KEK, bound to that App's row id, so one App's ciphertext does
+not open as another's. A token for a repository comes from the App owned by
+the repository's owner first, then from any other App that covers it. They are not returned by the API and do
 not enter a Capsule. A Capsule session may receive a short-lived
 installation token scoped to its repository. That token is redacted from
 run output and structured frames. Setup, preparation, and project checks
@@ -419,8 +422,8 @@ only the query `beta=true`, only on Anthropic routes, and does not forward it.
 Hostile code in the Capsule can rewrite the patch or re-enable those plugins,
 but it can only send what it could already send with the lease it holds or
 through the Capsule's egress; no upstream key enters the Capsule (ADR 0030).
-The Grok Build pack (`grok`, ADR 0072) pins SpaceXAI's Apache-2.0 Linux binary
-from Google Cloud Storage (`gzip` layout, verified by per-architecture SHA-256
+The Grok Build pack (`grok`, ADR 0072, ADR 0073) pins SpaceXAI's unified Linux
+binary (`agent-host`, `gzip` layout, verified by per-architecture SHA-256
 before decompression and checked with `--version` and `--help` identity). The
 launcher disables telemetry, trace uploads, Mixpanel, feedback, and Grok's
 nested OS sandbox (Meridian's Capsule remains the isolation boundary) and
@@ -435,7 +438,20 @@ single-flight refresh the rotating refresh token encrypted under the credential
 KEK, front `https://cli-chat-proxy.grok.com` (`GET /v1/models` plus `POST`
 `/v1/responses`, `/v1/chat/completions`, `/v1/messages` with no query string),
 and place only a revocable lease (no refresh token) in `$GROK_HOME/auth.json`
-with `GROK_CLI_CHAT_PROXY_BASE_URL` pointed at the gateway; and
+with `GROK_CLI_CHAT_PROXY_BASE_URL` pointed at the gateway; `cursor` connections
+(Sign in with Cursor or Cursor API key, ADR 0073) keep standalone Cursor
+accounts separate from xAI/Grok without triggering account unification, run
+PKCE browser polling (`https://cursor.com/loginDeepControl` +
+`POST https://api2.cursor.sh/auth/poll`) or API-key exchange
+(`POST https://api2.cursor.sh/auth/exchange_user_api_key`) on the control
+plane, seal and single-flight refresh the credential under the credential KEK,
+front `https://api2.cursor.sh` with a strict ConnectRPC allowlist (agent/chat/
+inference/repository/health/MCP-call plus read-only `DashboardService/GetMe` and
+`GetTeams`, explicitly rejecting account-mutation and unification RPCs),
+handle `POST /auth/exchange_user_api_key` locally to issue a lease-only JWT,
+and give the Capsule only the revocable lease in `CURSOR_API_KEY` with
+`GROK_AGENT_HOST_BACKEND=1` and `CURSOR_API_ENDPOINT` / `CURSOR_BACKEND_URL`
+pointed at the gateway; and
 `openai-compatible` / `anthropic-compatible` connections with a default
 model write a `[model.meridian]` route in `$GROK_HOME/config.toml` that reads
 the lease from `MERIDIAN_PROVIDER_TOKEN`, pins `allowed_models = ["meridian"]`,
@@ -1186,6 +1202,11 @@ they are not a statement that every planned path is already implemented.
   landing page (`/github/app/setup-complete`) — the handoff and callback are
   authorized by a one-time state — and the GitHub App webhook (authorized by
   its signature) are open, and PTY/preview redemption stays ticket-scoped.
+  Every Station App posts to the same webhook path. The
+  `X-GitHub-Hook-Installation-Target-ID` header only chooses which App's
+  secret checks the signature; a missing or unknown App id is refused, and
+  a delivery signed with one App's secret is refused under another App's id
+  (ADR 0074).
 - Authorization and policy are checked at the control plane for every object and privileged action; Meridian does not claim RBAC or multi-tenant isolation.
 - Team mode (ADR 0046): every object has exactly one owner, stamped at
   create. Authorization runs in `internal/app` and fails closed without a
@@ -1321,7 +1342,10 @@ subagent reports and patches can prompt-inject the lead. Subagent model and
 harness choices cannot bypass `allowedHarnesses`, the Project's allowlisted
 harness images, or its authorized provider connections; identifiers are
 grammar-bounded, and a model the lead or operator names never falls back to a
-different model. Only a `match` default, the lead's own model, may fall back
+different model. A new grant that names no harnesses allows every structured
+harness on the Project allowlist, which is still only what the Project already
+permits; an explicit list is not widened, and existing grants are left as
+stored. Only a `match` default, the lead's own model, may fall back
 to the harness default, and the link records that it did. Subagents run the
 same Project's repository for the same operator, so coordination exposes no
 new data, and it adds no confidentiality or isolation guarantee.
@@ -2328,7 +2352,7 @@ conflicts, and terminal merge/close transitions. Controls and boundaries:
 - **Collaborator authorization before untrusted review text enters a Capsule.**
   Before any PR review or comment is delivered to a subagent, `meridiand`
   queries the author's GitHub repository permission and accepts only `admin`,
-  `maintain`, or `write`. Bot accounts (including the Station's own GitHub App)
+  `maintain`, or `write`. Bot accounts (including every one of the Station's GitHub Apps)
   and permission lookup errors fail closed, are recorded as ignored by ID only,
   and write a denied `subagent_pr.review_wake` audit record without exposing
   comment text to any agent.

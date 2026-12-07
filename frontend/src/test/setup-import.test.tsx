@@ -61,6 +61,42 @@ it("lists Grok Build and excludes auth and MCP credential files",async()=>{
  expect(auth.arrayBuffer).not.toHaveBeenCalled();
  expect(mcpCreds.arrayBuffer).not.toHaveBeenCalled();
 });
+it("imports personal ~/.cursor files for Grok Build and skips Cursor runtime state",async()=>{
+ const {scanSetupDirectory} = await import("../import/localSetup");
+ const rule=file("style.mdc","Keep functions focused.",".cursor/rules/style.mdc");
+ const skill=file("SKILL.md","Review carefully.",".cursor/skills/review/SKILL.md");
+ const cmd=file("ship.md","Ship safely.",".cursor/commands/ship.md");
+ const agent=file("reviewer.md","Code reviewer",".cursor/agents/reviewer.md");
+ const mcp=file("mcp.json","{}",".cursor/mcp.json");
+ const chat=file("session.json","{}",".cursor/chats/session.json");
+ const auth=file("auth.json","{}",".cursor/auth.json");
+ const selected=selectLocalFiles("grok",[rule,skill,cmd,agent,mcp,chat,auth]);
+ expect(selected.included.map(item=>item.path)).toEqual([
+  ".cursor/rules/style.mdc",
+  ".cursor/skills/review/SKILL.md",
+  ".cursor/commands/ship.md",
+  ".cursor/agents/reviewer.md",
+  ".cursor/mcp.json",
+ ]);
+ expect(selected.excluded).toHaveLength(2);
+ expect(chat.arrayBuffer).not.toHaveBeenCalled();
+ expect(auth.arrayBuffer).not.toHaveBeenCalled();
+
+ const singleMcp=selectLocalFiles("grok",[file("mcp.json","{}")]);
+ expect(singleMcp.included.map(item=>item.path)).toEqual([".cursor/mcp.json"]);
+
+ const chatsEntries = vi.fn(async function* () { throw new Error("must not scan Cursor chats"); });
+ const root = {kind:"directory" as const,name:".cursor",async *values() {
+  yield {kind:"directory" as const,name:"chats",values:chatsEntries};
+  yield {kind:"file" as const,name:"mcp.json",getFile:async()=>file("mcp.json","{}")};
+  yield {kind:"directory" as const,name:"rules",async *values() {
+   yield {kind:"file" as const,name:"style.mdc",getFile:async()=>file("style.mdc","Keep it clean.")};
+  }};
+ }};
+ const scanned = await scanSetupDirectory("grok", root);
+ expect(chatsEntries).not.toHaveBeenCalled();
+ expect(scanned.included.map(item=>item.path)).toEqual([".cursor/mcp.json",".cursor/rules/style.mdc"]);
+});
 it("preserves nested folder paths and rejects credential files before reading",()=>{
  const skill=file("SKILL.md","instructions","opencode/skills/tool/SKILL.md");
  const key=file("private.key","private","opencode/skills/tool/private.key");

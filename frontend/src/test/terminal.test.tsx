@@ -176,7 +176,7 @@ it("refits on every size change but sends the PTY one resize once it settles", a
   for (let index = 0; index < 5; index += 1) {
     mocks.observerCallback?.([], {} as ResizeObserver);
   }
-  expect(mocks.fit).toHaveBeenCalledTimes(fits + 5);
+  await waitFor(() => expect(mocks.fit).toHaveBeenCalledTimes(fits + 1));
   expect(mocks.socketSend).toHaveBeenCalledTimes(sends);
   await waitFor(() => expect(mocks.socketSend).toHaveBeenCalledTimes(sends + 1));
   expect(mocks.socketSend).toHaveBeenLastCalledWith(
@@ -228,7 +228,7 @@ it("fits, resizes, and disposes every terminal resource", async () => {
   );
   await waitFor(() => expect(mocks.socketSend).toHaveBeenCalled());
   mocks.observerCallback?.([], {} as ResizeObserver);
-  expect(mocks.fit).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(mocks.fit).toHaveBeenCalledTimes(2));
   expect(mocks.socketSend).toHaveBeenCalledWith(
     JSON.stringify({ type: "resize", columns: 80, rows: 24 }),
   );

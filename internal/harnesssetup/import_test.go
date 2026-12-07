@@ -253,3 +253,63 @@ func TestImportSkipsSkillsTheHarnessShips(t *testing.T) {
 		t.Fatalf("a revision saved with bundled skills no longer validates: %v", err)
 	}
 }
+
+func TestDiscoverGrokImportsPersonalCursorConfigWithoutGrokDir(t *testing.T) {
+	home := t.TempDir()
+	cursorDir := filepath.Join(home, ".cursor")
+	files := map[string]string{
+		".cursor/skills/review/SKILL.md":  "Review thoroughly.",
+		".cursor/commands/ship.md":        "Ship safely.",
+		".cursor/rules/style.mdc":         "Keep functions focused.",
+		".cursor/agents/reviewer.md":      "You are a code reviewer.",
+		".cursor/hooks/guard.sh":          "#!/bin/sh\nexit 0\n",
+		".cursor/mcp.json":                `{"mcpServers":{"docs":{"command":"uvx","args":["mcp-docs"],"env":{"API_KEY":"sk-secret-token-value"}}}}`,
+		".cursor/hooks.json":              `{"hooks":{"preToolUse":"` + filepath.Join(cursorDir, "hooks", "guard.sh") + `"}}`,
+		".cursor/chats/session-1.json":    `{"secret":"never-imported"}`,
+		".cursor/projects/workspace.json": `{"state":true}`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0o600)
+		if strings.HasSuffix(rel, ".sh") {
+			mode = 0o700
+		}
+		if err := os.WriteFile(full, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// ~/.grok does not exist yet: Discover must still import personal ~/.cursor files.
+	preview, err := Discover(home, "grok", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("Discover(grok) without ~/.grok: %v", err)
+	}
+	wantFiles := []string{
+		".cursor/agents/reviewer.md",
+		".cursor/commands/ship.md",
+		".cursor/hooks.json",
+		".cursor/hooks/guard.sh",
+		".cursor/mcp.json",
+		".cursor/rules/style.mdc",
+		".cursor/skills/review/SKILL.md",
+	}
+	if strings.Join(preview.Files, ",") != strings.Join(wantFiles, ",") {
+		t.Fatalf("files = %v, want %v", preview.Files, wantFiles)
+	}
+	byPath := map[string]File{}
+	for _, f := range preview.Bundle.Files {
+		byPath[f.Path] = f
+	}
+	if strings.Contains(byPath[".cursor/mcp.json"].Content, "sk-secret-token-value") {
+		t.Fatalf("mcp.json leaked credential: %s", byPath[".cursor/mcp.json"].Content)
+	}
+	if !strings.Contains(byPath[".cursor/hooks.json"].Content, HomeReference+".cursor/hooks/guard.sh") {
+		t.Fatalf("hooks.json did not relocate ~/.cursor hook path: %s", byPath[".cursor/hooks.json"].Content)
+	}
+	if !byPath[".cursor/hooks/guard.sh"].Executable {
+		t.Fatalf("hooks/guard.sh lost executable bit")
+	}
+}

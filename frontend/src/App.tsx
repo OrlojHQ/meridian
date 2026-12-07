@@ -1,4 +1,4 @@
-import { SettingsRedirect } from "./settings/SettingsDialog";
+import { SettingsRedirect } from "./settings/settingsNavigation";
 import { AuthenticationState } from "./components/Authentication";
 import {
   useMutation,
@@ -40,8 +40,6 @@ import type {
 import { queries } from "./api/queries";
 import { olderPackRelease } from "./api/harnessPacks";
 import { Home } from "./components/Home";
-import { ProjectSettings } from "./components/ProjectSettings";
-import { NoteProposalReview } from "./components/NoteProposalReview";
 import { CapsuleChecks } from "./components/CapsuleChecks";
 import { CapsuleStartup } from "./components/CapsuleStartup";
 import { CapsuleProfilePanel, SetupChangedNote } from "./components/CapsuleProfilePanel";
@@ -65,6 +63,7 @@ import {
 } from "./components/Threads";
 import { PendingReviewNotice } from "./components/ReviewComments";
 import { Dialog } from "./components/ui/Dialog";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { Menu as ActionsMenu, type MenuItem as ActionsMenuItem } from "./components/ui/Menu";
 import { HarnessMark } from "./components/ui/HarnessMark";
 import { CloseIcon, ThreadIcon } from "./components/ui/Icons";
@@ -105,10 +104,16 @@ const TerminalView = lazy(() =>
     default: module.TerminalView,
   })),
 );
-
-function isNoRepository(error: unknown): boolean {
-  return Boolean(error) && normalizeAPIError(error).code === "no_repository";
-}
+const ProjectSettings = lazy(() =>
+  import("./components/ProjectSettings").then((module) => ({
+    default: module.ProjectSettings,
+  })),
+);
+const NoteProposalReview = lazy(() =>
+  import("./components/NoteProposalReview").then((module) => ({
+    default: module.NoteProposalReview,
+  })),
+);
 
 function ErrorState({ error }: { error: unknown }) {
   const normalized = normalizeAPIError(error);
@@ -351,6 +356,7 @@ function CapsuleMenu({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["capsule", capsule.id] }),
         queryClient.invalidateQueries({ queryKey: ["capsules", capsule.projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
       ]);
     },
   });
@@ -505,10 +511,10 @@ function CapsuleMenu({
 export { ShipPanel };
 
 export function EventActivity({ runId }: { runId: string }) {
-  const replay = useQuery(queries.events(runId));
   const [live, setLive] = useState<RunEvent[]>([]);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [gap, setGap] = useState<{ expected: number; received: number }>();
+  const replay = useQuery(queries.events(runId, streamStatus === "live"));
 
   useEffect(() => {
     if (!replay.data) return;
@@ -679,13 +685,15 @@ function TerminalSession({
           )}
         </div>
       ) : (
-        <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
-          <TerminalView
-            runId={currentRun.id}
-            reconnect={reconnect}
-            supported={capabilities.data.attach}
-          />
-        </Suspense>
+        <ErrorBoundary compact resetKey={currentRun.id}>
+          <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
+            <TerminalView
+              runId={currentRun.id}
+              reconnect={reconnect}
+              supported={capabilities.data.attach}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {startNative.isError && <ErrorState error={startNative.error} />}
       {stopNative.isError && <ErrorState error={stopNative.error} />}
@@ -791,7 +799,20 @@ export function CapsuleDetail() {
   const [titleDraft, setTitleDraft] = useState("");
   const skipTitleCommit = useRef(false);
   const capsule = useQuery(queries.capsule(capsuleId));
-  const runs = useQuery(queries.runs(capsuleId));
+  const capsuleState = capsule.data?.state;
+  const capsuleIdleOrStopped =
+    capsuleState === "Paused" ||
+    capsuleState === "Sealed" ||
+    capsuleState === "Deleted" ||
+    capsuleState === "Failed";
+  const runs = useQuery({
+    ...queries.runs(capsuleId),
+    refetchInterval: (query) => {
+      if (capsuleIdleOrStopped) return false;
+      const items = query.state.data?.items ?? [];
+      return items.some(isActiveRun) ? 3_000 : 15_000;
+    },
+  });
   const capabilities = useQuery(queries.capabilities());
   const projects = useQuery(queries.projects());
   const structured =
@@ -800,40 +821,77 @@ export function CapsuleDetail() {
     ...queries.threads(capsuleId),
     enabled: Boolean(capsuleId) && structured,
   });
-  const setups = useQuery({ queryKey: ["harness-setups"], queryFn: api.harnessSetups });
+  const setups = useQuery({
+    queryKey: ["harness-setups"],
+    queryFn: api.harnessSetups,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const current = currentThread(threads.data?.items);
   // The installation capability says structured sessions exist somewhere;
-  // only the Capsule's own harness profiles say whether it can start one.
+  // only the Capsule's own harness profiles say whether it can start one, and
+  // they are only needed when no Thread exists yet.
   const profiles = useQuery({
     ...queries.harnessProfiles(capsuleId),
-    enabled: Boolean(capsuleId) && structured && capsule.data?.state === "Ready",
+    enabled:
+      Boolean(capsuleId) &&
+      structured &&
+      !capsule.data?.harness &&
+      capsule.data?.state === "Ready" &&
+      threads.isSuccess &&
+      current === undefined,
   });
   const deliveries = useQuery({
     ...queries.deliveries(capsuleId),
     enabled: Boolean(capsuleId) && capabilities.data?.delivery === true,
+    refetchInterval: (query) => {
+      if (capsuleIdleOrStopped) return false;
+      const items = query.state.data?.items ?? [];
+      const activeDelivery = items.some(
+        (item) =>
+          item.state === "queued" ||
+          item.state === "proposed" ||
+          item.state === "committing" ||
+          item.state === "pushing" ||
+          item.state === "opening_pr",
+      );
+      return activeDelivery ? 3_000 : 15_000;
+    },
   });
   const editing = agentMayEditWorkspace({
     threads: threads.data?.items,
     runs: runs.data?.items,
   });
+  const working = (threads.data?.items ?? []).some(
+    (item) => item.state === "active" && item.turn === "working",
+  );
+  const prevCapsuleId = useRef(capsuleId);
   const wasEditing = useRef(false);
+  const wasWorking = useRef(false);
   useEffect(() => {
-    if (wasEditing.current && !editing) {
+    if (prevCapsuleId.current !== capsuleId) {
+      prevCapsuleId.current = capsuleId;
+      wasEditing.current = editing;
+      wasWorking.current = working;
+      return;
+    }
+    if ((wasEditing.current && !editing) || (wasWorking.current && !working)) {
       void queryClient.invalidateQueries({ queryKey: ["delivery-inspection", capsuleId] });
     }
     wasEditing.current = editing;
-  }, [editing, capsuleId, queryClient]);
+    wasWorking.current = working;
+  }, [editing, working, capsuleId, queryClient]);
+  const isCliCapsule = Boolean(capsule.data?.harness);
   const inspection = useQuery({
     ...queries.deliveryInspection(capsuleId),
     enabled:
       capabilities.data?.delivery === true &&
       capabilities.data?.git === true &&
       capsule.data?.state === "Ready",
-    staleTime: editing ? 0 : 30_000,
-    // A workspace with no Git repository answers no_repository on every
-    // poll, so polling stops there; the refetch when editing ends still
-    // notices a repository the agent created.
-    refetchInterval: (query) =>
-      editing && !isNoRepository(query.state.error) ? 4_000 : false,
+    staleTime: 30_000,
+    // Structured sessions refresh inspection on turn completion or PR open;
+    // CLI Capsules have no turn boundary so poll lightly while a session runs.
+    refetchInterval: isCliCapsule && editing ? 15_000 : false,
     refetchOnWindowFocus: false,
   });
   const requestedSession = searchParams.get("session") ?? "";
@@ -854,7 +912,10 @@ export function CapsuleDetail() {
     },
     onSuccess: (next) => {
       queryClient.setQueryData(queries.capsule(capsuleId).queryKey, next);
-      return queryClient.invalidateQueries({ queryKey: ["capsules", next.projectId] });
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["capsules", next.projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
+      ]);
     },
   });
   const upgrade = useMutation({
@@ -865,14 +926,27 @@ export function CapsuleDetail() {
     },
     onSuccess: (next) => {
       queryClient.setQueryData(queries.capsule(capsuleId).queryKey, next);
-      return queryClient.invalidateQueries({ queryKey: ["capsules", next.projectId] });
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["capsules", next.projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["board"] }),
+      ]);
     },
   });
+  const openTabsKey = (subagents.pending ? requestedTabs : subagents.tabs.map((link) => link.childThreadId)).join(",");
+  const capsulePath = `/ui/capsules/${encodeURIComponent(capsuleId)}`;
+  const tabsContext = useMemo<SubagentTabs>(() => {
+    const stableTabs = openTabsKey ? openTabsKey.split(",") : [];
+    return {
+      capsuleId,
+      openHref: (child) =>
+        `${capsulePath}${capsuleSearch(child, stableTabs.includes(child) ? stableTabs : [...stableTabs, child])}`,
+      sessionHref: (id) => `${capsulePath}${capsuleSearch(id, stableTabs)}`,
+    };
+  }, [capsuleId, capsulePath, openTabsKey]);
   if (capsule.isPending) return <WorkspaceSkeleton label="Loading Capsule…" />;
   if (capsule.isError) return <ErrorState error={capsule.error} />;
   const value = capsule.data;
   const sessions = capsuleSessions(value, runs.data?.items, threads.data?.items);
-  const current = currentThread(threads.data?.items);
   // A Capsule is the kind chosen when it was made: a CLI Capsule (it has a
   // launcher harness) runs its terminal, and a Thread Capsule runs one Thread.
   // A CLI Capsule never offers a Thread. A Thread Capsule replaces its session
@@ -919,13 +993,6 @@ export function CapsuleDetail() {
         (canCreateThread && !awaitingThread ? NEW_SESSION : "");
   const selectSession = (id: string) =>
     setSearchParams(capsuleSearch(id, openTabs), { replace: true });
-  const capsulePath = `/ui/capsules/${encodeURIComponent(value.id)}`;
-  const tabsContext: SubagentTabs = {
-    capsuleId: value.id,
-    openHref: (child) =>
-      `${capsulePath}${capsuleSearch(child, openTabs.includes(child) ? openTabs : [...openTabs, child])}`,
-    sessionHref: (id) => `${capsulePath}${capsuleSearch(id, openTabs)}`,
-  };
   // Closing a tab only hides it here; the subagent keeps running. The lead's
   // session takes over when the closed tab was the one in view.
   const closeSubagent = (link: ThreadLink) => {
@@ -1115,7 +1182,14 @@ export function CapsuleDetail() {
             </a>
           )}
           {canDeliver && hasChanges && (
-            <button type="button" className="primary-button" onClick={() => setPrOpen(true)}>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ["delivery-inspection", capsuleId] });
+                setPrOpen(true);
+              }}
+            >
               {hasOpenPullRequest ? "Push update" : "Create PR"}
             </button>
           )}
@@ -1500,13 +1574,15 @@ function TerminalPage() {
           </Link>
         </div>
       </header>
-      <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
-        <TerminalView
-          runId={runId}
-          reconnect={reconnect}
-          supported={capabilities.data.attach}
-        />
-      </Suspense>
+      <ErrorBoundary compact resetKey={runId}>
+        <Suspense fallback={<p role="status">Loading terminal renderer…</p>}>
+          <TerminalView
+            runId={runId}
+            reconnect={reconnect}
+            supported={capabilities.data.attach}
+          />
+        </Suspense>
+      </ErrorBoundary>
     </article>
   );
 }
@@ -1516,26 +1592,44 @@ function NotFound() {
 }
 
 export function App() {
+  const location = useLocation();
   return (
-    <Routes>
-      <Route path="/ui" element={<AppShell />}>
-        <Route index element={<Home />} />
-        <Route path="settings/harnesses" element={<SettingsRedirect section="models" />} />
-        <Route path="settings/account" element={<SettingsRedirect section="account" />} />
-        <Route path="routines" element={<SettingsRedirect section="routines" />} />
-        <Route path="capsules/:capsuleId" element={<CapsuleDetail />} />
-        <Route path="capsules/:capsuleId/diff" element={<DiffPage />} />
-        <Route path="projects/:projectId" element={<ProjectSettings />} />
-        <Route path="note-proposals/:proposalId" element={<NoteProposalReview />} />
-        <Route path="board" element={<Navigate to="/ui/" replace />} />
-        <Route path="threads" element={<ThreadFleet />} />
-        <Route path="threads/:threadId" element={<ThreadDetail />} />
-        <Route path="runs/:runId" element={<RunDetail />} />
-        <Route path="runs/:runId/terminal" element={<TerminalPage />} />
-        <Route path="moments/:momentId" element={<MomentDetail />} />
-        <Route path="timelines/:timelineId" element={<TimelinePage />} />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+    <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+      <Routes>
+        <Route path="/ui" element={<AppShell />}>
+          <Route index element={<Home />} />
+          <Route path="settings/harnesses" element={<SettingsRedirect section="models" />} />
+          <Route path="settings/account" element={<SettingsRedirect section="account" />} />
+          <Route path="routines" element={<SettingsRedirect section="routines" />} />
+          <Route path="capsules/:capsuleId" element={<CapsuleDetail />} />
+          <Route path="capsules/:capsuleId/diff" element={<DiffPage />} />
+          <Route
+            path="projects/:projectId"
+            element={
+              <Suspense fallback={<WorkspaceSkeleton label="Loading project…" />}>
+                <ProjectSettings />
+              </Suspense>
+            }
+          />
+          <Route
+            path="note-proposals/:proposalId"
+            element={
+              <Suspense fallback={<WorkspaceSkeleton label="Loading proposal…" />}>
+                <NoteProposalReview />
+              </Suspense>
+            }
+          />
+          <Route path="board" element={<Navigate to="/ui/" replace />} />
+          <Route path="threads" element={<ThreadFleet />} />
+          <Route path="threads/:threadId" element={<ThreadDetail />} />
+          <Route path="runs/:runId" element={<RunDetail />} />
+          <Route path="runs/:runId/terminal" element={<TerminalPage />} />
+          <Route path="moments/:momentId" element={<MomentDetail />} />
+          <Route path="timelines/:timelineId" element={<TimelinePage />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/ui/" replace />} />
+      </Routes>
+    </ErrorBoundary>
   );
 }

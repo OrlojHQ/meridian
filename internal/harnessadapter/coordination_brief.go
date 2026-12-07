@@ -122,10 +122,14 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"last message: the report is what reaches you.",
 		"- Give each subagent a short descriptive name. Both " + v.harnessFlag() + " and " +
 			v.modelFlag() + " are optional: omit them to use the current worker default, or pass " +
-			"an explicit choice when a task fits a faster/cheaper model, a stronger model, or another " +
-			"harness, or when the operator asks for one. Invalid values return an error instead of " +
+			"an explicit model when the operator asks for one or a task fits a faster/cheaper or a " +
+			"stronger model. Keep the " +
+			"default harness unless the operator asks for another or the task needs that harness's " +
+			"own tooling (for example, investigating that harness itself); when you pick one, tell " +
+			"the operator which and why. Invalid values return an error instead of " +
 			"falling back silently. Use " + v.call("whoami") +
-			" anytime to check your live worker default, allowed harnesses, known models, and limits.",
+			" anytime to check your live worker default, allowed harnesses, any Project harnesses " +
+			"not enabled on this grant, known models, and limits.",
 		"- Keep pieces disjoint so subagents do not edit the same files.",
 	}
 	if section := renderLeadWorkerSection(workers); len(section) > 0 {
@@ -143,7 +147,8 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"the subagent opened). A subagent that reported is "+
 			"idle, not gone: it keeps its Capsule and context. When you or the operator want changes "+
 			"or a CI fix on that PR, use "+v.call("send")+" so the subagent updates its branch instead of "+
-			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need.",
+			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need. A link marked "+
+			"`archived` or `capsuleRemoved` was already stopped by Meridian after sitting idle; do not cancel it.",
 		"- For standalone code tasks, let the subagent push its own branch and open its own pull request "+
 			"directly when GitHub access is available. Tell the subagent explicitly when NOT to open a PR "+
 			"(for example, when the operator asks to hold off on a PR or when multiple subagents' changes "+
@@ -200,6 +205,10 @@ func renderLeadWorkerSection(workers *adapterproto.LeadWorkerBrief) []string {
 	if len(workers.AllowedHarnesses) > 0 {
 		lines = append(lines, "- Allowed harnesses: "+strings.Join(workers.AllowedHarnesses, ", ")+".")
 	}
+	if len(workers.NotEnabledHarnesses) > 0 {
+		lines = append(lines, "- On this Project but not enabled for this grant (the operator can allow them in Subagent settings): "+
+			strings.Join(workers.NotEnabledHarnesses, ", ")+".")
+	}
 	if workers.Mode != "" {
 		modelDesc := workers.DefaultLabel
 		if modelDesc == "" {
@@ -240,6 +249,10 @@ func subagentBrief(v coordinationVocabulary) string {
 		"",
 		"- Work autonomously. Make reasonable decisions yourself and ask the operator only " +
 			"when you are truly blocked.",
+		"- Ending your turn stops you: nobody replies to progress messages, and nothing wakes " +
+			"you when background work finishes. Keep working until you call " + v.call("report") +
+			". Do not end a turn to announce your next step, and run long commands in the " +
+			"foreground rather than as background jobs you wait on.",
 		"- For code changes (unless your task tells you not to open a PR yet): work on a " +
 			"dedicated branch, commit your changes, push to origin, and open a pull request " +
 			"with `gh pr create` when GitHub access is available. Include the PR URL in your " +

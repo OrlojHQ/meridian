@@ -280,13 +280,23 @@ func (f Frame) Validate() error {
 	if !knownKind(f.Type) {
 		return fmt.Errorf("%w: %q", ErrUnknownType, f.Type)
 	}
-	for name, value := range map[string]string{
-		"id": f.ID, "responseTo": f.ResponseTo, "sessionId": f.SessionID,
-		"messageId": f.MessageID, "toolCallId": f.ToolCallID, "code": f.Code,
-	} {
-		if value != "" && !validID(value) {
-			return invalid(name)
-		}
+	if f.ID != "" && !validID(f.ID) {
+		return invalid("id")
+	}
+	if f.ResponseTo != "" && !validID(f.ResponseTo) {
+		return invalid("responseTo")
+	}
+	if f.SessionID != "" && !validID(f.SessionID) {
+		return invalid("sessionId")
+	}
+	if f.MessageID != "" && !validID(f.MessageID) {
+		return invalid("messageId")
+	}
+	if f.ToolCallID != "" && !validID(f.ToolCallID) {
+		return invalid("toolCallId")
+	}
+	if f.Code != "" && !validID(f.Code) {
+		return invalid("code")
 	}
 	if !validText(f.Content, MaxContentBytes) ||
 		!validText(f.ToolName, MaxToolNameBytes) ||
@@ -943,24 +953,32 @@ type WorkerHarnessModels struct {
 // LeadWorkerBrief summarizes the harnesses, models, and default worker setting
 // a lead agent may use when spawning subagents.
 type LeadWorkerBrief struct {
-	AllowedHarnesses []string              `json:"allowedHarnesses,omitempty"`
-	Mode             string                `json:"mode,omitempty"`
-	DefaultHarness   string                `json:"defaultHarness,omitempty"`
-	DefaultModel     string                `json:"defaultModel,omitempty"`
-	DefaultLabel     string                `json:"defaultLabel,omitempty"`
-	AvailableModels  []WorkerHarnessModels `json:"availableModels,omitempty"`
+	AllowedHarnesses []string `json:"allowedHarnesses,omitempty"`
+	// NotEnabledHarnesses are structured harnesses on the Project allowlist
+	// that this grant does not allow. The operator can add them.
+	NotEnabledHarnesses []string              `json:"notEnabledHarnesses,omitempty"`
+	Mode                string                `json:"mode,omitempty"`
+	DefaultHarness      string                `json:"defaultHarness,omitempty"`
+	DefaultModel        string                `json:"defaultModel,omitempty"`
+	DefaultLabel        string                `json:"defaultLabel,omitempty"`
+	AvailableModels     []WorkerHarnessModels `json:"availableModels,omitempty"`
 }
 
 // Valid checks the grammar and bounds of a LeadWorkerBrief so an adapter can
 // safely render it into the lead's system prompt.
 func (b LeadWorkerBrief) Valid() bool {
-	if len(b.AllowedHarnesses) > 16 || len(b.AvailableModels) > 16 {
+	if len(b.AllowedHarnesses) > 16 || len(b.NotEnabledHarnesses) > 16 || len(b.AvailableModels) > 16 {
 		return false
 	}
 	if b.Mode != "" && b.Mode != "match" && b.Mode != "custom" {
 		return false
 	}
 	for _, h := range b.AllowedHarnesses {
+		if !validBriefHarness(h) {
+			return false
+		}
+	}
+	for _, h := range b.NotEnabledHarnesses {
 		if !validBriefHarness(h) {
 			return false
 		}

@@ -3,8 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { NoteSource } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
-import { threadPath } from "./NoteProposalReview";
-import { leadCapsuleId, proposalSourceLabel, sourceThreadId } from "./notesText";
+import { leadCapsuleId, proposalSourceLabel, sourceThreadId, threadPath } from "./notesText";
 
 // ProposingThread names the Thread a proposal or promotion came from, with
 // the bounded naming rules of proposerName, and links to it when asked. A

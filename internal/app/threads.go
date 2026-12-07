@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/adapterproto"
 	"github.com/OrlojHQ/meridian/internal/coordproto"
@@ -449,6 +451,9 @@ func (s *Service) mutateThreadState(
 		result = current
 		return putReplay(ctx, tx, scope, key, threadOutcome{ThreadID: id}, current.UpdatedAt)
 	})
+	if err == nil {
+		s.notifyThread(id)
+	}
 	return result, err
 }
 
@@ -509,6 +514,16 @@ func (s *Service) DeleteThread(
 		}
 		return putReplay(ctx, tx, scope, key, threadOutcome{ThreadID: id}, now)
 	})
+	if err == nil {
+		s.attentionMu.Lock()
+		delete(s.attention, id)
+		s.attentionMu.Unlock()
+		s.modelsMu.Lock()
+		delete(s.modelSets, id)
+		delete(s.models, id)
+		s.modelsMu.Unlock()
+		s.notifyThread(id)
+	}
 	return result, err
 }
 
@@ -685,6 +700,7 @@ func (s *Service) beginThreadSession(
 	if fresh, getErr := s.GetThread(ctx, id); getErr == nil {
 		result.Thread = fresh
 	}
+	s.notifyThread(id)
 	return result, err
 }
 
@@ -891,6 +907,43 @@ func (s *Service) SetThreadEffort(
 	return s.setThreadOption(ctx, id, expected, key, &ThreadAdapterEvent{Type: adapterproto.KindSetEffort, Effort: effort})
 }
 
+type sessionCapabilities struct {
+	models bool
+	effort bool
+}
+
+func (s *Service) rememberSessionCapabilities(runID domain.RunID, models, effort bool) {
+	if runID == "" || (!models && !effort) {
+		return
+	}
+	s.sessionCapsMu.Lock()
+	defer s.sessionCapsMu.Unlock()
+	if s.sessionCaps == nil {
+		s.sessionCaps = map[domain.RunID]sessionCapabilities{}
+	}
+	prev := s.sessionCaps[runID]
+	s.sessionCaps[runID] = sessionCapabilities{
+		models: prev.models || models,
+		effort: prev.effort || effort,
+	}
+}
+
+func (s *Service) lookupSessionCapabilities(runID domain.RunID) (sessionCapabilities, bool) {
+	s.sessionCapsMu.Lock()
+	defer s.sessionCapsMu.Unlock()
+	caps, ok := s.sessionCaps[runID]
+	return caps, ok
+}
+
+func (s *Service) forgetSessionCapabilities(runID domain.RunID) {
+	if runID == "" {
+		return
+	}
+	s.sessionCapsMu.Lock()
+	delete(s.sessionCaps, runID)
+	s.sessionCapsMu.Unlock()
+}
+
 // setThreadOption delivers a set_model or set_effort frame to the active
 // session after checking that its adapter negotiated the matching frames.
 func (s *Service) setThreadOption(
@@ -906,22 +959,36 @@ func (s *Service) setThreadOption(
 	if thread.State != domain.ThreadActive || thread.CurrentRunID == "" {
 		return ThreadMutationResult{}, fmt.Errorf("%w: Thread has no active structured session", domain.ErrIllegalTransition)
 	}
-	capsule, err := s.GetCapsule(ctx, thread.CapsuleID)
-	if err != nil {
-		return ThreadMutationResult{}, err
-	}
-	runtimeRun, err := s.structured.GetStructured(ctx, capsule.ProviderResourceID, thread.CurrentRunID)
-	if err != nil {
-		return ThreadMutationResult{}, err
-	}
 	operation := "model"
-	if event.Type == adapterproto.KindSetEffort {
+	wantEffort := event.Type == adapterproto.KindSetEffort
+	if wantEffort {
 		operation = "effort"
-		if !runtimeRun.Effort {
-			return ThreadMutationResult{}, fmt.Errorf("%w: this harness session does not report reasoning effort", domain.ErrUnsupported)
+	}
+	supported := false
+	if cached, ok := s.lookupSessionCapabilities(thread.CurrentRunID); ok {
+		if wantEffort && cached.effort {
+			supported = true
+		} else if !wantEffort && cached.models {
+			supported = true
 		}
-	} else if !runtimeRun.Models {
-		return ThreadMutationResult{}, fmt.Errorf("%w: this harness session does not report models", domain.ErrUnsupported)
+	}
+	if !supported {
+		capsule, err := s.GetCapsule(ctx, thread.CapsuleID)
+		if err != nil {
+			return ThreadMutationResult{}, err
+		}
+		runtimeRun, err := s.structured.GetStructured(ctx, capsule.ProviderResourceID, thread.CurrentRunID)
+		if err != nil {
+			return ThreadMutationResult{}, err
+		}
+		s.rememberSessionCapabilities(thread.CurrentRunID, runtimeRun.Models, runtimeRun.Effort)
+		if wantEffort {
+			if !runtimeRun.Effort {
+				return ThreadMutationResult{}, fmt.Errorf("%w: this harness session does not report reasoning effort", domain.ErrUnsupported)
+			}
+		} else if !runtimeRun.Models {
+			return ThreadMutationResult{}, fmt.Errorf("%w: this harness session does not report models", domain.ErrUnsupported)
+		}
 	}
 	payload := persistedThreadBlock{Event: event}
 	frame := func(
@@ -996,7 +1063,10 @@ func (s *Service) appendAndSendHook(
 		expected = renewed
 	}
 	var result ThreadMutationResult
+	var appendedMessage domain.ThreadMessage
+	appendedNew := false
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+		appendedNew = false
 		replay, ok, err := getReplay[threadOutcome](ctx, tx, scope, key)
 		if err != nil {
 			return err
@@ -1042,6 +1112,8 @@ func (s *Service) appendAndSendHook(
 		if err := tx.AppendThreadMessage(ctx, message); err != nil {
 			return err
 		}
+		appendedMessage = message
+		appendedNew = true
 		if makeFrame != nil {
 			if err := tx.InsertThreadDelivery(ctx, domain.ThreadDelivery{
 				ThreadID: id, MessageID: messageID, RunID: run.ID,
@@ -1069,6 +1141,10 @@ func (s *Service) appendAndSendHook(
 	if err != nil {
 		return ThreadMutationResult{}, err
 	}
+	if appendedNew {
+		s.advanceThreadAttention(id, []attentionDelta{{message: appendedMessage, payload: payload}})
+	}
+	s.notifyThread(id)
 	if makeFrame == nil {
 		return result, nil
 	}
@@ -1076,6 +1152,11 @@ func (s *Service) appendAndSendHook(
 		ctx, result.Thread.ID, result.Run.ID, result.MessageID,
 	)
 	if err != nil || acknowledged {
+		return result, err
+	}
+	if appendedNew {
+		frame := makeFrame(result.MessageID, result.Thread, payload)
+		err = s.deliverThreadFrame(ctx, result.Thread, *result.Run, result.MessageID, frame)
 		return result, err
 	}
 	savedMessage, err := s.findThreadMessage(ctx, id, result.MessageID)
@@ -1087,8 +1168,7 @@ func (s *Service) appendAndSendHook(
 		return result, err
 	}
 	frame := makeFrame(result.MessageID, result.Thread, savedPayload)
-	err = s.deliverThreadMessage(ctx, result.Thread, *result.Run, savedMessage,
-		func(persistedThreadBlock) adapterproto.Frame { return frame })
+	err = s.deliverThreadFrame(ctx, result.Thread, *result.Run, savedMessage.ID, frame)
 	return result, err
 }
 
@@ -1240,6 +1320,21 @@ func (s *Service) forceEndRun(ctx context.Context, id domain.RunID, thread domai
 	return run, nil
 }
 
+func (s *Service) shouldSyncThreadForRead(ctx context.Context, thread domain.Thread, after int64, tail bool) bool {
+	if thread.State == domain.ThreadDeleted || thread.CurrentRunID == "" || s.structured == nil {
+		return false
+	}
+	if !tail && after > 0 && after < thread.MessageCount {
+		// Pure forward pagination through already-persisted history.
+		return false
+	}
+	run, err := s.GetRunStored(ctx, thread.CurrentRunID)
+	if err == nil && run.State.Terminal() {
+		return false
+	}
+	return true
+}
+
 func (s *Service) ThreadBlocks(
 	ctx context.Context, id domain.ThreadID, after int64, limit int,
 ) (ThreadBlockPage, error) {
@@ -1253,7 +1348,7 @@ func (s *Service) ThreadBlocks(
 	if err != nil {
 		return ThreadBlockPage{}, err
 	}
-	if thread.State != domain.ThreadDeleted && thread.CurrentRunID != "" && s.structured != nil {
+	if s.shouldSyncThreadForRead(ctx, thread, after, false) {
 		if err := s.SyncThread(ctx, id); err != nil &&
 			!errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrIllegalTransition) {
 			return ThreadBlockPage{}, err
@@ -1263,96 +1358,123 @@ func (s *Service) ThreadBlocks(
 			return ThreadBlockPage{}, err
 		}
 	}
-	dek, err := s.unwrapThread(thread)
+	return s.readThreadBlocks(ctx, thread, after, limit, false)
+}
+
+// ThreadBlocksTail returns the most recent limit messages of a Thread in
+// ascending sequence order in a single query + bounded decryption pass.
+// When earlier messages hold the latest models or commands report, that
+// block comes first, so the page still says which model, effort, and
+// commands the session runs (see pinSessionState).
+func (s *Service) ThreadBlocksTail(
+	ctx context.Context, id domain.ThreadID, limit int,
+) (ThreadBlockPage, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return ThreadBlockPage{}, err
+	}
+	if limit < 1 || limit > 1000 {
+		return ThreadBlockPage{}, fmt.Errorf("%w: invalid Thread block page", domain.ErrInvalid)
+	}
+	thread, err := s.GetThread(ctx, id)
 	if err != nil {
 		return ThreadBlockPage{}, err
 	}
-	defer wipe(dek)
-	var messages []domain.ThreadMessage
-	var more bool
-	err = s.store.View(ctx, func(reader ports.Reader) error {
-		var err error
-		messages, more, err = reader.ListThreadMessages(ctx, id, after, limit)
-		return err
-	})
-	if err != nil {
-		return ThreadBlockPage{}, err
-	}
-	result := ThreadBlockPage{More: more, NextCursor: after}
-	for _, message := range messages {
-		plaintext, err := transcripts.DecryptMessage(dek, message)
+	if s.shouldSyncThreadForRead(ctx, thread, 0, true) {
+		if err := s.SyncThread(ctx, id); err != nil &&
+			!errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrIllegalTransition) {
+			return ThreadBlockPage{}, err
+		}
+		thread, err = s.GetThread(ctx, id)
 		if err != nil {
 			return ThreadBlockPage{}, err
 		}
-		for index, raw := range plaintext {
-			var payload persistedThreadBlock
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				transcripts.ZeroPlaintextBlocks(plaintext)
-				return ThreadBlockPage{}, domain.ErrTranscriptCorrupt
-			}
-			block := message.Blocks[index]
-			view := ThreadBlockView{
-				ID: block.ID, MessageID: message.ID, MessageSequence: message.Sequence,
-				Sequence: block.Sequence, Role: message.Role, MessageKind: message.Kind,
-				Kind: block.Kind, Content: payload.Content, Event: payload.Event,
-				Origin: payload.Origin, Attachments: payload.Attachments, CreatedAt: block.CreatedAt,
-			}
-			if payload.Event != nil && payload.Event.Type == adapterproto.KindGap {
-				result.Gap = payload.Event
-			}
-			result.Items = append(result.Items, view)
-		}
-		transcripts.ZeroPlaintextBlocks(plaintext)
-		result.NextCursor = message.Sequence
 	}
-	return result, nil
+	page, err := s.readThreadBlocks(ctx, thread, 0, limit, true)
+	if err != nil {
+		return ThreadBlockPage{}, err
+	}
+	return s.pinSessionState(ctx, thread, page)
 }
 
 func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 	if err := requirePrincipal(ctx); err != nil {
 		return err
 	}
-	if s.structured == nil || s.transcriptKey == nil {
-		return domain.ErrUnsupported
+	_, err := s.syncThreadWithWait(ctx, id, 0)
+	return err
+}
+
+func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wait time.Duration) (bool, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return false, err
 	}
-	unlock := s.lockThreadSync(id)
-	defer unlock()
+	if s.structured == nil || s.transcriptKey == nil {
+		return false, domain.ErrUnsupported
+	}
+	var unlock func()
+	if wait <= 0 {
+		unlock = s.lockThreadSync(id)
+		defer unlock()
+	}
 	thread, err := s.GetThread(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if thread.State == domain.ThreadDeleted || thread.CurrentRunID == "" {
-		return nil
+		return false, nil
 	}
-	dek, err := s.unwrapThread(thread)
-	if err != nil {
-		return err
-	}
-	defer wipe(dek)
 	run, err := s.GetRunStored(ctx, thread.CurrentRunID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	capsule, err := s.GetCapsule(ctx, thread.CapsuleID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if capsule.State != domain.CapsuleReady ||
 		capsule.DesiredState != domain.IntentReady ||
 		capsule.Maintenance != "" {
-		return fmt.Errorf("%w: Capsule must be Ready", domain.ErrIllegalTransition)
+		return false, fmt.Errorf("%w: Capsule must be Ready", domain.ErrIllegalTransition)
 	}
-	events, err := s.structured.StructuredEvents(
-		ctx, capsule.ProviderResourceID, run.ID, run.EventCursor)
+	var events ports.RuntimeStructuredEvents
+	if wait > 0 {
+		if waiter, ok := s.structured.(ports.StructuredEventWaiter); ok {
+			events, err = waiter.StructuredEventsWait(ctx, capsule.ProviderResourceID, run.ID, run.EventCursor, wait)
+		} else {
+			events, err = s.structured.StructuredEvents(ctx, capsule.ProviderResourceID, run.ID, run.EventCursor)
+		}
+	} else {
+		events, err = s.structured.StructuredEvents(ctx, capsule.ProviderResourceID, run.ID, run.EventCursor)
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(events.Items) == 0 && events.NextCursor == run.EventCursor && !events.Gap {
 		if !run.State.Terminal() {
 			s.deliverUpgradeResend(ctx, thread, run)
 		}
-		return nil
+		return false, nil
 	}
+	if wait > 0 {
+		unlock = s.lockThreadSync(id)
+		defer unlock()
+		thread, err = s.GetThread(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if thread.State == domain.ThreadDeleted || thread.CurrentRunID != run.ID {
+			return false, nil
+		}
+		run, err = s.GetRunStored(ctx, run.ID)
+		if err != nil {
+			return false, err
+		}
+	}
+	dek, err := s.unwrapThread(thread)
+	if err != nil {
+		return false, err
+	}
+	defer wipe(dek)
 	autoApproved := map[uint64]bool{}
 	if !run.State.Terminal() {
 		autoApproveTools := false
@@ -1394,17 +1516,27 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		}
 	}
 	var endStatus adapterproto.Status
+	var lastErrorSummary string
 	var reportedModels *adapterproto.ModelSet
 	var reportedUsage *adapterproto.ContextUsage
 	var reportedHello *adapterproto.Capabilities
 	authRequired := false
 	resumeFailed := false
+	changed := false
+	leftStarting := false
+	var deltas []attentionDelta
+	var finalMessageCount int64
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
+		endStatus = ""
+		lastErrorSummary = ""
 		reportedModels = nil
 		reportedUsage = nil
 		reportedHello = nil
 		authRequired = false
 		resumeFailed = false
+		changed = false
+		leftStarting = false
+		deltas = deltas[:0]
 		currentThread, err := tx.GetThread(ctx, id)
 		if err != nil {
 			return err
@@ -1416,6 +1548,7 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		cursor := currentRun.EventCursor
 		messageSequence := currentThread.MessageCount
 		persisted := false
+		sawLiveAdapter := false
 		now := s.clock.Now().UTC()
 		appendGap := func(requested, available uint64) error {
 			if available <= requested+1 {
@@ -1435,6 +1568,7 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 			if err := tx.AppendThreadMessage(ctx, message); err != nil {
 				return err
 			}
+			deltas = append(deltas, attentionDelta{message: message, payload: payload})
 			if s.observer != nil {
 				s.observer.EventGap()
 			}
@@ -1479,10 +1613,14 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 				if err := tx.AppendThreadMessage(ctx, message); err != nil {
 					return err
 				}
+				deltas = append(deltas, attentionDelta{message: message, payload: payload})
 				persisted = true
 			}
 			if event.Frame.Type == adapterproto.KindEnd {
 				endStatus = event.Frame.Status
+			}
+			if frameMeansRunRunning(event.Frame) {
+				sawLiveAdapter = true
 			}
 			if event.Frame.Type == adapterproto.KindModels && event.Frame.Models != nil {
 				reportedModels = event.Frame.Models
@@ -1492,6 +1630,9 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 			}
 			if event.Frame.Type == adapterproto.KindHello && event.Frame.Capabilities != nil {
 				reportedHello = event.Frame.Capabilities
+			}
+			if event.Frame.Type == adapterproto.KindError && event.Frame.Summary != "" {
+				lastErrorSummary = event.Frame.Summary
 			}
 			if event.Frame.Type == adapterproto.KindError && event.Frame.Code == "acp_auth_required" {
 				authRequired = true
@@ -1510,12 +1651,33 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		if cursor == currentRun.EventCursor {
 			return nil
 		}
+		changed = true
+		finalMessageCount = messageSequence
+		// Live adapter frames are emitted only after capsuled starts the
+		// adapter process and marks the run Running. Promote a stored
+		// Starting run atomically in the same transaction when this batch
+		// does not already end the run.
+		if sawLiveAdapter && endStatus == "" && currentRun.State == domain.RunStarting {
+			currentRun.State = domain.RunRunning
+			if currentRun.StartedAt.IsZero() {
+				currentRun.StartedAt = now
+			}
+			leftStarting = true
+		}
 		previous := currentRun.ResourceVersion
 		currentRun.EventCursor = cursor
 		currentRun.UpdatedAt = now
 		currentRun.ResourceVersion++
 		if err := tx.UpdateRun(ctx, currentRun, previous); err != nil {
 			return err
+		}
+		if leftStarting {
+			if err := s.appendEvent(
+				ctx, tx, "run", string(currentRun.ID), "run.running",
+				currentRun.ResourceVersion, nil,
+			); err != nil {
+				return err
+			}
 		}
 		// Heartbeats and replay gaps advance the cursor but are not agent
 		// activity; counting them would keep background-refreshed Capsules
@@ -1526,9 +1688,21 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		return s.touchCapsuleActivityTx(ctx, tx, currentThread.CapsuleID, now)
 	})
 	if err != nil {
-		return err
+		return false, err
+	}
+	if leftStarting {
+		run.State = domain.RunRunning
+		s.clearResumeAttemptIfSettled(run.ID, domain.RunRunning)
+		if s.observer != nil {
+			s.observer.RunTransition(string(domain.RunStarting), string(domain.RunRunning))
+		}
+	}
+	if len(deltas) > 0 {
+		s.advanceThreadAttention(id, deltas)
+		s.noteSessionStateMessages(id, deltas)
 	}
 	if reportedModels != nil {
+		s.rememberThreadModelSet(id, finalMessageCount, reportedModels)
 		if s.rememberThreadModels(id, reportedModels) {
 			s.refreshLeadMailboxForModels(ctx, id)
 		}
@@ -1537,6 +1711,7 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		s.rememberContextUsage(id, run.ID, *reportedUsage)
 	}
 	if reportedHello != nil {
+		s.rememberSessionCapabilities(run.ID, reportedHello.Models, reportedHello.Effort)
 		s.recordNotesIndexed(ctx, id, reportedHello.Notes)
 	}
 	if resumeFailed {
@@ -1545,6 +1720,7 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 	if authRequired {
 		s.noteAntigravityAuthRequired(ctx, capsule, thread.AdapterID)
 	}
+	runTransitioned := leftStarting
 	if endStatus != "" {
 		status := domain.RunFailed
 		switch endStatus {
@@ -1553,8 +1729,13 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		case adapterproto.StatusCancelled:
 			status = domain.RunCancelled
 		}
-		_, err = s.transitionRun(ctx, run.ID, status, &runCompletion{})
+		completion := &runCompletion{}
+		if status == domain.RunFailed {
+			completion.Failure = boundedRunFailure(lastErrorSummary)
+		}
+		_, err = s.transitionRun(ctx, run.ID, status, completion)
 		if err == nil {
+			runTransitioned = true
 			err = s.pauseCompletedThread(ctx, id, run.ID)
 		}
 		if s.takeResumeFailure(run.ID) && err == nil && status == domain.RunFailed {
@@ -1564,9 +1745,92 @@ func (s *Service) SyncThread(ctx context.Context, id domain.ThreadID) error {
 		s.deliverUpgradeResend(ctx, thread, run)
 	}
 	if err == nil {
+		if changed || endStatus != "" || runTransitioned {
+			s.notifyThread(id)
+		}
 		s.ConsiderChecks(ctx, capsule.ID)
 	}
-	return err
+	return changed || endStatus != "" || runTransitioned, err
+}
+
+func (s *Service) ThreadBlocksStored(
+	ctx context.Context, id domain.ThreadID, after int64, limit int,
+) (ThreadBlockPage, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return ThreadBlockPage{}, err
+	}
+	if after < 0 || limit < 1 || limit > 1000 {
+		return ThreadBlockPage{}, fmt.Errorf("%w: invalid Thread block page", domain.ErrInvalid)
+	}
+	thread, err := s.GetThread(ctx, id)
+	if err != nil {
+		return ThreadBlockPage{}, err
+	}
+	return s.readThreadBlocks(ctx, thread, after, limit, false)
+}
+
+func (s *Service) readThreadBlocks(
+	ctx context.Context, thread domain.Thread, after int64, limit int, tail bool,
+) (ThreadBlockPage, error) {
+	if thread.State == domain.ThreadDeleted || len(thread.WrappedDEK) == 0 ||
+		s.transcriptKey == nil || !s.transcriptKey.Matches(thread.KEKID, thread.KEKVersion) {
+		return ThreadBlockPage{}, domain.ErrKeyMismatch
+	}
+	var messages []domain.ThreadMessage
+	var more bool
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		if tail {
+			messages, more, err = reader.ListThreadMessagesTail(ctx, thread.ID, limit)
+		} else {
+			messages, more, err = reader.ListThreadMessages(ctx, thread.ID, after, limit)
+		}
+		return err
+	})
+	if err != nil {
+		return ThreadBlockPage{}, err
+	}
+	result := ThreadBlockPage{Items: make([]ThreadBlockView, 0), More: more, NextCursor: after}
+	if len(messages) == 0 {
+		return result, nil
+	}
+	dek, err := s.unwrapThread(thread)
+	if err != nil {
+		return ThreadBlockPage{}, err
+	}
+	defer wipe(dek)
+	for _, message := range messages {
+		plaintext, err := transcripts.DecryptMessage(dek, message)
+		if err != nil {
+			return ThreadBlockPage{}, err
+		}
+		for index, raw := range plaintext {
+			var payload persistedThreadBlock
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				transcripts.ZeroPlaintextBlocks(plaintext)
+				return ThreadBlockPage{}, domain.ErrTranscriptCorrupt
+			}
+			view := threadBlockView(message, index, payload)
+			if payload.Event != nil && payload.Event.Type == adapterproto.KindGap {
+				result.Gap = payload.Event
+			}
+			result.Items = append(result.Items, view)
+		}
+		transcripts.ZeroPlaintextBlocks(plaintext)
+		result.NextCursor = message.Sequence
+	}
+	return result, nil
+}
+
+// threadBlockView is the API view of a decrypted transcript block.
+func threadBlockView(message domain.ThreadMessage, index int, payload persistedThreadBlock) ThreadBlockView {
+	block := message.Blocks[index]
+	return ThreadBlockView{
+		ID: block.ID, MessageID: message.ID, MessageSequence: message.Sequence,
+		Sequence: block.Sequence, Role: message.Role, MessageKind: message.Kind,
+		Kind: block.Kind, Content: payload.Content, Event: payload.Event,
+		Origin: payload.Origin, Attachments: payload.Attachments, CreatedAt: block.CreatedAt,
+	}
 }
 
 func (s *Service) RecoverThreads(ctx context.Context) error {
@@ -1614,37 +1878,247 @@ func (s *Service) RecoverThreads(ctx context.Context) error {
 // reconcileStructuredRun applies the runtime's view of a started structured
 // session and ingests its pending frames. A session the Capsule runtime no
 // longer knows, or whose runtime stopped, becomes a failed terminal Run;
-// durable messages are not resent.
+// durable messages are not resent. A Queued run, or a Starting run whose
+// StartStructured call has not finished, is left alone: the runtime does
+// not know that session yet.
 func (s *Service) reconcileStructuredRun(
 	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run,
 ) error {
-	runtimeRun, getErr := s.structured.GetStructured(ctx, capsule.ProviderResourceID, run.ID)
+	_, err := s.reconcileStructuredRunWithSync(ctx, capsule, thread, run, true)
+	return err
+}
+
+// reconcileStructuredRunState applies the runtime's Run status without
+// duplicating event pulls for Threads actively pumped by threadHub. If the
+// runtime reports a terminal Run, it still drains trailing frames and pauses
+// the completed Thread so watched sessions never stay stuck on Starting or
+// Running. It reports whether the durable Run state changed.
+func (s *Service) reconcileStructuredRunState(
+	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run,
+) (bool, error) {
+	return s.reconcileStructuredRunWithSync(ctx, capsule, thread, run, false)
+}
+
+// boundedRunFailure keeps an adapter error summary compact and UTF-8 safe
+// when stored as the Run's failure reason. The transcript retains the full frame.
+func boundedRunFailure(summary string) string {
+	summary = strings.Join(strings.Fields(summary), " ")
+	const limit = 300
+	if summary == "" || len(summary) <= limit {
+		return summary
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(summary[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		return ""
+	}
+	return summary[:cut]
+}
+
+// frameMeansRunRunning reports adapter frames that exist only after capsuled
+// has started the adapter process and marked the Run Running.
+func frameMeansRunRunning(frame adapterproto.Frame) bool {
+	switch frame.Type {
+	case adapterproto.KindHello, adapterproto.KindModels, adapterproto.KindCommands,
+		adapterproto.KindAssistantDelta, adapterproto.KindAssistantMessage,
+		adapterproto.KindThoughtDelta, adapterproto.KindThoughtMessage,
+		adapterproto.KindToolStart, adapterproto.KindToolResult,
+		adapterproto.KindPermissionRequest, adapterproto.KindInputRequest,
+		adapterproto.KindContextUsage:
+		return true
+	case adapterproto.KindStatus:
+		switch frame.Status {
+		case adapterproto.StatusStarting, adapterproto.StatusRunning,
+			adapterproto.StatusIdle, adapterproto.StatusWaiting:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// structuredSessionGoneFailure is the Run failure recorded when the Capsule
+// runtime has no structured session for a start that has already finished.
+const structuredSessionGoneFailure = "Capsule runtime no longer knows this structured session"
+
+// errStructuredStartPending means a missing runtime session is not evidence
+// the session is gone: StartStructured has not finished, or it finished
+// during the status read.
+var errStructuredStartPending = errors.New("structured start in flight")
+
+type structuredStartTrack struct {
+	n   int
+	gen uint64
+}
+
+func (s *Service) beginStructuredStart(id domain.RunID) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	if s.structuredStarts == nil {
+		s.structuredStarts = map[domain.RunID]structuredStartTrack{}
+	}
+	track := s.structuredStarts[id]
+	track.n++
+	track.gen++
+	s.structuredStarts[id] = track
+}
+
+func (s *Service) endStructuredStart(id domain.RunID) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	track, ok := s.structuredStarts[id]
+	if !ok {
+		return
+	}
+	if track.n > 0 {
+		track.n--
+	}
+	track.gen++
+	s.structuredStarts[id] = track
+}
+
+func (s *Service) observeStructuredStart(id domain.RunID) (inFlight bool, gen uint64) {
+	s.structuredStartMu.Lock()
+	defer s.structuredStartMu.Unlock()
+	track := s.structuredStarts[id]
+	return track.n > 0, track.gen
+}
+
+func (s *Service) structuredStartInFlight(id domain.RunID) bool {
+	inFlight, _ := s.observeStructuredStart(id)
+	return inFlight
+}
+
+// readStructuredRun returns the runtime's view of run. A missing session is
+// errStructuredStartPending while the run is still Queued or StartStructured
+// has not finished registering it, including when that call begins or ends
+// during the read. The caller retries instead of failing the Run.
+func (s *Service) readStructuredRun(
+	ctx context.Context, resourceID string, run domain.Run,
+) (ports.RuntimeRun, error) {
+	inFlight, gen := s.observeStructuredStart(run.ID)
+	runtimeRun, err := s.structured.GetStructured(ctx, resourceID, run.ID)
+	if err == nil {
+		return runtimeRun, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return ports.RuntimeRun{}, err
+	}
+	if run.State == domain.RunQueued || inFlight {
+		return ports.RuntimeRun{}, errStructuredStartPending
+	}
+	inFlight, genAfter := s.observeStructuredStart(run.ID)
+	if inFlight || genAfter != gen {
+		return ports.RuntimeRun{}, errStructuredStartPending
+	}
+	return ports.RuntimeRun{}, domain.ErrNotFound
+}
+
+func (s *Service) reconcileStructuredRunWithSync(
+	ctx context.Context, capsule domain.Capsule, thread domain.Thread, run domain.Run, syncEvents bool,
+) (bool, error) {
+	runtimeRun, getErr := s.readStructuredRun(ctx, capsule.ProviderResourceID, run)
+	if errors.Is(getErr, errStructuredStartPending) {
+		return false, nil
+	}
 	if getErr == nil {
-		if _, err := s.applyRuntimeState(ctx, run.ID, runtimeRun); err != nil &&
-			!errors.Is(err, domain.ErrConflict) {
-			return err
+		originalState := run.State
+		// Queued cannot transition directly to Running or Succeeded. Step
+		// through Starting first when the runtime is already past it.
+		if run.State == domain.RunQueued &&
+			runtimeRun.State != domain.RunQueued &&
+			runtimeRun.State != domain.RunStarting &&
+			runtimeRun.State != domain.RunFailed &&
+			runtimeRun.State != domain.RunCancelling {
+			if stepped, stepErr := s.transitionRun(ctx, run.ID, domain.RunStarting, nil); stepErr == nil {
+				run = stepped
+			} else if !errors.Is(stepErr, domain.ErrConflict) && !errors.Is(stepErr, domain.ErrIllegalTransition) {
+				return false, stepErr
+			}
 		}
-		if err := s.SyncThread(ctx, thread.ID); err != nil &&
-			!errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
-			return err
+		updated, err := s.applyRuntimeState(ctx, run.ID, runtimeRun)
+		if err != nil && !errors.Is(err, domain.ErrConflict) {
+			return false, err
 		}
-	} else if errors.Is(getErr, domain.ErrRuntimeStopped) {
+		if err == nil {
+			s.clearResumeAttemptIfSettled(run.ID, updated.State)
+		} else {
+			s.clearResumeAttemptIfSettled(run.ID, runtimeRun.State)
+		}
+		changed := (err == nil && updated.State != originalState) || run.State != originalState
+		terminal := (err == nil && updated.State.Terminal()) || runtimeRun.State.Terminal()
+		if syncEvents || terminal {
+			if err := s.SyncThread(ctx, thread.ID); err != nil &&
+				!errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
+				return changed, err
+			}
+		}
+		if terminal {
+			if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil &&
+				!errors.Is(err, domain.ErrConflict) {
+				return changed, err
+			}
+			if s.takeResumeFailure(run.ID) && updated.State == domain.RunFailed {
+				if err := s.retryFreshSessionAfterUpgrade(ctx, thread.ID, run.ID); err != nil {
+					return changed, err
+				}
+			}
+		}
+		if changed {
+			s.notifyThread(thread.ID)
+		}
+		return changed, nil
+	}
+	if errors.Is(getErr, domain.ErrRuntimeStopped) {
 		if err := s.failStoppedRuntimeRun(ctx, run.ID, thread.ID); err != nil {
-			return err
+			return false, err
 		}
 		s.recheckStoppedRuntime(ctx, capsule.ID, getErr)
-	} else if errors.Is(getErr, domain.ErrNotFound) {
-		if _, err := s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
-			Failure: "Capsule runtime no longer knows this structured session",
-		}); err != nil && !errors.Is(err, domain.ErrConflict) {
-			return err
-		}
-		if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil &&
-			!errors.Is(err, domain.ErrConflict) {
-			return err
+		s.notifyThread(thread.ID)
+		return true, nil
+	}
+	if errors.Is(getErr, domain.ErrNotFound) {
+		return s.failUnknownStructuredSession(ctx, thread, run)
+	}
+	return false, nil
+}
+
+// failUnknownStructuredSession marks run Failed when the runtime has no
+// session and the start call is no longer in flight. A KindResume that never
+// reached Running falls back to a fresh session, the same recovery as a
+// harness resume-failure code after an image upgrade.
+func (s *Service) failUnknownStructuredSession(
+	ctx context.Context, thread domain.Thread, run domain.Run,
+) (bool, error) {
+	_, changed, err := s.transitionRunFrom(ctx, run.ID, &runSnapshot{
+		state: run.State, version: run.ResourceVersion,
+	}, domain.RunFailed, &runCompletion{Failure: structuredSessionGoneFailure}, func() bool {
+		return !s.structuredStartInFlight(run.ID)
+	})
+	if errors.Is(err, errStructuredStartPending) || errors.Is(err, domain.ErrConflict) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil &&
+		!errors.Is(err, domain.ErrConflict) {
+		return true, err
+	}
+	s.notifyThread(thread.ID)
+	if s.takeResumeAttempt(run.ID) {
+		if err := s.retryFreshSessionAfterUpgrade(ctx, thread.ID, run.ID); err != nil {
+			return true, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Service) ListHarnessProfiles(
@@ -1684,6 +2158,11 @@ func (s *Service) GetRunStored(ctx context.Context, id domain.RunID) (domain.Run
 func (s *Service) startStructuredRuntime(
 	ctx context.Context, thread domain.Thread, run domain.Run, resume bool,
 ) (domain.Run, error) {
+	// The Run is Starting before capsuled has registered the session. Hold
+	// the in-flight mark across prep and StartStructured so a status read
+	// in that window does not fail the Run.
+	s.beginStructuredStart(run.ID)
+	defer s.endStructuredStart(run.ID)
 	if run.State == domain.RunQueued {
 		var err error
 		run, err = s.transitionRun(ctx, run.ID, domain.RunStarting, nil)
@@ -1708,33 +2187,99 @@ func (s *Service) startStructuredRuntime(
 	if err != nil {
 		return run, err
 	}
-	secretValues, err := s.resolveHarnessSecrets(ctx, project)
-	if err != nil {
-		return run, err
+	var (
+		secretValues    map[string]string
+		secretErr       error
+		resumeState     string
+		resumeSessionID string
+		resumeErr       error
+		role            string
+		roleErr         error
+		leadBrief       *adapterproto.LeadWorkerBrief
+		notes           *sessionNotes
+		notesErr        error
+		setup           *harnesssetup.RuntimeSetup
+		setupErr        error
+		connection      *harnesssetup.Connection
+		connBaseURL     string
+		connErr         error
+		gitIdentity     *harnesssetup.GitIdentity
+		gitErr          error
+		githubAccess    *harnesssetup.GitHubAccess
+		prepWG          sync.WaitGroup
+	)
+	prepWG.Add(7)
+	go func() {
+		defer prepWG.Done()
+		secretValues, secretErr = s.resolveHarnessSecrets(ctx, project)
+	}()
+	go func() {
+		defer prepWG.Done()
+		if resume {
+			resumeState, resumeSessionID, resumeErr = s.latestResumeState(ctx, thread)
+		}
+	}()
+	go func() {
+		defer prepWG.Done()
+		role, roleErr = s.coordinationBriefRole(ctx, thread, capsule)
+		if roleErr == nil && role == adapterproto.CoordinationLead {
+			leadBrief = s.leadWorkerBrief(ctx, thread)
+		}
+	}()
+	go func() {
+		defer prepWG.Done()
+		notes, notesErr = s.buildSessionNotes(ctx, thread, capsule)
+	}()
+	go func() {
+		defer prepWG.Done()
+		setup, setupErr = s.runtimeHarnessSetup(ctx, capsule.ID, thread.AdapterID)
+	}()
+	go func() {
+		defer prepWG.Done()
+		connection, connBaseURL, connErr = s.runtimeProviderConnectionCore(ctx, capsule, thread.AdapterID)
+	}()
+	go func() {
+		defer prepWG.Done()
+		gitIdentity, gitErr = s.runtimeGitIdentity(ctx, capsule.ID)
+		githubAccess, _ = s.runtimeGitHubAccess(ctx, capsule.OwnerUserID, project.RepositoryURL)
+	}()
+	prepWG.Wait()
+
+	cleanupPrep := func() {
+		wipeConnectionProfile(connection)
+		if githubAccess != nil {
+			githubAccess.Wipe()
+		}
+		clearStringMap(secretValues)
+	}
+	if secretErr != nil {
+		cleanupPrep()
+		return run, secretErr
 	}
 	if resume {
-		state, sessionID, err := s.latestResumeState(ctx, thread)
 		switch {
-		case err == nil:
-			frame.Type, frame.ResumeState = adapterproto.KindResume, state
-			if sessionID != "" {
-				frame.SessionID = sessionID
+		case resumeErr == nil:
+			frame.Type, frame.ResumeState = adapterproto.KindResume, resumeState
+			if resumeSessionID != "" {
+				frame.SessionID = resumeSessionID
 			}
-		case errors.Is(err, errNoHarnessSession):
+			s.noteResumeAttempt(run.ID)
+		case errors.Is(resumeErr, errNoHarnessSession):
 			// The run failed before the harness reached idle, so there is
 			// no session to restore. Open a new one instead of reporting
 			// that resume state is missing.
 		default:
-			return run, err
+			cleanupPrep()
+			return run, resumeErr
 		}
 	}
-	role, err := s.coordinationBriefRole(ctx, thread, capsule)
-	if err != nil {
-		return run, err
+	if roleErr != nil {
+		cleanupPrep()
+		return run, roleErr
 	}
-	notes, err := s.buildSessionNotes(ctx, thread, capsule)
-	if err != nil {
-		return run, err
+	if notesErr != nil {
+		cleanupPrep()
+		return run, notesErr
 	}
 	var notesDelivery *coordproto.NotesDelivery
 	var notesIndex *adapterproto.NotesIndex
@@ -1743,20 +2288,17 @@ func (s *Service) startStructuredRuntime(
 	}
 	frame.Metadata = adapterproto.StartMetadata(role, notesIndex)
 	if role == adapterproto.CoordinationLead {
-		frame.Metadata = adapterproto.WithLeadWorkerBrief(frame.Metadata, s.leadWorkerBrief(ctx, thread))
+		frame.Metadata = adapterproto.WithLeadWorkerBrief(frame.Metadata, leadBrief)
 	}
-	setup, err := s.runtimeHarnessSetup(ctx, capsule.ID, thread.AdapterID)
-	var connection *harnesssetup.Connection
+	err = setupErr
 	if err == nil {
-		connection, err = s.runtimeProviderConnection(ctx, capsule, thread.AdapterID)
+		err = connErr
 	}
-	var gitIdentity *harnesssetup.GitIdentity
 	if err == nil {
-		gitIdentity, err = s.runtimeGitIdentity(ctx, capsule.ID)
+		err = gitErr
 	}
-	var githubAccess *harnesssetup.GitHubAccess
-	if err == nil {
-		githubAccess, _ = s.runtimeGitHubAccess(ctx, capsule.OwnerUserID, project.RepositoryURL)
+	if err == nil && connection != nil && connBaseURL != "" && strings.TrimSuffix(thread.AdapterID, "-structured") == "opencode" && setup != nil {
+		connection.Fold = harnesssetup.OpenCodeFoldIDs(setup.Bundle.Files, connBaseURL)
 	}
 	if githubAccess != nil {
 		frame.Metadata = adapterproto.WithGitHubAccess(frame.Metadata, githubAccess.LoginForBrief())
@@ -1778,6 +2320,9 @@ func (s *Service) startStructuredRuntime(
 	}
 	clearStringMap(secretValues)
 	if err != nil {
+		// The start did not land a session. A missing-session reconcile
+		// must not also treat this as a resume the runtime forgot.
+		s.clearResumeAttempt(run.ID)
 		s.recheckStoppedRuntime(ctx, capsule.ID, err)
 		failed, transitionErr := s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
 			Failure: structuredSessionStartFailure(err),
@@ -1790,12 +2335,14 @@ func (s *Service) startStructuredRuntime(
 		}
 		return failed, err
 	}
+	s.rememberSessionCapabilities(run.ID, runtimeRun.Models, runtimeRun.Effort)
 	s.recordSessionLease(run.ID, connection, role)
 	s.recordSessionNotes(ctx, thread, capsule, notes)
 	run, err = s.applyRuntimeState(ctx, run.ID, runtimeRun)
 	if err != nil {
 		return run, err
 	}
+	s.clearResumeAttemptIfSettled(run.ID, run.State)
 	if run.State.Terminal() {
 		if err := s.pauseCompletedThread(ctx, thread.ID, run.ID); err != nil {
 			return run, err
@@ -1843,10 +2390,25 @@ func (s *Service) deliverThreadMessage(
 	message domain.ThreadMessage,
 	makeFrame func(persistedThreadBlock) adapterproto.Frame,
 ) error {
+	payload, err := s.decryptPersistedMessage(thread, message)
+	if err != nil {
+		return err
+	}
+	frame := makeFrame(payload)
+	return s.deliverThreadFrame(ctx, thread, run, message.ID, frame)
+}
+
+func (s *Service) deliverThreadFrame(
+	ctx context.Context,
+	thread domain.Thread,
+	run domain.Run,
+	messageID domain.ThreadMessageID,
+	frame adapterproto.Frame,
+) error {
 	var delivery domain.ThreadDelivery
 	err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
-		delivery, err = reader.GetThreadDelivery(ctx, message.ID)
+		delivery, err = reader.GetThreadDelivery(ctx, messageID)
 		return err
 	})
 	if err != nil {
@@ -1856,14 +2418,9 @@ func (s *Service) deliverThreadMessage(
 		return nil
 	}
 	if delivery.ThreadID != thread.ID || delivery.RunID != run.ID ||
-		delivery.ControllerID != string(message.ID) {
+		delivery.ControllerID != string(messageID) {
 		return domain.ErrTranscriptCorrupt
 	}
-	payload, err := s.decryptPersistedMessage(thread, message)
-	if err != nil {
-		return err
-	}
-	frame := makeFrame(payload)
 	if frame.ID != delivery.ControllerID {
 		return domain.ErrTranscriptCorrupt
 	}
@@ -1886,7 +2443,7 @@ func (s *Service) deliverThreadMessage(
 	}
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {
 		now := s.clock.Now().UTC()
-		if err := tx.AcknowledgeThreadDelivery(ctx, message.ID, now); err != nil {
+		if err := tx.AcknowledgeThreadDelivery(ctx, messageID, now); err != nil {
 			return err
 		}
 		return s.touchCapsuleActivityTx(ctx, tx, thread.CapsuleID, now)
@@ -1971,28 +2528,13 @@ func (s *Service) decryptPersistedMessage(
 func (s *Service) findThreadMessage(
 	ctx context.Context, threadID domain.ThreadID, messageID domain.ThreadMessageID,
 ) (domain.ThreadMessage, error) {
-	var after int64
-	for {
-		var messages []domain.ThreadMessage
-		var more bool
-		err := s.store.View(ctx, func(reader ports.Reader) error {
-			var err error
-			messages, more, err = reader.ListThreadMessages(ctx, threadID, after, 100)
-			return err
-		})
-		if err != nil {
-			return domain.ThreadMessage{}, err
-		}
-		for _, message := range messages {
-			if message.ID == messageID {
-				return message, nil
-			}
-			after = message.Sequence
-		}
-		if !more {
-			return domain.ThreadMessage{}, domain.ErrNotFound
-		}
-	}
+	var message domain.ThreadMessage
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		message, err = reader.GetThreadMessage(ctx, threadID, messageID)
+		return err
+	})
+	return message, err
 }
 
 func (s *Service) latestResumeState(
@@ -2003,7 +2545,8 @@ func (s *Service) latestResumeState(
 }
 
 // latestResumeRecord is latestResumeState with the time the harness's resume
-// state was recorded.
+// state was recorded. It scans backwards over system status messages so long
+// transcripts do not decrypt history from sequence 0.
 func (s *Service) latestResumeRecord(
 	ctx context.Context, thread domain.Thread,
 ) (string, string, time.Time, error) {
@@ -2012,15 +2555,13 @@ func (s *Service) latestResumeRecord(
 		return "", "", time.Time{}, err
 	}
 	defer wipe(dek)
-	var after int64
-	var state, sessionID string
-	var savedAt time.Time
+	var before int64
 	for {
 		var messages []domain.ThreadMessage
 		var more bool
 		err := s.store.View(ctx, func(reader ports.Reader) error {
 			var err error
-			messages, more, err = reader.ListThreadMessages(ctx, thread.ID, after, 100)
+			messages, more, err = reader.ListThreadStatusMessagesDesc(ctx, thread.ID, before, 100)
 			return err
 		})
 		if err != nil {
@@ -2031,6 +2572,7 @@ func (s *Service) latestResumeRecord(
 			if err != nil {
 				return "", "", time.Time{}, err
 			}
+			var state, sessionID string
 			for _, value := range plaintext {
 				var payload persistedThreadBlock
 				if json.Unmarshal(value, &payload) != nil {
@@ -2038,20 +2580,20 @@ func (s *Service) latestResumeRecord(
 					return "", "", time.Time{}, domain.ErrTranscriptCorrupt
 				}
 				if payload.ResumeState != "" {
-					state, sessionID, savedAt = payload.ResumeState, payload.SessionID, message.CreatedAt
+					state, sessionID = payload.ResumeState, payload.SessionID
 				}
 			}
 			transcripts.ZeroPlaintextBlocks(plaintext)
-			after = message.Sequence
+			if state != "" {
+				return state, sessionID, message.CreatedAt, nil
+			}
+			before = message.Sequence
 		}
 		if !more {
 			break
 		}
 	}
-	if state == "" {
-		return "", "", time.Time{}, errNoHarnessSession
-	}
-	return state, sessionID, savedAt, nil
+	return "", "", time.Time{}, errNoHarnessSession
 }
 
 // autoApprovePermissionChoice chooses the harness allow option for an
@@ -2279,7 +2821,7 @@ func (s *Service) pauseCompletedThread(
 	id domain.ThreadID,
 	runID domain.RunID,
 ) error {
-	return s.store.Transact(ctx, func(tx ports.Transaction) error {
+	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
 		thread, err := tx.GetThread(ctx, id)
 		if err != nil {
 			return err
@@ -2300,6 +2842,11 @@ func (s *Service) pauseCompletedThread(
 		}
 		return tx.UpdateThread(ctx, thread, previous)
 	})
+	if err == nil {
+		s.forgetSessionCapabilities(runID)
+		s.notifyThread(id)
+	}
+	return err
 }
 
 func wipe(value []byte) {

@@ -406,7 +406,7 @@ describe("Capsule detail states", () => {
       "/ui/capsules/capsule-1?session=new",
     );
     expect(await screen.findByRole("tab", { name: /Terminal/ })).toHaveAttribute("aria-selected", "true");
-    await waitFor(() => expect(profiles).toHaveBeenCalled());
+    expect(profiles).not.toHaveBeenCalled();
     expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Thread" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Start a session" })).not.toBeInTheDocument();
@@ -444,7 +444,7 @@ describe("Capsule detail states", () => {
       "aria-selected",
       "true",
     );
-    await waitFor(() => expect(profiles).toHaveBeenCalled());
+    expect(profiles).not.toHaveBeenCalled();
     expect(screen.queryByRole("tab", { name: "New session" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Start a session" })).not.toBeInTheDocument();
   });

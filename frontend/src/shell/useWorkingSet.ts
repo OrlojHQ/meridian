@@ -24,18 +24,25 @@ export type WorkingSetItem = {
 
 export function useWorkingSet() {
   // Projects can be created elsewhere (the CLI, another tab), so the list
-  // refreshes on the working set's cadence. Without it, a new Project's
-  // Capsules never reach Needs you until the page reloads.
-  const projects = useQuery({ ...queries.projects(), refetchInterval: 5_000 });
+  // refreshes on a light cadence. Combined with GET /board?expand=attention,
+  // the entire sidebar working set stays current in 2 requests instead of
+  // 1 + P + 2M per-project/per-capsule polls.
+  const projects = useQuery({ ...queries.projects(), refetchInterval: 10_000 });
   const projectItems = useMemo(() => projects.data?.items ?? [], [projects.data]);
-  const capsuleResults = useQueries({
-    queries: projectItems.map((project) => queries.mainCapsules(project.id)),
-  });
-  // Subagents stay out of the working set unless they need the operator or
-  // their lead is gone. One content-free board read lists those and every
-  // lead's rollup, so hidden subagents add no per-Capsule polling.
   const board = useQuery(queries.board("attention"));
-  const capsules = useMemo(() => {
+  const truncated = board.data?.truncated === true;
+
+  // Fallback per-project/per-capsule fetches only run if /board truncated at
+  // the 500-capsule cap.
+  const capabilities = useQuery({
+    ...queries.capabilities(),
+    enabled: truncated,
+  });
+  const capsuleResults = useQueries({
+    queries: truncated ? projectItems.map((project) => queries.mainCapsules(project.id)) : [],
+  });
+  const fallbackCapsules = useMemo(() => {
+    if (!truncated) return [];
     const surfaced = (board.data?.items ?? [])
       .filter((item) => item.capsule.role === "sub")
       .map((item) => item.capsule);
@@ -47,7 +54,7 @@ export function useWorkingSet() {
         return true;
       },
     );
-  }, [capsuleResults, board.data]);
+  }, [truncated, capsuleResults, board.data]);
   const rollups = useMemo(
     () =>
       new Map(
@@ -58,24 +65,22 @@ export function useWorkingSet() {
     [board.data],
   );
   const runResults = useQueries({
-    queries: capsules.map((capsule) => ({
+    queries: fallbackCapsules.map((capsule) => ({
       ...queries.runs(capsule.id),
       refetchInterval: 5_000,
     })),
   });
-  // Thread summaries carry only a content-free awaiting flag; transcripts
-  // are never fetched for the working set.
-  const capabilities = useQuery(queries.capabilities());
   const threadResults = useQueries({
-    queries: capsules.map((capsule) => ({
+    queries: fallbackCapsules.map((capsule) => ({
       ...queries.threads(capsule.id),
       enabled: capabilities.data?.structured === true,
       refetchInterval: 5_000,
     })),
   });
-  const items = useMemo<WorkingSetItem[]>(
-    () =>
-      capsules.map((capsule, index) => {
+
+  const items = useMemo<WorkingSetItem[]>(() => {
+    if (truncated) {
+      return fallbackCapsules.map((capsule, index) => {
         const runs = runResults[index]?.data?.items ?? [];
         const threads = threadResults[index]?.data?.items ?? [];
         return {
@@ -87,26 +92,47 @@ export function useWorkingSet() {
           rollup: rollups.get(capsule.id),
           pinned: pinnedThread({ capsule, threads }),
         };
-      }),
-    [capsules, runResults, threadResults, rollups],
-  );
-  const ready =
-    !projects.isPending &&
-    !board.isPending &&
-    !capabilities.isPending &&
-    capsuleResults.every((result) => !result.isPending) &&
-    runResults.every((result) => !result.isPending) &&
-    threadResults.every((result) => !result.isPending);
-  // Thread queries stay pending while structured sessions are off, because
-  // they are disabled. Sessions are still known then: a harness Capsule has
-  // its terminal, and there are no Thread sessions to wait for.
-  const sessionsReady =
-    !projects.isPending &&
-    !capabilities.isPending &&
-    capsuleResults.every((result) => !result.isPending) &&
-    runResults.every((result) => !result.isPending) &&
-    (capabilities.data?.structured !== true ||
-      threadResults.every((result) => !result.isPending));
+      });
+    }
+    const seen = new Set<string>();
+    const derived: WorkingSetItem[] = [];
+    for (const item of board.data?.items ?? []) {
+      const capsule = item.capsule;
+      if (capsule.state === "Deleted" || seen.has(capsule.id)) continue;
+      seen.add(capsule.id);
+      const runs = item.currentRun ? [item.currentRun] : [];
+      const threads = item.thread ? [item.thread] : [];
+      derived.push({
+        capsule,
+        runs,
+        threads,
+        activity: describeCapsule(capsule, runs, threads),
+        sessions: capsuleSessions(capsule, runs, threads),
+        rollup: item.childRollup,
+        pinned: pinnedThread({ capsule, threads }),
+      });
+    }
+    return derived;
+  }, [truncated, fallbackCapsules, runResults, threadResults, rollups, board.data]);
+
+  const ready = truncated
+    ? !projects.isPending &&
+      !board.isPending &&
+      !capabilities.isPending &&
+      capsuleResults.every((result) => !result.isPending) &&
+      runResults.every((result) => !result.isPending) &&
+      threadResults.every((result) => !result.isPending)
+    : !projects.isPending && !board.isPending;
+
+  const sessionsReady = truncated
+    ? !projects.isPending &&
+      !capabilities.isPending &&
+      capsuleResults.every((result) => !result.isPending) &&
+      runResults.every((result) => !result.isPending) &&
+      (capabilities.data?.structured !== true ||
+        threadResults.every((result) => !result.isPending))
+    : !projects.isPending && !board.isPending;
+
   return { projects, projectItems, capsuleResults, items, ready, sessionsReady };
 }
 

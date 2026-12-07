@@ -1,0 +1,83 @@
+name: Setup Rust
+description: Install the stable Rust toolchain, retrying the download up to three times.
+
+inputs:
+  targets:
+    description: Extra rustup targets, comma-separated. Empty installs the host target only.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Rust (attempt 1 of 3)
+      id: try1_host
+      if: inputs.targets == ''
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+
+    - name: Setup Rust (attempt 1 of 3)
+      id: try1_targets
+      if: inputs.targets != ''
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+        targets: ${{ inputs.targets }}
+
+    - name: Wait before Rust retry
+      if: steps.try1_host.outcome == 'failure' || steps.try1_targets.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "Setup Rust failed on attempt 1 of 3. Waiting 10s."
+        sleep 10
+
+    - name: Setup Rust (attempt 2 of 3)
+      id: try2_host
+      if: inputs.targets == '' && steps.try1_host.outcome == 'failure'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+
+    - name: Setup Rust (attempt 2 of 3)
+      id: try2_targets
+      if: inputs.targets != '' && steps.try1_targets.outcome == 'failure'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+        targets: ${{ inputs.targets }}
+
+    - name: Wait before Rust retry
+      if: (steps.try1_host.outcome == 'failure' && steps.try2_host.outcome == 'failure') || (steps.try1_targets.outcome == 'failure' && steps.try2_targets.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "Setup Rust failed on attempt 2 of 3. Waiting 20s."
+        sleep 20
+
+    - name: Setup Rust (attempt 3 of 3)
+      id: try3_host
+      if: inputs.targets == '' && steps.try1_host.outcome == 'failure' && steps.try2_host.outcome == 'failure'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+
+    - name: Setup Rust (attempt 3 of 3)
+      id: try3_targets
+      if: inputs.targets != '' && steps.try1_targets.outcome == 'failure' && steps.try2_targets.outcome == 'failure'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      with:
+        toolchain: stable
+        targets: ${{ inputs.targets }}
+
+    - name: Require Rust install
+      if: (steps.try1_host.outcome == 'failure' && steps.try2_host.outcome == 'failure' && steps.try3_host.outcome != 'success') || (steps.try1_targets.outcome == 'failure' && steps.try2_targets.outcome == 'failure' && steps.try3_targets.outcome != 'success')
+      shell: bash
+      run: |
+        echo "Setup Rust failed on all 3 attempts." >&2
+        exit 1

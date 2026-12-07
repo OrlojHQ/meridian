@@ -236,7 +236,8 @@ func restoreWorkspaceArchive(
 		_ = archive.Close()
 		return err
 	}
-	written, err := io.Copy(archive, io.LimitReader(&archiveContextReader{ctx: ctx, reader: input}, limits.MaxArchiveBytes+1))
+	buf := make([]byte, 256<<10)
+	written, err := io.CopyBuffer(archive, io.LimitReader(&archiveContextReader{ctx: ctx, reader: input}, limits.MaxArchiveBytes+1), buf)
 	if err != nil {
 		_ = archive.Close()
 		return err
@@ -253,6 +254,18 @@ func restoreWorkspaceArchive(
 		_ = archive.Close()
 		return err
 	}
+	return restoreWorkspaceFromFile(ctx, workspace, archive, archiveName, limits, syncWorkspace)
+}
+
+func restoreWorkspaceFromFile(
+	ctx context.Context,
+	workspace string,
+	archive *os.File,
+	archiveName string,
+	limits ArchiveLimits,
+	syncWorkspace func(string) error,
+) error {
+	limits = limits.defaults()
 	if err := validateTar(ctx, archive, limits); err != nil {
 		_ = archive.Close()
 		return err

@@ -224,8 +224,29 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
   });
   const auto = useMutation({
     mutationFn: (enabled: boolean) => api.setCheckAutoRework(capsule.id, { enabled }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["capsule", capsule.id] });
+    onMutate: async (enabled) => {
+      const key = ["capsule", capsule.id];
+      await client.cancelQueries({ queryKey: key });
+      const previous = client.getQueryData<Capsule>(key);
+      if (previous?.checks) {
+        client.setQueryData<Capsule>(key, {
+          ...previous,
+          checks: {
+            ...previous.checks,
+            autoRework: enabled ? (previous.checks.stopped ? true : previous.checks.autoRework) : false,
+            stopped: !enabled,
+          },
+        });
+      }
+      return { previous };
+    },
+    onError: (_error, _enabled, context) => {
+      if (context?.previous) {
+        client.setQueryData(["capsule", capsule.id], context.previous);
+      }
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["capsule", capsule.id] });
     },
   });
 

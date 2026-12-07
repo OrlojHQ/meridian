@@ -3,59 +3,84 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, normalizeAPIError } from "../api/client";
+import type { GitHubApp as GitHubAppValue, GitHubApps } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { desktopBridge } from "../shell/desktop";
 
 type WaitingPhase = "idle" | "creating" | "installing" | "updating";
 
+type Waiting = { phase: WaitingPhase; appId: string };
+
 const CREATE_POLL_MS = 2_500;
 const INSTALL_POLL_MS = 3_000;
 const MAX_WAIT_MS = 5 * 60_000;
 
-// GitHubApp is the Station's GitHub App (ADR 0061). Creating it posts a
-// manifest to GitHub. The private key comes back to the Station and is never
-// shown here.
+const idle: Waiting = { phase: "idle", appId: "" };
+
+const noApps: GitHubAppValue[] = [];
+
+// GitHubApp lists the Station's GitHub Apps (ADR 0061, ADR 0074). A private
+// App installs only on the account that owns it, so a Station that serves a
+// user account and an organization holds one App for each. Creating an App
+// posts a manifest to GitHub. The private key comes back to the Station and is
+// never shown here.
 export function GitHubApp() {
   const cache = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const app = useQuery(queries.githubApp());
+  const apps = useQuery(queries.githubApps());
   const [organization, setOrganization] = useState("");
-  const [waiting, setWaiting] = useState<WaitingPhase>("idle");
-  const [syncNote, setSyncNote] = useState("");
+  const [waiting, setWaiting] = useState<Waiting>(idle);
+  const [syncNote, setSyncNote] = useState<{ appId: string; text: string }>({ appId: "", text: "" });
   const isDesktop = Boolean(desktopBridge());
   const syncInFlight = useRef(false);
   const autoReturnSynced = useRef(false);
+  // Apps and versions when setup began, to tell which App GitHub just saved.
+  const beforeSetup = useRef<Map<string, number>>(new Map());
+
+  const store = useCallback(
+    (next: GitHubApps) => cache.setQueryData(queries.githubApps().queryKey, next),
+    [cache],
+  );
 
   const sync = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (appIds: string[]) => {
       syncInFlight.current = true;
       try {
-        return await api.syncGitHubAppInstallations();
+        let latest: GitHubApps | undefined;
+        for (const appId of appIds) {
+          latest = await api.syncGitHubAppInstallations(appId);
+        }
+        return latest;
       } finally {
         syncInFlight.current = false;
       }
     },
-    onSuccess: (next) => {
-      cache.setQueryData(queries.githubApp().queryKey, next);
-      if (next.installations.length > 0) {
-        setWaiting("idle");
-      }
+    onSuccess: (next, appIds) => {
+      if (!next) return;
+      store(next);
+      setWaiting((current) => {
+        if (current.phase !== "installing" || !appIds.includes(current.appId)) return current;
+        const app = next.apps.find((item) => item.id === current.appId);
+        return app && app.installations.length > 0 ? idle : current;
+      });
     },
   });
 
   const triggerSync = useCallback(
-    (manual = false) => {
-      if (syncInFlight.current) return;
-      if (manual) setSyncNote("");
-      sync.mutate(undefined, {
+    (appIds: string[], manual = false) => {
+      if (syncInFlight.current || appIds.length === 0) return;
+      if (manual) setSyncNote({ appId: "", text: "" });
+      sync.mutate(appIds, {
         onSuccess: (next) => {
-          if (manual) {
-            setSyncNote(
-              next.installations.length > 0
+          if (!manual || !next || appIds.length !== 1) return;
+          const app = next.apps.find((item) => item.id === appIds[0]);
+          setSyncNote({
+            appId: appIds[0],
+            text:
+              app && app.installations.length > 0
                 ? "Installations are up to date."
                 : "Checked GitHub — no installations found yet.",
-            );
-          }
+          });
         },
       });
     },
@@ -69,62 +94,61 @@ export function GitHubApp() {
       // form from this page is blocked by the Station content security policy,
       // and the desktop shell opens the handoff in the system browser.
       if (!result.handoffUrl.startsWith("/") || result.handoffUrl.startsWith("//")) return;
-      setSyncNote("");
-      setWaiting("creating");
+      beforeSetup.current = new Map((apps.data?.apps ?? []).map((item) => [item.id, item.resourceVersion]));
+      setSyncNote({ appId: "", text: "" });
+      setWaiting({ phase: "creating", appId: "" });
       window.location.assign(result.handoffUrl);
     },
   });
 
   const remove = useMutation({
-    mutationFn: () => api.deleteGitHubApp(app.data?.resourceVersion ?? 0),
-    onSuccess: () => {
-      setWaiting("idle");
-      setSyncNote("");
-      void cache.invalidateQueries({ queryKey: queries.githubApp().queryKey });
+    mutationFn: (app: GitHubAppValue) => api.deleteGitHubApp(app.id, app.resourceVersion),
+    onSuccess: (_, app) => {
+      setWaiting((current) => (current.appId === app.id ? idle : current));
+      setSyncNote({ appId: "", text: "" });
+      void cache.invalidateQueries({ queryKey: queries.githubApps().queryKey });
     },
   });
 
-  const configured = app.data?.configured ?? false;
-  const canManage = app.data?.canManage ?? false;
-  const installationCount = app.data?.installations.length ?? 0;
+  const list = apps.data?.apps ?? noApps;
+  const canManage = apps.data?.canManage ?? false;
 
   // When a browser user returns from /github/app/setup-complete via its
   // "Open Account settings" link, sync installations once automatically.
   useEffect(() => {
     if (autoReturnSynced.current) return;
     if (searchParams.get("github_app") !== "installed") return;
-    if (!configured || !canManage) return;
+    if (list.length === 0 || !canManage) return;
     autoReturnSynced.current = true;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete("github_app");
     setSearchParams(nextParams, { replace: true });
-    triggerSync(false);
-  }, [canManage, configured, searchParams, setSearchParams, triggerSync]);
+    triggerSync(list.map((item) => item.id));
+  }, [canManage, list, searchParams, setSearchParams, triggerSync]);
 
   // Step 1 -> Step 2 automatic handoff: while waiting for creation to finish
-  // in the system browser, poll GET /github/app and transition straight to
-  // waiting for installation as soon as the App is saved.
+  // in the system browser, poll the Apps and move straight to waiting for
+  // installation as soon as GitHub saves a new or replaced App.
   useEffect(() => {
-    if (waiting !== "creating") return;
-    if (configured) {
-      if (installationCount > 0) {
-        setWaiting("idle");
+    if (waiting.phase !== "creating") return;
+    const saved = list.find((item) => beforeSetup.current.get(item.id) !== item.resourceVersion);
+    if (saved) {
+      if (saved.installations.length > 0 || !canManage) {
+        setWaiting(idle);
         return;
       }
-      setWaiting(canManage ? "installing" : "idle");
-      if (canManage) {
-        triggerSync(false);
-      }
+      setWaiting({ phase: "installing", appId: saved.id });
+      triggerSync([saved.id]);
       return;
     }
 
     const startedAt = Date.now();
     const check = () => {
       if (Date.now() - startedAt > MAX_WAIT_MS) {
-        setWaiting("idle");
+        setWaiting(idle);
         return;
       }
-      void app.refetch();
+      void apps.refetch();
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") check();
@@ -137,25 +161,27 @@ export function GitHubApp() {
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [app, canManage, configured, installationCount, triggerSync, waiting]);
+  }, [apps, canManage, list, triggerSync, waiting.phase]);
 
-  // Step 2: while waiting for the first installation on GitHub, sync
-  // automatically on window focus and on a gentle poll interval until an
-  // installation appears.
+  // Step 2: while waiting for an App's first installation on GitHub, sync it
+  // on window focus and on a gentle poll interval until an installation
+  // appears.
+  const installingApp = list.find((item) => item.id === waiting.appId);
+  const installingCount = installingApp?.installations.length ?? -1;
   useEffect(() => {
-    if (waiting !== "installing") return;
-    if (!configured || !canManage || installationCount > 0) {
-      setWaiting("idle");
+    if (waiting.phase !== "installing") return;
+    if (!canManage || installingCount !== 0) {
+      setWaiting(idle);
       return;
     }
-
+    const appId = waiting.appId;
     const startedAt = Date.now();
     const check = () => {
       if (Date.now() - startedAt > MAX_WAIT_MS) {
-        setWaiting("idle");
+        setWaiting(idle);
         return;
       }
-      triggerSync(false);
+      triggerSync([appId]);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") check();
@@ -168,20 +194,20 @@ export function GitHubApp() {
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [canManage, configured, installationCount, triggerSync, waiting]);
+  }, [canManage, installingCount, triggerSync, waiting.appId, waiting.phase]);
 
-  // Adding an organization or updating repositories after already installed:
-  // perform a single sync when the user switches back to Meridian.
+  // Changing repositories on an App that is already installed: sync it once
+  // when the user switches back to Meridian.
   useEffect(() => {
-    if (waiting !== "updating") return;
-    if (!configured || !canManage) {
-      setWaiting("idle");
+    if (waiting.phase !== "updating") return;
+    if (!canManage || !installingApp) {
+      setWaiting(idle);
       return;
     }
-
+    const appId = waiting.appId;
     const syncOnReturn = () => {
-      setWaiting("idle");
-      triggerSync(false);
+      setWaiting(idle);
+      triggerSync([appId]);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") syncOnReturn();
@@ -192,14 +218,63 @@ export function GitHubApp() {
       window.removeEventListener("focus", syncOnReturn);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [canManage, configured, triggerSync, waiting]);
+  }, [canManage, installingApp, triggerSync, waiting.appId, waiting.phase]);
 
-  if (app.isPending) return <p>Loading the GitHub App…</p>;
-  if (app.isError) return <p>{normalizeAPIError(app.error).message}</p>;
-  const value = app.data;
-  const isInstalled = value.configured && value.installations.length > 0;
-  const activeInstallations = value.installations.filter((item) => !item.suspended);
-  const needsSetup = !isInstalled;
+  if (apps.isPending) return <p>Loading the GitHub App…</p>;
+  if (apps.isError) return <p>{normalizeAPIError(apps.error).message}</p>;
+  const value = apps.data;
+  const first = value.apps[0];
+  const needsSetup = value.apps.length === 0 || (value.apps.length === 1 && first.installations.length === 0);
+  const room = value.apps.length < value.limit;
+
+  const createForm = (label: string, placeholder: string) => (
+    <>
+      <form
+        className="profile-git"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setup.mutate();
+        }}
+      >
+        <label>
+          Organization
+          <input
+            value={organization}
+            maxLength={39}
+            placeholder={placeholder}
+            onChange={(event) => setOrganization(event.target.value)}
+          />
+        </label>
+        <button type="submit" className="primary-button" disabled={setup.isPending}>
+          {setup.isPending ? "Opening GitHub…" : label}
+        </button>
+      </form>
+      {isDesktop && (
+        <p className="muted">
+          Opens GitHub in your browser for both steps. Keep Meridian open — it picks up the finished install
+          automatically when you switch back.
+        </p>
+      )}
+      {setup.isError && <p role="alert">{normalizeAPIError(setup.error).message}</p>}
+    </>
+  );
+
+  const creatingNotice = (
+    <div className="github-app-waiting" role="status">
+      <p>
+        <strong>Waiting for GitHub…</strong> Finish creating and installing the App in your browser, then return to
+        Meridian. This page updates automatically.
+      </p>
+      <div className="github-app-waiting-actions">
+        <button type="button" onClick={() => void apps.refetch()}>
+          Check now
+        </button>
+        <button type="button" className="secondary" onClick={() => setWaiting(idle)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <section id="github-app" aria-labelledby="github-app-title">
@@ -212,48 +287,35 @@ export function GitHubApp() {
 
       {needsSetup && (
         <ol className="github-app-steps" aria-label="GitHub App setup steps">
-          <li className={value.configured ? "is-done" : "is-current"}>
+          <li className={first ? "is-done" : "is-current"}>
             <span className="github-app-step-num" aria-hidden="true">
-              {value.configured ? "✓" : "1"}
+              {first ? "✓" : "1"}
             </span>
             <span className="github-app-step-copy">
               <strong>Create GitHub App</strong>
               <small>
-                {value.configured
-                  ? `Saved as ${value.name ?? value.slug}${value.ownerLogin ? ` on ${value.ownerLogin}` : ""}`
+                {first
+                  ? `Saved as ${first.name || first.slug} on ${first.ownerLogin}`
                   : "Creates a private App on GitHub and saves its key on this Station"}
               </small>
             </span>
           </li>
-          <li className={value.configured ? "is-current" : ""}>
+          <li className={first ? "is-current" : ""}>
             <span className="github-app-step-num" aria-hidden="true">
               2
             </span>
             <span className="github-app-step-copy">
               <strong>Install on GitHub</strong>
-              <small>Grant repository access on your account or organization</small>
+              <small>Grant repository access on the account or organization that owns the App</small>
             </span>
           </li>
         </ol>
       )}
 
-      {!value.configured ? (
+      {value.apps.length === 0 ? (
         <>
-          {waiting === "creating" ? (
-            <div className="github-app-waiting" role="status">
-              <p>
-                <strong>Waiting for GitHub…</strong> Finish creating and installing the App in your browser, then
-                return to Meridian. This page updates automatically.
-              </p>
-              <div className="github-app-waiting-actions">
-                <button type="button" onClick={() => void app.refetch()}>
-                  Check now
-                </button>
-                <button type="button" className="secondary" onClick={() => setWaiting("idle")}>
-                  Cancel
-                </button>
-              </div>
-            </div>
+          {waiting.phase === "creating" ? (
+            creatingNotice
           ) : (
             <p className="is-warning" role="status">
               {/* One element: the status box is a grid, which would put each text run on its own row. */}
@@ -265,137 +327,187 @@ export function GitHubApp() {
               </span>
             </p>
           )}
-          {value.canManage && (
-            <>
-              <form
-                className="profile-git"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setup.mutate();
-                }}
-              >
-                <label>
-                  Organization
-                  <input
-                    value={organization}
-                    maxLength={39}
-                    placeholder="Leave empty for your user account"
-                    onChange={(event) => setOrganization(event.target.value)}
-                  />
-                </label>
-                <button type="submit" className="primary-button" disabled={setup.isPending}>
-                  {setup.isPending ? "Opening GitHub…" : "Create GitHub App"}
-                </button>
-              </form>
-              {isDesktop && (
-                <p className="muted">
-                  Opens GitHub in your browser for both steps. Keep Meridian open — it picks up the finished install
-                  automatically when you switch back.
-                </p>
-              )}
-            </>
-          )}
-          {setup.isError && <p role="alert">{normalizeAPIError(setup.error).message}</p>}
+          {value.canManage && createForm("Create GitHub App", "Leave empty for your user account")}
         </>
       ) : (
         <>
-          {value.installations.length === 0 ? (
-            waiting === "installing" ? (
-              <div className="github-app-waiting" role="status">
-                <p>
-                  <strong>Waiting for installation on GitHub…</strong> Choose All repositories on GitHub, then return
-                  to Meridian.{" "}
-                  {sync.isPending ? "Checking GitHub…" : "Meridian refreshes automatically when you switch back."}
+          {value.apps.map((app) => (
+            <GitHubAppCard
+              key={app.id}
+              app={app}
+              canManage={value.canManage}
+              many={value.apps.length > 1}
+              waiting={waiting.appId === app.id ? waiting.phase : "idle"}
+              syncing={sync.isPending && (sync.variables ?? []).includes(app.id)}
+              syncError={sync.isError && (sync.variables ?? []).includes(app.id) ? sync.error : null}
+              syncNote={syncNote.appId === app.id ? syncNote.text : ""}
+              removing={remove.isPending && remove.variables?.id === app.id}
+              removeError={remove.isError && remove.variables?.id === app.id ? remove.error : null}
+              onInstall={() => {
+                if (!value.canManage) return;
+                setSyncNote({ appId: "", text: "" });
+                setWaiting({ phase: app.installations.length === 0 ? "installing" : "updating", appId: app.id });
+              }}
+              onStopWaiting={() => setWaiting(idle)}
+              onSync={() => triggerSync([app.id], true)}
+              onRemove={() => remove.mutate(app)}
+            />
+          ))}
+
+          {value.canManage && (
+            <div className="github-app-add">
+              <h4>Another account</h4>
+              {waiting.phase === "creating" ? (
+                creatingNotice
+              ) : room ? (
+                <>
+                  <p className="muted">
+                    A private GitHub App installs only on the account that owns it. To give Capsules{" "}
+                    <code>gh</code> on repositories owned by another account or organization, add an App for it.
+                    Adding one for an account that already has an App replaces that App.
+                  </p>
+                  {createForm("Add GitHub App", "Organization login, or empty for your user account")}
+                </>
+              ) : (
+                <p className="muted">
+                  This Station has {value.limit} GitHub Apps, the most it holds. Remove one to add another account.
                 </p>
-                <div className="github-app-waiting-actions">
-                  <button type="button" className="secondary" onClick={() => setWaiting("idle")}>
-                    Stop waiting
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <p className="is-warning" role="status">
-                The App is saved here and is not installed yet. Install it on your account or organization and choose
-                All repositories so private repositories work without another setup step.
-              </p>
-            )
-          ) : activeInstallations.length > 0 ? (
-            <p className="is-ready" role="status">
-              {activeInstallations.length === 1
-                ? `Ready — Capsules can use GitHub on ${activeInstallations[0].accountLogin} (${
-                    activeInstallations[0].repositorySelection === "all" ? "all repositories" : "selected repositories"
-                  }).`
-                : `Ready — Capsules can use GitHub on ${activeInstallations.length} accounts.`}
-            </p>
-          ) : (
-            <p className="is-warning" role="status">
-              All GitHub App installations are suspended. Unsuspend the App on GitHub, then refresh installations.
-            </p>
+              )}
+            </div>
           )}
-
-          <p className="muted">
-            <a href={value.htmlUrl} target="_blank" rel="noreferrer">
-              {value.name ?? value.slug}
-            </a>
-            {value.ownerLogin ? ` on ${value.ownerLogin}` : ""}.{" "}
-            {value.slug
-              ? `Autonomous Capsule PRs open as ${value.slug}[bot]; commits use your Git commit identity below. `
-              : ""}
-            {value.webhook
-              ? "GitHub can notify this Station when checks change."
-              : "This Station has no public HTTPS address, so it keeps polling checks."}
-          </p>
-
-          {value.installations.length > 0 && (
-            <ul className="github-app-installations">
-              {value.installations.map((item) => (
-                <li key={item.id}>
-                  <span>
-                    <strong>{item.accountLogin}</strong> ({item.accountType.toLowerCase()}
-                    {item.repositorySelection === "all" ? ", all repositories" : ", selected repositories"}
-                    {item.suspended ? ", suspended" : ""})
-                  </span>
-                  <span className={`github-app-pill ${item.suspended ? "is-warning" : "is-ready"}`}>
-                    {item.suspended ? "Suspended" : "Active"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="github-app-actions">
-            {value.installUrl && (
-              <a
-                className={value.installations.length === 0 ? "button-link primary-button" : "button-link"}
-                href={value.installUrl}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => {
-                  if (!value.canManage) return;
-                  setSyncNote("");
-                  setWaiting(value.installations.length === 0 ? "installing" : "updating");
-                }}
-              >
-                Install on GitHub
-              </a>
-            )}
-            {value.canManage && (
-              <>
-                <button type="button" disabled={sync.isPending} onClick={() => triggerSync(true)}>
-                  {sync.isPending ? "Checking GitHub…" : "Refresh installations"}
-                </button>
-                <button type="button" className="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-                  {remove.isPending ? "Removing…" : "Remove from this Station"}
-                </button>
-              </>
-            )}
-          </div>
-          {syncNote && !sync.isError && <p className="muted">{syncNote}</p>}
-          {sync.isError && <p role="alert">{normalizeAPIError(sync.error).message}</p>}
-          {remove.isError && <p role="alert">{normalizeAPIError(remove.error).message}</p>}
         </>
       )}
     </section>
+  );
+}
+
+type GitHubAppCardProps = {
+  app: GitHubAppValue;
+  canManage: boolean;
+  many: boolean;
+  waiting: WaitingPhase;
+  syncing: boolean;
+  syncError: unknown;
+  syncNote: string;
+  removing: boolean;
+  removeError: unknown;
+  onInstall: () => void;
+  onStopWaiting: () => void;
+  onSync: () => void;
+  onRemove: () => void;
+};
+
+function GitHubAppCard({
+  app,
+  canManage,
+  many,
+  waiting,
+  syncing,
+  syncError,
+  syncNote,
+  removing,
+  removeError,
+  onInstall,
+  onStopWaiting,
+  onSync,
+  onRemove,
+}: GitHubAppCardProps) {
+  const activeInstallations = app.installations.filter((item) => !item.suspended);
+  const label = app.name || app.slug;
+  return (
+    <div className="github-app-card" aria-label={many ? `GitHub App on ${app.ownerLogin}` : undefined} role={many ? "group" : undefined}>
+      {many && (
+        <h4>
+          {label} <span className="muted">on {app.ownerLogin}</span>
+        </h4>
+      )}
+      {app.installations.length === 0 ? (
+        waiting === "installing" ? (
+          <div className="github-app-waiting" role="status">
+            <p>
+              <strong>Waiting for installation on GitHub…</strong> Install it on {app.ownerLogin} and choose All
+              repositories, then return to Meridian.{" "}
+              {syncing ? "Checking GitHub…" : "Meridian refreshes automatically when you switch back."}
+            </p>
+            <div className="github-app-waiting-actions">
+              <button type="button" className="secondary" onClick={onStopWaiting}>
+                Stop waiting
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="is-warning" role="status">
+            The App is saved here and is not installed yet. Install it on {app.ownerLogin} and choose All repositories
+            so private repositories work without another setup step.
+          </p>
+        )
+      ) : activeInstallations.length > 0 ? (
+        <p className="is-ready" role="status">
+          {activeInstallations.length === 1
+            ? `Ready — Capsules can use GitHub on ${activeInstallations[0].accountLogin} (${
+                activeInstallations[0].repositorySelection === "all" ? "all repositories" : "selected repositories"
+              }).`
+            : `Ready — Capsules can use GitHub on ${activeInstallations.length} accounts.`}
+        </p>
+      ) : (
+        <p className="is-warning" role="status">
+          All installations of this App are suspended. Unsuspend the App on GitHub, then refresh installations.
+        </p>
+      )}
+
+      <p className="muted">
+        <a href={app.htmlUrl} target="_blank" rel="noreferrer">
+          {label}
+        </a>{" "}
+        on {app.ownerLogin}. Autonomous Capsule PRs on {app.ownerLogin} repositories open as {app.slug}[bot]; commits
+        use your Git commit identity below.{" "}
+        {app.webhook
+          ? "GitHub can notify this Station when checks change."
+          : "This Station has no public HTTPS address, so it keeps polling checks."}
+      </p>
+
+      {app.installations.length > 0 && (
+        <ul className="github-app-installations">
+          {app.installations.map((item) => (
+            <li key={item.id}>
+              <span>
+                <strong>{item.accountLogin}</strong> ({item.accountType.toLowerCase()}
+                {item.repositorySelection === "all" ? ", all repositories" : ", selected repositories"}
+                {item.suspended ? ", suspended" : ""})
+              </span>
+              <span className={`github-app-pill ${item.suspended ? "is-warning" : "is-ready"}`}>
+                {item.suspended ? "Suspended" : "Active"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="github-app-actions">
+        <a
+          className={app.installations.length === 0 ? "button-link primary-button" : "button-link"}
+          href={app.installUrl}
+          target="_blank"
+          rel="noreferrer"
+          onClick={onInstall}
+        >
+          Install on GitHub
+        </a>
+        {canManage && (
+          <>
+            <button type="button" disabled={syncing} onClick={onSync}>
+              {syncing ? "Checking GitHub…" : "Refresh installations"}
+            </button>
+            <button type="button" className="danger" disabled={removing} onClick={onRemove}>
+              {removing ? "Removing…" : "Remove from this Station"}
+            </button>
+          </>
+        )}
+      </div>
+      {syncNote && !syncError && <p className="muted">{syncNote}</p>}
+      {Boolean(syncError) && <p role="alert">{normalizeAPIError(syncError).message}</p>}
+      {Boolean(removeError) && <p role="alert">{normalizeAPIError(removeError).message}</p>}
+    </div>
   );
 }
 

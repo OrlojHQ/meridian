@@ -624,6 +624,180 @@ func TestUpgradeStopsIdleThreadAndResumesItAfterwards(t *testing.T) {
 	}
 }
 
+// A watched Thread stays Starting while the upgrade's auto-resume has not
+// registered the session, then ends Running on that resume.
+func TestWatchedUpgradeResumeInFlightEndsRunning(t *testing.T) {
+	upgrader := &fakeImageUpgrader{}
+	svc, store, _, project := upgradeTestService(t, upgrader)
+	capsule := seedCapsuleForUpgrade(t, principal.WithSystem(context.Background()), store, project, "cap-watched-resume", oldClaudePack, domain.CapsuleReady, domain.IntentReady)
+	runtime, threadID := startIdleThread(t, svc, capsule.ID)
+	sub, err := svc.SubscribeThread(operatorContext(), threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.IsThreadWatchedForTest(svc, threadID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !app.IsThreadWatchedForTest(svc, threadID) {
+		t.Fatal("expected the Thread to be watched")
+	}
+
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	runtime.mu.Lock()
+	runtime.blockStart = gate
+	runtime.blockStartKind = adapterproto.KindResume
+	runtime.mu.Unlock()
+
+	current, err := svc.GetCapsule(operatorContext(), capsule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.UpgradeCapsule(operatorContext(), capsule.ID, current.ResourceVersion, "watched-resume")
+		done <- err
+	}()
+
+	var resumeRun domain.RunID
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		thread, err := svc.GetThread(operatorContext(), threadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread.CurrentRunID == "" {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		run, err := svc.GetRunStored(operatorContext(), thread.CurrentRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == domain.RunFailed {
+			t.Fatalf("resume failed while starting: %s", run.Failure)
+		}
+		if run.State == domain.RunStarting {
+			resumeRun = run.ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if resumeRun == "" {
+		t.Fatal("upgrade did not leave the resumed session Starting")
+	}
+	// The hub checks Starting immediately and again after 500ms, and a
+	// background refresh does the same reconcile.
+	time.Sleep(700 * time.Millisecond)
+	if err := svc.RefreshLiveRuntime(principal.WithSystem(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.GetRunStored(operatorContext(), resumeRun)
+	if err != nil || run.State != domain.RunStarting {
+		t.Fatalf("in-flight resume = %#v, %v; want it still Starting", run, err)
+	}
+
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("UpgradeCapsule: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upgrade did not finish after the resume was released")
+	}
+	run, err = svc.GetRunStored(operatorContext(), resumeRun)
+	if err != nil || run.State != domain.RunRunning {
+		t.Fatalf("resumed run = %#v, %v; want Running", run, err)
+	}
+	thread, err := svc.GetThread(operatorContext(), threadID)
+	if err != nil || thread.State != domain.ThreadActive || thread.CurrentRunID != resumeRun {
+		t.Fatalf("Thread = %#v, %v; want it active on the resumed run", thread, err)
+	}
+	runtime.mu.Lock()
+	starts := append([]adapterproto.Frame(nil), runtime.startFrames...)
+	runtime.mu.Unlock()
+	if len(starts) != 2 || starts[1].Type != adapterproto.KindResume {
+		t.Fatalf("start frames = %#v; want the upgrade resume to stay the live session", starts)
+	}
+}
+
+// An auto-resume whose runtime no longer has the session starts a fresh
+// session instead of leaving the Thread failed.
+func TestUpgradeResumeUnknownSessionStartsFresh(t *testing.T) {
+	upgrader := &fakeImageUpgrader{}
+	svc, store, _, project := upgradeTestService(t, upgrader)
+	capsule := seedCapsuleForUpgrade(t, principal.WithSystem(context.Background()), store, project, "cap-resume-unknown", oldClaudePack, domain.CapsuleReady, domain.IntentReady)
+	runtime, threadID := startIdleThread(t, svc, capsule.ID)
+	runtime.mu.Lock()
+	runtime.dropStart = true
+	runtime.dropStartKind = adapterproto.KindResume
+	runtime.mu.Unlock()
+	sub, err := svc.SubscribeThread(operatorContext(), threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	current, err := svc.GetCapsule(operatorContext(), capsule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpgradeCapsule(operatorContext(), capsule.ID, current.ResourceVersion, "resume-unknown"); err != nil {
+		t.Fatalf("UpgradeCapsule: %v", err)
+	}
+
+	sysCtx := principal.WithSystem(context.Background())
+	deadline := time.Now().Add(3 * time.Second)
+	var thread domain.Thread
+	var run domain.Run
+	for time.Now().Before(deadline) {
+		if err := svc.RefreshLiveRuntime(sysCtx); err != nil {
+			t.Fatal(err)
+		}
+		thread, err = svc.GetThread(operatorContext(), threadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread.CurrentRunID != "" {
+			run, err = svc.GetRunStored(operatorContext(), thread.CurrentRunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if thread.State == domain.ThreadActive && run.State == domain.RunRunning {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if thread.State != domain.ThreadActive || run.State != domain.RunRunning {
+		t.Fatalf("after an unknown resume = thread %#v run %#v; want a fresh Running session", thread, run)
+	}
+	runtime.mu.Lock()
+	starts := append([]adapterproto.Frame(nil), runtime.startFrames...)
+	runtime.mu.Unlock()
+	if len(starts) < 3 || starts[1].Type != adapterproto.KindResume || starts[len(starts)-1].Type != adapterproto.KindStart {
+		t.Fatalf("start frames = %#v; want a fresh session after the resume the runtime did not keep", starts)
+	}
+	page, err := svc.ThreadBlocks(operatorContext(), threadID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range page.Items {
+		if block.Event != nil && strings.Contains(block.Event.Summary, "harness started a fresh session") {
+			return
+		}
+	}
+	t.Fatalf("transcript = %#v; want the fresh-session divider", page.Items)
+}
+
 // A session whose cancel fails but whose runtime Run ended is force-ended;
 // the refused upgrade must still bring it back.
 func TestUpgradeResumesThreadWhenSessionStopFails(t *testing.T) {

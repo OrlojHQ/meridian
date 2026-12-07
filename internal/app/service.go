@@ -82,6 +82,7 @@ type Service struct {
 	gateway      *providergateway.Gateway
 	chatgpt      *chatGPTState
 	grok         *grokState
+	cursor       *cursorState
 	antigravity  *antigravityState
 	gatewayURL   string
 	privateHTTP  bool
@@ -113,13 +114,23 @@ type Service struct {
 	runSync               [64]sync.Mutex
 	threadSync            [64]sync.Mutex
 	deliverySync          [64]sync.Mutex
+	threadHubOnce         sync.Once
+	threadHub             *threadHub
 	attentionMu           sync.Mutex
 	attention             map[domain.ThreadID]cachedThreadAttention
 	sessionLeasesMu       sync.Mutex
 	sessionLeases         map[domain.RunID]sessionLease
+	sessionCapsMu         sync.Mutex
+	sessionCaps           map[domain.RunID]sessionCapabilities
 	modelsMu              sync.Mutex
 	models                map[domain.ThreadID]ThreadModelSummary
+	modelSets             map[domain.ThreadID]cachedModelSet
 	modelFingerprints     map[domain.ThreadID]string // dedupes lead mailbox refreshes
+	sessionState          sessionStateIndex
+	activityMu            sync.Mutex
+	activityTouched       map[domain.CapsuleID]capsuleActivityTouch
+	childGitMu            sync.Mutex
+	childGitRefresh       map[domain.ThreadLinkID]childGitStamp
 	contextMu             sync.Mutex
 	contextUsage          map[domain.ThreadID]threadContextEntry
 	endpointReasoningMu   sync.Mutex
@@ -139,6 +150,9 @@ type Service struct {
 	// still stopping; the coordination tick deletes their Capsule once it
 	// has. A restart forgets it, and the cancelled link is paused instead.
 	coordRemoving map[domain.ThreadLinkID]bool
+	// coordConfigLocks serialize building and pushing one mailbox's config,
+	// striped by provider resource so the set stays bounded.
+	coordConfigLocks [coordConfigStripes]sync.Mutex
 
 	// Image upgrades (ADR 0064).
 	imageUpgrader  ports.ImageUpgrader
@@ -150,6 +164,18 @@ type Service struct {
 	// resumeFailed holds Runs whose harness reported it could not resume
 	// its session, until the session's end is synced.
 	resumeFailed map[domain.RunID]struct{}
+	// resumeAttempts holds Runs whose start sent KindResume, until the
+	// session is running or a missing runtime session falls back to a
+	// fresh one. A fresh start is not recorded, so that fallback happens
+	// once.
+	resumeAttempts map[domain.RunID]struct{}
+	// structuredStarts tracks StartStructured calls in this process. The
+	// generation changes when a call begins or ends so a status read can
+	// tell that the session may have been registered during the read.
+	// Entries are kept after the call returns; a restart drops them with
+	// the process.
+	structuredStartMu sync.Mutex
+	structuredStarts  map[domain.RunID]structuredStartTrack
 	// upgradeRecovered holds sessions interrupted upgrades stopped, for
 	// ResumeThreadsAfterUpgradeRecovery.
 	upgradeRecovered map[domain.CapsuleID]domain.ThreadID
@@ -184,6 +210,7 @@ type Service struct {
 	githubAppCtx       context.Context
 	githubAppSetups    map[string]githubAppPending
 	githubAppCache     map[string]githubCoverageHit
+	githubTokenCache   map[string]cachedGitHubToken
 	githubRefresh      map[string]githubRefreshSlot
 	githubRefreshGen   uint64
 	githubPush         githubTokenPusher

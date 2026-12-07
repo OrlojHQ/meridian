@@ -178,8 +178,9 @@ func TestGitHubAppTokensStayOnTheStationExceptTheInstallationToken(t *testing.T)
 	if completed.Slug != "meridian" || completed.InstallURL != "https://github.com/apps/meridian/installations/new" {
 		t.Fatalf("completed = %+v", completed)
 	}
-	view, err := service.GitHubApp(ctx)
-	if err != nil || !view.Configured || view.Slug != "meridian" || view.CanManage != true {
+	view, err := service.GitHubApps(ctx)
+	if err != nil || len(view.Apps) != 1 || view.Apps[0].Slug != "meridian" || view.Apps[0].OwnerLogin != "octocat" ||
+		!view.CanManage || view.Limit != domain.MaxGitHubApps || !strings.HasPrefix(view.Apps[0].ID, "gha_") {
 		t.Fatalf("view = %+v %v", view, err)
 	}
 	encoded, _ := json.Marshal(view)
@@ -311,16 +312,22 @@ func TestGitHubAppWebhookVerifiesTheSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte(`{"action":"created","installation":{"id":5,"repository_selection":"all","account":{"login":"acme","type":"Organization"}}}`)
-	if err := service.ReceiveGitHubAppWebhook(context.Background(), "installation", "sha256=dead", body); err == nil {
+	if err := service.ReceiveGitHubAppWebhook(context.Background(), "installation", "7", "sha256=dead", body); err == nil {
 		t.Fatal("bad signature was accepted")
 	}
 	mac := githubappSignature(webhookSecret, body)
-	if err := service.ReceiveGitHubAppWebhook(context.Background(), "installation", mac, body); err != nil {
+	for _, target := range []string{"", "0", "8", "seven"} {
+		if err := service.ReceiveGitHubAppWebhook(context.Background(), "installation", target, mac, body); !errors.Is(err, ErrGitHubAppSignature) {
+			t.Fatalf("target %q = %v", target, err)
+		}
+	}
+	if err := service.ReceiveGitHubAppWebhook(context.Background(), "installation", "7", mac, body); err != nil {
 		t.Fatal(err)
 	}
-	view, err := service.GitHubApp(ctx)
-	if err != nil || len(view.Installations) != 1 || view.Installations[0].AccountLogin != "acme" || view.Installations[0].RepositorySelection != "all" {
-		t.Fatalf("installations = %+v %v", view.Installations, err)
+	view, err := service.GitHubApps(ctx)
+	if err != nil || len(view.Apps) != 1 || len(view.Apps[0].Installations) != 1 ||
+		view.Apps[0].Installations[0].AccountLogin != "acme" || view.Apps[0].Installations[0].RepositorySelection != "all" {
+		t.Fatalf("apps = %+v %v", view.Apps, err)
 	}
 	select {
 	case <-service.ciWake:
@@ -328,7 +335,7 @@ func TestGitHubAppWebhookVerifiesTheSignature(t *testing.T) {
 	default:
 	}
 	checkBody := []byte(`{"action":"completed"}`)
-	if err := service.ReceiveGitHubAppWebhook(context.Background(), "check_run", githubappSignature(webhookSecret, checkBody), checkBody); err != nil {
+	if err := service.ReceiveGitHubAppWebhook(context.Background(), "check_run", "7", githubappSignature(webhookSecret, checkBody), checkBody); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -497,10 +504,14 @@ func TestATeamMemberCannotSyncTheGitHubApp(t *testing.T) {
 	if !ok {
 		t.Fatal("member principal")
 	}
-	if _, err := service.SyncGitHubAppInstallations(principal.With(context.Background(), member)); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := service.SyncGitHubAppInstallations(principal.With(context.Background(), member), domain.GitHubAppLegacyRowID); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("member sync = %v", err)
 	}
-	if _, err := service.SyncGitHubAppInstallations(ctx); err != nil {
+	if err := service.DeleteGitHubApp(principal.With(context.Background(), member), domain.GitHubAppLegacyRowID, 1); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member delete = %v", err)
+	}
+	// The administrator passes the check and learns there is no such App.
+	if _, err := service.SyncGitHubAppInstallations(ctx, domain.GitHubAppLegacyRowID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("administrator sync = %v", err)
 	}
 }

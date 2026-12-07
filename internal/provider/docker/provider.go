@@ -122,6 +122,11 @@ type Provider struct {
 	gatewayHost string
 	// imageCleanup tracks superseded images being released after upgrades.
 	imageCleanup sync.WaitGroup
+	// Pooled keep-alive transport and per-resource cached supervisor clients.
+	transportMu      sync.Mutex
+	runtimeTransport *http.Transport
+	runtimeMu        sync.RWMutex
+	runtimeClients   map[string]*capsuleproto.Client
 }
 
 func New(config Config) (*Provider, error) {
@@ -170,10 +175,57 @@ func NewWithEngine(config Config, engine Engine) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{config: resolved, engine: engine, tokens: tokens}, nil
+	return &Provider{
+		config:         resolved,
+		engine:         engine,
+		tokens:         tokens,
+		runtimeClients: make(map[string]*capsuleproto.Client),
+	}, nil
+}
+
+func (p *Provider) httpTransport() *http.Transport {
+	p.transportMu.Lock()
+	defer p.transportMu.Unlock()
+	if p.runtimeTransport == nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		transport.DialContext = (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+		transport.MaxIdleConns = 64
+		transport.MaxIdleConnsPerHost = 16
+		transport.IdleConnTimeout = 60 * time.Second
+		p.runtimeTransport = transport
+	}
+	return p.runtimeTransport
+}
+
+func (p *Provider) cacheRuntimeClient(resourceID string, supervisor *capsuleproto.Client) {
+	if resourceID == "" || supervisor == nil {
+		return
+	}
+	p.runtimeMu.Lock()
+	if p.runtimeClients == nil {
+		p.runtimeClients = make(map[string]*capsuleproto.Client)
+	}
+	p.runtimeClients[resourceID] = supervisor
+	p.runtimeMu.Unlock()
+}
+
+func (p *Provider) invalidateRuntimeClient(resourceID string) {
+	p.runtimeMu.Lock()
+	delete(p.runtimeClients, resourceID)
+	p.runtimeMu.Unlock()
 }
 
 func (p *Provider) Close() error {
+	p.runtimeMu.Lock()
+	p.runtimeClients = nil
+	p.runtimeMu.Unlock()
+	p.transportMu.Lock()
+	transport := p.runtimeTransport
+	p.transportMu.Unlock()
+	if transport != nil {
+		transport.CloseIdleConnections()
+	}
 	if p.owned != nil {
 		return p.owned.Close()
 	}
@@ -209,28 +261,53 @@ func (p *Provider) Create(
 		return ports.ProviderResource{}, err
 	}
 	plan.Progress(domain.PhaseCreatingCapsule, 0, 0)
-	token, err := p.tokens.loadOrCreate(request.CapsuleID)
+	labels := p.labels(request.CapsuleID, "capsule", imageID)
+	var (
+		token     string
+		tokenErr  error
+		volErr    error
+		homeErr   error
+		netErr    error
+		prepGroup sync.WaitGroup
+	)
+	prepGroup.Add(4)
+	go func() {
+		defer prepGroup.Done()
+		token, tokenErr = p.tokens.loadOrCreate(request.CapsuleID)
+	}()
+	go func() {
+		defer prepGroup.Done()
+		volErr = p.ensureVolume(operationContext, names.volume, request.CapsuleID, "workspace")
+	}()
+	go func() {
+		defer prepGroup.Done()
+		homeErr = p.ensureVolume(operationContext, names.homeVolume, request.CapsuleID, "home")
+	}()
+	go func() {
+		defer prepGroup.Done()
+		netErr = p.ensureNetwork(operationContext, names.network, request.CapsuleID)
+	}()
+	prepGroup.Wait()
+	for _, prepErr := range []error{tokenErr, volErr, homeErr, netErr} {
+		if prepErr != nil {
+			return ports.ProviderResource{}, prepErr
+		}
+	}
+	alreadyRunning, createdFresh, err := p.ensureContainer(
+		operationContext, names, request.CapsuleID, imageID, token, labels,
+	)
 	if err != nil {
 		return ports.ProviderResource{}, err
 	}
-	labels := p.labels(request.CapsuleID, "capsule", imageID)
-	if err := p.ensureVolume(operationContext, names.volume, request.CapsuleID, "workspace"); err != nil {
-		return ports.ProviderResource{}, err
-	}
-	if err := p.ensureVolume(operationContext, names.homeVolume, request.CapsuleID, "home"); err != nil {
-		return ports.ProviderResource{}, err
-	}
-	if err := p.ensureNetwork(operationContext, names.network, request.CapsuleID); err != nil {
-		return ports.ProviderResource{}, err
-	}
-	if err := p.ensureContainer(
-		operationContext, names, request.CapsuleID, imageID, token, labels,
-	); err != nil {
-		return ports.ProviderResource{}, err
-	}
 	plan.Progress(domain.PhaseStartingHarness, 0, 0)
-	if err := p.ensureStarted(operationContext, names.container, request.CapsuleID); err != nil {
-		return ports.ProviderResource{}, err
+	if !alreadyRunning {
+		if createdFresh {
+			if _, err := p.engine.ContainerStart(operationContext, names.container, client.ContainerStartOptions{}); err != nil {
+				return ports.ProviderResource{}, fmt.Errorf("start Capsule container: %w", err)
+			}
+		} else if err := p.ensureStarted(operationContext, names.container, request.CapsuleID); err != nil {
+			return ports.ProviderResource{}, err
+		}
 	}
 
 	plan.Progress(domain.PhaseConnecting, 0, 0)
@@ -274,6 +351,7 @@ func (p *Provider) Create(
 		}
 		return ports.ProviderResource{}, fmt.Errorf("Capsule setup failed: %s", domain.RedactFailureText(err.Error()))
 	}
+	p.cacheRuntimeClient(names.container, supervisor)
 	return ports.ProviderResource{
 		ID: names.container, State: ports.ProviderReady, ImageDigest: imageID,
 	}, nil
@@ -289,6 +367,7 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 		operationContext, id, client.ContainerInspectOptions{},
 	)
 	if errdefs.IsNotFound(err) {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{ID: id, State: ports.ProviderDeleted}, nil
 	}
 	if err != nil {
@@ -296,16 +375,20 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 	}
 	capsuleID, err := p.verifyLabels(inspection.Container.Config.Labels, "", "capsule")
 	if err != nil {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{}, err
 	}
 	imageID := inspection.Container.Config.Labels[p.label(labelImage)]
 	if inspection.Container.State == nil {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{}, errors.New("Docker returned no container state")
 	}
 	if inspection.Container.State.Paused {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{ID: id, State: ports.ProviderPaused, ImageDigest: imageID}, nil
 	}
 	if stoppedContainer(inspection.Container.State) {
+		p.invalidateRuntimeClient(id)
 		// The container and its workspace volume remain, so this is a
 		// recoverable state for the reconciler rather than a failure.
 		return ports.ProviderResource{
@@ -314,6 +397,7 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 		}, nil
 	}
 	if !inspection.Container.State.Running {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{}, fmt.Errorf(
 			"Capsule container is not running (%s)", inspection.Container.State.Status,
 		)
@@ -328,14 +412,17 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 	}
 	status, err := supervisor.Status(operationContext)
 	if err != nil {
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{}, fmt.Errorf("query Capsule supervisor: %w", err)
 	}
 	switch status.Preparation {
 	case capsuleproto.StateReady:
+		p.cacheRuntimeClient(id, supervisor)
 		return ports.ProviderResource{ID: id, State: ports.ProviderReady, ImageDigest: imageID}, nil
 	case capsuleproto.StatePreparing, capsuleproto.StateUnprepared:
 		return ports.ProviderResource{ID: id, State: ports.ProviderPreparing, ImageDigest: imageID}, nil
 	default:
+		p.invalidateRuntimeClient(id)
 		return ports.ProviderResource{}, fmt.Errorf("Capsule preparation failed: %s", status.Error)
 	}
 }
@@ -353,6 +440,7 @@ func (p *Provider) changePause(
 	id string,
 	pause bool,
 ) (ports.ProviderResource, error) {
+	p.invalidateRuntimeClient(id)
 	operationContext, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	inspection, err := p.engine.ContainerInspect(
@@ -441,6 +529,7 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	if !p.validResourceID(id) {
 		return domain.ErrNotFound
 	}
+	p.invalidateRuntimeClient(id)
 	operationContext, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	names := resourceNames{
@@ -516,6 +605,7 @@ func (p *Provider) UpgradeImage(
 	if !p.validResourceID(request.ResourceID) {
 		return ports.ProviderResource{}, domain.ErrNotFound
 	}
+	p.invalidateRuntimeClient(request.ResourceID)
 	if strings.TrimSpace(request.ImageReference) == "" || strings.ContainsAny(request.ImageReference, "\x00\r\n") {
 		return ports.ProviderResource{}, fmt.Errorf("%w: image reference is invalid", domain.ErrInvalid)
 	}
@@ -1111,28 +1201,29 @@ func (p *Provider) ensureContainer(
 	capsuleID domain.CapsuleID,
 	imageID, token string,
 	labels map[string]string,
-) error {
+) (alreadyRunning bool, createdFresh bool, err error) {
 	inspection, err := p.engine.ContainerInspect(
 		ctx, names.container, client.ContainerInspectOptions{},
 	)
 	if err == nil {
 		_, err = p.verifyLabels(inspection.Container.Config.Labels, capsuleID, "capsule")
 		if err != nil {
-			return err
+			return false, false, err
 		}
 		if inspection.Container.Config.Labels[p.label(labelImage)] != imageID {
-			return fmt.Errorf("%w: adopted Capsule image identity differs", domain.ErrConflict)
+			return false, false, fmt.Errorf("%w: adopted Capsule image identity differs", domain.ErrConflict)
 		}
-		return nil
+		running := inspection.Container.State != nil && inspection.Container.State.Running
+		return running, false, nil
 	}
 	if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("inspect Capsule container: %w", err)
+		return false, false, fmt.Errorf("inspect Capsule container: %w", err)
 	}
 	options := p.ContainerCreateOptions(names, imageID, token, labels)
 	if _, err := p.engine.ContainerCreate(ctx, options); err != nil {
-		return fmt.Errorf("create Capsule container: %w", err)
+		return false, false, fmt.Errorf("create Capsule container: %w", err)
 	}
-	return nil
+	return false, true, nil
 }
 
 // ContainerCreateOptions returns the complete hardened create request for tests and audits.
@@ -1230,44 +1321,74 @@ func (p *Provider) waitForSupervisor(
 	capsuleID domain.CapsuleID,
 	token string,
 ) (*capsuleproto.Client, error) {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	var lastError error
+	delay := 15 * time.Millisecond
+	const maxDelay = 100 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	var (
+		supervisor *capsuleproto.Client
+		lastError  error
+		attempts   int
+	)
 	for {
-		inspection, err := p.engine.ContainerInspect(
-			ctx, containerName, client.ContainerInspectOptions{},
-		)
-		if err == nil {
-			if _, verifyErr := p.verifyLabels(
-				inspection.Container.Config.Labels, capsuleID, "capsule",
-			); verifyErr != nil {
-				return nil, verifyErr
-			}
-			// Callers start the container first, so a stopped one exited
-			// again before its supervisor answered.
-			if stoppedContainer(inspection.Container.State) {
-				return nil, fmt.Errorf(
-					"Capsule container stopped before its supervisor was ready (%s)",
-					stopReason(inspection.Container.State),
-				)
-			}
-			supervisor, clientErr := p.supervisorClient(inspection.Container, token)
-			if clientErr == nil {
-				if _, healthErr := supervisor.Health(ctx); healthErr == nil {
-					return supervisor, nil
-				} else {
-					lastError = healthErr
-				}
+		// Inspect on the first attempt, whenever we don't have a client yet, or
+		// periodically (every 5th attempt) to detect an early container exit.
+		if supervisor == nil || attempts%5 == 0 {
+			inspection, err := p.engine.ContainerInspect(
+				ctx, containerName, client.ContainerInspectOptions{},
+			)
+			if err != nil {
+				lastError = err
+				supervisor = nil
 			} else {
-				lastError = clientErr
+				if _, verifyErr := p.verifyLabels(
+					inspection.Container.Config.Labels, capsuleID, "capsule",
+				); verifyErr != nil {
+					return nil, verifyErr
+				}
+				// Callers start the container first, so a stopped one exited
+				// again before its supervisor answered.
+				if stoppedContainer(inspection.Container.State) {
+					return nil, fmt.Errorf(
+						"Capsule container stopped before its supervisor was ready (%s)",
+						stopReason(inspection.Container.State),
+					)
+				}
+				if supervisor == nil {
+					client, clientErr := p.supervisorClient(inspection.Container, token)
+					if clientErr != nil {
+						lastError = clientErr
+					} else {
+						supervisor = client
+					}
+				}
 			}
-		} else {
-			lastError = err
+		}
+		if supervisor != nil {
+			if _, healthErr := supervisor.Health(ctx); healthErr == nil {
+				return supervisor, nil
+			} else {
+				lastError = healthErr
+			}
+		}
+		attempts++
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(delay)
+		if delay < maxDelay {
+			delay *= 2
+			if delay > maxDelay {
+				delay = maxDelay
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("wait for Capsule supervisor: %w: %v", ctx.Err(), lastError)
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }
@@ -1287,13 +1408,10 @@ func (p *Provider) supervisorClient(
 	if _, err := strconv.ParseUint(bindings[0].HostPort, 10, 16); err != nil {
 		return nil, errors.New("Capsule supervisor host port is invalid")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 	return capsuleproto.NewClient(
 		"http://127.0.0.1:"+bindings[0].HostPort,
 		token,
-		&http.Client{Transport: transport},
+		&http.Client{Transport: p.httpTransport()},
 	)
 }
 

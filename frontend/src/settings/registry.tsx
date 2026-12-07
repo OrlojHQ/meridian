@@ -46,16 +46,9 @@ import {
   ThemeSetting,
 } from "./appearanceControls";
 
-export type SettingsSectionId =
-  | "general"
-  | "models"
-  | "projects"
-  | "agents"
-  | "routines"
-  | "appearance"
-  | "updates"
-  | "account"
-  | "advanced";
+import { isSettingsSection, type SettingsSectionId } from "./settingsNavigation";
+
+export { isSettingsSection, type SettingsSectionId };
 
 export type SettingLayout = "split" | "stack" | "wide";
 
@@ -134,10 +127,6 @@ export const settingsSections: {
   },
 ];
 
-export function isSettingsSection(value: string | null): value is SettingsSectionId {
-  return settingsSections.some((section) => section.id === value);
-}
-
 export function sectionLabel(id: SettingsSectionId) {
   return settingsSections.find((section) => section.id === id)?.label ?? id;
 }
@@ -188,7 +177,7 @@ export const settingsRegistry: SettingDefinition[] = [
     id: "provider-connections",
     section: "models",
     label: "Provider connections",
-    keywords: "api key sign in endpoint model base url plain http chatgpt claude google grok xai vllm ollama litellm",
+    keywords: "api key sign in endpoint model base url plain http chatgpt claude google grok cursor xai vllm ollama litellm",
     hint: "Sign in or save an API key or model endpoint once, then authorize it for each Project.",
     chrome: "fields",
     layout: "wide",
@@ -198,7 +187,7 @@ export const settingsRegistry: SettingDefinition[] = [
     id: "default-connections",
     section: "models",
     label: "Default connection",
-    keywords: "provider profile harness claude codex opencode pi deepseek antigravity grok",
+    keywords: "provider profile harness claude codex opencode pi deepseek antigravity grok cursor",
     hint: "Preselected at launch for each harness. Each Project still asks once before using your login.",
     chrome: "fields",
     layout: "wide",

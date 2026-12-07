@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,21 +37,28 @@ type GitHubAppInstallationView struct {
 	Suspended           bool   `json:"suspended"`
 }
 
-// GitHubAppView is the Station's App as the API shows it. It has no private
+// GitHubAppView is one Station App as the API shows it. It has no private
 // key, webhook secret, or client secret.
 type GitHubAppView struct {
-	Configured      bool                        `json:"configured"`
-	CanManage       bool                        `json:"canManage"`
+	ID              string                      `json:"id"`
 	ResourceVersion int64                       `json:"resourceVersion"`
-	AppID           int64                       `json:"appId,omitempty"`
-	Slug            string                      `json:"slug,omitempty"`
-	Name            string                      `json:"name,omitempty"`
-	HTMLURL         string                      `json:"htmlUrl,omitempty"`
-	OwnerLogin      string                      `json:"ownerLogin,omitempty"`
-	OwnerType       string                      `json:"ownerType,omitempty"`
+	AppID           int64                       `json:"appId"`
+	Slug            string                      `json:"slug"`
+	Name            string                      `json:"name"`
+	HTMLURL         string                      `json:"htmlUrl"`
+	OwnerLogin      string                      `json:"ownerLogin"`
+	OwnerType       string                      `json:"ownerType"`
 	Webhook         bool                        `json:"webhook"`
-	InstallURL      string                      `json:"installUrl,omitempty"`
+	InstallURL      string                      `json:"installUrl"`
 	Installations   []GitHubAppInstallationView `json:"installations"`
+}
+
+// GitHubAppsView is every App on the Station, oldest first (ADR 0074). A
+// Station holds at most one App per GitHub account and at most Limit Apps.
+type GitHubAppsView struct {
+	CanManage bool            `json:"canManage"`
+	Limit     int             `json:"limit"`
+	Apps      []GitHubAppView `json:"apps"`
 }
 
 // GitHubAppSetup is a same-origin page that posts the manifest to GitHub.
@@ -75,6 +83,9 @@ type GitHubAppAccess struct {
 	Message    string `json:"message,omitempty"`
 	InstallURL string `json:"installUrl,omitempty"`
 	AppSlug    string `json:"appSlug,omitempty"`
+	// AppOwner is the account that owns the App this answer is about, or,
+	// for no_app_for_owner, the repository owner that has no App.
+	AppOwner string `json:"appOwner,omitempty"`
 }
 
 type githubAppPending struct {
@@ -110,18 +121,18 @@ func (s *Service) githubAPI() *githubapp.Client {
 	return s.githubAppAPI
 }
 
-// GitHubApp returns the Station App without its credentials.
-func (s *Service) GitHubApp(ctx context.Context) (GitHubAppView, error) {
+// GitHubApps returns the Station's Apps without their credentials.
+func (s *Service) GitHubApps(ctx context.Context) (GitHubAppsView, error) {
 	if err := requirePrincipal(ctx); err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
 	can, err := s.canManageGitHubApp(ctx)
 	if err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
-	view, err := s.loadGitHubAppView(ctx)
+	view, err := s.loadGitHubAppsView(ctx)
 	if err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
 	view.CanManage = can
 	return view, nil
@@ -130,6 +141,8 @@ func (s *Service) GitHubApp(ctx context.Context) (GitHubAppView, error) {
 // BeginGitHubAppSetup starts the manifest flow. organization empty creates
 // the App on the signed-in user's account. The caller must be allowed to
 // manage the App. origin is the browser origin that will receive the redirect.
+// Completing setup for an account that already has an App replaces that App;
+// any other account adds one (ADR 0074).
 func (s *Service) BeginGitHubAppSetup(ctx context.Context, organization, origin, host string) (GitHubAppSetup, error) {
 	if err := requirePrincipal(ctx); err != nil {
 		return GitHubAppSetup{}, err
@@ -146,6 +159,9 @@ func (s *Service) BeginGitHubAppSetup(ctx context.Context, organization, origin,
 		return GitHubAppSetup{}, err
 	}
 	organization = strings.TrimSpace(organization)
+	if err := s.checkGitHubAppRoom(ctx, organization); err != nil {
+		return GitHubAppSetup{}, err
+	}
 	state, err := githubAppState()
 	if err != nil {
 		return GitHubAppSetup{}, err
@@ -213,7 +229,7 @@ func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string
 	}
 	conversion, err := s.githubAPI().ExchangeManifest(ctx, code)
 	if err != nil {
-		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", domain.GitHubAppRowID, err)
+		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", "", err)
 		return GitHubAppCompletion{}, fmt.Errorf("%w: GitHub did not finish creating the App", domain.ErrInvalid)
 	}
 	defer wipeString(&conversion.PrivateKey)
@@ -227,19 +243,35 @@ func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string
 		return GitHubAppCompletion{}, err
 	}
 	now := s.clock.Now().UTC()
+	rowID := ""
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
-		current, err := tx.GetGitHubApp(ctx)
+		apps, err := tx.ListGitHubApps(ctx)
+		if err != nil {
+			return err
+		}
+		// One App per GitHub account. Creating another App for an account
+		// that has one replaces it; GitHub cannot install a private App on
+		// another account anyway.
+		rowID = "gha_" + s.ids.NewID()
 		version := domain.ResourceVersion(1)
 		created := now
-		if err == nil {
-			version = current.ResourceVersion + 1
-			created = current.CreatedAt
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return err
+		for _, current := range apps {
+			if strings.EqualFold(current.OwnerLogin, conversion.OwnerLogin) {
+				rowID = current.ID
+				version = current.ResourceVersion + 1
+				created = current.CreatedAt
+				break
+			}
+		}
+		if version == 1 && len(apps) >= domain.MaxGitHubApps {
+			return fmt.Errorf("%w: this Station already has %d GitHub Apps; remove one first", domain.ErrInvalid, domain.MaxGitHubApps)
+		}
+		if !domain.ValidGitHubAppRowID(rowID) {
+			return domain.ErrInvalid
 		}
 		webhook := strings.HasPrefix(s.publicGitHubAppURL(), "https://")
 		item := domain.GitHubApp{
-			ID: domain.GitHubAppRowID, AppID: conversion.AppID, Slug: conversion.Slug,
+			ID: rowID, AppID: conversion.AppID, Slug: conversion.Slug,
 			Name: conversion.Name, ClientID: conversion.ClientID, HTMLURL: conversion.HTMLURL,
 			OwnerLogin: conversion.OwnerLogin, OwnerType: conversion.OwnerType,
 			WebhookActive: webhook, CreatedBy: pending.user,
@@ -260,14 +292,14 @@ func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string
 		if err := tx.PutGitHubApp(ctx, item); err != nil {
 			return err
 		}
-		if err := tx.ReplaceGitHubAppInstallations(ctx, nil); err != nil {
+		if err := tx.ReplaceGitHubAppInstallations(ctx, rowID, nil); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, domain.AuditGitHubAppCreate, "github_app", domain.GitHubAppRowID)
+		return s.audit(ctx, tx, domain.AuditGitHubAppCreate, "github_app", rowID)
 	})
 	s.clearGitHubAppCache()
 	if err != nil {
-		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", domain.GitHubAppRowID, err)
+		s.auditFailure(ctx, domain.AuditGitHubAppCreate, "github_app", rowID, err)
 		return GitHubAppCompletion{}, err
 	}
 	name := conversion.Name
@@ -277,51 +309,57 @@ func (s *Service) CompleteGitHubAppSetup(ctx context.Context, state, code string
 	return GitHubAppCompletion{
 		Name:       name,
 		Slug:       conversion.Slug,
-		InstallURL: "https://github.com/apps/" + url.PathEscape(conversion.Slug) + "/installations/new",
+		InstallURL: githubAppInstallURL(conversion.Slug),
 	}, nil
 }
 
-// DeleteGitHubApp removes the stored App. It does not uninstall it on GitHub.
-func (s *Service) DeleteGitHubApp(ctx context.Context, expected domain.ResourceVersion) error {
+// DeleteGitHubApp removes one stored App. It does not uninstall it on GitHub.
+func (s *Service) DeleteGitHubApp(ctx context.Context, id string, expected domain.ResourceVersion) error {
 	if err := requirePrincipal(ctx); err != nil {
 		return err
 	}
 	if err := s.requireGitHubAppManager(ctx); err != nil {
 		return err
 	}
+	if !domain.ValidGitHubAppRowID(id) {
+		return domain.ErrNotFound
+	}
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
-		if err := tx.DeleteGitHubApp(ctx, expected); err != nil {
+		if _, err := tx.GetGitHubApp(ctx, id); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, domain.AuditGitHubAppDelete, "github_app", domain.GitHubAppRowID)
+		if err := tx.DeleteGitHubApp(ctx, id, expected); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, domain.AuditGitHubAppDelete, "github_app", id)
 	})
 	s.clearGitHubAppCache()
 	if err != nil {
-		s.auditFailure(ctx, domain.AuditGitHubAppDelete, "github_app", domain.GitHubAppRowID, err)
+		s.auditFailure(ctx, domain.AuditGitHubAppDelete, "github_app", id, err)
 	}
 	return err
 }
 
-// SyncGitHubAppInstallations replaces the stored installations with what
-// GitHub reports for this App.
-func (s *Service) SyncGitHubAppInstallations(ctx context.Context) (GitHubAppView, error) {
+// SyncGitHubAppInstallations replaces one App's stored installations with
+// what GitHub reports for it.
+func (s *Service) SyncGitHubAppInstallations(ctx context.Context, id string) (GitHubAppsView, error) {
 	if err := requirePrincipal(ctx); err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
 	if err := s.requireGitHubAppManager(ctx); err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
-	opened, err := s.openGitHubApp(ctx)
-	if errors.Is(err, domain.ErrNotFound) {
-		return s.GitHubApp(ctx)
+	if !domain.ValidGitHubAppRowID(id) {
+		return GitHubAppsView{}, domain.ErrNotFound
 	}
+	opened, err := s.openGitHubApp(ctx, id)
 	if err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
 	defer opened.close()
 	items, err := s.githubAPI().ListInstallations(ctx, opened.app.AppID, opened.key)
 	if err != nil {
-		return GitHubAppView{}, fmt.Errorf("%w: could not list GitHub App installations", domain.ErrInvalid)
+		return GitHubAppsView{}, fmt.Errorf("%w: could not list GitHub App installations", domain.ErrInvalid)
 	}
 	now := s.clock.Now().UTC()
 	stored := make([]domain.GitHubAppInstallation, 0, len(items))
@@ -330,17 +368,17 @@ func (s *Service) SyncGitHubAppInstallations(ctx context.Context) (GitHubAppView
 			continue
 		}
 		stored = append(stored, domain.GitHubAppInstallation{
-			ID: item.ID, AccountLogin: item.AccountLogin, AccountType: item.AccountType,
+			ID: item.ID, AppRowID: id, AccountLogin: item.AccountLogin, AccountType: item.AccountType,
 			RepositorySelection: item.RepositorySelection, Suspended: item.Suspended, UpdatedAt: now,
 		})
 	}
 	if err := s.store.Transact(ctx, func(tx ports.Transaction) error {
-		return tx.ReplaceGitHubAppInstallations(ctx, stored)
+		return tx.ReplaceGitHubAppInstallations(ctx, id, stored)
 	}); err != nil {
-		return GitHubAppView{}, err
+		return GitHubAppsView{}, err
 	}
 	s.clearGitHubAppCache()
-	return s.GitHubApp(ctx)
+	return s.GitHubApps(ctx)
 }
 
 // GitHubAppAccess reports whether Capsules of projectID can use the App.
@@ -356,10 +394,37 @@ func (s *Service) GitHubAppAccess(ctx context.Context, projectID domain.ProjectI
 }
 
 // ReceiveGitHubAppWebhook verifies the signature and applies an installation
-// or CI event. A bad signature is refused. CI events wake the existing poll.
-func (s *Service) ReceiveGitHubAppWebhook(ctx context.Context, event, signature string, body []byte) error {
+// or CI event. target is GitHub's X-GitHub-Hook-Installation-Target-ID, the
+// numeric id of the App the delivery is for. It only chooses which App's
+// webhook secret to check; the signature is what authorizes the delivery. A
+// missing or unknown target, or a bad signature, is refused. CI events wake
+// the existing poll.
+func (s *Service) ReceiveGitHubAppWebhook(ctx context.Context, event, target, signature string, body []byte) error {
 	ctx = principal.WithSystem(ctx)
-	opened, err := s.openGitHubApp(ctx)
+	appID, err := strconv.ParseInt(strings.TrimSpace(target), 10, 64)
+	if err != nil || appID <= 0 {
+		return ErrGitHubAppSignature
+	}
+	var rowID string
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		apps, err := reader.ListGitHubApps(ctx)
+		if err != nil {
+			return err
+		}
+		for _, item := range apps {
+			if item.AppID == appID {
+				rowID = item.ID
+				return nil
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if rowID == "" {
+		return ErrGitHubAppSignature
+	}
+	opened, err := s.openGitHubApp(ctx, rowID)
 	if err != nil {
 		return err
 	}
@@ -369,7 +434,7 @@ func (s *Service) ReceiveGitHubAppWebhook(ctx context.Context, event, signature 
 	}
 	switch event {
 	case "installation":
-		return s.applyInstallationWebhook(ctx, body)
+		return s.applyInstallationWebhook(ctx, rowID, body)
 	case "installation_repositories":
 		s.clearGitHubAppCache()
 		return nil
@@ -383,7 +448,7 @@ func (s *Service) ReceiveGitHubAppWebhook(ctx context.Context, event, signature 
 	}
 }
 
-func (s *Service) applyInstallationWebhook(ctx context.Context, body []byte) error {
+func (s *Service) applyInstallationWebhook(ctx context.Context, rowID string, body []byte) error {
 	var payload struct {
 		Action       string `json:"action"`
 		Installation struct {
@@ -401,9 +466,15 @@ func (s *Service) applyInstallationWebhook(ctx context.Context, body []byte) err
 	}
 	s.clearGitHubAppCache()
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {
-		current, err := tx.ListGitHubAppInstallations(ctx)
+		all, err := tx.ListGitHubAppInstallations(ctx)
 		if err != nil {
 			return err
+		}
+		current := make([]domain.GitHubAppInstallation, 0, len(all))
+		for _, item := range all {
+			if item.AppRowID == rowID {
+				current = append(current, item)
+			}
 		}
 		next := make([]domain.GitHubAppInstallation, 0, len(current)+1)
 		if payload.Action == "deleted" {
@@ -412,7 +483,7 @@ func (s *Service) applyInstallationWebhook(ctx context.Context, body []byte) err
 					next = append(next, item)
 				}
 			}
-			return tx.ReplaceGitHubAppInstallations(ctx, next)
+			return tx.ReplaceGitHubAppInstallations(ctx, rowID, next)
 		}
 		selection := payload.Installation.RepositorySelection
 		if selection != "all" {
@@ -423,7 +494,7 @@ func (s *Service) applyInstallationWebhook(ctx context.Context, body []byte) err
 			accountType = "User"
 		}
 		updated := domain.GitHubAppInstallation{
-			ID: payload.Installation.ID, AccountLogin: payload.Installation.Account.Login,
+			ID: payload.Installation.ID, AppRowID: rowID, AccountLogin: payload.Installation.Account.Login,
 			AccountType: accountType, RepositorySelection: selection,
 			Suspended: payload.Installation.SuspendedAt != nil && *payload.Installation.SuspendedAt != "",
 			UpdatedAt: s.clock.Now().UTC(),
@@ -440,44 +511,77 @@ func (s *Service) applyInstallationWebhook(ctx context.Context, body []byte) err
 		if !replaced && updated.AccountLogin != "" {
 			next = append(next, updated)
 		}
-		return tx.ReplaceGitHubAppInstallations(ctx, next)
+		return tx.ReplaceGitHubAppInstallations(ctx, rowID, next)
 	})
 }
 
-func (s *Service) loadGitHubAppView(ctx context.Context) (GitHubAppView, error) {
-	var view GitHubAppView
-	view.Installations = []GitHubAppInstallationView{}
+func (s *Service) loadGitHubAppsView(ctx context.Context) (GitHubAppsView, error) {
+	view := GitHubAppsView{Limit: domain.MaxGitHubApps, Apps: []GitHubAppView{}}
 	err := s.store.View(ctx, func(reader ports.Reader) error {
-		appRow, err := reader.GetGitHubApp(ctx)
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil
-		}
+		apps, err := reader.ListGitHubApps(ctx)
 		if err != nil {
 			return err
+		}
+		if len(apps) == 0 {
+			return nil
 		}
 		items, err := reader.ListGitHubAppInstallations(ctx)
 		if err != nil {
 			return err
 		}
-		view.Configured = true
-		view.ResourceVersion = int64(appRow.ResourceVersion)
-		view.AppID = appRow.AppID
-		view.Slug = appRow.Slug
-		view.Name = appRow.Name
-		view.HTMLURL = appRow.HTMLURL
-		view.OwnerLogin = appRow.OwnerLogin
-		view.OwnerType = appRow.OwnerType
-		view.Webhook = appRow.WebhookActive
-		view.InstallURL = "https://github.com/apps/" + url.PathEscape(appRow.Slug) + "/installations/new"
-		for _, item := range items {
-			view.Installations = append(view.Installations, GitHubAppInstallationView{
-				ID: item.ID, AccountLogin: item.AccountLogin, AccountType: item.AccountType,
-				RepositorySelection: item.RepositorySelection, Suspended: item.Suspended,
-			})
+		for _, appRow := range apps {
+			one := GitHubAppView{
+				ID: appRow.ID, ResourceVersion: int64(appRow.ResourceVersion), AppID: appRow.AppID,
+				Slug: appRow.Slug, Name: appRow.Name, HTMLURL: appRow.HTMLURL,
+				OwnerLogin: appRow.OwnerLogin, OwnerType: appRow.OwnerType, Webhook: appRow.WebhookActive,
+				InstallURL:    githubAppInstallURL(appRow.Slug),
+				Installations: []GitHubAppInstallationView{},
+			}
+			for _, item := range items {
+				if item.AppRowID != appRow.ID {
+					continue
+				}
+				one.Installations = append(one.Installations, GitHubAppInstallationView{
+					ID: item.ID, AccountLogin: item.AccountLogin, AccountType: item.AccountType,
+					RepositorySelection: item.RepositorySelection, Suspended: item.Suspended,
+				})
+			}
+			view.Apps = append(view.Apps, one)
 		}
 		return nil
 	})
 	return view, err
+}
+
+// checkGitHubAppRoom refuses to start setup when the Station is full and
+// organization would add an App rather than replace one. An empty
+// organization is the caller's own account, whose login is learned only when
+// GitHub returns the App, so CompleteGitHubAppSetup checks that case.
+func (s *Service) checkGitHubAppRoom(ctx context.Context, organization string) error {
+	var apps []domain.GitHubApp
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		apps, err = reader.ListGitHubApps(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(apps) < domain.MaxGitHubApps {
+		return nil
+	}
+	if organization != "" {
+		for _, item := range apps {
+			if strings.EqualFold(item.OwnerLogin, organization) {
+				return nil
+			}
+		}
+		return fmt.Errorf("%w: this Station already has %d GitHub Apps; remove one first", domain.ErrInvalid, domain.MaxGitHubApps)
+	}
+	return nil
+}
+
+func githubAppInstallURL(slug string) string {
+	return "https://github.com/apps/" + url.PathEscape(slug) + "/installations/new"
 }
 
 func (s *Service) requireGitHubAppManager(ctx context.Context) error {
@@ -594,6 +698,7 @@ func (s *Service) publicGitHubAppURL() string {
 func (s *Service) clearGitHubAppCache() {
 	s.githubAppMu.Lock()
 	s.githubAppCache = nil
+	s.githubTokenCache = nil
 	s.githubAppMu.Unlock()
 }
 

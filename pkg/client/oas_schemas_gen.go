@@ -1382,6 +1382,9 @@ func (s *BuildInfo) SetDate(val string) {
 // CancelAntigravitySignInNoContent is response for CancelAntigravitySignIn operation.
 type CancelAntigravitySignInNoContent struct{}
 
+// CancelCursorSignInNoContent is response for CancelCursorSignIn operation.
+type CancelCursorSignInNoContent struct{}
+
 // CancelGitHubDeviceNoContent is response for CancelGitHubDevice operation.
 type CancelGitHubDeviceNoContent struct{}
 
@@ -4635,8 +4638,10 @@ type CoordinationPolicy struct {
 	MaxDescendants     OptInt `json:"maxDescendants"`
 	MaxLiveCapsules    OptInt `json:"maxLiveCapsules"`
 	MaxMessagesPerLink OptInt `json:"maxMessagesPerLink"`
-	// Structured harnesses subagents may use; each must be on the Project allowlist. Defaults to the
-	// lead's harness.
+	// Structured harnesses subagents may use. Each must be a structured harness on the Project allowlist.
+	// When omitted, a Project with a harness allowlist defaults to every structured harness on it that can
+	// run a subagent, always including the lead's harness. A Project with no harness allowlist defaults to
+	// the lead's harness. An explicit list is kept and still checked against the allowlist.
 	AllowedHarnesses []string `json:"allowedHarnesses"`
 	// How long the grant keeps spending after the operator's last message to the lead, spawn approval, or
 	// grant update. Past it the grant lapses: mutating coordination requests are refused as
@@ -5880,6 +5885,153 @@ func (s *CreateThreadRequest) SetIncludeProjectNotes(val OptBool) {
 type CreateThreadUnprocessableEntity ErrorEnvelope
 
 func (*CreateThreadUnprocessableEntity) createThreadRes() {}
+
+// Ref: #/components/schemas/CursorSignIn
+type CursorSignIn struct {
+	ID string `json:"id"`
+	// Standalone Cursor loginDeepControl page to open in the user's browser.
+	AuthorizationUrl string            `json:"authorizationUrl"`
+	ExpiresAt        time.Time         `json:"expiresAt"`
+	State            CursorSignInState `json:"state"`
+	ConnectionId     OptString         `json:"connectionId"`
+	// The signed-in Cursor account email or subject, once completed.
+	Account OptString `json:"account"`
+	Failure OptString `json:"failure"`
+}
+
+// GetID returns the value of ID.
+func (s *CursorSignIn) GetID() string {
+	return s.ID
+}
+
+// GetAuthorizationUrl returns the value of AuthorizationUrl.
+func (s *CursorSignIn) GetAuthorizationUrl() string {
+	return s.AuthorizationUrl
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *CursorSignIn) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetState returns the value of State.
+func (s *CursorSignIn) GetState() CursorSignInState {
+	return s.State
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *CursorSignIn) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// GetAccount returns the value of Account.
+func (s *CursorSignIn) GetAccount() OptString {
+	return s.Account
+}
+
+// GetFailure returns the value of Failure.
+func (s *CursorSignIn) GetFailure() OptString {
+	return s.Failure
+}
+
+// SetID sets the value of ID.
+func (s *CursorSignIn) SetID(val string) {
+	s.ID = val
+}
+
+// SetAuthorizationUrl sets the value of AuthorizationUrl.
+func (s *CursorSignIn) SetAuthorizationUrl(val string) {
+	s.AuthorizationUrl = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *CursorSignIn) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetState sets the value of State.
+func (s *CursorSignIn) SetState(val CursorSignInState) {
+	s.State = val
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *CursorSignIn) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+// SetAccount sets the value of Account.
+func (s *CursorSignIn) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetFailure sets the value of Failure.
+func (s *CursorSignIn) SetFailure(val OptString) {
+	s.Failure = val
+}
+
+// Ref: #/components/schemas/CursorSignInRequest
+type CursorSignInRequest struct {
+	// Existing Cursor connection to reauthorize; omit to create a new one.
+	ConnectionId OptString `json:"connectionId"`
+}
+
+// GetConnectionId returns the value of ConnectionId.
+func (s *CursorSignInRequest) GetConnectionId() OptString {
+	return s.ConnectionId
+}
+
+// SetConnectionId sets the value of ConnectionId.
+func (s *CursorSignInRequest) SetConnectionId(val OptString) {
+	s.ConnectionId = val
+}
+
+type CursorSignInState string
+
+const (
+	CursorSignInStatePending   CursorSignInState = "pending"
+	CursorSignInStateCompleted CursorSignInState = "completed"
+	CursorSignInStateFailed    CursorSignInState = "failed"
+)
+
+// AllValues returns all CursorSignInState values.
+func (CursorSignInState) AllValues() []CursorSignInState {
+	return []CursorSignInState{
+		CursorSignInStatePending,
+		CursorSignInStateCompleted,
+		CursorSignInStateFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CursorSignInState) MarshalText() ([]byte, error) {
+	switch s {
+	case CursorSignInStatePending:
+		return []byte(s), nil
+	case CursorSignInStateCompleted:
+		return []byte(s), nil
+	case CursorSignInStateFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CursorSignInState) UnmarshalText(data []byte) error {
+	switch CursorSignInState(data) {
+	case CursorSignInStatePending:
+		*s = CursorSignInStatePending
+		return nil
+	case CursorSignInStateCompleted:
+		*s = CursorSignInStateCompleted
+		return nil
+	case CursorSignInStateFailed:
+		*s = CursorSignInStateFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/DecideCoordinationRequest
 type DecideCoordinationRequest struct {
@@ -7600,30 +7752,26 @@ func (*GetReadinessServiceUnavailable) getReadinessRes() {}
 
 // Ref: #/components/schemas/GitHubApp
 type GitHubApp struct {
-	Configured bool `json:"configured"`
-	// Whether the caller may create or delete the App.
-	CanManage       bool      `json:"canManage"`
-	ResourceVersion int64     `json:"resourceVersion"`
-	AppId           OptInt64  `json:"appId"`
-	Slug            OptString `json:"slug"`
-	Name            OptString `json:"name"`
-	HtmlUrl         OptString `json:"htmlUrl"`
-	OwnerLogin      OptString `json:"ownerLogin"`
-	OwnerType       OptString `json:"ownerType"`
+	// Meridian's id for this App.
+	ID              string `json:"id"`
+	ResourceVersion int64  `json:"resourceVersion"`
+	// GitHub's numeric App id.
+	AppId   int64  `json:"appId"`
+	Slug    string `json:"slug"`
+	Name    string `json:"name"`
+	HtmlUrl string `json:"htmlUrl"`
+	// The account that owns the App. A private App installs only there.
+	OwnerLogin string `json:"ownerLogin"`
+	OwnerType  string `json:"ownerType"`
 	// Whether the App was created with a webhook GitHub can reach.
 	Webhook       bool                    `json:"webhook"`
-	InstallUrl    OptString               `json:"installUrl"`
+	InstallUrl    string                  `json:"installUrl"`
 	Installations []GitHubAppInstallation `json:"installations"`
 }
 
-// GetConfigured returns the value of Configured.
-func (s *GitHubApp) GetConfigured() bool {
-	return s.Configured
-}
-
-// GetCanManage returns the value of CanManage.
-func (s *GitHubApp) GetCanManage() bool {
-	return s.CanManage
+// GetID returns the value of ID.
+func (s *GitHubApp) GetID() string {
+	return s.ID
 }
 
 // GetResourceVersion returns the value of ResourceVersion.
@@ -7632,32 +7780,32 @@ func (s *GitHubApp) GetResourceVersion() int64 {
 }
 
 // GetAppId returns the value of AppId.
-func (s *GitHubApp) GetAppId() OptInt64 {
+func (s *GitHubApp) GetAppId() int64 {
 	return s.AppId
 }
 
 // GetSlug returns the value of Slug.
-func (s *GitHubApp) GetSlug() OptString {
+func (s *GitHubApp) GetSlug() string {
 	return s.Slug
 }
 
 // GetName returns the value of Name.
-func (s *GitHubApp) GetName() OptString {
+func (s *GitHubApp) GetName() string {
 	return s.Name
 }
 
 // GetHtmlUrl returns the value of HtmlUrl.
-func (s *GitHubApp) GetHtmlUrl() OptString {
+func (s *GitHubApp) GetHtmlUrl() string {
 	return s.HtmlUrl
 }
 
 // GetOwnerLogin returns the value of OwnerLogin.
-func (s *GitHubApp) GetOwnerLogin() OptString {
+func (s *GitHubApp) GetOwnerLogin() string {
 	return s.OwnerLogin
 }
 
 // GetOwnerType returns the value of OwnerType.
-func (s *GitHubApp) GetOwnerType() OptString {
+func (s *GitHubApp) GetOwnerType() string {
 	return s.OwnerType
 }
 
@@ -7667,7 +7815,7 @@ func (s *GitHubApp) GetWebhook() bool {
 }
 
 // GetInstallUrl returns the value of InstallUrl.
-func (s *GitHubApp) GetInstallUrl() OptString {
+func (s *GitHubApp) GetInstallUrl() string {
 	return s.InstallUrl
 }
 
@@ -7676,14 +7824,9 @@ func (s *GitHubApp) GetInstallations() []GitHubAppInstallation {
 	return s.Installations
 }
 
-// SetConfigured sets the value of Configured.
-func (s *GitHubApp) SetConfigured(val bool) {
-	s.Configured = val
-}
-
-// SetCanManage sets the value of CanManage.
-func (s *GitHubApp) SetCanManage(val bool) {
-	s.CanManage = val
+// SetID sets the value of ID.
+func (s *GitHubApp) SetID(val string) {
+	s.ID = val
 }
 
 // SetResourceVersion sets the value of ResourceVersion.
@@ -7692,32 +7835,32 @@ func (s *GitHubApp) SetResourceVersion(val int64) {
 }
 
 // SetAppId sets the value of AppId.
-func (s *GitHubApp) SetAppId(val OptInt64) {
+func (s *GitHubApp) SetAppId(val int64) {
 	s.AppId = val
 }
 
 // SetSlug sets the value of Slug.
-func (s *GitHubApp) SetSlug(val OptString) {
+func (s *GitHubApp) SetSlug(val string) {
 	s.Slug = val
 }
 
 // SetName sets the value of Name.
-func (s *GitHubApp) SetName(val OptString) {
+func (s *GitHubApp) SetName(val string) {
 	s.Name = val
 }
 
 // SetHtmlUrl sets the value of HtmlUrl.
-func (s *GitHubApp) SetHtmlUrl(val OptString) {
+func (s *GitHubApp) SetHtmlUrl(val string) {
 	s.HtmlUrl = val
 }
 
 // SetOwnerLogin sets the value of OwnerLogin.
-func (s *GitHubApp) SetOwnerLogin(val OptString) {
+func (s *GitHubApp) SetOwnerLogin(val string) {
 	s.OwnerLogin = val
 }
 
 // SetOwnerType sets the value of OwnerType.
-func (s *GitHubApp) SetOwnerType(val OptString) {
+func (s *GitHubApp) SetOwnerType(val string) {
 	s.OwnerType = val
 }
 
@@ -7727,7 +7870,7 @@ func (s *GitHubApp) SetWebhook(val bool) {
 }
 
 // SetInstallUrl sets the value of InstallUrl.
-func (s *GitHubApp) SetInstallUrl(val OptString) {
+func (s *GitHubApp) SetInstallUrl(val string) {
 	s.InstallUrl = val
 }
 
@@ -7738,10 +7881,15 @@ func (s *GitHubApp) SetInstallations(val []GitHubAppInstallation) {
 
 // Ref: #/components/schemas/GitHubAppAccess
 type GitHubAppAccess struct {
+	// No_app_for_owner means no App on the Station belongs to the repository's owner, so none can be
+	// installed there.
 	State      GitHubAppAccessState `json:"state"`
 	Message    OptString            `json:"message"`
 	InstallUrl OptString            `json:"installUrl"`
 	AppSlug    OptString            `json:"appSlug"`
+	// The account that owns the App this answer is about, or for no_app_for_owner the repository owner
+	// that has no App.
+	AppOwner OptString `json:"appOwner"`
 }
 
 // GetState returns the value of State.
@@ -7764,6 +7912,11 @@ func (s *GitHubAppAccess) GetAppSlug() OptString {
 	return s.AppSlug
 }
 
+// GetAppOwner returns the value of AppOwner.
+func (s *GitHubAppAccess) GetAppOwner() OptString {
+	return s.AppOwner
+}
+
 // SetState sets the value of State.
 func (s *GitHubAppAccess) SetState(val GitHubAppAccessState) {
 	s.State = val
@@ -7784,12 +7937,20 @@ func (s *GitHubAppAccess) SetAppSlug(val OptString) {
 	s.AppSlug = val
 }
 
+// SetAppOwner sets the value of AppOwner.
+func (s *GitHubAppAccess) SetAppOwner(val OptString) {
+	s.AppOwner = val
+}
+
+// No_app_for_owner means no App on the Station belongs to the repository's owner, so none can be
+// installed there.
 type GitHubAppAccessState string
 
 const (
 	GitHubAppAccessStateReady         GitHubAppAccessState = "ready"
 	GitHubAppAccessStateFalse         GitHubAppAccessState = "false"
 	GitHubAppAccessStateNotConfigured GitHubAppAccessState = "not_configured"
+	GitHubAppAccessStateNoAppForOwner GitHubAppAccessState = "no_app_for_owner"
 	GitHubAppAccessStateNotInstalled  GitHubAppAccessState = "not_installed"
 	GitHubAppAccessStateSuspended     GitHubAppAccessState = "suspended"
 	GitHubAppAccessStateUnavailable   GitHubAppAccessState = "unavailable"
@@ -7802,6 +7963,7 @@ func (GitHubAppAccessState) AllValues() []GitHubAppAccessState {
 		GitHubAppAccessStateReady,
 		GitHubAppAccessStateFalse,
 		GitHubAppAccessStateNotConfigured,
+		GitHubAppAccessStateNoAppForOwner,
 		GitHubAppAccessStateNotInstalled,
 		GitHubAppAccessStateSuspended,
 		GitHubAppAccessStateUnavailable,
@@ -7817,6 +7979,8 @@ func (s GitHubAppAccessState) MarshalText() ([]byte, error) {
 	case GitHubAppAccessStateFalse:
 		return []byte(s), nil
 	case GitHubAppAccessStateNotConfigured:
+		return []byte(s), nil
+	case GitHubAppAccessStateNoAppForOwner:
 		return []byte(s), nil
 	case GitHubAppAccessStateNotInstalled:
 		return []byte(s), nil
@@ -7842,6 +8006,9 @@ func (s *GitHubAppAccessState) UnmarshalText(data []byte) error {
 		return nil
 	case GitHubAppAccessStateNotConfigured:
 		*s = GitHubAppAccessStateNotConfigured
+		return nil
+	case GitHubAppAccessStateNoAppForOwner:
+		*s = GitHubAppAccessStateNoAppForOwner
 		return nil
 	case GitHubAppAccessStateNotInstalled:
 		*s = GitHubAppAccessStateNotInstalled
@@ -7975,6 +8142,45 @@ func (s *GitHubAppSetup) GetHandoffUrl() string {
 // SetHandoffUrl sets the value of HandoffUrl.
 func (s *GitHubAppSetup) SetHandoffUrl(val string) {
 	s.HandoffUrl = val
+}
+
+// Ref: #/components/schemas/GitHubApps
+type GitHubApps struct {
+	// Whether the caller may create, refresh, or delete Apps.
+	CanManage bool `json:"canManage"`
+	// The most Apps this Station stores.
+	Limit int         `json:"limit"`
+	Apps  []GitHubApp `json:"apps"`
+}
+
+// GetCanManage returns the value of CanManage.
+func (s *GitHubApps) GetCanManage() bool {
+	return s.CanManage
+}
+
+// GetLimit returns the value of Limit.
+func (s *GitHubApps) GetLimit() int {
+	return s.Limit
+}
+
+// GetApps returns the value of Apps.
+func (s *GitHubApps) GetApps() []GitHubApp {
+	return s.Apps
+}
+
+// SetCanManage sets the value of CanManage.
+func (s *GitHubApps) SetCanManage(val bool) {
+	s.CanManage = val
+}
+
+// SetLimit sets the value of Limit.
+func (s *GitHubApps) SetLimit(val int) {
+	s.Limit = val
+}
+
+// SetApps sets the value of Apps.
+func (s *GitHubApps) SetApps(val []GitHubApp) {
+	s.Apps = val
 }
 
 // GitHub connection metadata. The token is never included.
@@ -17715,6 +17921,8 @@ type ProviderConnectionPage struct {
 	ChatgptAvailable OptBool `json:"chatgptAvailable"`
 	// Whether Sign in with Grok can create account connections on this installation (ADR 0072).
 	GrokAvailable OptBool `json:"grokAvailable"`
+	// Whether standalone Sign in with Cursor can create connections on this installation (ADR 0073).
+	CursorAvailable OptBool `json:"cursorAvailable"`
 	// Whether Sign in with Google can create Antigravity connections on this installation (ADR 0062).
 	AntigravityAvailable OptBool `json:"antigravityAvailable"`
 }
@@ -17742,6 +17950,11 @@ func (s *ProviderConnectionPage) GetChatgptAvailable() OptBool {
 // GetGrokAvailable returns the value of GrokAvailable.
 func (s *ProviderConnectionPage) GetGrokAvailable() OptBool {
 	return s.GrokAvailable
+}
+
+// GetCursorAvailable returns the value of CursorAvailable.
+func (s *ProviderConnectionPage) GetCursorAvailable() OptBool {
+	return s.CursorAvailable
 }
 
 // GetAntigravityAvailable returns the value of AntigravityAvailable.
@@ -17772,6 +17985,11 @@ func (s *ProviderConnectionPage) SetChatgptAvailable(val OptBool) {
 // SetGrokAvailable sets the value of GrokAvailable.
 func (s *ProviderConnectionPage) SetGrokAvailable(val OptBool) {
 	s.GrokAvailable = val
+}
+
+// SetCursorAvailable sets the value of CursorAvailable.
+func (s *ProviderConnectionPage) SetCursorAvailable(val OptBool) {
+	s.CursorAvailable = val
 }
 
 // SetAntigravityAvailable sets the value of AntigravityAvailable.
@@ -17907,10 +18125,11 @@ func (s *ProviderConnectionRequest) SetRevoked(val OptBool) {
 // Openai, anthropic, and xai use fixed official upstreams. openai-compatible and anthropic-compatible
 // use an operator-configured baseUrl. chatgpt uses the signed-in user's ChatGPT plan; it is created
 // only by Sign in with ChatGPT and accepts only rename and revocation here. grok uses the signed-in
-// user's Grok / Cursor account (ADR 0072); it is created only by Sign in with Grok and accepts only
-// rename and revocation here. antigravity holds Antigravity CLI's own Google sign-in profile (ADR
-// 0062); it is created only by Sign in with Google, is not a gateway connection, and accepts only
-// rename and removal here.
+// user's Grok / X account (ADR 0072); it is created only by Sign in with Grok and accepts only rename
+// and revocation here. cursor uses a standalone Cursor account (Sign in with Cursor or Cursor User API
+// key, ADR 0073) without unifying with xAI/Grok. antigravity holds Antigravity CLI's own Google
+// sign-in profile (ADR 0062); it is created only by Sign in with Google, is not a gateway connection,
+// and accepts only rename and removal here.
 // Ref: #/components/schemas/ProviderConnectionType
 type ProviderConnectionType string
 
@@ -17919,6 +18138,7 @@ const (
 	ProviderConnectionTypeAnthropic           ProviderConnectionType = "anthropic"
 	ProviderConnectionTypeXai                 ProviderConnectionType = "xai"
 	ProviderConnectionTypeGrok                ProviderConnectionType = "grok"
+	ProviderConnectionTypeCursor              ProviderConnectionType = "cursor"
 	ProviderConnectionTypeOpenaiCompatible    ProviderConnectionType = "openai-compatible"
 	ProviderConnectionTypeAnthropicCompatible ProviderConnectionType = "anthropic-compatible"
 	ProviderConnectionTypeChatgpt             ProviderConnectionType = "chatgpt"
@@ -17932,6 +18152,7 @@ func (ProviderConnectionType) AllValues() []ProviderConnectionType {
 		ProviderConnectionTypeAnthropic,
 		ProviderConnectionTypeXai,
 		ProviderConnectionTypeGrok,
+		ProviderConnectionTypeCursor,
 		ProviderConnectionTypeOpenaiCompatible,
 		ProviderConnectionTypeAnthropicCompatible,
 		ProviderConnectionTypeChatgpt,
@@ -17949,6 +18170,8 @@ func (s ProviderConnectionType) MarshalText() ([]byte, error) {
 	case ProviderConnectionTypeXai:
 		return []byte(s), nil
 	case ProviderConnectionTypeGrok:
+		return []byte(s), nil
+	case ProviderConnectionTypeCursor:
 		return []byte(s), nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		return []byte(s), nil
@@ -17977,6 +18200,9 @@ func (s *ProviderConnectionType) UnmarshalText(data []byte) error {
 		return nil
 	case ProviderConnectionTypeGrok:
 		*s = ProviderConnectionTypeGrok
+		return nil
+	case ProviderConnectionTypeCursor:
+		*s = ProviderConnectionTypeCursor
 		return nil
 	case ProviderConnectionTypeOpenaiCompatible:
 		*s = ProviderConnectionTypeOpenaiCompatible

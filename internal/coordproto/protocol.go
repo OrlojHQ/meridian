@@ -661,6 +661,11 @@ type Link struct {
 	FilesChanged      int    `json:"filesChanged,omitempty"`
 	Insertions        int    `json:"insertions,omitempty"`
 	Deletions         int    `json:"deletions,omitempty"`
+	// Archived marks a subagent Meridian stopped after it sat idle; its
+	// session has ended. CapsuleRemoved marks one whose Capsule is deleted.
+	// Neither needs a cancel.
+	Archived       bool `json:"archived,omitempty"`
+	CapsuleRemoved bool `json:"capsuleRemoved,omitempty"`
 }
 
 // Explicit report statuses. Turn-end reports use turn_ended instead.
@@ -716,16 +721,20 @@ type WorkerDefaults struct {
 }
 
 type Self struct {
-	Role               string          `json:"role"`
-	Depth              int             `json:"depth"`
-	GrantID            string          `json:"grantId"`
-	MaxChildren        int             `json:"maxChildren"`
-	MaxDescendants     int             `json:"maxDescendants"`
-	MaxLiveCapsules    int             `json:"maxLiveCapsules"`
-	MaxMessagesPerLink int             `json:"maxMessagesPerLink"`
-	AllowedHarnesses   []string        `json:"allowedHarnesses"`
-	WorkerDefaults     *WorkerDefaults `json:"workerDefaults,omitempty"`
-	AvailableModels    []HarnessModels `json:"availableModels,omitempty"`
+	Role               string   `json:"role"`
+	Depth              int      `json:"depth"`
+	GrantID            string   `json:"grantId"`
+	MaxChildren        int      `json:"maxChildren"`
+	MaxDescendants     int      `json:"maxDescendants"`
+	MaxLiveCapsules    int      `json:"maxLiveCapsules"`
+	MaxMessagesPerLink int      `json:"maxMessagesPerLink"`
+	AllowedHarnesses   []string `json:"allowedHarnesses"`
+	// NotEnabledHarnesses are structured harnesses on the Project allowlist
+	// that this grant does not allow. The operator can add them. Empty when
+	// the Project has no allowlist or the grant already allows them all.
+	NotEnabledHarnesses []string        `json:"notEnabledHarnesses,omitempty"`
+	WorkerDefaults      *WorkerDefaults `json:"workerDefaults,omitempty"`
+	AvailableModels     []HarnessModels `json:"availableModels,omitempty"`
 	// DeadlineAt is when the grant lapses if the operator stays away, as of
 	// the last configuration. The operator's next message moves it later.
 	DeadlineAt time.Time `json:"deadlineAt"`
@@ -742,6 +751,9 @@ func (s *Self) Clone() *Self {
 	copied := *s
 	if s.AllowedHarnesses != nil {
 		copied.AllowedHarnesses = append([]string(nil), s.AllowedHarnesses...)
+	}
+	if s.NotEnabledHarnesses != nil {
+		copied.NotEnabledHarnesses = append([]string(nil), s.NotEnabledHarnesses...)
 	}
 	if s.WorkerDefaults != nil {
 		wd := *s.WorkerDefaults
@@ -777,8 +789,14 @@ func (c Config) Validate() error {
 		return nil
 	}
 	if c.Self == nil || !validToken(c.Self.GrantID, MaxIDBytes) || len(c.Self.AllowedHarnesses) > MaxLinks ||
+		len(c.Self.NotEnabledHarnesses) > MaxLinks ||
 		len(c.Self.AvailableModels) > MaxLinks || len(c.Self.NoteProposals) > MaxNoteProposals {
 		return fmt.Errorf("%w: invalid coordination config", ErrInvalidRecord)
+	}
+	for _, harness := range c.Self.NotEnabledHarnesses {
+		if !validToken(harness, MaxHarnessBytes) {
+			return fmt.Errorf("%w: invalid coordination config", ErrInvalidRecord)
+		}
 	}
 	if wd := c.Self.WorkerDefaults; wd != nil {
 		if (wd.Mode != "match" && wd.Mode != "custom") ||

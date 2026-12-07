@@ -57,9 +57,9 @@ func connectionEnvelopeID(item domain.ProviderConnection) string {
 // The custom upstream is bound into the envelope context, so a stored key
 // cannot be redirected to another endpoint by editing connection metadata.
 func legacyConnectionEnvelopeID(item domain.ProviderConnection) string {
-	if item.Provider == providergateway.ChatGPT || item.Provider == providergateway.Grok || item.Provider == antigravityauth.Provider {
+	if item.Provider == providergateway.ChatGPT || item.Provider == providergateway.Grok || item.Provider == providergateway.Cursor || item.Provider == antigravityauth.Provider {
 		// Token sets rotate without a resource version change, so they are
-		// bound to their credential generation instead (ADR 0038, ADR 0072). An
+		// bound to their credential generation instead (ADR 0038, ADR 0072, ADR 0073). An
 		// Antigravity profile is bound the same way (ADR 0062).
 		return fmt.Sprintf("connection:%s:%s:generation:%d:%t", item.ID, item.Provider, item.CredentialGeneration, item.Revoked)
 	}
@@ -171,6 +171,9 @@ func (s *Service) PutProviderConnection(ctx context.Context, id string, input Co
 	}
 	if input.Provider == providergateway.Grok {
 		return s.putGrokConnection(ctx, id, name, input)
+	}
+	if input.Provider == providergateway.Cursor {
+		return s.putCursorConnection(ctx, id, name, input)
 	}
 	if !input.Revoked {
 		if input, err = s.validateConnectionInput(input); err != nil {
@@ -468,7 +471,7 @@ func (s *Service) authorizeProviderLease(ctx context.Context, lease providergate
 		if connection.OwnerUserID != caller.UserID() {
 			return domain.ErrNotFound
 		}
-		if connection.Provider == providergateway.ChatGPT || connection.Provider == providergateway.Grok {
+		if connection.Provider == providergateway.ChatGPT || connection.Provider == providergateway.Grok || connection.Provider == providergateway.Cursor {
 			// Resolved below: a refresh may need the network and a write.
 			return nil
 		}
@@ -496,6 +499,10 @@ func (s *Service) authorizeProviderLease(ctx context.Context, lease providergate
 	if lease.Provider == providergateway.Grok {
 		wipe(raw)
 		return s.grokUpstream(ctx, lease.Connection)
+	}
+	if lease.Provider == providergateway.Cursor {
+		wipe(raw)
+		return s.cursorUpstream(ctx, lease.Connection)
 	}
 	defer wipe(raw)
 	key, err := s.claudeAccess(ctx, connection, raw)
@@ -587,10 +594,23 @@ func (s *Service) putChatGPTConnection(ctx context.Context, id, name string, inp
 	return result, err
 }
 func (s *Service) runtimeProviderConnection(ctx context.Context, capsule domain.Capsule, harness string) (*harnesssetup.Connection, error) {
+	runtime, baseURL, err := s.runtimeProviderConnectionCore(ctx, capsule, harness)
+	if err != nil || runtime == nil {
+		return runtime, err
+	}
+	if baseURL != "" && strings.TrimSuffix(harness, "-structured") == "opencode" {
+		if setup, err := s.runtimeHarnessSetup(ctx, capsule.ID, harness); err == nil && setup != nil {
+			runtime.Fold = harnesssetup.OpenCodeFoldIDs(setup.Bundle.Files, baseURL)
+		}
+	}
+	return runtime, nil
+}
+
+func (s *Service) runtimeProviderConnectionCore(ctx context.Context, capsule domain.Capsule, harness string) (*harnesssetup.Connection, string, error) {
 	harness = strings.TrimSuffix(harness, "-structured")
 	id, err := s.ProjectProviderConnection(ctx, capsule.ProjectID, harness)
 	if err != nil || id == "" {
-		return nil, err
+		return nil, "", err
 	}
 	var connection domain.ProviderConnection
 	err = s.store.View(ctx, func(r ports.Reader) error {
@@ -599,40 +619,36 @@ func (s *Service) runtimeProviderConnection(ctx context.Context, capsule domain.
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if connection.Revoked {
-		return nil, domain.ErrConflict
+		return nil, "", domain.ErrConflict
 	}
 	if !harnesssetup.ConnectionSupported(harness, connection.Provider, connection.DefaultModel) {
-		return nil, fmt.Errorf("%w: this connection type cannot be used with %s", domain.ErrInvalid, harness)
+		return nil, "", fmt.Errorf("%w: this connection type cannot be used with %s", domain.ErrInvalid, harness)
 	}
 	if connection.Provider == antigravityauth.Provider {
-		return s.antigravityRuntimeConnection(capsule, harness, connection)
+		runtime, err := s.antigravityRuntimeConnection(capsule, harness, connection)
+		return runtime, "", err
 	}
 	if s.gateway == nil {
-		return nil, domain.ErrUnsupported
+		return nil, "", domain.ErrUnsupported
 	}
 	// Take the trust bundle before the lease, so the bundle covers the
 	// lease's whole life (ADR 0037).
 	var ca string
 	if s.gatewayTrust != nil {
 		if ca, err = s.gatewayTrust(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	efforts, reasoning := s.connectionReasoning(ctx, connection, connection.DefaultModel)
 	token, err := s.gateway.Issue(providergateway.Lease{Connection: id, Project: string(capsule.ProjectID), Capsule: string(capsule.ID), Harness: harness, Provider: connection.Provider, Reasoning: reasoning})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	runtime := &harnesssetup.Connection{Provider: connection.Provider, URL: s.gatewayURL + "/" + connection.Provider, Token: token, Model: connection.DefaultModel, Efforts: efforts, CA: ca, Name: connection.Name}
-	if connection.BaseURL != "" && strings.TrimSuffix(harness, "-structured") == "opencode" {
-		if setup, err := s.runtimeHarnessSetup(ctx, capsule.ID, harness); err == nil && setup != nil {
-			runtime.Fold = harnesssetup.OpenCodeFoldIDs(setup.Bundle.Files, connection.BaseURL)
-		}
-	}
-	return runtime, nil
+	return runtime, connection.BaseURL, nil
 }
 
 // EndpointModel is one model a custom endpoint serves. Name is the friendly

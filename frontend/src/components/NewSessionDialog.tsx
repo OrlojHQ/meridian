@@ -9,12 +9,19 @@ import { queries } from "../api/queries";
 import { harnessName, sessionPath, TERMINAL_SESSION } from "../shell/capsuleActivity";
 import { pinnedLeads, type PinnedLead } from "../shell/pins";
 import { useWorkingSet } from "../shell/useWorkingSet";
+import {
+  LeadHarnessChoices,
+  narrowedHarnessAllowlist,
+  structuredSubagentHarnesses,
+  useExcludedHarnesses,
+} from "./LeadHarnessChoices";
 import { includeNotesDefault, includeNotesRequest } from "./notesText";
 import {
   connectableHarnesses,
   connectionSupports,
   preferredConnectionId,
 } from "./ProviderConnections";
+import { profileQuery } from "./WorkstationProfile";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { HarnessMark } from "./ui/HarnessMark";
@@ -25,6 +32,8 @@ import type { HarnessImage } from "../api/generated/types.gen";
 // that matter in use are the daemon's own: how many subagent Capsules run at
 // once and how long the lead keeps going without the operator, both left at
 // their defaults, so the operator never has to guess a number up front.
+// Subagent harnesses default to every structured harness on the Project
+// allowlist. allowedHarnesses is sent only when the operator unticks one.
 export const LEAD_POLICY = { maxChildren: 16, maxDescendants: 16 } as const;
 
 // Sending to a pinned Thread is an ordinary operator message to it, so a
@@ -329,6 +338,8 @@ export function NewSessionDialog({
   const activeMode = structured && (!native || mode === "thread") ? "thread" : "cli";
   const coordinationSupported = capabilities.data?.coordination?.supported === true;
   const asLead = activeMode === "thread" && coordinationSupported && lead;
+  const subagentHarnesses = structuredSubagentHarnesses(packs, catalog);
+  const [excludedHarnesses, setExcludedHarnesses] = useExcludedHarnesses(subagentHarnesses, harnessId);
   const projectNotes = useQuery({
     ...queries.projectNotes(chosenProject?.id ?? ""),
     refetchInterval: false,
@@ -352,14 +363,26 @@ export function NewSessionDialog({
     connections.data?.items.filter(
       (item) => !item.revoked && connectionSupports(harnessId, item),
     ) ?? [];
+  const usable = available.filter((item) => !item.needsSignIn);
+  const grantLoaded = grant.isSuccess || grant.isError;
+  const grantedId = grant.data?.connectionId;
+  const grantMatches = Boolean(grantedId && available.some((item) => item.id === grantedId));
+  // With several usable connections and no Project grant, the profile
+  // default is what makes Thread mode eligible. One connection, or an
+  // existing grant, does not need it.
+  const needsDefault =
+    activeMode === "thread" && connectable && grantLoaded && !grantMatches && usable.length > 1;
+  const profile = useQuery({ ...profileQuery, enabled: needsDefault });
+  const waitingForDefault = needsDefault && !profile.isSuccess && !profile.isError;
+  const fallback = profile.isSuccess ? profile.data.defaultConnections[harnessId] : undefined;
   const selectedConnection = preferredConnectionId(
     connection,
-    grant.isSuccess || grant.isError,
-    grant.data?.connectionId,
+    grantLoaded,
+    grantedId,
     available,
+    waitingForDefault ? undefined : fallback,
   );
-  const usable = available.filter((item) => !item.needsSignIn);
-  const blocked = activeMode === "thread" && connectable &&
+  const blocked = activeMode === "thread" && connectable && !waitingForDefault &&
     !usable.some((item) => item.id === selectedConnection);
 
   const start = useMutation({
@@ -373,9 +396,15 @@ export function NewSessionDialog({
         await api.grantConnection(chosenProject.id, harnessId, selectedConnection);
       }
       if (activeMode === "thread") {
+        const allowedHarnesses = narrowedHarnessAllowlist(
+          subagentHarnesses,
+          harnessId,
+          excludedHarnesses,
+        );
         const coordination: CoordinationPolicy | undefined = asLead
           ? {
               ...LEAD_POLICY,
+              ...(allowedHarnesses ? { allowedHarnesses } : {}),
               ...(approveSpawns ? { spawnApproval: "operator" as const } : {}),
             }
           : undefined;
@@ -392,19 +421,23 @@ export function NewSessionDialog({
               undefined,
               includeProjectNotes,
             );
-        return sessionPath(intent.capsuleId, intent.threadId);
+        return { path: sessionPath(intent.capsuleId, intent.threadId), projectId: chosenProject.id };
       }
       const capsule = await api.createCapsule(
         chosenProject.id,
         `${harnessId}-${crypto.randomUUID().slice(0, 8)}`,
         harnessId,
       );
-      return sessionPath(capsule.id, TERMINAL_SESSION);
+      return { path: sessionPath(capsule.id, TERMINAL_SESSION), projectId: chosenProject.id, capsule };
     },
-    onSuccess: async (path) => {
+    onSuccess: (created) => {
       setError("");
-      await queryClient.invalidateQueries({ queryKey: ["capsules"] });
-      navigate(path);
+      if (created.capsule) {
+        queryClient.setQueryData(queries.capsule(created.capsule.id).queryKey, created.capsule);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
+      void queryClient.invalidateQueries({ queryKey: ["capsules", created.projectId] });
+      navigate(created.path);
       onClose();
     },
     onError: (cause) => setError(normalizeAPIError(cause).message),
@@ -412,9 +445,11 @@ export function NewSessionDialog({
 
   const send = useMutation({
     mutationFn: ({ to, text }: { to: PinnedLead; text: string }) => sendToPinned(to, text),
-    onSuccess: async (thread) => {
+    onSuccess: (thread) => {
       setError("");
-      await queryClient.invalidateQueries({ queryKey: ["threads", thread.capsuleId] });
+      queryClient.setQueryData(queries.thread(thread.id).queryKey, thread);
+      void queryClient.invalidateQueries({ queryKey: ["threads", thread.capsuleId] });
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
       navigate(sessionPath(thread.capsuleId, thread.id));
       onClose();
     },
@@ -587,6 +622,13 @@ export function NewSessionDialog({
                   />
                   Approve each subagent spawn
                 </label>
+                <LeadHarnessChoices
+                  names={subagentHarnesses}
+                  leadHarness={harnessId}
+                  excluded={excludedHarnesses}
+                  disabled={start.isPending}
+                  onExcludedChange={setExcludedHarnesses}
+                />
               </>
             )}
           </fieldset>
@@ -645,7 +687,8 @@ export function NewSessionDialog({
               !harnessId ||
               blocked ||
               connections.isPending ||
-              grant.isPending
+              grant.isPending ||
+              waitingForDefault
             }
           >
             {start.isPending ? "Starting…" : "Start"}
