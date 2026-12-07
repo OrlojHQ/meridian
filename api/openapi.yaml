@@ -5822,6 +5822,11 @@ components:
           description: >
             Minimum isolation class every Capsule in this Project must run
             behind (ADR 0050). Omitted when the Project has no requirement.
+        lazyNpxMcp:
+          type: boolean
+          description: >
+            When true, imported unauthenticated npx MCP servers in this
+            Project use the in-Capsule lazy stdio wrapper (ADR 0076).
         state:
           $ref: "#/components/schemas/ProjectState"
         failure:

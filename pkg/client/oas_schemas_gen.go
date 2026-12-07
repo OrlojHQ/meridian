@@ -18545,7 +18545,10 @@ type Project struct {
 	// Minimum isolation class every Capsule in this Project must run behind (ADR 0050). Omitted when the
 	// Project has no requirement.
 	RequiredIsolation OptIsolationClass `json:"requiredIsolation"`
-	State             OptProjectState   `json:"state"`
+	// When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio
+	// wrapper (ADR 0076).
+	LazyNpxMcp OptBool         `json:"lazyNpxMcp"`
+	State      OptProjectState `json:"state"`
 	// Why deletion stopped. Set when state is failed.
 	Failure         OptString `json:"failure"`
 	CreatedAt       time.Time `json:"createdAt"`
@@ -18621,6 +18624,11 @@ func (s *Project) GetDefaultBaseBranch() OptString {
 // GetRequiredIsolation returns the value of RequiredIsolation.
 func (s *Project) GetRequiredIsolation() OptIsolationClass {
 	return s.RequiredIsolation
+}
+
+// GetLazyNpxMcp returns the value of LazyNpxMcp.
+func (s *Project) GetLazyNpxMcp() OptBool {
+	return s.LazyNpxMcp
 }
 
 // GetState returns the value of State.
@@ -18716,6 +18724,11 @@ func (s *Project) SetDefaultBaseBranch(val OptString) {
 // SetRequiredIsolation sets the value of RequiredIsolation.
 func (s *Project) SetRequiredIsolation(val OptIsolationClass) {
 	s.RequiredIsolation = val
+}
+
+// SetLazyNpxMcp sets the value of LazyNpxMcp.
+func (s *Project) SetLazyNpxMcp(val OptBool) {
+	s.LazyNpxMcp = val
 }
 
 // SetState sets the value of State.

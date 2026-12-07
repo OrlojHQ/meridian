@@ -38795,6 +38795,12 @@ func (s *Project) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.LazyNpxMcp.Set {
+			e.FieldStart("lazyNpxMcp")
+			s.LazyNpxMcp.Encode(e)
+		}
+	}
+	{
 		if s.State.Set {
 			e.FieldStart("state")
 			s.State.Encode(e)
@@ -38820,7 +38826,7 @@ func (s *Project) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfProject = [19]string{
+var jsonFieldsNameOfProject = [20]string{
 	0:  "id",
 	1:  "name",
 	2:  "repositoryUrl",
@@ -38835,11 +38841,12 @@ var jsonFieldsNameOfProject = [19]string{
 	11: "commitAuthorEmail",
 	12: "defaultBaseBranch",
 	13: "requiredIsolation",
-	14: "state",
-	15: "failure",
-	16: "createdAt",
-	17: "updatedAt",
-	18: "resourceVersion",
+	14: "lazyNpxMcp",
+	15: "state",
+	16: "failure",
+	17: "createdAt",
+	18: "updatedAt",
+	19: "resourceVersion",
 }
 
 // Decode decodes Project from json.
@@ -39020,6 +39027,16 @@ func (s *Project) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"requiredIsolation\"")
 			}
+		case "lazyNpxMcp":
+			if err := func() error {
+				s.LazyNpxMcp.Reset()
+				if err := s.LazyNpxMcp.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"lazyNpxMcp\"")
+			}
 		case "state":
 			if err := func() error {
 				s.State.Reset()
@@ -39041,7 +39058,7 @@ func (s *Project) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"failure\"")
 			}
 		case "createdAt":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[2] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -39053,7 +39070,7 @@ func (s *Project) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[2] |= 1 << 1
+			requiredBitSet[2] |= 1 << 2
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -39065,7 +39082,7 @@ func (s *Project) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"updatedAt\"")
 			}
 		case "resourceVersion":
-			requiredBitSet[2] |= 1 << 2
+			requiredBitSet[2] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.ResourceVersion = int64(v)
@@ -39088,7 +39105,7 @@ func (s *Project) Decode(d *jx.Decoder) error {
 	for i, mask := range [3]uint8{
 		0b00000011,
 		0b00000000,
-		0b00000111,
+		0b00001110,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

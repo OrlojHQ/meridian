@@ -246,6 +246,11 @@ export type Project = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076).
+     *
+     */
+    lazyNpxMcp?: boolean;
     state?: ProjectState;
     /**
      * Why deletion stopped. Set when state is failed.
@@ -3110,6 +3115,11 @@ export type ProjectWritable = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076).
+     *
+     */
+    lazyNpxMcp?: boolean;
     state?: ProjectState;
     /**
      * Why deletion stopped. Set when state is failed.
