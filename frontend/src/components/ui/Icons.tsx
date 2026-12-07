@@ -63,6 +63,18 @@ export function QueueIcon(props: IconProps) {
   );
 }
 
+export function PullRequestIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="5.5" cy="5.5" r="2" />
+      <circle cx="5.5" cy="14.5" r="2" />
+      <circle cx="14.5" cy="14.5" r="2" />
+      <path d="M5.5 7.5v5M14.5 12.5V8a2.5 2.5 0 0 0-2.5-2.5H10" />
+      <path d="m11.5 3.75-1.75 1.75 1.75 1.75" />
+    </Icon>
+  );
+}
+
 export function BoardIcon(props: IconProps) {
   return (
     <Icon {...props}>

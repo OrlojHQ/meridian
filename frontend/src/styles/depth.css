@@ -44,7 +44,7 @@
   box-shadow: var(--edge-light), var(--shadow-dialog);
 }
 
-:root[data-depth] :is(.ui-menu-list, .actions-menu-list, .station-popover, .harness-select-list, .tz-picker-menu) {
+:root[data-depth] :is(.ui-menu-list, .actions-menu-list, .capsule-checks-popover, .station-popover, .harness-select-list, .tz-picker-menu) {
   background-image: var(--surface-sheen);
   box-shadow: var(--edge-light), var(--shadow-lg);
 }
@@ -185,6 +185,7 @@
     .settings-window,
     .ui-menu-list,
     .actions-menu-list,
+    .capsule-checks-popover,
     .station-popover,
     .harness-select-list,
     .tz-picker-menu

@@ -12,6 +12,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/githubci"
 	"github.com/OrlojHQ/meridian/internal/ports"
 )
 
@@ -329,5 +330,47 @@ func TestOperatorMessagesAfterTheLinkClosesAreNotCounted(t *testing.T) {
 	after, err := f.service.GetThreadLink(f.ctx, link.ID)
 	if err != nil || after.OperatorMessages != 0 || !after.UpdatedAt.Equal(closed.UpdatedAt) {
 		t.Fatalf("closed link after operator message = %+v, %v", after, err)
+	}
+}
+
+func TestBoardDoesNotSurfaceSubagentWhenCIPasses(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	gh := &fakeClosedLoopGitHub{
+		pr: githubci.PullRequest{
+			Number:  358,
+			URL:     "https://github.com/orloj/meridian/pull/358",
+			State:   "open",
+			HeadSHA: head,
+		},
+		snapshot: githubci.Snapshot{
+			Checks: []githubci.Check{{Name: "build", Source: "check_run", Conclusion: "success"}},
+		},
+	}
+	f, lead, sub := setupSubagentPRFixture(t, gh)
+	if err := f.service.TickRemoteCI(asSystem(f.ctx)); err != nil {
+		t.Fatal(err)
+	}
+
+	attention := f.board(t, app.BoardExpandAttention)
+	if len(attention.Items) != 1 || attention.Items[0].Capsule.ID != lead.Intent.CapsuleID {
+		t.Fatalf("attention board should not surface subagent on CI passed, got %+v", attention.Items)
+	}
+	all := f.board(t, app.BoardExpandAll)
+	subRow := boardRow(all, sub.ChildCapsuleID)
+	if subRow == nil || subRow.Status != app.BoardPROpen || subRow.NeedsYou != "" || subRow.Surfaced {
+		t.Fatalf("subagent row on CI passed = %+v, want status=pr_open needsYou=\"\" surfaced=false", subRow)
+	}
+
+	// Once closed, the watch no longer pins the row to pr_open or needs_you.
+	gh.mu.Lock()
+	gh.pr.State = "closed"
+	gh.mu.Unlock()
+	f.advance(time.Minute)
+	if err := f.service.TickRemoteCI(asSystem(f.ctx)); err != nil {
+		t.Fatal(err)
+	}
+	closedRow := boardRow(f.board(t, app.BoardExpandAll), sub.ChildCapsuleID)
+	if closedRow == nil || closedRow.Status == app.BoardNeedsYou || closedRow.Status == app.BoardPROpen {
+		t.Fatalf("closed PR subagent row = %+v, should not stay in needs_you or pr_open", closedRow)
 	}
 }

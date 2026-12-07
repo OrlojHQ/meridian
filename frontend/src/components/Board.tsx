@@ -10,6 +10,7 @@ import {
   sessionPath,
   type ActivityGroup,
 } from "../shell/capsuleActivity";
+import { pullRequestNumberFromUrl, safeHttpsUrl } from "../shell/checks";
 import { BlockerPeek } from "./BlockerPeek";
 import { DeliveryDecision } from "./DeliveryDecision";
 import { PromoteSubagent } from "./PromoteSubagent";
@@ -59,16 +60,6 @@ export function boardFailure(item: BoardItem) {
 
 export function boardRowPath(item: BoardItem) {
   return sessionPath(item.capsule.id, item.thread?.id);
-}
-
-function safePullRequestURL(value?: string) {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function itemName(item: BoardItem) {
@@ -154,7 +145,11 @@ function BoardRow({
   const [expanded, setExpanded] = useState(false);
   const group = boardGroups.find((entry) => entry.status === item.status);
   const lead = item.link ? leadNames.get(item.link.parentThreadId) : undefined;
-  const pullRequest = safePullRequestURL(item.latestDelivery?.pullRequestUrl);
+  const pullRequest =
+    safeHttpsUrl(item.latestDelivery?.pullRequestUrl) ??
+    safeHttpsUrl(item.capsule.checks?.remoteCI?.pullRequestUrl);
+  const pullRequestNumber =
+    item.latestDelivery?.pullRequestNumber ?? pullRequestNumberFromUrl(pullRequest);
   const harness = item.thread?.harness ?? item.capsule.harness ?? undefined;
   const label = item.needsYou ? needsYouLabels[item.needsYou] : group?.title;
   const failure = boardFailure(item);
@@ -183,9 +178,9 @@ function BoardRow({
             </span>
           )}
           {item.childRollup && <span>{rollupSummary(item.childRollup)}</span>}
-          {item.latestDelivery && pullRequest && (
+          {pullRequest && (
             <a href={pullRequest} target="_blank" rel="noreferrer noopener">
-              PR #{item.latestDelivery.pullRequestNumber ?? ""}
+              PR #{pullRequestNumber ?? ""}
             </a>
           )}
           {item.latestDelivery && !pullRequest && (

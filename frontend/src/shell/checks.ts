@@ -2,12 +2,14 @@ import type { ChecksSummary } from "../api/generated/types.gen";
 
 export type CheckPresentation = {
   label: string;
-  group: "attention" | "working";
+  group: "attention" | "working" | "finished";
 };
 
 // describeChecks turns the content-free summary into the words the operator
-// sees. Intermediate retries stay in the working group. A pass or a used-up
-// budget is what asks for the operator.
+// sees. Intermediate retries stay in the working group. Passing checks belong
+// in finished (ready for review) rather than Needs you, because there is no
+// in-app action that dismisses a green result. Failures with an exhausted
+// budget or an unreadable GitHub connection still ask for the operator.
 function describeLocal(
   checks: ChecksSummary | undefined,
   agentWorking: boolean,
@@ -25,7 +27,7 @@ function describeLocal(
       return { group: "working", label: "Checks are out of date" };
     case "passed":
       if (agentWorking) return undefined;
-      return { group: "attention", label: "Checks passed" };
+      return { group: "finished", label: "Checks passed" };
     case "failing":
       if (agentWorking) return undefined;
       if (attempt >= total) return { group: "attention", label: `Checks failing (${total}/${total})` };
@@ -41,6 +43,7 @@ function describeLocal(
 function describeRemote(checks: ChecksSummary | undefined, agentWorking: boolean): CheckPresentation | undefined {
   const ci = checks?.remoteCI;
   if (!ci || ci.state === "absent") return undefined;
+  if (ci.pullState === "merged" || ci.pullState === "closed") return undefined;
   const label = ci.label;
   switch (ci.state) {
     case "waiting":
@@ -52,6 +55,8 @@ function describeRemote(checks: ChecksSummary | undefined, agentWorking: boolean
       if (agentWorking) return { group: "working", label };
       return { group: "attention", label };
     case "passed":
+      if (agentWorking) return undefined;
+      return { group: "finished", label };
     case "reconnect":
     case "connect":
     case "unreadable":
@@ -63,8 +68,9 @@ function describeRemote(checks: ChecksSummary | undefined, agentWorking: boolean
 }
 
 // describeChecks turns the content-free summary into the words the operator
-// sees. Remote CI sits beside the local commands. A pass, a used-up budget,
-// or a login the station cannot read is what asks for the operator.
+// sees. Remote CI sits beside the local commands. A used-up failure budget or
+// a login the station cannot read asks for the operator; passing checks report
+// as finished (ready for review) without sticking in Needs you.
 export function describeChecks(
   checks: ChecksSummary | undefined,
   agentWorking: boolean,
@@ -73,6 +79,8 @@ export function describeChecks(
   const remote = describeRemote(checks, agentWorking);
   if (local?.group === "working") return local;
   if (remote?.group === "working") return remote;
+  if (remote?.group === "attention") return remote;
+  if (local?.group === "attention") return local;
   if (remote) return remote;
   return local;
 }
@@ -111,4 +119,22 @@ export function checkBanner(checks: ChecksSummary | undefined, tree?: string): s
   const remote = checks?.remoteCI && checks.remoteCI.state !== "absent" ? checks.remoteCI.label : undefined;
   if (local && remote) return `${local} · ${remote}`;
   return remote || local;
+}
+
+export function safeHttpsUrl(value?: string): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function pullRequestNumberFromUrl(value?: string): number | undefined {
+  if (!value) return undefined;
+  const match = /\/pull\/(\d+)(?:[/?#]|$)/.exec(value);
+  if (!match) return undefined;
+  const number = Number.parseInt(match[1], 10);
+  return Number.isFinite(number) && number > 0 ? number : undefined;
 }

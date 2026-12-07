@@ -140,10 +140,15 @@ function ready(options?: {
   unpushedCount?: number;
   hasDeliverableChanges?: boolean;
   pullRequest?: boolean;
+  checks?: Capsule["checks"];
   matches?: boolean;
   diagnostic?: ProfileDiagnostic;
 }) {
-  vi.spyOn(api, "capsule").mockResolvedValue({ ...capsule, name: options?.name ?? capsule.name });
+  vi.spyOn(api, "capsule").mockResolvedValue({
+    ...capsule,
+    name: options?.name ?? capsule.name,
+    checks: options?.checks,
+  });
   vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
   vi.spyOn(api, "threads").mockResolvedValue({
     items: [{
@@ -457,6 +462,61 @@ describe("Capsule header", () => {
     show();
     const link = await screen.findByRole("link", { name: "PR #18" });
     expect(link).toHaveAttribute("href", "https://github.com/OrlojHQ/meridian/pull/18");
+    expect(screen.getByRole("button", { name: "Push update" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
+  });
+
+  it("shows PR link and hides Create PR when an autonomous subagent PR exists in remoteCI", async () => {
+    ready({
+      dirty: false,
+      branch: "fix/agentsandbox-idle-ttl",
+      aheadCount: 2,
+      unpushedCount: 0,
+      hasDeliverableChanges: true,
+      pullRequest: false,
+      checks: {
+        configured: false,
+        autoRework: false,
+        remoteCI: {
+          state: "passed",
+          label: "CI passed",
+          passed: 10,
+          pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/358",
+          pullState: "open",
+        },
+      },
+    });
+    const { unmount } = show();
+    const link = await screen.findByRole("link", { name: "PR #358" });
+    expect(link).toHaveAttribute("href", "https://github.com/OrlojHQ/meridian/pull/358");
+    expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Push update" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /CI passed/ })).toHaveTextContent("10/10");
+    unmount();
+    cleanup();
+    vi.restoreAllMocks();
+
+    ready({
+      dirty: false,
+      branch: "fix/agentsandbox-idle-ttl",
+      aheadCount: 3,
+      unpushedCount: 1,
+      hasDeliverableChanges: true,
+      pullRequest: false,
+      checks: {
+        configured: false,
+        autoRework: false,
+        remoteCI: {
+          state: "passed",
+          label: "CI passed",
+          passed: 10,
+          pullRequestUrl: "https://github.com/OrlojHQ/meridian/pull/358",
+          pullState: "open",
+        },
+      },
+    });
+    show();
+    expect(await screen.findByRole("link", { name: "PR #358" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Push update" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
   });

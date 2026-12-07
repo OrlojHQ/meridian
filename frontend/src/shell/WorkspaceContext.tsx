@@ -26,9 +26,11 @@ import {
   FilesIcon,
   MoreIcon,
   PreviewIcon,
+  PullRequestIcon,
   QueueIcon,
   TerminalIcon,
 } from "../components/ui/Icons";
+import { countOpenPullRequests, PullRequestsPane } from "../components/PullRequestsPane";
 import { WorkQueuePane } from "../components/WorkQueuePane";
 import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
 
@@ -50,13 +52,14 @@ const TerminalView = lazy(() =>
   })),
 );
 
-export type ContextTab = "queue" | "changes" | "preview" | "files" | "terminal" | "activity";
+export type ContextTab = "queue" | "prs" | "changes" | "preview" | "files" | "terminal" | "activity";
 
 // A location that asks for a Capsule tool. Opening a Thread or a Capsule
 // does not: tools stay closed until the operator opens them, or follows
 // one of these.
 export function requestedTool(pathname: string, hash: string): ContextTab | undefined {
   if (hash === "#queue") return "queue";
+  if (hash === "#prs") return "prs";
   if (hash === "#terminal") return "terminal";
   if (pathname.endsWith("/diff")) return "changes";
   return undefined;
@@ -463,11 +466,15 @@ export function WorkspaceContext({
       : selection.pathname === pathname
         ? selection.tab
         : tabFromPath(pathname);
-  const tab = rawTab === "queue" && !leadThreadId ? "changes" : rawTab;
+  const tab = (rawTab === "queue" || rawTab === "prs") && !leadThreadId ? "changes" : rawTab;
   const setTab = (next: ContextTab) =>
     setSelection((current) => ({ pathname, tab: next, nonce: current.nonce }));
   const capsule = useQuery(queries.capsule(capsuleId));
   const runs = useQuery(queries.runs(capsuleId));
+  const leadLinks = useQuery({
+    ...queries.threadLinks(leadThreadId ?? ""),
+    enabled: Boolean(leadThreadId),
+  });
   const loadedDiff = useLoadedDiff(capsuleId, false);
 
   if (capsule.isPending || runs.isPending) {
@@ -484,12 +491,18 @@ export function WorkspaceContext({
     return <aside className="context-panel"><InlineError error={runs.error} /></aside>;
   }
 
+  const prCounts = countOpenPullRequests(leadLinks.data?.items, capsule.data);
   const allTabs: Array<{
     id: ContextTab;
     label: string;
     icon: typeof MoreIcon;
   }> = [
-    ...(leadThreadId ? [{ id: "queue" as const, label: "Queue", icon: QueueIcon }] : []),
+    ...(leadThreadId
+      ? [
+          { id: "queue" as const, label: "Queue", icon: QueueIcon },
+          { id: "prs" as const, label: "PRs", icon: PullRequestIcon },
+        ]
+      : []),
     { id: "changes", label: "Changes", icon: ChangesIcon },
     { id: "preview", label: "Preview", icon: PreviewIcon },
     { id: "files", label: "Files", icon: FilesIcon },
@@ -524,9 +537,12 @@ export function WorkspaceContext({
       <div className="context-tabs" role="tablist" aria-label="Capsule tools">
         {tabs.map(({ id, label, icon: TabIcon }) => {
           const counts = id === "changes" ? changes : undefined;
+          const prOpenCount = id === "prs" && prCounts.open > 0 ? prCounts.open : undefined;
           const name = counts
             ? `${label}, ${describeStats(counts.stats, counts.truncated)}`
-            : label;
+            : prOpenCount
+              ? `${label}, ${prOpenCount} open`
+              : label;
           return (
             <button
               key={id}
@@ -540,6 +556,14 @@ export function WorkspaceContext({
             >
               <TabIcon />
               <span>{label}</span>
+              {prOpenCount !== undefined && (
+                <small
+                  className={`tab-count${prCounts.failing > 0 ? " is-failing" : ""}`}
+                  aria-hidden="true"
+                >
+                  {prOpenCount}
+                </small>
+              )}
               {counts && (
                 <small className="tab-stats" aria-hidden="true">
                   <b>
@@ -562,7 +586,10 @@ export function WorkspaceContext({
         {tab === "queue" && leadThreadId ? (
           <WorkQueuePane threadId={leadThreadId} />
         ) : null}
-        {tab !== "queue" && isStarting(capsule.data) ? (
+        {tab === "prs" && leadThreadId ? (
+          <PullRequestsPane leadThreadId={leadThreadId} leadCapsule={capsule.data} />
+        ) : null}
+        {tab !== "queue" && tab !== "prs" && isStarting(capsule.data) ? (
           <WorkspaceSkeleton label="Starting the workspace" />
         ) : null}
         {!isStarting(capsule.data) && tab === "changes" && (
