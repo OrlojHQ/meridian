@@ -370,7 +370,9 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
                           <span className="check-result-name" title={item.name}>
                             {item.name}
                           </span>
-                          <span className="check-result-status">{stateWord}</span>
+                          <span className={state === "passed" ? "sr-only" : "check-result-status"}>
+                            {stateWord}
+                          </span>
                           {url && (
                             <a
                               className="check-result-link"
@@ -417,7 +419,9 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
                           <span className="check-result-name" title={result.name}>
                             {result.name}
                           </span>
-                          <span className="check-result-status">{failed ? "Failed" : "Passed"}</span>
+                          <span className={failed ? "check-result-status" : "sr-only"}>
+                            {failed ? "Failed" : "Passed"}
+                          </span>
                         </div>
                         <div className="check-result-meta">
                           <code>{result.argv.join(" ")}</code>

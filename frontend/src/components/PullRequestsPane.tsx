@@ -278,7 +278,9 @@ function PullRequestCheckList({ capsuleId, waiting }: { capsuleId: string; waiti
               <span className="check-result-name" title={item.name}>
                 {item.name}
               </span>
-              <span className="check-result-status">{word}</span>
+              <span className={state === "passed" ? "sr-only" : "check-result-status"}>
+                {word}
+              </span>
               {url && (
                 <a
                   className="check-result-link"
