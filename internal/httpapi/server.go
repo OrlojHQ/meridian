@@ -2288,6 +2288,10 @@ func (s *Server) capsulesJSONWithChecks(
 	if err != nil {
 		return nil, err
 	}
+	githubIssues, err := s.service.CapsuleGitHubAccessIssues(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]capsuleJSON, len(capsules))
 	for i, capsule := range capsules {
 		items[i] = capsuleResponse(capsule, pins[capsule.ID])
@@ -2298,6 +2302,10 @@ func (s *Server) capsulesJSONWithChecks(
 		if note, ok := routines[capsule.ID]; ok {
 			copied := note
 			items[i].Routine = &copied
+		}
+		if issue, ok := githubIssues[capsule.ID]; ok {
+			copied := issue
+			items[i].GitHubAccess = &copied
 		}
 	}
 	return items, nil
@@ -2695,31 +2703,32 @@ type secretPageJSON struct {
 }
 
 type capsuleJSON struct {
-	Preparation         *domain.PreparationProgress `json:"preparation,omitempty"`
-	Startup             *domain.StartupProgress     `json:"startup,omitempty"`
-	FailureCode         domain.PullFailureCode      `json:"failureCode,omitempty"`
-	ID                  string                      `json:"id"`
-	ProjectID           string                      `json:"projectId"`
-	TimelineID          string                      `json:"timelineId"`
-	OriginMomentID      string                      `json:"originMomentId,omitempty"`
-	Name                string                      `json:"name"`
-	Harness             string                      `json:"harness,omitempty"`
-	ImageReference      string                      `json:"imageReference,omitempty"`
-	State               string                      `json:"state"`
-	DesiredState        string                      `json:"desiredState"`
-	Failure             string                      `json:"failure,omitempty"`
-	RestoreComplete     bool                        `json:"restoreComplete"`
-	Maintenance         string                      `json:"maintenance,omitempty"`
-	Role                string                      `json:"role,omitempty"`
-	LeadThreadID        string                      `json:"leadThreadId,omitempty"`
-	LinkID              string                      `json:"linkId,omitempty"`
-	PromotedAt          string                      `json:"promotedAt,omitempty"`
-	PinnedHarnessSetups []pinnedHarnessSetupJSON    `json:"pinnedHarnessSetups,omitempty"`
-	Checks              *app.ChecksSummaryView      `json:"checks,omitempty"`
-	Routine             *app.CapsuleRoutineView     `json:"routine,omitempty"`
-	CreatedAt           string                      `json:"createdAt"`
-	UpdatedAt           string                      `json:"updatedAt"`
-	ResourceVersion     int64                       `json:"resourceVersion"`
+	Preparation         *domain.PreparationProgress  `json:"preparation,omitempty"`
+	Startup             *domain.StartupProgress      `json:"startup,omitempty"`
+	FailureCode         domain.PullFailureCode       `json:"failureCode,omitempty"`
+	ID                  string                       `json:"id"`
+	ProjectID           string                       `json:"projectId"`
+	TimelineID          string                       `json:"timelineId"`
+	OriginMomentID      string                       `json:"originMomentId,omitempty"`
+	Name                string                       `json:"name"`
+	Harness             string                       `json:"harness,omitempty"`
+	ImageReference      string                       `json:"imageReference,omitempty"`
+	State               string                       `json:"state"`
+	DesiredState        string                       `json:"desiredState"`
+	Failure             string                       `json:"failure,omitempty"`
+	RestoreComplete     bool                         `json:"restoreComplete"`
+	Maintenance         string                       `json:"maintenance,omitempty"`
+	Role                string                       `json:"role,omitempty"`
+	LeadThreadID        string                       `json:"leadThreadId,omitempty"`
+	LinkID              string                       `json:"linkId,omitempty"`
+	PromotedAt          string                       `json:"promotedAt,omitempty"`
+	PinnedHarnessSetups []pinnedHarnessSetupJSON     `json:"pinnedHarnessSetups,omitempty"`
+	Checks              *app.ChecksSummaryView       `json:"checks,omitempty"`
+	Routine             *app.CapsuleRoutineView      `json:"routine,omitempty"`
+	GitHubAccess        *app.CapsuleGitHubAccessView `json:"githubAccess,omitempty"`
+	CreatedAt           string                       `json:"createdAt"`
+	UpdatedAt           string                       `json:"updatedAt"`
+	ResourceVersion     int64                        `json:"resourceVersion"`
 }
 
 type momentJSON struct {

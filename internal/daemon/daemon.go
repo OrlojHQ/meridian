@@ -458,6 +458,8 @@ func run(ctx context.Context, config Config) error {
 	service.ConfigureGitHubApp(config.OIDC.PublicURL, nil)
 	reconciler.UseInstallationClone(service.CloneInstallationToken)
 	reconciler.OnGitHubRefreshStop(service.StopGitHubRefresh)
+	reconciler.OnGitHubRefreshStart(service.EnsureGitHubRefresh)
+	service.ConfigureGitHubRefreshLog(config.Logger)
 	reconciler.ConfigureRepositoryProbe(githubClient)
 	reconciler.ConfigureRuntimeRecovery(service.FailStoppedRuntimeRuns)
 	reconciler.OnCapsuleSettled(func(ctx context.Context, capsule domain.Capsule) {
@@ -704,6 +706,11 @@ func run(ctx context.Context, config Config) error {
 		return fmt.Errorf("Thread startup recovery: %w", err)
 	}
 	metrics.StartupRecovery("threads", "ok", time.Since(recoveryStarted))
+	// Token refresh loops live in memory. Sessions that kept running
+	// through the restart need theirs back (ADR 0061).
+	if err := service.RecoverGitHubRefresh(systemCtx); err != nil {
+		config.Logger.Printf("WARNING: GitHub token refresh could not be re-armed: %v", err)
+	}
 	recoveryStarted = time.Now()
 	if err := service.RecoverRuns(systemCtx); err != nil {
 		metrics.StartupRecovery("runs", "error", time.Since(recoveryStarted))

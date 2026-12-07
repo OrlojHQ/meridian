@@ -313,8 +313,12 @@ func (s *Server) githubToken(writer http.ResponseWriter, request *http.Request) 
 	if !decodeRequest(writer, request, 1<<16, &body) {
 		return
 	}
-	if err := s.refreshGitHubToken(body.Token); err != nil {
+	if err := s.replaceGitHubToken(body.Token); err != nil {
 		body.Token = ""
+		if errors.Is(err, errNoGitHubToken) {
+			writeProtocolError(writer, http.StatusConflict, "github_token_absent")
+			return
+		}
 		writeProtocolError(writer, http.StatusBadRequest, "invalid_request")
 		return
 	}

@@ -42,6 +42,7 @@ import { olderPackRelease } from "./api/harnessPacks";
 import { Home } from "./components/Home";
 import { CapsuleChecks } from "./components/CapsuleChecks";
 import { CapsuleStartup } from "./components/CapsuleStartup";
+import { CapsuleGitHubAccessNotice } from "./components/CapsuleGitHubAccessNotice";
 import { CapsuleProfilePanel, SetupChangedNote } from "./components/CapsuleProfilePanel";
 import { ShipPanel } from "./components/CreatePullRequest";
 import { DeliveryDecision } from "./components/DeliveryDecision";
@@ -1218,6 +1219,7 @@ export function CapsuleDetail() {
       {value.failure && !value.startup && !value.failureCode && (
         <p className="error-state" role="alert">{value.failure}</p>
       )}
+      <CapsuleGitHubAccessNotice capsule={value} />
       {deliveries.data?.items[0]?.state === "proposed" && !value.checks?.proposalWithheld && (
         <section className="workspace-drawer" aria-label="Proposed Delivery">
           <DeliveryDecision capsuleId={value.id} deliveryId={deliveries.data.items[0].id} />

@@ -1715,10 +1715,13 @@ type Capsule struct {
 	// state.
 	Checks OptChecksSummary `json:"checks"`
 	// Present on a Capsule a routine started (ADR 0057).
-	Routine         OptCapsuleRoutine `json:"routine"`
-	CreatedAt       time.Time         `json:"createdAt"`
-	UpdatedAt       time.Time         `json:"updatedAt"`
-	ResourceVersion int64             `json:"resourceVersion"`
+	Routine OptCapsuleRoutine `json:"routine"`
+	// Present only while Meridian cannot refresh the GitHub App installation token in this Capsule (ADR
+	// 0061). Absent when the refresh works or the Capsule has no GitHub access.
+	GithubAccess    OptCapsuleGitHubAccess `json:"githubAccess"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	UpdatedAt       time.Time              `json:"updatedAt"`
+	ResourceVersion int64                  `json:"resourceVersion"`
 }
 
 // GetPreparation returns the value of Preparation.
@@ -1829,6 +1832,11 @@ func (s *Capsule) GetChecks() OptChecksSummary {
 // GetRoutine returns the value of Routine.
 func (s *Capsule) GetRoutine() OptCapsuleRoutine {
 	return s.Routine
+}
+
+// GetGithubAccess returns the value of GithubAccess.
+func (s *Capsule) GetGithubAccess() OptCapsuleGitHubAccess {
+	return s.GithubAccess
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -1956,6 +1964,11 @@ func (s *Capsule) SetRoutine(val OptCapsuleRoutine) {
 	s.Routine = val
 }
 
+// SetGithubAccess sets the value of GithubAccess.
+func (s *Capsule) SetGithubAccess(val OptCapsuleGitHubAccess) {
+	s.GithubAccess = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *Capsule) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
@@ -2054,6 +2067,90 @@ func (s *CapsuleFailureCode) UnmarshalText(data []byte) error {
 		return nil
 	case CapsuleFailureCodeRepositoryAccess:
 		*s = CapsuleFailureCodeRepositoryAccess
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/CapsuleGitHubAccess
+type CapsuleGitHubAccess struct {
+	// Refresh_failing while the token in the Capsule may still work; expired once it has expired, so gh
+	// and git push to GitHub fail. Meridian keeps retrying in both states.
+	State CapsuleGitHubAccessState `json:"state"`
+	// First failed refresh attempt.
+	Since time.Time `json:"since"`
+	// When the token in the Capsule expires, if known.
+	ExpiresAt OptDateTime `json:"expiresAt"`
+}
+
+// GetState returns the value of State.
+func (s *CapsuleGitHubAccess) GetState() CapsuleGitHubAccessState {
+	return s.State
+}
+
+// GetSince returns the value of Since.
+func (s *CapsuleGitHubAccess) GetSince() time.Time {
+	return s.Since
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *CapsuleGitHubAccess) GetExpiresAt() OptDateTime {
+	return s.ExpiresAt
+}
+
+// SetState sets the value of State.
+func (s *CapsuleGitHubAccess) SetState(val CapsuleGitHubAccessState) {
+	s.State = val
+}
+
+// SetSince sets the value of Since.
+func (s *CapsuleGitHubAccess) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *CapsuleGitHubAccess) SetExpiresAt(val OptDateTime) {
+	s.ExpiresAt = val
+}
+
+// Refresh_failing while the token in the Capsule may still work; expired once it has expired, so gh
+// and git push to GitHub fail. Meridian keeps retrying in both states.
+type CapsuleGitHubAccessState string
+
+const (
+	CapsuleGitHubAccessStateRefreshFailing CapsuleGitHubAccessState = "refresh_failing"
+	CapsuleGitHubAccessStateExpired        CapsuleGitHubAccessState = "expired"
+)
+
+// AllValues returns all CapsuleGitHubAccessState values.
+func (CapsuleGitHubAccessState) AllValues() []CapsuleGitHubAccessState {
+	return []CapsuleGitHubAccessState{
+		CapsuleGitHubAccessStateRefreshFailing,
+		CapsuleGitHubAccessStateExpired,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsuleGitHubAccessState) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsuleGitHubAccessStateRefreshFailing:
+		return []byte(s), nil
+	case CapsuleGitHubAccessStateExpired:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsuleGitHubAccessState) UnmarshalText(data []byte) error {
+	switch CapsuleGitHubAccessState(data) {
+	case CapsuleGitHubAccessStateRefreshFailing:
+		*s = CapsuleGitHubAccessStateRefreshFailing
+		return nil
+	case CapsuleGitHubAccessStateExpired:
+		*s = CapsuleGitHubAccessStateExpired
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -12667,6 +12764,52 @@ func (o OptCapsuleFailureCode) Get() (v CapsuleFailureCode, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptCapsuleFailureCode) Or(d CapsuleFailureCode) CapsuleFailureCode {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptCapsuleGitHubAccess returns new OptCapsuleGitHubAccess with value set to v.
+func NewOptCapsuleGitHubAccess(v CapsuleGitHubAccess) OptCapsuleGitHubAccess {
+	return OptCapsuleGitHubAccess{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCapsuleGitHubAccess is optional CapsuleGitHubAccess.
+type OptCapsuleGitHubAccess struct {
+	Value CapsuleGitHubAccess
+	Set   bool
+}
+
+// IsSet returns true if OptCapsuleGitHubAccess was set.
+func (o OptCapsuleGitHubAccess) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCapsuleGitHubAccess) Reset() {
+	var v CapsuleGitHubAccess
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCapsuleGitHubAccess) SetTo(v CapsuleGitHubAccess) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCapsuleGitHubAccess) Get() (v CapsuleGitHubAccess, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCapsuleGitHubAccess) Or(d CapsuleGitHubAccess) CapsuleGitHubAccess {
 	if v, ok := o.Get(); ok {
 		return v
 	}

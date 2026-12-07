@@ -1015,6 +1015,10 @@ var (
 	// ended the session anyway, so the Run is already terminal; the error
 	// tells the caller the harness process may not have exited cleanly.
 	ErrHarnessUnresponsive = errors.New("The harness did not stop; the session was ended.")
+	// ErrNoGitHubToken is a token refresh sent to a Capsule that holds no
+	// GitHub token: no session or shell there was given GitHub access. The
+	// Station stops refreshing it instead of adding a token (ADR 0061).
+	ErrNoGitHubToken = errors.New("capsule holds no GitHub token")
 )
 
 // MapCapsuleProtocolError translates a capsuled HTTP status and protocol code
@@ -1030,6 +1034,8 @@ func MapCapsuleProtocolError(status int, code string) error {
 		return ErrWorkspaceNoRepository
 	case "repository_access":
 		return ErrRepositoryAccess
+	case "github_token_absent":
+		return ErrNoGitHubToken
 	case "models_unsupported", "effort_unsupported":
 		return ErrUnsupported
 	}

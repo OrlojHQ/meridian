@@ -175,6 +175,18 @@ func runtimeHandler() http.Handler {
 					request.Context(), messageType, append([]byte("echo:"), value...),
 				)
 			}
+		case "/v1/github/token":
+			// The replies capsuled sends for a Station token refresh.
+			var body struct {
+				Token string `json:"token"`
+			}
+			_ = json.NewDecoder(request.Body).Decode(&body)
+			if body.Token == "ghs_absenttokenvalue" {
+				writer.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]string{"code": "github_token_absent"}})
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]bool{"ok": true})
 		case "/v1/structured/sessions":
 			_ = json.NewEncoder(writer).Encode(map[string]any{
 				"runId": "structured-run", "state": "Running",

@@ -1,6 +1,6 @@
 # ADR 0061: GitHub App installation tokens for Capsules
 
-- Status: Accepted; amended by ADR 0074 (one GitHub App per account)
+- Status: Accepted; amended by ADR 0074 (one GitHub App per account) and by "Keeping the refresh running" below
 - Date: 2026-11-23
 - Extends: ADR 0051 (one GitHub connection), ADR 0053 (remote CI), ADR 0054 (Station Git gateway)
 - Tracks: #210
@@ -47,6 +47,17 @@ When Capsule GitHub access is on (the default, under What Capsules inherit) and 
 The helper, the wrapper, and the git config do not contain the token. Setup, preparation, and project checks do not receive it.
 
 GitHub expires an installation token after one hour. The Station mints a new one when ten minutes remain and writes it into the Capsule. `gh` and git read the file, so a long session keeps working. The App private key never leaves the Station.
+
+#### Keeping the refresh running
+
+Amended 2026-12-06 after long sessions lost GitHub access partway through.
+
+- **One loop per Capsule.** A session or shell start that delivered a token starts the Capsule's refresh loop and replaces any loop already running there. The loop refreshes, schedules the next refresh from the new token's expiry, and repeats.
+- **It does not give up.** A failed mint or push is retried with backoff, starting at 15 seconds and doubling to at most 2 minutes while the token in the Capsule is valid and 5 minutes after it has expired. Each attempt has its own deadline, so a GitHub request or Capsule connection that hangs cannot stall the loop.
+- **It is re-armed.** Refresh loops live in memory. The daemon re-arms every Ready Capsule on start. The reconciler re-arms a Capsule whenever it is Ready again (resumed, recovered from Failed, or its runtime restarted), so every stop on pause, failure, or seal is paired with a restart when the runtime keeps running. An image upgrade re-arms the Capsule when it ends. A re-armed loop refreshes at once, because the Station does not know the expiry of the token already in the Capsule.
+- **It ends** when the Capsule is no longer Ready on the same runtime, the App no longer covers the repository, or the owner turns Capsule GitHub access off. The token already in the Capsule then expires within the hour.
+- **A refresh never adds access.** capsuled accepts a refresh only when a session or shell start already wrote the token file. Otherwise it answers `409 github_token_absent` and the loop ends. Re-arming every Ready Capsule therefore never gives a token to a Capsule that did not have one. A Capsule still running a supervisor from before this change accepts the refresh either way; it only receives one when its owner's switch is on and the App covers its repository, which are the same conditions as a session start.
+- **Failures are visible.** The first failed attempt in an outage appends a `capsule.github_access_failing` event, and the next delivered token appends `capsule.github_access_restored`. Each failed attempt is logged with the Capsule id and the error. The Capsule API reports `githubAccess` (`refresh_failing`, then `expired`) while the refresh fails, and the Capsule page shows it. Events, logs, and the API never include the token.
 
 Run output and structured frames replace the token with `[redacted]` before they are stored or shown. The harness brief tells the agent the access exists, that it is limited to this repository, and not to print the token. A pull request the agent opens with `gh` is opened by the App. A pull request Meridian opens from an approved Delivery still uses the owner's GitHub login when one is connected, so that pull request stays authored as the user.
 

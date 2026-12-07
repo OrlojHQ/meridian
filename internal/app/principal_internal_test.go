@@ -55,6 +55,7 @@ var principalExempt = map[string]string{
 	"ConfigureGitHubApp":             "startup wiring",
 	"StartGitHubApp":                 "daemon loop",
 	"StopGitHubRefresh":              "in-memory refresh cancel after an authorized Capsule stop",
+	"ConfigureGitHubRefreshLog":      "startup wiring",
 	"ConfigureObserver":              "startup wiring",
 	"ConfigurePreview":               "startup wiring",
 	"ConfigureBrowse":                "startup wiring",

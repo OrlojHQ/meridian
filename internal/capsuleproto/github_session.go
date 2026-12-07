@@ -275,9 +275,24 @@ func (s *Server) lastGitIdentity() *harnesssetup.GitIdentity {
 	return &copy
 }
 
+// errNoGitHubToken is a Station refresh for a Capsule where no session or
+// shell was given GitHub access, so there is no token file to replace.
+var errNoGitHubToken = errors.New("capsule holds no github token")
+
 // refreshGitHubToken replaces the token file and remembers the token for
 // redaction. The App private key never arrives here.
 func (s *Server) refreshGitHubToken(token string) error {
+	return s.writeGitHubToken(token, false)
+}
+
+// replaceGitHubToken is the Station's refresh. It only replaces a token
+// file a session or shell start wrote, so a refresh never gives GitHub access
+// to a Capsule that did not already have it.
+func (s *Server) replaceGitHubToken(token string) error {
+	return s.writeGitHubToken(token, true)
+}
+
+func (s *Server) writeGitHubToken(token string, existingOnly bool) error {
 	access := &harnesssetup.GitHubAccess{Token: token}
 	if !access.Usable() {
 		return errors.New("invalid github token")
@@ -288,6 +303,18 @@ func (s *Server) refreshGitHubToken(token string) error {
 		return err
 	}
 	defer root.Close()
+	if existingOnly {
+		info, err := root.Lstat(identityDirectory + "/" + githubTokenFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			return errNoGitHubToken
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("github token file is not a regular file")
+		}
+	}
 	if err := root.Mkdir(identityDirectory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}

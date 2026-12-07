@@ -6382,6 +6382,25 @@ components:
         detail: {type: string}
         sourceRevision: {type: string}
         updatedAt: {type: string, format: date-time}
+    CapsuleGitHubAccess:
+      type: object
+      required: [state, since]
+      properties:
+        state:
+          type: string
+          enum: [refresh_failing, expired]
+          description: >-
+            refresh_failing while the token in the Capsule may still work;
+            expired once it has expired, so gh and git push to GitHub fail.
+            Meridian keeps retrying in both states.
+        since:
+          type: string
+          format: date-time
+          description: First failed refresh attempt.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the token in the Capsule expires, if known.
     Capsule:
       type: object
       required:
@@ -6454,6 +6473,12 @@ components:
         routine:
           $ref: "#/components/schemas/CapsuleRoutine"
           description: Present on a Capsule a routine started (ADR 0057).
+        githubAccess:
+          $ref: "#/components/schemas/CapsuleGitHubAccess"
+          description: >-
+            Present only while Meridian cannot refresh the GitHub App
+            installation token in this Capsule (ADR 0061). Absent when the
+            refresh works or the Capsule has no GitHub access.
         createdAt:
           type: string
           format: date-time

@@ -2313,7 +2313,7 @@ func (s *Service) startStructuredRuntime(
 	}
 	wipeConnectionProfile(connection)
 	if err == nil && githubAccess != nil {
-		s.scheduleGitHubRefresh(capsule.ProviderResourceID, githubAccess.Repository, githubAccess.Expires)
+		s.scheduleGitHubRefresh(githubRefreshTargetFor(capsule, githubAccess.Repository), githubAccess.Expires)
 	}
 	if githubAccess != nil {
 		githubAccess.Wipe()

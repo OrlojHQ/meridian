@@ -1,8 +1,13 @@
 package capsuleproto
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -213,5 +218,45 @@ func TestCaptureTextFlushesHeldPrefixWhileIdle(t *testing.T) {
 	}
 	if got := combined.String(); got != "g see [redacted]" {
 		t.Fatalf("output = %q", got)
+	}
+}
+
+// The Station's refresh replaces a token a session or shell start wrote. It
+// never gives GitHub access to a Capsule that did not already have it.
+func TestStationRefreshOnlyReplacesAnExistingToken(t *testing.T) {
+	sessionDir := t.TempDir()
+	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir(), SessionDir: sessionDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	client, err := NewClient(httpServer.URL, testToken, httpServer.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(sessionDir, ".meridian-identity", "github-token")
+
+	err = client.RefreshGitHubToken(context.Background(), "ghs_refreshedtokenvalue")
+	var protocolError *Error
+	if !errors.As(err, &protocolError) || protocolError.Status != http.StatusConflict ||
+		protocolError.Code != "github_token_absent" {
+		t.Fatalf("refresh without a token = %v", err)
+	}
+	if _, statErr := os.Stat(tokenPath); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("refresh created a token file: %v", statErr)
+	}
+
+	if _, err := server.prepareSessionGit(nil, &harnesssetup.GitHubAccess{
+		Token: "ghs_installationtokenvalue", Login: "meridian",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RefreshGitHubToken(context.Background(), "ghs_refreshedtokenvalue"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(tokenPath)
+	if err != nil || strings.TrimSpace(string(got)) != "ghs_refreshedtokenvalue" {
+		t.Fatalf("token file = %q %v", got, err)
 	}
 }

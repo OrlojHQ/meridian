@@ -219,7 +219,13 @@ not open as another's. A token for a repository comes from the App owned by
 the repository's owner first, then from any other App that covers it. They are not returned by the API and do
 not enter a Capsule. A Capsule session may receive a short-lived
 installation token scoped to its repository. That token is redacted from
-run output and structured frames. Setup, preparation, and project checks
+run output and structured frames. The Station refreshes it before it
+expires and keeps retrying after a failure. capsuled accepts a refresh only
+in place of a token file a session or shell start wrote, so re-arming the
+refresh for every Ready Capsule after a daemon start or resume never gives a
+token to a Capsule that had none. Refresh failures are logged and recorded
+as Capsule events without the token. Turning Capsule GitHub access off ends
+the refresh, and the token already in the Capsule expires within the hour. Setup, preparation, and project checks
 do not receive it. A clone GitHub refuses is stored as a fixed sentence
 naming the repository, never git stderr, which can contain a credential URL. A GitHub rate
 limit is not read as an access answer, so it never marks a repository private

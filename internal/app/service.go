@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,8 @@ type Service struct {
 	githubTokenCache   map[string]cachedGitHubToken
 	githubRefresh      map[string]githubRefreshSlot
 	githubRefreshGen   uint64
+	githubRefreshLog   *log.Logger
+	githubAccessIssues map[domain.CapsuleID]githubAccessIssue
 	githubPush         githubTokenPusher
 }
 
