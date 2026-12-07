@@ -73,7 +73,7 @@ func (s *Server) mcpOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The page is fixed. It does not echo the code, the state, or a token.
 	result := "ok"
-	if err := s.service.FinishMCPOAuthCallback(r.URL.Query().Get("state"), r.URL.Query().Get("code")); err != nil {
+	if err := s.service.FinishMCPOAuthCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code")); err != nil {
 		result = "error"
 	}
 	w.WriteHeader(http.StatusOK)

@@ -126,6 +126,9 @@ func (s *Service) BeginMCPOAuth(ctx context.Context, id domain.MCPServerID, host
 
 // CompleteMCPOAuth exchanges a code the operator pasted. The code is not stored.
 func (s *Service) CompleteMCPOAuth(ctx context.Context, id domain.MCPServerID, loginID, code string) (MCPServerView, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return MCPServerView{}, err
+	}
 	owner, err := ownerOf(ctx)
 	if err != nil {
 		return MCPServerView{}, err
@@ -137,9 +140,12 @@ func (s *Service) CompleteMCPOAuth(ctx context.Context, id domain.MCPServerID, l
 	return s.finishMCPOAuth(item, code)
 }
 
-// FinishMCPOAuthCallback exchanges a redirect. state is the single-use value
-// from the ceremony. The code is not stored and is not returned.
-func (s *Service) FinishMCPOAuthCallback(state, code string) error {
+// FinishMCPOAuthCallback exchanges a redirect. It is safe to call without an
+// installation session: the single-use state is what authorizes it, and the
+// grant is written as the principal that began the connect. The code is not
+// stored and is not returned.
+func (s *Service) FinishMCPOAuthCallback(ctx context.Context, state, code string) error {
+	_ = ctx
 	item := s.takeMCPOAuth("", state, "", "")
 	if item == nil {
 		return domain.ErrNotFound
@@ -159,6 +165,9 @@ func (s *Service) finishMCPOAuth(item *mcpOAuthCeremony, code string) (MCPServer
 
 // DisconnectMCPOAuth removes the sealed grant. Later spawns do not inject a token.
 func (s *Service) DisconnectMCPOAuth(ctx context.Context, id domain.MCPServerID, expected domain.ResourceVersion) (MCPServerView, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return MCPServerView{}, err
+	}
 	owner, err := ownerOf(ctx)
 	if err != nil {
 		return MCPServerView{}, err

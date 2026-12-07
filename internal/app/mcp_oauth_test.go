@@ -83,7 +83,7 @@ func TestMCPOAuthInjectsAtSpawnAndNeverReturnsTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.FinishMCPOAuthCallback(parsed.Query().Get("state"), "authcode-1234"); err != nil {
+	if err := service.FinishMCPOAuthCallback(context.Background(), parsed.Query().Get("state"), "authcode-1234"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := service.GetMCPServer(user, view.Server.ID)
@@ -165,7 +165,7 @@ func TestMCPOAuthRefreshFailureNeedsReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.FinishMCPOAuthCallback(parsed.Query().Get("state"), "authcode-1234"); err != nil {
+	if err := service.FinishMCPOAuthCallback(context.Background(), parsed.Query().Get("state"), "authcode-1234"); err != nil {
 		t.Fatal(err)
 	}
 	connected, err := service.GetMCPServer(user, view.Server.ID)
