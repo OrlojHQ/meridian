@@ -98,11 +98,7 @@ export function describeCapsule(
     return { group: "sealed", label: "Sealed", agent, since: capsule.updatedAt };
   }
   if (capsule.state === "Failed") {
-    const label = isRuntimeGoneFailure(capsule)
-      ? capsule.failure?.startsWith("Capsule runtime expired")
-        ? "Runtime expired"
-        : "Runtime removed"
-      : "Capsule failed";
+    const label = isRuntimeGoneFailure(capsule) ? "Runtime gone" : "Capsule failed";
     return {
       group: "attention",
       label,

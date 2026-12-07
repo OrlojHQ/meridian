@@ -10,7 +10,6 @@ export function RuntimeGoneNotice({
   capsule: Pick<Capsule, "id" | "projectId" | "resourceVersion" | "failure">;
 }) {
   const client = useQueryClient();
-  const expired = Boolean(capsule.failure?.startsWith("Capsule runtime expired"));
   const recreate = useMutation({
     mutationFn: () => api.lifecycle("retry", capsule.id, capsule.resourceVersion),
     onSuccess: async (updated) => {
@@ -27,10 +26,10 @@ export function RuntimeGoneNotice({
   return (
     <section
       className="startup-tracker is-failed runtime-gone-notice"
-      aria-label={expired ? "Runtime expired" : "Runtime removed"}
+      aria-label="Runtime gone"
     >
       <div className="startup-heading">
-        <h2>{expired ? "Runtime expired" : "Runtime removed"}</h2>
+        <h2>Runtime gone</h2>
       </div>
       <p className="startup-reason" role="alert">
         {capsule.failure || "Capsule runtime was removed; workspace is no longer available."}

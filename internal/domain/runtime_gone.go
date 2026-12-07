@@ -2,31 +2,27 @@ package domain
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
-const (
-	// RuntimeGoneFailureCode is the public API failureCode emitted when a
-	// Capsule failed because its underlying provider runtime expired or was
-	// removed. It is derived from the canonical failure text so no database
-	// schema migration is required.
-	RuntimeGoneFailureCode = "runtime_gone"
+// RuntimeGone is the Capsule failure code for a runtime whose provider
+// resource expired or was removed outside Meridian (ADR 0075). The runtime
+// and its workspace are gone; the only recovery is a fresh runtime for the
+// same Capsule. It is persisted in capsules.failure_code, so clients and the
+// retry path never classify a failure by its text.
+const RuntimeGone PullFailureCode = "runtime_gone"
 
-	runtimeExpiredPrefix = "Capsule runtime expired after "
-	runtimeRemovedPrefix = "Capsule runtime was removed externally"
-)
-
-// RuntimeGoneMessage returns a clear, user-readable failure sentence when a
-// non-deleted Capsule's underlying provider resource no longer exists.
+// RuntimeGoneMessage returns the user-readable failure sentence for a
+// Capsule whose provider resource no longer exists. idleTTL is the
+// provider's idle lifetime, or zero for a provider without one.
 func RuntimeGoneMessage(idleTTL time.Duration) string {
 	if idleTTL > 0 {
-		return fmt.Sprintf("%s%s; workspace was removed.", runtimeExpiredPrefix, formatIdleTTL(idleTTL))
+		return fmt.Sprintf("Capsule runtime expired after %s; workspace was removed.", formatIdleTTL(idleTTL))
 	}
-	return runtimeRemovedPrefix + "; workspace is no longer available."
+	return "Capsule runtime was removed; workspace is no longer available."
 }
 
-// RuntimeGoneRunFailure returns a clear failure sentence for an in-flight Run
+// RuntimeGoneRunFailure returns the failure sentence for an in-flight Run
 // whose Capsule runtime disappeared.
 func RuntimeGoneRunFailure(idleTTL time.Duration) string {
 	if idleTTL > 0 {
@@ -35,17 +31,10 @@ func RuntimeGoneRunFailure(idleTTL time.Duration) string {
 	return "Capsule runtime was removed while this Run was active; workspace is no longer available."
 }
 
-// IsRuntimeGoneFailure reports whether failure is one of Meridian's canonical
-// runtime-gone sentences.
-func IsRuntimeGoneFailure(failure string) bool {
-	return strings.HasPrefix(failure, runtimeExpiredPrefix) ||
-		strings.HasPrefix(failure, runtimeRemovedPrefix)
-}
-
 // IsRuntimeGone reports whether the Capsule failed because its provider
-// runtime expired or was deleted.
+// runtime expired or was removed.
 func (c Capsule) IsRuntimeGone() bool {
-	return c.State == CapsuleFailed && IsRuntimeGoneFailure(c.Failure)
+	return c.State == CapsuleFailed && c.FailureCode == RuntimeGone
 }
 
 func formatIdleTTL(ttl time.Duration) string {

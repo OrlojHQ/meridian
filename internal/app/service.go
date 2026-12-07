@@ -1092,7 +1092,8 @@ func (s *Service) mutateCapsule(
 				return fmt.Errorf("%w: cannot %s capsule in %s", domain.ErrIllegalTransition, operation, current.State)
 			}
 		}
-		var runtimeRecreated bool
+		var recreated bool
+		var previousRuntime string
 		if operation == "retry" {
 			preparation, err := tx.GetPreparation(ctx, id)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -1129,6 +1130,8 @@ func (s *Service) mutateCapsule(
 				// The previous runtime and its workspace are gone. Clear the
 				// old resource reference so the reconciler allocates a fresh
 				// runtime and workspace for this Capsule and its Thread(s).
+				recreated = true
+				previousRuntime = current.ProviderResourceID
 				current.ProviderResourceID = ""
 				current.RestoreComplete = current.OriginMomentID == ""
 				if hasPreparation {
@@ -1154,7 +1157,6 @@ func (s *Service) mutateCapsule(
 				} else if !errors.Is(threadErr, domain.ErrNotFound) {
 					return threadErr
 				}
-				runtimeRecreated = true
 			}
 			intent, err := tx.GetProjectThreadIntentByCapsule(ctx, id)
 			if err == nil && intent.State == domain.ProjectThreadFailed &&
@@ -1195,7 +1197,7 @@ func (s *Service) mutateCapsule(
 		previousVersion := current.ResourceVersion
 		current.DesiredState = intent
 		current.UpdatedAt = s.clock.Now().UTC()
-		if operation == "resume" || operation == "retry" {
+		if operation == "resume" || recreated {
 			current.LastActivityAt = current.UpdatedAt
 		}
 		current.ResourceVersion++
@@ -1208,10 +1210,14 @@ func (s *Service) mutateCapsule(
 		); err != nil {
 			return err
 		}
-		if runtimeRecreated {
+		if recreated {
+			data, err := json.Marshal(runtimeRecreatedData{PreviousResourceID: previousRuntime})
+			if err != nil {
+				return err
+			}
 			if err := s.appendEvent(
 				ctx, tx, "capsule", string(id), runtimeRecreatedEvent,
-				current.ResourceVersion, nil,
+				current.ResourceVersion, data,
 			); err != nil {
 				return err
 			}

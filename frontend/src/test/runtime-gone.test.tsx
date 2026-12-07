@@ -30,11 +30,14 @@ afterEach(() => {
 
 describe("runtime gone recovery and expiry display", () => {
   it("classifies runtime_gone failures without conflating them with startup retry", () => {
+    // Only the stored code counts: matching text without it is an ordinary failure.
+    expect(isRuntimeGoneFailure({ ...expiredCapsule, failureCode: undefined })).toBe(false);
+    expect(isRuntimeGoneFailure({ ...expiredCapsule, state: "Ready" })).toBe(false);
     expect(isRuntimeGoneFailure(expiredCapsule)).toBe(true);
     expect(canRetryStartup(expiredCapsule)).toBe(false);
     expect(describeCapsule(expiredCapsule)).toMatchObject({
       group: "attention",
-      label: "Runtime expired",
+      label: "Runtime gone",
       detail: expiredCapsule.failure,
     });
   });
@@ -54,7 +57,7 @@ describe("runtime gone recovery and expiry display", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("heading", { name: "Runtime expired" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Runtime gone" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Capsule runtime expired after 24 idle hours; workspace was removed.",
     );

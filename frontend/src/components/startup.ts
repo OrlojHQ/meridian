@@ -44,8 +44,6 @@ export function isStarting(capsule: { state: Capsule["state"] }) {
 }
 
 const repositoryAccessPrefix = "Meridian couldn't access ";
-const runtimeExpiredPrefix = "Capsule runtime expired after ";
-const runtimeRemovedPrefix = "Capsule runtime was removed externally";
 
 export function isRepositoryAccessFailure(capsule: {
   failure?: string;
@@ -57,17 +55,10 @@ export function isRepositoryAccessFailure(capsule: {
   );
 }
 
-export function isRuntimeGoneFailure(capsule: {
-  state?: string;
-  failure?: string;
-  failureCode?: string;
-}) {
+// The server stores the code; the failure text is only shown, never parsed.
+export function isRuntimeGoneFailure(capsule: { state?: string; failureCode?: string }) {
   if (capsule.state !== undefined && capsule.state !== "Failed") return false;
-  return (
-    capsule.failureCode === "runtime_gone" ||
-    Boolean(capsule.failure?.startsWith(runtimeExpiredPrefix)) ||
-    Boolean(capsule.failure?.startsWith(runtimeRemovedPrefix))
-  );
+  return capsule.failureCode === "runtime_gone";
 }
 
 export function repositoryAccessCopy(failure?: string) {

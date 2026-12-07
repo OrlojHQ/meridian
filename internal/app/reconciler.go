@@ -465,6 +465,9 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		hasResource bool
 	)
 	if capsule.ProviderResourceID == "" {
+		if err := r.removeReplacedRuntime(ctx, capsule); err != nil {
+			return err
+		}
 		var project domain.Project
 		if err := r.store.View(ctx, func(reader ports.Reader) error {
 			var err error
@@ -665,12 +668,18 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		if capsule.OriginMomentID != "" && !capsule.RestoreComplete {
 			restored, err := r.reconcileRestore(ctx, capsule)
 			if err != nil {
+				if errors.Is(err, domain.ErrRuntimeDeleted) {
+					return r.handleRuntimeGone(ctx, capsule)
+				}
 				return err
 			}
 			capsule = restored
 		}
 		if capsule.State != domain.CapsuleReady {
 			if requeue, err := r.completePreparation(ctx, capsule, resource); err != nil {
+				if errors.Is(err, domain.ErrRuntimeDeleted) {
+					return r.handleRuntimeGone(ctx, capsule)
+				}
 				return err
 			} else if requeue {
 				return r.Enqueue(ctx, id)
@@ -728,6 +737,10 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 // Capsule failure instead of treating the Capsule itself as deleted.
 type runtimeGoneFailure struct {
 	message string
+	// resourceID is the provider resource the reconcile found gone. A
+	// failure is recorded only while the Capsule still names it, so a
+	// reconcile that started before Start fresh cannot fail the new runtime.
+	resourceID string
 }
 
 func (e *runtimeGoneFailure) Error() string { return e.message }
@@ -749,7 +762,10 @@ func (r *Reconciler) handleRuntimeGone(ctx context.Context, capsule domain.Capsu
 			return err
 		}
 	}
-	return &runtimeGoneFailure{message: domain.RuntimeGoneMessage(r.providerIdleTTL())}
+	return &runtimeGoneFailure{
+		message:    domain.RuntimeGoneMessage(r.providerIdleTTL()),
+		resourceID: capsule.ProviderResourceID,
+	}
 }
 
 // restartFailure ends reconcile retries for a stopped runtime that could not be
@@ -1040,29 +1056,62 @@ func (r *Reconciler) saveCapsule(
 
 func (r *Reconciler) recordFailure(ctx context.Context, id domain.CapsuleID, cause error) error {
 	capsule, err := r.getCapsule(ctx, id)
-	if err != nil || capsule.State.Terminal() || capsule.State == domain.CapsuleFailed {
+	if err != nil || capsule.State.Terminal() {
 		return err
+	}
+	var gone *runtimeGoneFailure
+	if errors.As(cause, &gone) {
+		return r.recordRuntimeGone(ctx, capsule, gone)
+	}
+	if capsule.State == domain.CapsuleFailed {
+		return nil
 	}
 	previous := capsule.ResourceVersion
 	if err := capsule.Transition(domain.CapsuleFailed, r.clock.Now()); err != nil {
 		return err
 	}
 	var pull *domain.StartupFailure
-	var gone *runtimeGoneFailure
 	if errors.As(cause, &pull) {
 		capsule.Failure = pull.Error()
 		capsule.FailureCode = pull.Code
 	} else if errors.Is(cause, domain.ErrRepositoryAccess) {
 		capsule.Failure = r.repositoryAccessFailure(ctx, capsule)
 		capsule.FailureCode = domain.RepositoryAccess
-	} else if errors.As(cause, &gone) {
-		capsule.Failure = gone.Error()
-		capsule.FailureCode = ""
 	} else {
 		capsule.Failure = domain.RedactFailureText(cause.Error())
 		capsule.FailureCode = ""
 	}
 	r.clearStartupMark(id)
+	if err := r.saveCapsule(ctx, capsule, previous, "capsule.failed"); err != nil {
+		return err
+	}
+	if capsule.DesiredState == domain.IntentDeleted {
+		r.settle(ctx, capsule)
+	}
+	return nil
+}
+
+// recordRuntimeGone fails a Capsule whose provider resource expired or was
+// removed. A Capsule that already failed for another reason while naming the
+// same resource is rewritten too: its runtime is gone, so Start fresh is the
+// only recovery left. A Capsule that no longer names the resource was started
+// fresh after this reconcile began, and is left alone.
+func (r *Reconciler) recordRuntimeGone(
+	ctx context.Context, capsule domain.Capsule, gone *runtimeGoneFailure,
+) error {
+	if gone.resourceID == "" || capsule.ProviderResourceID != gone.resourceID || capsule.IsRuntimeGone() {
+		return nil
+	}
+	previous := capsule.ResourceVersion
+	if capsule.State == domain.CapsuleFailed {
+		capsule.ResourceVersion++
+		capsule.UpdatedAt = r.clock.Now().UTC()
+	} else if err := capsule.Transition(domain.CapsuleFailed, r.clock.Now()); err != nil {
+		return err
+	}
+	capsule.Failure = gone.Error()
+	capsule.FailureCode = domain.RuntimeGone
+	r.clearStartupMark(capsule.ID)
 	if err := r.saveCapsule(ctx, capsule, previous, "capsule.failed"); err != nil {
 		return err
 	}

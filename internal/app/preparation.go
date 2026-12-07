@@ -294,6 +294,10 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		if errors.Is(err, domain.ErrRuntimeDeleted) {
+			// The runtime vanished under setup; that is not a setup failure.
+			return false, err
+		}
 		return false, fmt.Errorf("%w: check the configured setup command and retry", errProjectSetup)
 	}
 	if cacheablePreparation(p) && r.setupCacheEnabled(ctx) {

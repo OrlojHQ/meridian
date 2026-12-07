@@ -3140,14 +3140,10 @@ type pinnedHarnessSetupJSON struct {
 }
 
 func capsuleResponse(capsule domain.Capsule, pins []domain.PinnedHarnessSetup) capsuleJSON {
-	failureCode := string(capsule.FailureCode)
-	if failureCode == "" && capsule.IsRuntimeGone() {
-		failureCode = domain.RuntimeGoneFailureCode
-	}
 	item := capsuleJSON{
 		Preparation:     capsule.Preparation,
 		Startup:         capsule.Startup,
-		FailureCode:     domain.PullFailureCode(failureCode),
+		FailureCode:     capsule.FailureCode,
 		ID:              string(capsule.ID),
 		ProjectID:       string(capsule.ProjectID),
 		TimelineID:      string(capsule.TimelineID),

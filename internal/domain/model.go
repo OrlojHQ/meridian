@@ -661,7 +661,7 @@ type Capsule struct {
 	// ExpiresAt is the estimated idle-deletion deadline reported by a provider
 	// with an idle runtime lifetime (such as Kubernetes Agent Sandbox). It is
 	// computed at read time and never persisted in SQLite.
-	ExpiresAt       time.Time `json:",omitempty"`
+	ExpiresAt       time.Time `json:",omitzero"`
 	LastActivityAt  time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
