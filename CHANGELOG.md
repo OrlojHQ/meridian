@@ -7,28 +7,59 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-07
+
 ### Added
 
+- A lead's right rail has a **PRs** tab next to **Queue**. It lists open
+  pull requests, failing checks first, and folds merged and closed ones
+  under **Merged & closed**. Each row links to the pull request, opens
+  the subagent, and expands to show its checks
+  ([#359](https://github.com/OrlojHQ/meridian/pull/359)).
 - A Capsule whose GitHub token cannot be refreshed says so on its page
   (`githubAccess` on the Capsule API), and the failure and recovery are
   recorded as `capsule.github_access_failing` and
   `capsule.github_access_restored` events. The token is never logged or
-  recorded.
+  recorded
+  ([#360](https://github.com/OrlojHQ/meridian/pull/360)).
+
+### Changed
+
+- Capsule checks are a compact status pill in the header. Opening it
+  shows a short list with failures first, a link out, and the failure
+  output. A row that already shows a green mark no longer also says
+  **Passed**
+  ([#359](https://github.com/OrlojHQ/meridian/pull/359)).
 
 ### Fixed
 
+- A subagent whose checks passed stays under its lead instead of moving
+  into **Needs you** with a notice that cannot be dismissed. Passing
+  checks count as ready for review, or as an open pull request when one
+  exists. A closed or merged pull request is ignored. A failure that
+  has used its rework, and a GitHub connection Meridian cannot read,
+  still ask for you
+  ([#359](https://github.com/OrlojHQ/meridian/pull/359)).
+- The Capsule header and the board recognize a pull request a subagent
+  opened on its own. The header shows the **PR #** link and hides
+  **Create PR** once that pull request exists. **Push update** stays
+  when there are new unpushed edits
+  ([#359](https://github.com/OrlojHQ/meridian/pull/359)).
 - GitHub App tokens in Capsules kept refreshing for only one cycle, so `gh`
   and `git push` failed with `401 Bad credentials` one to two hours into a
   long session. capsuled answered each refresh with a reply the Station
   could not decode, so the Station treated every delivered token as a failed
-  push and stopped refreshing. The reply is now read correctly.
+  push and stopped refreshing. The reply is now read correctly
+  ([#360](https://github.com/OrlojHQ/meridian/pull/360)).
 - The token refresh no longer stops after three failed attempts. It retries
   with backoff, past the token's expiry, until access is restored. Each
-  attempt has a deadline, so a hung request cannot stall it.
+  attempt has a deadline, so a hung request cannot stall it
+  ([#360](https://github.com/OrlojHQ/meridian/pull/360)).
 - The token refresh is re-armed when the daemon starts and when a Capsule
   is Ready again after a pause, a failure, a runtime restart, or an image
   upgrade. A refresh only replaces a token a session already received; it
-  never gives one to a Capsule that had none.
+  never gives one to a Capsule that had none
+  ([#360](https://github.com/OrlojHQ/meridian/pull/360)).
 
 ## [0.28.0] - 2026-12-05
 
@@ -2802,7 +2833,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...v0.28.0
 [0.27.3]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...v0.27.3
 [0.27.2]: https://github.com/OrlojHQ/meridian/compare/v0.27.1...v0.27.2
