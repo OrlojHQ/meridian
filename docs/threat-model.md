@@ -2485,8 +2485,9 @@ workload is a separate Sandbox from any Capsule. Controls and boundaries:
 - **Secrets are a namespace Secret for that sandbox only.** The pod spec
   stores a key reference, not the value. The Secret is deleted on stop and
   on a failed start. Capsule pods do not mount it. The chart's extra RBAC is
-  `list` on sandboxes and secrets, `get` on pods, and `create` on
-  `pods/attach`. `pods/exec` is not granted.
+  `list` on sandboxes, `get` on pods, and `create` on `pods/attach`.
+  Secrets stay create, get, and delete. `pods/exec` is not granted. A
+  Secret's owner reference drops it when the controller deletes the Sandbox.
 - **Egress is a separate NetworkPolicy.** Pods labeled
   `meridian.orloj.io/role: mcp` may reach DNS and the CIDRs in
   `networkPolicy.mcpEgressCIDRs`. The default list is empty, so they have

@@ -11,7 +11,7 @@ rules:
     verbs: ["create", "get", "list", "update", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create", "get", "list", "delete"]
+    verbs: ["create", "get", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]

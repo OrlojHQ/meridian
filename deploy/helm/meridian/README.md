@@ -19,8 +19,8 @@ the daemon refuses to start unless the provider verified at least that class.
 sandboxes per MCP image digest. MCP sandboxes are selected by
 `meridian.orloj.io/role: mcp`. Their only non-DNS egress is
 `networkPolicy.mcpEgressCIDRs` (default empty). They are not granted Capsule
-or API-server CIDRs, and the Role's extra verbs for them are `list` on
-sandboxes and secrets, `get` on pods, and `create` on `pods/attach`.
+or API-server CIDRs. The Role adds `list` on sandboxes, `get` on pods, and
+`create` on `pods/attach`. Secrets stay `create`, `get`, and `delete`.
 
 Safe defaults deny API-server, model-provider, and Capsule internet egress
 until CIDRs are configured. Capsules may reach the in-namespace provider

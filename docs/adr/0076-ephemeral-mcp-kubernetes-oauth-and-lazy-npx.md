@@ -48,8 +48,10 @@ call starts again instead of writing to a dead stream.
 
 `--mcp-warm-pool` (Helm `agentSandbox.mcpWarmPool`, default 0, maximum 8)
 keeps that many secret-free standby sandboxes per digest so the RuntimeClass
-has already pulled the image. Helm grants `list` on sandboxes and secrets,
-`get` on pods, and `create` on `pods/attach`. It does not grant `pods/exec`.
+has already pulled the image. Helm grants `list` on sandboxes, `get` on pods,
+and `create` on `pods/attach`. Secret verbs stay `create`, `get`, and
+`delete`. It does not grant `pods/exec` or secret `list`. The Secret's owner
+reference removes it when the controller deletes the Sandbox.
 `networkPolicy.mcpEgressCIDRs` (default empty) is the only non-DNS egress for
 pods labeled `meridian.orloj.io/role: mcp`. Those pods have no ingress rule.
 Standby sandboxes are not selected by that policy, so they stay on the

@@ -138,19 +138,22 @@ func (r *MCPRuntime) Start(ctx context.Context, launch ports.MCPLaunch) (ports.M
 		}
 	}
 	r.ensureWarm(ctx, launch.Image)
-	secretName, err := r.createSecret(ctx, launch)
-	if err != nil {
-		return nil, err
-	}
 	cleanup := true
 	defer func() {
 		if cleanup {
 			_ = r.Stop(context.Background(), launch.InstanceID)
 		}
 	}()
-	sandbox := r.sandbox(launch, secretName, false)
-	if _, err := r.sandboxes.Create(ctx, sandbox, metav1.CreateOptions{}); err != nil {
+	sandbox := r.sandbox(launch, r.secretName(launch.InstanceID), false)
+	if len(launch.Env) == 0 && len(launch.Files) == 0 {
+		sandbox = r.sandbox(launch, "", false)
+	}
+	created, err := r.sandboxes.Create(ctx, sandbox, metav1.CreateOptions{})
+	if err != nil {
 		return nil, fmt.Errorf("%w: create MCP sandbox", domain.ErrInvalid)
+	}
+	if _, err := r.createSecret(ctx, launch, created); err != nil {
+		return nil, err
 	}
 	pod, err := r.waitPod(ctx, launch.InstanceID)
 	if err != nil {
@@ -194,18 +197,13 @@ func (r *MCPRuntime) CleanupOrphans(ctx context.Context) error {
 			if !strings.HasPrefix(item.Name, r.config.NamePrefix+"-mcp") {
 				continue
 			}
+			if role == mcpRole {
+				if err := r.deleteSecret(ctx, item.Name+"-sec"); err != nil {
+					errs = append(errs, err)
+				}
+			}
 			if err := r.sandboxes.Delete(ctx, item.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				errs = append(errs, fmt.Errorf("%w: delete MCP sandbox", domain.ErrInvalid))
-			}
-		}
-	}
-	secrets, err := r.core.CoreV1().Secrets(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: r.roleSelector(mcpRoleSecret)})
-	if err != nil {
-		errs = append(errs, fmt.Errorf("%w: list MCP secrets", domain.ErrInvalid))
-	} else {
-		for _, item := range secrets.Items {
-			if err := r.deleteSecret(ctx, item.Name); err != nil {
-				errs = append(errs, err)
 			}
 		}
 	}
@@ -437,7 +435,7 @@ func (r *MCPRuntime) shutdownAt(idle time.Duration) time.Time {
 	return deadline
 }
 
-func (r *MCPRuntime) createSecret(ctx context.Context, launch ports.MCPLaunch) (string, error) {
+func (r *MCPRuntime) createSecret(ctx context.Context, launch ports.MCPLaunch, owner *sandboxv1beta1.Sandbox) (string, error) {
 	if len(launch.Env) == 0 && len(launch.Files) == 0 {
 		return "", nil
 	}
@@ -468,6 +466,7 @@ func (r *MCPRuntime) createSecret(ctx context.Context, launch ports.MCPLaunch) (
 			Labels: map[string]string{
 				labelOwned: "meridian", labelRole: mcpRoleSecret, mcpLabelInstance: launch.InstanceID,
 			},
+			OwnerReferences: mcpSecretOwner(owner),
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
@@ -486,6 +485,13 @@ func (r *MCPRuntime) createSecret(ctx context.Context, launch ports.MCPLaunch) (
 		}
 	}
 	return name, nil
+}
+
+func mcpSecretOwner(owner *sandboxv1beta1.Sandbox) []metav1.OwnerReference {
+	if owner == nil || owner.UID == "" {
+		return nil
+	}
+	return []metav1.OwnerReference{*metav1.NewControllerRef(owner, sandboxv1beta1.GroupVersion.WithKind("Sandbox"))}
 }
 
 func (r *MCPRuntime) deleteSecret(ctx context.Context, name string) error {
