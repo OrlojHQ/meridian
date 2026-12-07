@@ -35,10 +35,13 @@ type Reconciler struct {
 	// stopGitHubRefresh cancels a Capsule's installation-token refresh when
 	// the runtime is going away.
 	stopGitHubRefresh func(string)
-	repoProbe         RepositoryProbe
-	sessionReady      func(context.Context, domain.Capsule) error
-	launcherReady     func(context.Context, domain.Capsule) error
-	onSettled         func(context.Context, domain.Capsule)
+	// ensureGitHubRefresh re-arms the refresh when a Capsule is Ready again
+	// with its runtime running, so every stop above is paired with a restart.
+	ensureGitHubRefresh func(context.Context, domain.Capsule) error
+	repoProbe           RepositoryProbe
+	sessionReady        func(context.Context, domain.Capsule) error
+	launcherReady       func(context.Context, domain.Capsule) error
+	onSettled           func(context.Context, domain.Capsule)
 	// runtimeStopped fails the Runs a stopped runtime lost, before the
 	// reconciler starts that runtime again.
 	runtimeStopped func(context.Context, domain.Capsule) error
@@ -92,6 +95,12 @@ func (r *Reconciler) UseInstallationClone(mint func(context.Context, string) (st
 // is paused, failed, sealed, or deleted.
 func (r *Reconciler) OnGitHubRefreshStop(stop func(string)) {
 	r.stopGitHubRefresh = stop
+}
+
+// OnGitHubRefreshStart re-arms installation-token refresh for a Capsule
+// that is Ready again: resumed, recovered from Failed, or restarted.
+func (r *Reconciler) OnGitHubRefreshStart(ensure func(context.Context, domain.Capsule) error) {
+	r.ensureGitHubRefresh = ensure
 }
 
 // ConfigureRepositoryProbe lets the reconciler refuse a GitHub clone that
@@ -873,6 +882,11 @@ func (r *Reconciler) saveCapsule(
 			capsule.State == domain.CapsuleDeleted || capsule.State == domain.CapsuleFailed ||
 			capsule.State == domain.CapsuleDeleting) {
 		r.stopGitHubRefresh(capsule.ProviderResourceID)
+	}
+	if r.ensureGitHubRefresh != nil && capsule.State == domain.CapsuleReady {
+		// Best effort: a refresh that cannot be re-armed here is re-armed
+		// by the next session start or daemon start.
+		_ = r.ensureGitHubRefresh(ctx, capsule)
 	}
 	if r.sessionReady != nil {
 		if err := r.sessionReady(ctx, capsule); err != nil {

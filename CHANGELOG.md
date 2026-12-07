@@ -7,6 +7,29 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Capsule whose GitHub token cannot be refreshed says so on its page
+  (`githubAccess` on the Capsule API), and the failure and recovery are
+  recorded as `capsule.github_access_failing` and
+  `capsule.github_access_restored` events. The token is never logged or
+  recorded.
+
+### Fixed
+
+- GitHub App tokens in Capsules kept refreshing for only one cycle, so `gh`
+  and `git push` failed with `401 Bad credentials` one to two hours into a
+  long session. capsuled answered each refresh with a reply the Station
+  could not decode, so the Station treated every delivered token as a failed
+  push and stopped refreshing. The reply is now read correctly.
+- The token refresh no longer stops after three failed attempts. It retries
+  with backoff, past the token's expiry, until access is restored. Each
+  attempt has a deadline, so a hung request cannot stall it.
+- The token refresh is re-armed when the daemon starts and when a Capsule
+  is Ready again after a pause, a failure, a runtime restart, or an image
+  upgrade. A refresh only replaces a token a session already received; it
+  never gives one to a Capsule that had none.
+
 ## [0.28.0] - 2026-12-05
 
 ### Added

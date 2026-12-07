@@ -479,6 +479,11 @@ func (s *Service) upgradeCapsule(
 		if !recorded {
 			_ = s.settleUpgrade(cleanup, id)
 		}
+		// The upgrade stopped the token refresh. A Capsule whose runtime
+		// is running again gets it back.
+		if settled, err := s.GetCapsule(cleanup, id); err == nil {
+			_ = s.EnsureGitHubRefresh(cleanup, settled)
+		}
 		if s.queue != nil {
 			_ = s.queue.Enqueue(cleanup, id)
 		}

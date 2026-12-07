@@ -971,6 +971,21 @@ export type PreparationProgress = {
     updatedAt: string;
 };
 
+export type CapsuleGitHubAccess = {
+    /**
+     * refresh_failing while the token in the Capsule may still work; expired once it has expired, so gh and git push to GitHub fail. Meridian keeps retrying in both states.
+     */
+    state: 'refresh_failing' | 'expired';
+    /**
+     * First failed refresh attempt.
+     */
+    since: string;
+    /**
+     * When the token in the Capsule expires, if known.
+     */
+    expiresAt?: string;
+};
+
 export type Capsule = {
     preparation?: PreparationProgress;
     startup?: CapsuleStartup;
@@ -1022,6 +1037,10 @@ export type Capsule = {
      * Present on a Capsule a routine started (ADR 0057).
      */
     routine?: CapsuleRoutine;
+    /**
+     * Present only while Meridian cannot refresh the GitHub App installation token in this Capsule (ADR 0061). Absent when the refresh works or the Capsule has no GitHub access.
+     */
+    githubAccess?: CapsuleGitHubAccess;
     createdAt: string;
     updatedAt: string;
     resourceVersion: number;

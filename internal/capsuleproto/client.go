@@ -434,7 +434,13 @@ func (c *Client) RefreshGitHubToken(ctx context.Context, token string) error {
 	body := struct {
 		Token string `json:"token"`
 	}{Token: token}
-	err := c.call(ctx, http.MethodPost, "/v1/github/token", body, &map[string]string{}, true)
+	// capsuled answers {"ok":true}. A reply decoded as map[string]string
+	// failed after the file was written, so the Station treated every
+	// delivered refresh as failed and stopped refreshing.
+	var reply struct {
+		OK bool `json:"ok"`
+	}
+	err := c.call(ctx, http.MethodPost, "/v1/github/token", body, &reply, true)
 	body.Token = ""
 	return err
 }

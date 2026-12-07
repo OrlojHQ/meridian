@@ -342,3 +342,27 @@ func TestPodMTLSClientCacheReuseAndInvalidationOnPauseAndResume(t *testing.T) {
 		t.Fatalf("podAddress lookups after pause/resume = %d, want 2", len(*dialed))
 	}
 }
+
+// A Station token refresh reaches capsuled over pod mTLS. capsuled's reply
+// is a success, and a Capsule with no token file is reported, not dropped.
+func TestGitHubTokenRefreshOverPodMTLS(t *testing.T) {
+	provider, dialed, forwards := inClusterProvider(t)
+	ctx := context.Background()
+	resource, err := provider.Create(ctx, ports.CreateCapsuleRequest{CapsuleID: "capsule-refresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.RefreshGitHubToken(ctx, resource.ID, "ghs_refreshedtokenvalue"); err != nil {
+		t.Fatalf("refresh over pod mTLS: %v", err)
+	}
+	if forwards() != 0 || len(*dialed) == 0 {
+		t.Fatalf("refresh did not use pod mTLS: forwards=%d dialed=%v", forwards(), *dialed)
+	}
+	err = provider.RefreshGitHubToken(ctx, resource.ID, "ghs_absenttokenvalue")
+	if !errors.Is(err, domain.ErrNoGitHubToken) {
+		t.Fatalf("refresh into a Capsule without a token = %v", err)
+	}
+	if err := provider.RefreshGitHubToken(ctx, "sandbox-missing", "ghs_refreshedtokenvalue"); err == nil {
+		t.Fatal("refresh to a missing Sandbox succeeded")
+	}
+}
