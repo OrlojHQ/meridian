@@ -1,6 +1,6 @@
 # ADR 0019: Pause idle Capsules and reuse setup Moments
 
-- Status: Accepted
+- Status: Accepted; amended by ADR 0075 (Agent Sandbox `ttl` is an idle lifetime extended on activity and active Runs, not on pause)
 - Date: 2026-08-24
 
 ## Context

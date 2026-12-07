@@ -72,6 +72,7 @@ import {
 import {
   defaultSession,
   destinationAfterProjectDelete,
+  formatExpiry,
   harnessName,
   relativeTime,
   rollupSummary,
@@ -1088,6 +1089,13 @@ export function AppShell() {
     const harness = capsule.harness || live[0]?.harness;
     const kind = live.some((session) => session.kind === "thread") ? "thread" : "cli";
     const project = showProject ? projectName.get(capsule.projectId) : undefined;
+    const expiry =
+      capsule.state === "Ready" || capsule.state === "Paused"
+        ? formatExpiry(capsule.expiresAt, now)
+        : undefined;
+    const showSidebarExpiry =
+      expiry !== undefined &&
+      (activity.group === "paused" || expiry.tone === "warning" || expiry.tone === "expired");
     const deletable =
       capsule.role !== "sub" && !["Sealed", "Deleting", "Deleted"].includes(capsule.state);
     return (
@@ -1095,7 +1103,7 @@ export function AppShell() {
         <NavLink
           to={sessionPath(capsule.id)}
           className={selected ? "capsule-row selected" : "capsule-row"}
-          title={activity.detail}
+          title={activity.detail ?? expiry?.title}
           onMouseEnter={() => schedulePrefetch(capsule.id, primaryThread?.id)}
           onMouseLeave={cancelPrefetch}
           onFocus={() => schedulePrefetch(capsule.id, primaryThread?.id)}
@@ -1121,6 +1129,14 @@ export function AppShell() {
                 {project}
                 {project ? " · " : ""}
                 {activity.label}
+                {showSidebarExpiry && (
+                  <>
+                    {" · "}
+                    <span className={`expiry-inline expiry-inline-${expiry.tone}`} title={expiry.title}>
+                      {expiry.shortLabel}
+                    </span>
+                  </>
+                )}
               </span>
               {!selected && live.length > 1 && (
                 <small className="session-count" aria-label={`${live.length} sessions`}>

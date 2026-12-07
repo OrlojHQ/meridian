@@ -479,6 +479,10 @@ func run(ctx context.Context, config Config) error {
 	service.ConfigureGitHubRefreshLog(config.Logger)
 	reconciler.ConfigureRepositoryProbe(githubClient)
 	reconciler.ConfigureRuntimeRecovery(service.FailStoppedRuntimeRuns)
+	reconciler.ConfigureRuntimeGone(service.FailRemovedRuntimeRuns)
+	if lifetime, ok := provider.(ports.RuntimeLifetime); ok {
+		service.ConfigureRuntimeLifetime(lifetime)
+	}
 	reconciler.OnCapsuleSettled(func(ctx context.Context, capsule domain.Capsule) {
 		_ = service.AdvanceProjectDeletion(ctx, capsule.ProjectID)
 	})

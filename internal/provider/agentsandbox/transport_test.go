@@ -100,9 +100,12 @@ func TestInClusterCapsuleUsesPodMTLSEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantExpiry := sandbox.Spec.Lifecycle.ShutdownTime.Add(time.Hour)
-	if leaf.NotAfter.Sub(wantExpiry).Abs() > time.Second {
-		t.Fatalf("server certificate expires %s, want %s", leaf.NotAfter, wantExpiry)
+	wantExpiry := time.Now().UTC().Add(podTLSCertLifetime)
+	if leaf.NotAfter.Sub(wantExpiry).Abs() > time.Minute {
+		t.Fatalf("server certificate expires %s, want near %s", leaf.NotAfter, wantExpiry)
+	}
+	if !leaf.NotAfter.After(sandbox.Spec.Lifecycle.ShutdownTime.Add(time.Hour)) {
+		t.Fatalf("server certificate %s does not outlive initial idle shutdown %s", leaf.NotAfter, sandbox.Spec.Lifecycle.ShutdownTime.Time)
 	}
 	if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != resource.ID+capsuleproto.PodTLSServerNameSuffix {
 		t.Fatalf("server certificate names %v", leaf.DNSNames)

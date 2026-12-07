@@ -235,6 +235,11 @@
   align-items: center;
 }
 
+.runtime-gone-detail {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
 .access-token-form {
   display: grid;
   gap: 0.5rem;

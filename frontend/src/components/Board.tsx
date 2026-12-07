@@ -5,6 +5,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import type { BoardItem, CoordinationRequest, Project } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import {
+  formatExpiry,
   relativeTime,
   rollupSummary,
   sessionPath,
@@ -153,6 +154,10 @@ function BoardRow({
   const harness = item.thread?.harness ?? item.capsule.harness ?? undefined;
   const label = item.needsYou ? needsYouLabels[item.needsYou] : group?.title;
   const failure = boardFailure(item);
+  const expiry =
+    item.capsule.state === "Ready" || item.capsule.state === "Paused"
+      ? formatExpiry(item.capsule.expiresAt)
+      : undefined;
   const archived = subagents?.filter((subagent) => subagent.link?.archivedAt) ?? [];
   const foldCount = subagentCount ?? subagents?.length ?? 0;
   return (
@@ -166,6 +171,11 @@ function BoardRow({
         <p className="inbox-meta">
           <span className={`state-dot activity-dot-${group?.activity ?? "idle"}`} aria-hidden="true" />
           <span className="inbox-status">{label}</span>
+          {expiry && (
+            <span className={`expiry-inline expiry-inline-${expiry.tone}`} title={expiry.title}>
+              {expiry.label}
+            </span>
+          )}
           {projectName && <span>{projectName}</span>}
           {item.link && (
             <span className="board-breadcrumb">

@@ -1854,7 +1854,9 @@ export const resumeCapsule = <ThrowOnError extends boolean = false>(options: Opt
 });
 
 /**
- * Retry failed preparation in the same Capsule
+ * Retry failed preparation or start a fresh runtime in the same Capsule
+ *
+ * Retries a Capsule whose startup or preparation failed, or allocates a fresh runtime and workspace for the same Capsule and Thread(s) when the previous runtime expired or was removed (failureCode=runtime_gone).
  */
 export const retryCapsule = <ThrowOnError extends boolean = false>(options: Options<RetryCapsuleData, ThrowOnError>): RequestResult<RetryCapsuleResponses, RetryCapsuleErrors, ThrowOnError> => (options.client ?? client).post<RetryCapsuleResponses, RetryCapsuleErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

@@ -1092,11 +1092,21 @@ containers; Meridian sets no restart policy, so none runs again until the
 daemon notices and the reconciler starts it for a Capsule desired Ready
 (ADR 0044). The restart budget is 3 starts in 10 minutes, after which a
 crash-looping Capsule fails instead of consuming engine capacity forever. A
-paused Capsule that an engine restart stopped stays stopped. Agent Sandbox
-leaves Pod restarts and crash-loop back-off to Kubernetes. Idle pause, absolute provider/Capsule deletion TTL, reusable setup
-Moment retention, user Moment retention, and ticket/credential expiry remain
-separate clocks: pause cannot renew an absolute TTL or turn destruction into
-retention.
+paused Capsule that an engine restart stopped stays stopped. Agent Sandbox leaves Pod restarts and crash-loop back-off to Kubernetes. Under
+ADR 0075, Agent Sandbox's `ttl` (`--agentsandbox-ttl` / `agentSandbox.ttl`) is
+an idle deletion lifetime (`ShutdownPolicyDelete`) rather than a fixed
+create-time wall clock: Meridian extends `ShutdownTime` on create, resume,
+authenticated activity, and active-Run heartbeats (throttled per Sandbox and
+verified for ownership on every update), while pausing or idle image upgrades
+never extend it. Idle pause, provider idle deletion TTL, reusable setup Moment
+retention, user Moment retention, and ticket/credential expiry remain separate
+clocks: pause cannot renew the deletion TTL or turn destruction into retention,
+and namespace ResourceQuota, LimitRange, `MaxLiveCapsules`, and operator
+deletion remain the hard capacity bounds for continuously active Capsules.
+When a provider deletes an expired or removed runtime, Meridian records a
+canonical failure reason without copying controller text and requires an
+explicit operator-authenticated Start fresh action (which re-checks Project
+state and isolation floor) to allocate a new runtime and workspace.
 
 Reusable setup Moments are keyed by a versioned prepare hash covering canonical
 repository and exact revision, immutable image, setup arguments, relevant
@@ -2283,8 +2293,11 @@ network, with these controls:
   ownership-checked like the token Secret. The Pod's read-only projection
   includes the server pair and client certificate, never `client.key`.
   `meridiand` reads the client key through the Kubernetes API per operation
-  and keeps no key material in its data directory or database. Certificates
-  expire an hour after the Sandbox's shutdown time.
+  and keeps no key material in its data directory or database. Under ADR 0075,
+  certificate validity is bounded to 365 days (decoupled from the extendable
+  idle `ShutdownTime` so active Capsules living beyond the initial TTL keep
+  working); the Secret remains single-Capsule scoped, immutable, and
+  owner-referenced to the Sandbox so it is removed when the Sandbox is deleted.
 - **Pinning, not addressing, identifies the Capsule.** The client trusts only
   that Capsule's server certificate, under the unresolvable name
   `<sandbox>.capsule.meridian.invalid`, with standard verification and no

@@ -67,6 +67,7 @@ var principalExempt = map[string]string{
 	"ConfigureTemporal":              "startup wiring",
 	"ConfigureArtifacts":             "startup wiring",
 	"ConfigureIsolation":             "startup wiring",
+	"ConfigureRuntimeLifetime":       "startup wiring",
 	"ConfigureChecks":                "startup wiring",
 	"SetCheckDebounce":               "startup wiring",
 	"StartChecks":                    "daemon loop",

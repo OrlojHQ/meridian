@@ -1280,7 +1280,9 @@ type Invoker interface {
 	ResumeThread(ctx context.Context, request *LifecycleMutationRequest, params ResumeThreadParams) (ResumeThreadRes, error)
 	// RetryCapsule invokes retryCapsule operation.
 	//
-	// Retry failed preparation in the same Capsule.
+	// Retries a Capsule whose startup or preparation failed, or allocates a fresh runtime and workspace
+	// for the same Capsule and Thread(s) when the previous runtime expired or was removed
+	// (failureCode=runtime_gone).
 	//
 	// POST /capsules/{capsuleId}/retry
 	RetryCapsule(ctx context.Context, request *LifecycleMutationRequest, params RetryCapsuleParams) (RetryCapsuleRes, error)
@@ -27047,7 +27049,9 @@ func (c *Client) sendResumeThread(ctx context.Context, request *LifecycleMutatio
 
 // RetryCapsule invokes retryCapsule operation.
 //
-// Retry failed preparation in the same Capsule.
+// Retries a Capsule whose startup or preparation failed, or allocates a fresh runtime and workspace
+// for the same Capsule and Thread(s) when the previous runtime expired or was removed
+// (failureCode=runtime_gone).
 //
 // POST /capsules/{capsuleId}/retry
 func (c *Client) RetryCapsule(ctx context.Context, request *LifecycleMutationRequest, params RetryCapsuleParams) (RetryCapsuleRes, error) {

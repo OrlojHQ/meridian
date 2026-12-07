@@ -44,6 +44,8 @@ export function isStarting(capsule: { state: Capsule["state"] }) {
 }
 
 const repositoryAccessPrefix = "Meridian couldn't access ";
+const runtimeExpiredPrefix = "Capsule runtime expired after ";
+const runtimeRemovedPrefix = "Capsule runtime was removed externally";
 
 export function isRepositoryAccessFailure(capsule: {
   failure?: string;
@@ -52,6 +54,19 @@ export function isRepositoryAccessFailure(capsule: {
   return (
     capsule.failureCode === "repository_access" ||
     Boolean(capsule.failure?.startsWith(repositoryAccessPrefix))
+  );
+}
+
+export function isRuntimeGoneFailure(capsule: {
+  state?: string;
+  failure?: string;
+  failureCode?: string;
+}) {
+  if (capsule.state !== undefined && capsule.state !== "Failed") return false;
+  return (
+    capsule.failureCode === "runtime_gone" ||
+    Boolean(capsule.failure?.startsWith(runtimeExpiredPrefix)) ||
+    Boolean(capsule.failure?.startsWith(runtimeRemovedPrefix))
   );
 }
 
@@ -66,5 +81,6 @@ export function canRetryStartup(capsule: Capsule) {
   if (capsule.state !== "Failed") return false;
   if (capsule.preparation?.stage === "ready") return false;
   if (isRepositoryAccessFailure(capsule)) return false;
+  if (isRuntimeGoneFailure(capsule)) return false;
   return Boolean(capsule.failureCode || capsule.startup || capsule.preparation);
 }

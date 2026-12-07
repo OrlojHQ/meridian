@@ -104,7 +104,14 @@ The `agentSandbox` section bounds each phase of a Capsule's life:
 `operationTimeout` (default `2m`) per Kubernetes API call, `startTimeout`
 (default `10m`) for one Sandbox Ready wait during create including image
 pull and VM boot, and `setupTimeout` (default `10m`) for the clone and
-setup work inside the Capsule. Their sum must stay below `ttl`.
+setup work inside the Capsule. `ttl` (default `24h`, range `1m` to `30d`) is
+an **idle lifetime** and must exceed the sum of those three timeouts: Meridian
+pushes `ShutdownTime` forward on create, resume, authenticated activity, and
+while a Run is active. Once a Capsule stays idle past `ttl`, the Agent Sandbox
+controller deletes the Sandbox and its workspace and home PVCs
+(`ShutdownPolicyDelete`); Meridian marks the Capsule failed with a clear
+expiry message and offers a one-click **Start fresh** action to allocate a new
+runtime and workspace for the same Thread.
 
 The chart keeps its ClusterIP Service and creates no public Ingress or TLS
 terminator. Supply HTTPS access separately and preserve the external origin

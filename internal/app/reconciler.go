@@ -48,8 +48,11 @@ type Reconciler struct {
 	// runtimeStopped fails the Runs a stopped runtime lost, before the
 	// reconciler starts that runtime again.
 	runtimeStopped func(context.Context, domain.Capsule) error
-	restartLimit   int
-	restartWindow  time.Duration
+	// runtimeGone fails any started Runs on a Capsule whose provider runtime
+	// expired or was deleted, before the reconciler marks the Capsule Failed.
+	runtimeGone   func(context.Context, domain.Capsule) error
+	restartLimit  int
+	restartWindow time.Duration
 
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -75,6 +78,14 @@ func (r *Reconciler) ConfigureRuntimeRecovery(
 	failRuns func(context.Context, domain.Capsule) error,
 ) {
 	r.runtimeStopped = failRuns
+}
+
+// ConfigureRuntimeGone sets the hook that fails started Runs when a Capsule's
+// underlying provider runtime expired or was removed. Set it before Start.
+func (r *Reconciler) ConfigureRuntimeGone(
+	failRuns func(context.Context, domain.Capsule) error,
+) {
+	r.runtimeGone = failRuns
 }
 
 // ConfigureIsolation records the isolation class the provider verified (ADR
@@ -342,6 +353,10 @@ func (r *Reconciler) process(ctx context.Context, id domain.CapsuleID) {
 		if errors.As(err, &restart) {
 			break
 		}
+		var gone *runtimeGoneFailure
+		if errors.As(err, &gone) {
+			break
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -595,8 +610,14 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		resource, err = r.provider.Get(ctx, capsule.ProviderResourceID)
 		r.observeProvider("get", started, err)
 		if err != nil {
+			if isProviderResourceGone(err) {
+				return r.handleRuntimeGone(ctx, capsule)
+			}
 			return err
 		}
+	}
+	if resource.State == ports.ProviderDeleted {
+		return r.handleRuntimeGone(ctx, capsule)
 	}
 	switch capsule.DesiredState {
 	case domain.IntentReady:
@@ -608,7 +629,13 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			resource, err = r.provider.Resume(ctx, resource.ID)
 			r.observeProvider("resume", started, err)
 			if err != nil {
+				if isProviderResourceGone(err) {
+					return r.handleRuntimeGone(ctx, capsule)
+				}
 				return err
+			}
+			if resource.State == ports.ProviderDeleted {
+				return r.handleRuntimeGone(ctx, capsule)
 			}
 		}
 		// Companion services stop with a pause. Start them again while the
@@ -669,7 +696,13 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			resource, err = r.provider.Pause(ctx, resource.ID)
 			r.observeProvider("pause", started, err)
 			if err != nil {
+				if isProviderResourceGone(err) {
+					return r.handleRuntimeGone(ctx, capsule)
+				}
 				return err
+			}
+			if resource.State == ports.ProviderDeleted {
+				return r.handleRuntimeGone(ctx, capsule)
 			}
 		}
 		if resource.State != ports.ProviderPaused && resource.State != ports.ProviderStopped {
@@ -687,6 +720,36 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		}
 	}
 	return nil
+}
+
+// runtimeGoneFailure ends reconcile retries when a non-deleted Capsule's
+// underlying provider resource expired or was removed outside Meridian. It
+// deliberately does not unwrap to domain.ErrNotFound so process records the
+// Capsule failure instead of treating the Capsule itself as deleted.
+type runtimeGoneFailure struct {
+	message string
+}
+
+func (e *runtimeGoneFailure) Error() string { return e.message }
+
+func isProviderResourceGone(err error) bool {
+	return errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrRuntimeDeleted)
+}
+
+func (r *Reconciler) providerIdleTTL() time.Duration {
+	if lifetime, ok := r.provider.(ports.RuntimeLifetime); ok {
+		return lifetime.IdleTTL()
+	}
+	return 0
+}
+
+func (r *Reconciler) handleRuntimeGone(ctx context.Context, capsule domain.Capsule) error {
+	if r.runtimeGone != nil {
+		if err := r.runtimeGone(ctx, capsule); err != nil {
+			return err
+		}
+	}
+	return &runtimeGoneFailure{message: domain.RuntimeGoneMessage(r.providerIdleTTL())}
 }
 
 // restartFailure ends reconcile retries for a stopped runtime that could not be
@@ -985,12 +1048,16 @@ func (r *Reconciler) recordFailure(ctx context.Context, id domain.CapsuleID, cau
 		return err
 	}
 	var pull *domain.StartupFailure
+	var gone *runtimeGoneFailure
 	if errors.As(cause, &pull) {
 		capsule.Failure = pull.Error()
 		capsule.FailureCode = pull.Code
 	} else if errors.Is(cause, domain.ErrRepositoryAccess) {
 		capsule.Failure = r.repositoryAccessFailure(ctx, capsule)
 		capsule.FailureCode = domain.RepositoryAccess
+	} else if errors.As(cause, &gone) {
+		capsule.Failure = gone.Error()
+		capsule.FailureCode = ""
 	} else {
 		capsule.Failure = domain.RedactFailureText(cause.Error())
 		capsule.FailureCode = ""

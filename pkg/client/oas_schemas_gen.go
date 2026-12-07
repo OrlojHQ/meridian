@@ -1741,10 +1741,14 @@ type Capsule struct {
 	Routine OptCapsuleRoutine `json:"routine"`
 	// Present only while Meridian cannot refresh the GitHub App installation token in this Capsule (ADR
 	// 0061). Absent when the refresh works or the Capsule has no GitHub access.
-	GithubAccess    OptCapsuleGitHubAccess `json:"githubAccess"`
-	CreatedAt       time.Time              `json:"createdAt"`
-	UpdatedAt       time.Time              `json:"updatedAt"`
-	ResourceVersion int64                  `json:"resourceVersion"`
+	GithubAccess OptCapsuleGitHubAccess `json:"githubAccess"`
+	// When the provider will delete an idle Capsule runtime and its workspace if no activity occurs.
+	// Present for providers with an idle runtime lifetime (such as Kubernetes Agent Sandbox) while the
+	// Capsule is Ready or Paused.
+	ExpiresAt       OptDateTime `json:"expiresAt"`
+	CreatedAt       time.Time   `json:"createdAt"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
+	ResourceVersion int64       `json:"resourceVersion"`
 }
 
 // GetPreparation returns the value of Preparation.
@@ -1865,6 +1869,11 @@ func (s *Capsule) GetRoutine() OptCapsuleRoutine {
 // GetGithubAccess returns the value of GithubAccess.
 func (s *Capsule) GetGithubAccess() OptCapsuleGitHubAccess {
 	return s.GithubAccess
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *Capsule) GetExpiresAt() OptDateTime {
+	return s.ExpiresAt
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -2002,6 +2011,11 @@ func (s *Capsule) SetGithubAccess(val OptCapsuleGitHubAccess) {
 	s.GithubAccess = val
 }
 
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *Capsule) SetExpiresAt(val OptDateTime) {
+	s.ExpiresAt = val
+}
+
 // SetCreatedAt sets the value of CreatedAt.
 func (s *Capsule) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
@@ -2048,7 +2062,8 @@ func (*CapsuleAcceptedHeaders) pauseCapsuleRes()  {}
 func (*CapsuleAcceptedHeaders) resumeCapsuleRes() {}
 func (*CapsuleAcceptedHeaders) retryCapsuleRes()  {}
 
-// Image-pull failure, or repository_access when a clone cannot read the repository. Git output is
+// Image-pull failure, repository_access when a clone cannot read the repository, or runtime_gone when
+// the provider deleted an expired or removed runtime and its workspace. Git and controller output are
 // never copied into the failure text.
 // Ref: #/components/schemas/CapsuleFailureCode
 type CapsuleFailureCode string
@@ -2058,6 +2073,7 @@ const (
 	CapsuleFailureCodeAuthRequired        CapsuleFailureCode = "auth_required"
 	CapsuleFailureCodeImageNotFound       CapsuleFailureCode = "image_not_found"
 	CapsuleFailureCodeRepositoryAccess    CapsuleFailureCode = "repository_access"
+	CapsuleFailureCodeRuntimeGone         CapsuleFailureCode = "runtime_gone"
 )
 
 // AllValues returns all CapsuleFailureCode values.
@@ -2067,6 +2083,7 @@ func (CapsuleFailureCode) AllValues() []CapsuleFailureCode {
 		CapsuleFailureCodeAuthRequired,
 		CapsuleFailureCodeImageNotFound,
 		CapsuleFailureCodeRepositoryAccess,
+		CapsuleFailureCodeRuntimeGone,
 	}
 }
 
@@ -2080,6 +2097,8 @@ func (s CapsuleFailureCode) MarshalText() ([]byte, error) {
 	case CapsuleFailureCodeImageNotFound:
 		return []byte(s), nil
 	case CapsuleFailureCodeRepositoryAccess:
+		return []byte(s), nil
+	case CapsuleFailureCodeRuntimeGone:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2100,6 +2119,9 @@ func (s *CapsuleFailureCode) UnmarshalText(data []byte) error {
 		return nil
 	case CapsuleFailureCodeRepositoryAccess:
 		*s = CapsuleFailureCodeRepositoryAccess
+		return nil
+	case CapsuleFailureCodeRuntimeGone:
+		*s = CapsuleFailureCodeRuntimeGone
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

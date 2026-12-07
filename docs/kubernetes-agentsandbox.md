@@ -39,10 +39,25 @@ including image pull and VM boot; if it expires, the error names the last
 startup phase the provider observed. The setup timeout
 (`--agentsandbox-setup-timeout`, default `10m`) covers the clone and setup
 work inside the Capsule after it is Ready. Their sum must stay below the
-Sandbox TTL. A readiness failure is reported as
-`Sandbox failed readiness: <reason>` with the condition's short reason;
-controller and kubelet message text is never copied into Capsule-facing
-errors.
+Sandbox TTL.
+
+The Sandbox TTL (`--agentsandbox-ttl`, Helm value `agentSandbox.ttl`, default
+`24h`, accepted range `1m` to `30d`) is an **idle lifetime** (ADR 0075), not a
+fixed wall-clock deadline from creation. Meridian sets
+`spec.lifecycle.shutdownPolicy=Delete` and pushes `spec.lifecycle.shutdownTime`
+to `now + ttl` on create, on resume, on authenticated activity, and on a
+throttled heartbeat while a Run is active (at most once every 5 minutes, or
+sooner when `ttl` is short or expiry is near), so the controller never deletes
+a Sandbox while work is in progress. Pausing a Capsule does not extend its idle
+lifetime. When an inactive Capsule passes `ttl`, the Agent Sandbox controller
+deletes the Sandbox and its workspace and home PVCs; Meridian detects the
+missing resource, records a clear failure reason stating that the runtime
+expired and the workspace was removed, keeps the encrypted Thread transcript
+readable, and offers a one-click **Start fresh** action that creates a new
+Sandbox and fresh workspace for the same Thread. A readiness failure is
+reported as `Sandbox failed readiness: <reason>` with the condition's short
+reason; controller and kubelet message text is never copied into
+Capsule-facing errors.
 
 ## Ephemeral MCP sandboxes
 
