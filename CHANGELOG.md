@@ -25,6 +25,12 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   container is evicted, and one cancelled caller does not fail a coalesced
   cold start.
 
+### Security
+
+- The web UI updates `react-router-dom` to 7.18.5 (`react-router`
+  CVE-2026-139995, CVE-2026-139996, and CVE-2026-139998). The `dsh` pack
+  lockfile updates `cross-spawn` to 7.1.2 and `ws` to 8.23.1.
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

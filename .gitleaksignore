@@ -4,3 +4,5 @@ b35022c3fef0a4559fa976c07bec22d1c3af9a65:internal/capsuleproto/protocol_test.go:
 f888648bf3c7ce2ad74532a8ad12b32cca01943b:internal/harnessadapter/acp_test.go:generic-api-key:897
 # Synthetic test token in the antigravity auth profile fixture; not a credential.
 148c31b7a200384185a400fc3e1ea79daa4aaa5b:internal/antigravityauth/antigravityauth_test.go:generic-api-key:13
+# Fake key in an invalid-key test case in cursor_test.go; not a credential.
+65e2281ca0e6c62683d23be61b017dc01f88cc2c:internal/app/cursor_test.go:generic-api-key:220
