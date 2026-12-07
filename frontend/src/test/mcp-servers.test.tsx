@@ -25,6 +25,7 @@ const server: McpServer = {
   toolPolicies: { send: "hidden", list: "ask" },
   projects: ["project-1"],
   status: "sleeping",
+  oauthStatus: "disconnected",
   resourceVersion: 1,
   createdAt: "2026-12-07T00:00:00Z",
   updatedAt: "2026-12-07T00:00:00Z",
@@ -77,6 +78,27 @@ describe("MCP servers", () => {
     const current = { server: "mail", line: "Starting mail MCP server…" };
     expect(nextMCPColdStart(current, { capsuleId: "other", name: "mail", message: "Starting files MCP server…" }, "capsule-1")).toBe(current);
     expect(nextMCPColdStart(current, { capsuleId: "capsule-1", name: "mail", message: "warm" }, "capsule-1")).toBeNull();
+  });
+
+  it("connects OAuth without sending a token and shows reconnect", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ items: [{ ...server, oauthStatus: "needs_reconnect" }] });
+    const begin = vi.spyOn(api, "beginMcpOAuth").mockResolvedValue({
+      loginId: "oauth_1", authorizeUrl: "https://idp.example/authorize?state=abc", expiresAt: "2026-12-07T00:10:00Z", manual: false,
+    });
+    renderWith(<MCPServers />);
+    expect(await screen.findByText("Reconnect needed")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "OAuth" }));
+    await userEvent.type(screen.getByLabelText("mail authorize url"), "https://idp.example/authorize");
+    await userEvent.type(screen.getByLabelText("mail token url"), "https://idp.example/token");
+    await userEvent.type(screen.getByLabelText("mail client id"), "public-client");
+    await userEvent.type(screen.getByLabelText("mail inject target"), "MCP_TOKEN");
+    await userEvent.click(screen.getByRole("button", { name: "Connect OAuth" }));
+    expect(begin).toHaveBeenCalledWith("mcp_mail", expect.objectContaining({
+      clientId: "public-client", mode: "env", target: "MCP_TOKEN",
+    }));
+    const body = JSON.stringify(begin.mock.calls[0][1]);
+    expect(body).not.toContain("access-token");
+    expect(body).not.toContain("refresh-token");
   });
 
   it("replaces every typed env secret and can cancel an edit", async () => {

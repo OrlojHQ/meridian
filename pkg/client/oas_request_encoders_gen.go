@@ -122,6 +122,20 @@ func encodeBeginGitHubDeviceRequest(
 	return nil
 }
 
+func encodeBeginMCPOAuthRequest(
+	req *MCPOAuthConnect,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeCancelCheckRunRequest(
 	req *LifecycleMutationRequest,
 	r *http.Request,
@@ -194,6 +208,20 @@ func encodeCompleteChatGPTSignInRequest(
 
 func encodeCompleteClaudeLoginRequest(
 	req *ClaudeLoginCode,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeCompleteMCPOAuthRequest(
+	req *CompleteMCPOAuthReq,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"
@@ -516,6 +544,20 @@ func encodeDenyCoordinationRequestRequest(
 
 func encodeDisconnectGitHubRequest(
 	req *DisconnectGitHubRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeDisconnectMCPOAuthRequest(
+	req *DisconnectMCPOAuthReq,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"

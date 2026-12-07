@@ -213,6 +213,9 @@ type mcpServerJSON struct {
 	Status             string            `json:"status"`
 	ExpiresAt          string            `json:"expiresAt,omitempty"`
 	CatalogProbedAt    string            `json:"catalogProbedAt,omitempty"`
+	OAuthStatus        string            `json:"oauthStatus"`
+	OAuthInjection     string            `json:"oauthInjection,omitempty"`
+	OAuthClientID      string            `json:"oauthClientId,omitempty"`
 	ResourceVersion    int64             `json:"resourceVersion"`
 	CreatedAt          time.Time         `json:"createdAt"`
 	UpdatedAt          time.Time         `json:"updatedAt"`
@@ -288,6 +291,8 @@ func mcpJSON(view app.MCPServerView) mcpServerJSON {
 		ToolPolicies: policiesJSON(server.ToolPolicies), Projects: projects,
 		Status: string(view.Status), ResourceVersion: int64(server.ResourceVersion),
 		CreatedAt: server.CreatedAt, UpdatedAt: server.UpdatedAt,
+		OAuthStatus: oauthStatusJSON(server.OAuthStatus), OAuthInjection: server.OAuthInjection,
+		OAuthClientID: server.OAuthClientID,
 	}
 	if !server.CatalogProbedAt.IsZero() {
 		item.CatalogProbedAt = server.CatalogProbedAt.UTC().Format(time.RFC3339Nano)
@@ -296,6 +301,13 @@ func mcpJSON(view app.MCPServerView) mcpServerJSON {
 		item.ExpiresAt = view.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
 	return item
+}
+
+func oauthStatusJSON(status string) string {
+	if status == "" {
+		return "disconnected"
+	}
+	return status
 }
 
 func nonNil(values []string) []string {

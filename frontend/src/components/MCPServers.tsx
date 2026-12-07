@@ -49,6 +49,12 @@ function shortDigest(image: string) {
   return `@sha256:${image.slice(at + marker.length, at + marker.length + 12)}…`;
 }
 
+function oauthLabel(server: McpServer) {
+  if (server.oauthStatus === "needs_reconnect") return "Reconnect needed";
+  if (server.oauthStatus === "connected") return `OAuth connected${server.oauthInjection ? ` · ${server.oauthInjection}` : ""}`;
+  return "OAuth disconnected";
+}
+
 function statusLabel(server: McpServer) {
   if (server.status === "starting") return "Starting…";
   if (server.status === "error") return "Error";
@@ -76,6 +82,16 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
   const [revokeFiles, setRevokeFiles] = useState(false);
   const [formError, setFormError] = useState("");
   const [openTools, setOpenTools] = useState<string | null>(null);
+  const [oauthFor, setOauthFor] = useState<string | null>(null);
+  const [authorizeUrl, setAuthorizeUrl] = useState("");
+  const [tokenUrl, setTokenUrl] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [scopes, setScopes] = useState("");
+  const [injectMode, setInjectMode] = useState<"env" | "file">("env");
+  const [injectTarget, setInjectTarget] = useState("");
+  const [oauthCode, setOauthCode] = useState("");
+  const [oauthLogin, setOauthLogin] = useState("");
+  const [oauthLink, setOauthLink] = useState("");
   const resetForm = () => {
     setEditing(null);
     setName("");
@@ -103,6 +119,28 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
   const probe = useMutation({
     mutationFn: (server: McpServer & { refresh?: boolean }) =>
       api.probeMcpServer(server.id, server.resourceVersion, Boolean(server.refresh)),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["mcp-servers"] }),
+  });
+  const connectOAuth = useMutation({
+    mutationFn: (server: McpServer) => api.beginMcpOAuth(server.id, {
+      authorizeUrl, tokenUrl, clientId, scopes: scopes || undefined,
+      mode: injectMode, target: injectTarget, expectedResourceVersion: server.resourceVersion,
+    }),
+    onSuccess: (started) => {
+      setOauthLogin(started.loginId);
+      setOauthLink(started.authorizeUrl);
+    },
+  });
+  const finishOAuth = useMutation({
+    mutationFn: (server: McpServer) => api.completeMcpOAuth(server.id, oauthLogin, oauthCode),
+    onSuccess: () => {
+      setOauthCode("");
+      setOauthLink("");
+      return cache.invalidateQueries({ queryKey: ["mcp-servers"] });
+    },
+  });
+  const disconnectOAuth = useMutation({
+    mutationFn: (server: McpServer) => api.disconnectMcpOAuth(server.id, server.resourceVersion),
     onSuccess: () => cache.invalidateQueries({ queryKey: ["mcp-servers"] }),
   });
   const stop = useMutation({
@@ -172,7 +210,12 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
                   {server.tools.length} tools · env {server.envKeys.join(", ") || "none"} · files {server.filePaths.join(", ") || "none"}
                   {server.projects.length > 0 ? ` · projects ${server.projects.join(", ")}` : ""}
                 </p>
+                <p>{oauthLabel(server)}</p>
                 <div className="connection-actions">
+                  <button type="button" onClick={() => setOauthFor(oauthFor === server.id ? null : server.id)}>OAuth</button>
+                  {server.oauthStatus !== "disconnected" && (
+                    <button type="button" onClick={() => disconnectOAuth.mutate(server)}>Disconnect OAuth</button>
+                  )}
                   <button type="button" onClick={() => { setEditing(server); setName(server.name); setImage(server.image); setIdle(String(server.idleTimeoutSeconds)); }}>Edit</button>
                   <button type="button" onClick={() => probe.mutate(server)}>Refresh tools</button>
                   <button type="button" onClick={() => probe.mutate({ ...server, refresh: true })}>Re-resolve image</button>
@@ -180,6 +223,25 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
                   <button type="button" onClick={() => setOpenTools(openTools === server.id ? null : server.id)}>Policies</button>
                   <button type="button" onClick={() => remove.mutate(server)}>Delete</button>
                 </div>
+                {oauthFor === server.id && (
+                  <form onSubmit={(event) => { event.preventDefault(); connectOAuth.mutate(server); }}>
+                    <label>Authorize URL<input aria-label={`${server.name} authorize url`} value={authorizeUrl} onChange={(event) => setAuthorizeUrl(event.target.value)} /></label>
+                    <label>Token URL<input aria-label={`${server.name} token url`} value={tokenUrl} onChange={(event) => setTokenUrl(event.target.value)} /></label>
+                    <label>Client id<input aria-label={`${server.name} client id`} value={clientId} onChange={(event) => setClientId(event.target.value)} /></label>
+                    <label>Scopes<input aria-label={`${server.name} scopes`} value={scopes} onChange={(event) => setScopes(event.target.value)} /></label>
+                    <label>Inject
+                      <select aria-label={`${server.name} inject mode`} value={injectMode} onChange={(event) => setInjectMode(event.target.value as "env" | "file")}>
+                        <option value="env">Env</option>
+                        <option value="file">File</option>
+                      </select>
+                    </label>
+                    <label>Target<input aria-label={`${server.name} inject target`} value={injectTarget} onChange={(event) => setInjectTarget(event.target.value)} /></label>
+                    <button type="submit">Connect OAuth</button>
+                    {oauthLink && <p>Open <a href={oauthLink}>{oauthLink}</a></p>}
+                    <label>Code<input aria-label={`${server.name} oauth code`} type="password" value={oauthCode} autoComplete="off" onChange={(event) => setOauthCode(event.target.value)} /></label>
+                    <button type="button" onClick={() => finishOAuth.mutate(server)}>Finish OAuth</button>
+                  </form>
+                )}
                 {openTools === server.id && (
                   <ul aria-label={`${server.name} tool policies`}>
                     {server.tools.map((tool) => (

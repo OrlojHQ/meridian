@@ -56,6 +56,14 @@ const (
 	MCPStatusError    MCPServerRuntimeStatus = "error"
 )
 
+// OAuth connection states for a Station MCP server (ADR 0076). Empty is
+// disconnected. needs_reconnect means a refresh failed and the access token
+// must not be injected until the operator connects again.
+const (
+	MCPOAuthConnected = "connected"
+	MCPOAuthReconnect = "needs_reconnect"
+)
+
 // Valid reports whether status is one the broker publishes.
 func (s MCPServerRuntimeStatus) Valid() bool {
 	switch s {
@@ -125,9 +133,24 @@ type MCPServer struct {
 	Catalog         MCPCatalog
 	CatalogProbedAt time.Time
 	ToolPolicies    map[string]MCPToolPolicy
-	ResourceVersion ResourceVersion
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// OAuth is the Station-brokered login for this server (ADR 0076).
+	// Status is empty (disconnected), connected, or needs_reconnect.
+	// The ciphertext is the sealed refresh and access tokens. List APIs
+	// do not return it.
+	OAuthStatus       string
+	OAuthAuthorizeURL string
+	OAuthTokenURL     string
+	OAuthClientID     string
+	OAuthScopes       string
+	OAuthInjection    string
+	OAuthKEKID        string
+	OAuthKEKVersion   uint32
+	OAuthNonce        []byte
+	OAuthCiphertext   []byte
+	OAuthExpiresAt    time.Time
+	ResourceVersion   ResourceVersion
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // ProjectMCPServer authorizes one server for one Project.
@@ -268,6 +291,9 @@ func (s MCPServer) Validate() error {
 	if err := validateToolPolicies(s.ToolPolicies); err != nil {
 		return err
 	}
+	if err := s.validateOAuth(); err != nil {
+		return err
+	}
 	sealed := len(s.EnvCiphertext) > 0 || len(s.FilesCiphertext) > 0
 	if sealed {
 		if s.EnvelopeVersion == 0 || s.KEKID == "" || s.KEKVersion == 0 {
@@ -281,6 +307,61 @@ func (s MCPServer) Validate() error {
 		return fmt.Errorf("%w: invalid MCP server envelope", ErrInvalid)
 	}
 	return nil
+}
+
+func (s MCPServer) validateOAuth() error {
+	switch s.OAuthStatus {
+	case "", MCPOAuthConnected, MCPOAuthReconnect:
+	default:
+		return fmt.Errorf("%w: invalid MCP OAuth status", ErrInvalid)
+	}
+	if s.OAuthStatus == "" {
+		if s.OAuthAuthorizeURL != "" || s.OAuthTokenURL != "" || s.OAuthClientID != "" ||
+			s.OAuthScopes != "" || s.OAuthInjection != "" || s.OAuthKEKID != "" ||
+			s.OAuthKEKVersion != 0 || len(s.OAuthNonce) != 0 || len(s.OAuthCiphertext) != 0 ||
+			!s.OAuthExpiresAt.IsZero() {
+			return fmt.Errorf("%w: invalid MCP OAuth envelope", ErrInvalid)
+		}
+		return nil
+	}
+	if !validOAuthURL(s.OAuthAuthorizeURL) || !validOAuthURL(s.OAuthTokenURL) ||
+		s.OAuthClientID == "" || len(s.OAuthClientID) > 256 || len(s.OAuthScopes) > 512 ||
+		!ValidOAuthInjection(s.OAuthInjection) {
+		return fmt.Errorf("%w: invalid MCP OAuth configuration", ErrInvalid)
+	}
+	if (len(s.OAuthCiphertext) == 0) != (len(s.OAuthNonce) == 0) {
+		return fmt.Errorf("%w: invalid MCP OAuth envelope", ErrInvalid)
+	}
+	if s.OAuthStatus == MCPOAuthConnected && (len(s.OAuthCiphertext) == 0 || s.OAuthKEKID == "" || s.OAuthKEKVersion == 0) {
+		return fmt.Errorf("%w: invalid MCP OAuth envelope", ErrInvalid)
+	}
+	return nil
+}
+
+// ValidOAuthInjection reports whether value is env:NAME or file:/absolute/path.
+func ValidOAuthInjection(value string) bool {
+	mode, target, ok := strings.Cut(value, ":")
+	if !ok || target == "" {
+		return false
+	}
+	switch mode {
+	case "env":
+		return ValidMCPEnvKey(target)
+	case "file":
+		return ValidMCPMountPath(target)
+	default:
+		return false
+	}
+}
+
+func validOAuthURL(raw string) bool {
+	if raw == "" || len(raw) > 512 || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	if strings.HasPrefix(raw, "https://") {
+		return true
+	}
+	return strings.HasPrefix(raw, "http://127.0.0.1") || strings.HasPrefix(raw, "http://localhost")
 }
 
 func validateMCPArgs(args []string) error {

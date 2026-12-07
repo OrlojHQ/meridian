@@ -43,7 +43,7 @@ type Store struct {
 // subagent PRs (ADR 0070), 0048 adds standing lead work queues (ADR 0071),
 // 0049 adds remote CI performance indexes, and 0050 allows one GitHub App
 // per GitHub account (ADR 0074).
-const CurrentSchemaVersion = 51
+const CurrentSchemaVersion = 52
 
 func Open(ctx context.Context, dataDir string) (*Store, error) {
 	return open(ctx, dataDir, testing.Testing())

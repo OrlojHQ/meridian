@@ -108,6 +108,12 @@ type Invoker interface {
 	//
 	// POST /github/connection/device
 	BeginGitHubDevice(ctx context.Context, request *BeginGitHubDeviceRequest) (BeginGitHubDeviceRes, error)
+	// BeginMCPOAuth invokes beginMCPOAuth operation.
+	//
+	// The PKCE verifier stays on the daemon. The response has the authorize URL and never a token.
+	//
+	// POST /mcp-servers/{serverId}/oauth
+	BeginMCPOAuth(ctx context.Context, request *MCPOAuthConnect, params BeginMCPOAuthParams) (BeginMCPOAuthRes, error)
 	// BeginMemberIdentityRebind invokes beginMemberIdentityRebind operation.
 	//
 	// Requires the installation bearer in team mode, and userId must be the bootstrap owner
@@ -195,6 +201,13 @@ type Invoker interface {
 	//
 	// POST /claude-login/{loginId}
 	CompleteClaudeLogin(ctx context.Context, request *ClaudeLoginCode, params CompleteClaudeLoginParams) (*ClaudeLoginStatus, error)
+	// CompleteMCPOAuth invokes completeMCPOAuth operation.
+	//
+	// The code is not stored and is not returned. A successful response is the server, still without
+	// tokens.
+	//
+	// POST /mcp-servers/{serverId}/oauth/complete
+	CompleteMCPOAuth(ctx context.Context, request *CompleteMCPOAuthReq, params CompleteMCPOAuthParams) (CompleteMCPOAuthRes, error)
 	// CompleteMemberIdentityRebind invokes completeMemberIdentityRebind operation.
 	//
 	// Requires the installation bearer and the completion token. Returns 202 until the browser finishes
@@ -421,6 +434,12 @@ type Invoker interface {
 	//
 	// DELETE /github/connection
 	DisconnectGitHub(ctx context.Context, request *DisconnectGitHubRequest, params DisconnectGitHubParams) (DisconnectGitHubRes, error)
+	// DisconnectMCPOAuth invokes disconnectMCPOAuth operation.
+	//
+	// Remove a Station MCP server's OAuth grant.
+	//
+	// DELETE /mcp-servers/{serverId}/oauth
+	DisconnectMCPOAuth(ctx context.Context, request *DisconnectMCPOAuthReq, params DisconnectMCPOAuthParams) (DisconnectMCPOAuthRes, error)
 	// EnableMember invokes enableMember operation.
 	//
 	// Re-enable a member; their old sessions and tokens stay revoked.
@@ -2976,6 +2995,141 @@ func (c *Client) sendBeginGitHubDevice(ctx context.Context, request *BeginGitHub
 	return result, nil
 }
 
+// BeginMCPOAuth invokes beginMCPOAuth operation.
+//
+// The PKCE verifier stays on the daemon. The response has the authorize URL and never a token.
+//
+// POST /mcp-servers/{serverId}/oauth
+func (c *Client) BeginMCPOAuth(ctx context.Context, request *MCPOAuthConnect, params BeginMCPOAuthParams) (BeginMCPOAuthRes, error) {
+	res, err := c.sendBeginMCPOAuth(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendBeginMCPOAuth(ctx context.Context, request *MCPOAuthConnect, params BeginMCPOAuthParams) (res BeginMCPOAuthRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("beginMCPOAuth"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/mcp-servers/{serverId}/oauth"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, BeginMCPOAuthOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/mcp-servers/"
+	{
+		// Encode "serverId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "serverId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ServerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/oauth"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeBeginMCPOAuthRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, BeginMCPOAuthOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeBeginMCPOAuthResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // BeginMemberIdentityRebind invokes beginMemberIdentityRebind operation.
 //
 // Requires the installation bearer in team mode, and userId must be the bootstrap owner
@@ -4693,6 +4847,142 @@ func (c *Client) sendCompleteClaudeLogin(ctx context.Context, request *ClaudeLog
 
 	stage = "DecodeResponse"
 	result, err := decodeCompleteClaudeLoginResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// CompleteMCPOAuth invokes completeMCPOAuth operation.
+//
+// The code is not stored and is not returned. A successful response is the server, still without
+// tokens.
+//
+// POST /mcp-servers/{serverId}/oauth/complete
+func (c *Client) CompleteMCPOAuth(ctx context.Context, request *CompleteMCPOAuthReq, params CompleteMCPOAuthParams) (CompleteMCPOAuthRes, error) {
+	res, err := c.sendCompleteMCPOAuth(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendCompleteMCPOAuth(ctx context.Context, request *CompleteMCPOAuthReq, params CompleteMCPOAuthParams) (res CompleteMCPOAuthRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("completeMCPOAuth"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/mcp-servers/{serverId}/oauth/complete"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CompleteMCPOAuthOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/mcp-servers/"
+	{
+		// Encode "serverId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "serverId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ServerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/oauth/complete"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeCompleteMCPOAuthRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, CompleteMCPOAuthOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeCompleteMCPOAuthResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -9130,6 +9420,141 @@ func (c *Client) sendDisconnectGitHub(ctx context.Context, request *DisconnectGi
 
 	stage = "DecodeResponse"
 	result, err := decodeDisconnectGitHubResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// DisconnectMCPOAuth invokes disconnectMCPOAuth operation.
+//
+// Remove a Station MCP server's OAuth grant.
+//
+// DELETE /mcp-servers/{serverId}/oauth
+func (c *Client) DisconnectMCPOAuth(ctx context.Context, request *DisconnectMCPOAuthReq, params DisconnectMCPOAuthParams) (DisconnectMCPOAuthRes, error) {
+	res, err := c.sendDisconnectMCPOAuth(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendDisconnectMCPOAuth(ctx context.Context, request *DisconnectMCPOAuthReq, params DisconnectMCPOAuthParams) (res DisconnectMCPOAuthRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("disconnectMCPOAuth"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/mcp-servers/{serverId}/oauth"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, DisconnectMCPOAuthOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/mcp-servers/"
+	{
+		// Encode "serverId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "serverId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ServerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/oauth"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeDisconnectMCPOAuthRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:BearerAuth"
+			switch err := c.securityBearerAuth(ctx, DisconnectMCPOAuthOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"BearerAuth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeDisconnectMCPOAuthResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

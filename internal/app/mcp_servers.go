@@ -63,16 +63,7 @@ func (s *Service) ConfigureMCPGateway(gateway *mcpgateway.Gateway, runtime ports
 	s.mcpGateway = gateway
 	s.mcpRuntime = runtime
 	s.mcpTrust = trust
-	gateway.Broker().SetSecretOpener(func(ctx context.Context, server domain.MCPServer) (map[string]string, map[string][]byte, error) {
-		if s.secretKey == nil {
-			return nil, nil, domain.ErrUnsupported
-		}
-		opened, err := s.secretKey.OpenMCP(server)
-		if err != nil {
-			return nil, nil, err
-		}
-		return opened.Env, opened.Files, nil
-	})
+	gateway.Broker().SetSecretOpener(s.openMCPSecrets)
 	gateway.Broker().SetAuditor(s.auditMCPCall)
 	return nil
 }
@@ -294,6 +285,8 @@ func (s *Service) mcpView(ctx context.Context, server domain.MCPServer) (MCPServ
 	view.Server.EnvNonce = nil
 	view.Server.FilesCiphertext = nil
 	view.Server.FilesNonce = nil
+	view.Server.OAuthCiphertext = nil
+	view.Server.OAuthNonce = nil
 	if s.secretKey != nil && (len(server.EnvCiphertext) > 0 || len(server.FilesCiphertext) > 0) {
 		opened, err := s.secretKey.OpenMCP(server)
 		if err != nil {

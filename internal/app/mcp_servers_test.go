@@ -114,8 +114,9 @@ type nopQueue struct{}
 func (nopQueue) Enqueue(context.Context, domain.CapsuleID) error { return nil }
 
 type fakeMCPRuntime struct {
-	pinned string
-	starts int
+	pinned  string
+	starts  int
+	lastEnv map[string]string
 }
 
 func (f *fakeMCPRuntime) ResolveImage(context.Context, string, bool) (string, error) {
@@ -123,8 +124,9 @@ func (f *fakeMCPRuntime) ResolveImage(context.Context, string, bool) (string, er
 }
 func (f *fakeMCPRuntime) Stop(context.Context, string) error   { return nil }
 func (f *fakeMCPRuntime) CleanupOrphans(context.Context) error { return nil }
-func (f *fakeMCPRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProcess, error) {
+func (f *fakeMCPRuntime) Start(_ context.Context, launch ports.MCPLaunch) (ports.MCPProcess, error) {
 	f.starts++
+	f.lastEnv = launch.Env
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	go func() {

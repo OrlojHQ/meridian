@@ -215,6 +215,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /mcp-servers/{serverId}", s.deleteMCPServer)
 	s.mux.HandleFunc("POST /mcp-servers/{serverId}/probe", s.probeMCPServer)
 	s.mux.HandleFunc("POST /mcp-servers/{serverId}/stop", s.stopMCPServer)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/oauth", s.beginMCPOAuth)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/oauth/complete", s.completeMCPOAuth)
+	s.mux.HandleFunc("DELETE /mcp-servers/{serverId}/oauth", s.disconnectMCPOAuth)
+	s.mux.HandleFunc("GET /mcp-oauth/callback", s.mcpOAuthCallback)
+	s.mux.HandleFunc("GET /mcp-oauth/finished", s.mcpOAuthFinished)
 	s.mux.HandleFunc("GET /projects/{projectId}/mcp-servers", s.listProjectMCPServers)
 	s.mux.HandleFunc("PUT /projects/{projectId}/mcp-servers", s.putProjectMCPServers)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
@@ -516,6 +521,7 @@ func authExempt(request *http.Request) bool {
 	if request.Method == http.MethodGet &&
 		(request.URL.Path == "/healthz" || request.URL.Path == "/readyz" ||
 			request.URL.Path == "/callback" || request.URL.Path == "/claude-login/finished" ||
+			request.URL.Path == "/mcp-oauth/callback" || request.URL.Path == "/mcp-oauth/finished" ||
 			request.URL.Path == "/auth/mode" || request.URL.Path == "/auth/oidc/start" ||
 			request.URL.Path == "/auth/oidc/callback" ||
 			request.URL.Path == "/github/app/callback" ||

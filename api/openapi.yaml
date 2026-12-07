@@ -5068,6 +5068,88 @@ paths:
         "204": {description: Stopped}
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/{serverId}/oauth:
+    post:
+      operationId: beginMCPOAuth
+      summary: Start an OAuth connect for a Station MCP server
+      description: The PKCE verifier stays on the daemon. The response has the authorize URL and never a token.
+      tags: [mcp]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MCPOAuthConnect"}
+      responses:
+        "200":
+          description: Authorization started
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPOAuthStart"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    delete:
+      operationId: disconnectMCPOAuth
+      summary: Remove a Station MCP server's OAuth grant
+      tags: [mcp]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedResourceVersion]
+              properties:
+                expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+      responses:
+        "200":
+          description: Disconnected server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /mcp-servers/{serverId}/oauth/complete:
+    post:
+      operationId: completeMCPOAuth
+      summary: Exchange a pasted OAuth code
+      description: The code is not stored and is not returned. A successful response is the server, still without tokens.
+      tags: [mcp]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [loginId, code]
+              properties:
+                loginId: {type: string, minLength: 1, maxLength: 128}
+                code: {type: string, minLength: 1, maxLength: 2048}
+      responses:
+        "200":
+          description: Connected server
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MCPServer"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
   /projects/{projectId}/mcp-servers:
     get:
       operationId: listProjectMCPServers
@@ -9174,7 +9256,7 @@ components:
           items: {$ref: "#/components/schemas/MCPServer"}
     MCPServer:
       type: object
-      required: [id, name, image, resolvedImage, command, args, idleTimeoutSeconds, envKeys, filePaths, tools, toolPolicies, projects, status, resourceVersion, createdAt, updatedAt]
+      required: [id, name, image, resolvedImage, command, args, idleTimeoutSeconds, envKeys, filePaths, tools, toolPolicies, projects, status, oauthStatus, resourceVersion, createdAt, updatedAt]
       properties:
         id: {type: string}
         name: {type: string}
@@ -9193,6 +9275,16 @@ components:
           additionalProperties: {type: string, enum: [allow, ask, hidden]}
         projects: {type: array, items: {type: string}}
         status: {type: string, enum: [sleeping, starting, warm, error]}
+        oauthStatus:
+          type: string
+          enum: [disconnected, connected, needs_reconnect]
+          description: Station-brokered OAuth. needs_reconnect means a refresh failed and no access token will be injected until the operator connects again. This is not a token.
+        oauthInjection:
+          type: string
+          description: Where the access token is injected, as env:NAME or file:/path. The token itself is never returned.
+        oauthClientId:
+          type: string
+          description: Public OAuth client id. Not a secret.
         expiresAt: {type: string, format: date-time}
         catalogProbedAt: {type: string, format: date-time}
         resourceVersion: {type: integer, format: int64}
@@ -9227,6 +9319,25 @@ components:
         replaceEnv: {type: boolean}
         replaceFiles: {type: boolean}
         expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    MCPOAuthConnect:
+      type: object
+      required: [authorizeUrl, tokenUrl, clientId, mode, target, expectedResourceVersion]
+      properties:
+        authorizeUrl: {type: string, minLength: 1, maxLength: 512}
+        tokenUrl: {type: string, minLength: 1, maxLength: 512}
+        clientId: {type: string, minLength: 1, maxLength: 256, description: Public client id. Not a secret.}
+        scopes: {type: string, maxLength: 512}
+        mode: {type: string, enum: [env, file]}
+        target: {type: string, minLength: 1, maxLength: 256, description: Env name or absolute file path. Not a token.}
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    MCPOAuthStart:
+      type: object
+      required: [loginId, authorizeUrl, expiresAt, manual]
+      properties:
+        loginId: {type: string}
+        authorizeUrl: {type: string}
+        expiresAt: {type: string, format: date-time}
+        manual: {type: boolean, description: True when the operator pastes the code because the browser is not on loopback.}
     ProbeMCPServerRequest:
       type: object
       required: [expectedResourceVersion]

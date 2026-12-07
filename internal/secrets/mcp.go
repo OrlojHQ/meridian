@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
@@ -151,6 +152,63 @@ func (k *InstallationKey) openMCPMap(server domain.MCPServer, kind string, nonce
 func mcpAAD(server domain.MCPServer, kind string) []byte {
 	return []byte(fmt.Sprintf("meridian.mcp-server.v1\x00%s\x00%s\x00%s\x00%s\x00%d",
 		server.ID, server.OwnerUserID, server.Name, kind, mcpEnvelopeVersion))
+}
+
+// MCPOAuthSecret is the sealed refresh and access token for one server.
+// Callers must not log it. String fields cannot be wiped in place.
+type MCPOAuthSecret struct {
+	RefreshToken string
+	AccessToken  string
+	Expiry       time.Time
+}
+
+// SealMCPOAuth seals a refresh token and the current access token. The
+// authenticated context binds the server id, owner, name, and the oauth map,
+// so an env envelope does not open as a token and one user's token does not
+// open as another's.
+func (k *InstallationKey) SealMCPOAuth(server domain.MCPServer, secret MCPOAuthSecret) (nonce, ciphertext []byte, err error) {
+	if k == nil || server.ID == "" || server.OwnerUserID == "" || !domain.ValidMCPServerName(server.Name) {
+		return nil, nil, domain.ErrInvalid
+	}
+	if secret.RefreshToken == "" || secret.AccessToken == "" || secret.Expiry.IsZero() ||
+		len(secret.RefreshToken) > domain.MaxMCPSecretBytes || len(secret.AccessToken) > domain.MaxMCPSecretBytes {
+		return nil, nil, fmt.Errorf("%w: invalid MCP OAuth token", domain.ErrInvalid)
+	}
+	return k.sealMCPMap(server, "oauth", mcpOAuthPayload{
+		RefreshToken: secret.RefreshToken, AccessToken: secret.AccessToken, ExpiryUnix: secret.Expiry.Unix(),
+	})
+}
+
+// OpenMCPOAuth opens a server's OAuth envelope. A server with no ciphertext
+// returns an empty secret. A ciphertext sealed for a different owner, id,
+// name, or map does not open.
+func (k *InstallationKey) OpenMCPOAuth(server domain.MCPServer) (MCPOAuthSecret, error) {
+	if k == nil || len(server.OAuthCiphertext) == 0 {
+		if len(server.OAuthCiphertext) == 0 && k != nil {
+			return MCPOAuthSecret{}, nil
+		}
+		return MCPOAuthSecret{}, domain.ErrKeyMismatch
+	}
+	if server.OAuthKEKID != k.ID || server.OAuthKEKVersion != k.Version || server.OwnerUserID == "" || server.ID == "" {
+		return MCPOAuthSecret{}, domain.ErrKeyMismatch
+	}
+	var payload mcpOAuthPayload
+	if err := k.openMCPMap(server, "oauth", server.OAuthNonce, server.OAuthCiphertext, &payload); err != nil {
+		return MCPOAuthSecret{}, err
+	}
+	if payload.RefreshToken == "" || payload.AccessToken == "" || payload.ExpiryUnix <= 0 {
+		return MCPOAuthSecret{}, domain.ErrCorrupt
+	}
+	return MCPOAuthSecret{
+		RefreshToken: payload.RefreshToken, AccessToken: payload.AccessToken,
+		Expiry: time.Unix(payload.ExpiryUnix, 0).UTC(),
+	}, nil
+}
+
+type mcpOAuthPayload struct {
+	RefreshToken string `json:"refreshToken"`
+	AccessToken  string `json:"accessToken"`
+	ExpiryUnix   int64  `json:"expiryUnix"`
 }
 
 func validateMCPSecrets(secrets MCPSecrets) error {
