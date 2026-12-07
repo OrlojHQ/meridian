@@ -2356,7 +2356,6 @@ func (s *Service) startStructuredRuntime(
 		}
 		return failed, err
 	}
-	s.extendRuntimeLifetime(ctx, capsule.ID, capsule.ProviderResourceID)
 	s.rememberSessionCapabilities(run.ID, runtimeRun.Models, runtimeRun.Effort)
 	s.recordSessionLease(run.ID, connection, role)
 	s.recordSessionNotes(ctx, thread, capsule, notes)
@@ -2464,7 +2463,6 @@ func (s *Service) deliverThreadFrame(
 		s.recheckStoppedRuntime(ctx, capsule.ID, err)
 		return err
 	}
-	s.extendRuntimeLifetime(ctx, capsule.ID, capsule.ProviderResourceID)
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {
 		now := s.clock.Now().UTC()
 		if err := tx.AcknowledgeThreadDelivery(ctx, messageID, now); err != nil {

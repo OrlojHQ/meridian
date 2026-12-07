@@ -173,7 +173,6 @@ func (s *Service) StartRun(
 		}
 		return s.transitionRun(ctx, result.ID, domain.RunFailed, &runCompletion{Failure: failure})
 	}
-	s.extendRuntimeLifetime(ctx, capsule.ID, capsule.ProviderResourceID)
 	return s.applyRuntimeState(ctx, result.ID, runtimeRun)
 }
 

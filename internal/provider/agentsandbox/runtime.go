@@ -362,7 +362,7 @@ func (p *Provider) StartRun(ctx context.Context, request ports.RuntimeRunRequest
 		return callErr
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, request.ResourceID)
+		p.extendLifetimeBestEffort(request.ResourceID)
 	}
 	return runtimeRun(result), err
 }
@@ -387,7 +387,7 @@ func (p *Provider) StartStructured(
 		return callErr
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, request.ResourceID)
+		p.extendLifetimeBestEffort(request.ResourceID)
 	}
 	return structuredRuntimeRun(result), err
 }
@@ -418,7 +418,7 @@ func (p *Provider) SendStructured(
 		return client.SendStructured(ctx, string(request.RunID), request.Frame)
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, request.ResourceID)
+		p.extendLifetimeBestEffort(request.ResourceID)
 	}
 	return err
 }
@@ -570,7 +570,7 @@ func (p *Provider) StartShell(ctx context.Context, resourceID string, columns, r
 		return client.StartShell(ctx, columns, rows, github)
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, resourceID)
+		p.extendLifetimeBestEffort(resourceID)
 	}
 	return err
 }
@@ -588,7 +588,7 @@ func (p *Provider) AttachShell(ctx context.Context, resourceID string) (ports.Ru
 	if err != nil {
 		return nil, err
 	}
-	p.extendLifetimeBestEffort(ctx, resourceID)
+	p.extendLifetimeBestEffort(resourceID)
 	return &attachment{connection: connection, session: session}, nil
 }
 
@@ -604,7 +604,7 @@ func (p *Provider) AttachRun(
 	if err != nil {
 		return nil, err
 	}
-	p.extendLifetimeBestEffort(ctx, resourceID)
+	p.extendLifetimeBestEffort(resourceID)
 	return &attachment{connection: connection, session: session}, nil
 }
 
@@ -729,7 +729,7 @@ func (p *Provider) CommitDelivery(
 		return callErr
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, request.ResourceID)
+		p.extendLifetimeBestEffort(request.ResourceID)
 	}
 	return ports.DeliveryCommitResult{Commit: result.Commit, Tree: result.Tree}, err
 }
@@ -746,7 +746,7 @@ func (p *Provider) PushDelivery(
 		return callErr
 	})
 	if err == nil {
-		p.extendLifetimeBestEffort(ctx, request.ResourceID)
+		p.extendLifetimeBestEffort(request.ResourceID)
 	}
 	return ports.DeliveryPushResult{
 		Commit: result.Commit, DestinationRef: result.DestinationRef,

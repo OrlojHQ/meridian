@@ -236,9 +236,10 @@ type Provider struct {
 	podClientMu sync.RWMutex
 	podClients  map[string]*cachedPodClient
 
-	lifetimeMu   sync.Mutex
-	lastExtended map[string]time.Time
-	knownExpiry  map[string]time.Time
+	lifetimeMu sync.Mutex
+	lifetimes  map[string]*sandboxLifetime
+	// lifetimeWG tracks background lifetime extensions; tests wait on it.
+	lifetimeWG sync.WaitGroup
 }
 
 func New(config Config) (*Provider, error) {
@@ -287,12 +288,11 @@ func NewWithClients(
 	return &Provider{
 		config: resolved, restConfig: restConfig, sandboxes: sandboxes, core: core,
 		discovery: discoveryClient, snapshots: snapshots, forwarder: forwarder,
-		podAddress:   defaultPodAddress,
-		now:          func() time.Time { return time.Now().UTC() },
-		throttle:     defaultLifetimeThrottle,
-		podClients:   make(map[string]*cachedPodClient),
-		lastExtended: make(map[string]time.Time),
-		knownExpiry:  make(map[string]time.Time),
+		podAddress: defaultPodAddress,
+		now:        func() time.Time { return time.Now().UTC() },
+		throttle:   defaultLifetimeThrottle,
+		podClients: make(map[string]*cachedPodClient),
+		lifetimes:  make(map[string]*sandboxLifetime),
 	}, nil
 }
 
@@ -498,7 +498,7 @@ func (p *Provider) Create(
 		return ports.ProviderResource{}, err
 	}
 	if sandbox.Spec.Lifecycle.ShutdownTime != nil {
-		p.recordLifetime(sandbox.Name, p.clockNow(), sandbox.Spec.Lifecycle.ShutdownTime.Time)
+		p.recordLifetime(sandbox.Name, p.clockNow(), sandbox.Spec.Lifecycle.ShutdownTime.Time, false)
 	}
 	transport, err := sandboxTransport(sandbox)
 	if err != nil {
@@ -689,7 +689,8 @@ func (p *Provider) setOperatingMode(
 			}
 			return false, mapKubernetesError("get Sandbox", err)
 		}
-		if _, err := p.verifySandboxIdentity(sandbox, ""); err != nil {
+		capsuleID, err := p.verifySandboxIdentity(sandbox, "")
+		if err != nil {
 			return false, err
 		}
 		if state, stateErr := sandboxState(sandbox); stateErr == nil && state == ports.ProviderDeleted {
@@ -697,24 +698,24 @@ func (p *Provider) setOperatingMode(
 			return false, domain.ErrRuntimeDeleted
 		}
 		now := p.clockNow()
-		target := now.Add(p.config.TTL)
-		needsTTL := extendTTL && (sandbox.Spec.Lifecycle.ShutdownTime == nil ||
-			sandbox.Spec.Lifecycle.ShutdownTime.Time.Before(target) ||
-			sandbox.Spec.Lifecycle.ShutdownPolicy == nil ||
-			*sandbox.Spec.Lifecycle.ShutdownPolicy != sandboxv1beta1.ShutdownPolicyDelete)
+		var lifetime lifetimeTarget
+		needsTTL := false
+		if extendTTL {
+			if lifetime, err = p.lifetimeTarget(ctx, sandbox, domain.CapsuleID(capsuleID), now); err != nil {
+				return false, err
+			}
+			needsTTL = lifetime.needsUpdate(sandbox)
+		}
 		if sandbox.Spec.OperatingMode == mode && !needsTTL {
 			if extendTTL && sandbox.Spec.Lifecycle.ShutdownTime != nil {
-				p.recordLifetime(id, now, sandbox.Spec.Lifecycle.ShutdownTime.Time)
+				p.recordLifetime(id, now, sandbox.Spec.Lifecycle.ShutdownTime.Time, lifetime.capped)
 			}
 			return true, nil
 		}
 		copy := sandbox.DeepCopy()
 		copy.Spec.OperatingMode = mode
 		if needsTTL {
-			shutdown := metav1.NewTime(target)
-			policy := sandboxv1beta1.ShutdownPolicyDelete
-			copy.Spec.Lifecycle.ShutdownTime = &shutdown
-			copy.Spec.Lifecycle.ShutdownPolicy = &policy
+			lifetime.apply(copy)
 		}
 		_, err = p.sandboxes.Update(ctx, copy, metav1.UpdateOptions{})
 		if retryableKubernetesError(err) {
@@ -724,7 +725,7 @@ func (p *Provider) setOperatingMode(
 			return false, mapKubernetesError("update Sandbox operating mode", err)
 		}
 		if needsTTL {
-			p.recordLifetime(id, now, target)
+			p.recordLifetime(id, now, copy.Spec.Lifecycle.ShutdownTime.Time, lifetime.capped)
 		}
 		return true, nil
 	})
@@ -736,154 +737,6 @@ func (p *Provider) setOperatingMode(
 		target = ports.ProviderPaused
 	}
 	return p.waitForState(opctx, id, target)
-}
-
-// IdleTTL reports the configured idle lifetime before the Agent Sandbox
-// controller deletes an inactive Sandbox and its workspace/home PVCs.
-func (p *Provider) IdleTTL() time.Duration {
-	return p.config.TTL
-}
-
-// RuntimeExpiresAt returns the last observed or written ShutdownTime for id.
-func (p *Provider) RuntimeExpiresAt(id string) (time.Time, bool) {
-	p.lifetimeMu.Lock()
-	defer p.lifetimeMu.Unlock()
-	expiry, ok := p.knownExpiry[id]
-	return expiry, ok
-}
-
-// ExtendLifetime pushes the Sandbox's Lifecycle.ShutdownTime forward to
-// now + TTL while keeping ShutdownPolicyDelete. Repeated calls for the same
-// Sandbox are throttled unless the Sandbox is nearing expiry.
-func (p *Provider) ExtendLifetime(ctx context.Context, id string) error {
-	if !p.validResourceID(id) {
-		return domain.ErrNotFound
-	}
-	now := p.clockNow()
-	p.lifetimeMu.Lock()
-	last, hasLast := p.lastExtended[id]
-	known, hasKnown := p.knownExpiry[id]
-	p.lifetimeMu.Unlock()
-	nearExpiry := hasKnown && !known.IsZero() && known.Sub(now) <= p.extendLead()
-	if hasLast && !nearExpiry && !now.Before(last) && now.Sub(last) < p.extendThrottle() {
-		return nil
-	}
-	opctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
-	defer cancel()
-	return wait.ExponentialBackoffWithContext(opctx, wait.Backoff{
-		Duration: 50 * time.Millisecond, Factor: 1.5, Steps: 8, Cap: time.Second,
-	}, func(ctx context.Context) (bool, error) {
-		sandbox, err := p.sandboxes.Get(ctx, id, metav1.GetOptions{})
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				p.invalidatePodClient(id)
-				p.forgetLifetime(id)
-				return false, domain.ErrRuntimeDeleted
-			}
-			if retryableKubernetesError(err) {
-				return false, nil
-			}
-			return false, mapKubernetesError("get Sandbox for lifetime extension", err)
-		}
-		if _, err := p.verifySandboxIdentity(sandbox, ""); err != nil {
-			return false, err
-		}
-		if state, stateErr := sandboxState(sandbox); stateErr == nil && state == ports.ProviderDeleted {
-			p.invalidatePodClient(id)
-			p.forgetLifetime(id)
-			return false, domain.ErrRuntimeDeleted
-		}
-		now := p.clockNow()
-		target := now.Add(p.config.TTL)
-		if sandbox.Spec.Lifecycle.ShutdownTime != nil &&
-			!sandbox.Spec.Lifecycle.ShutdownTime.Time.Before(target) &&
-			sandbox.Spec.Lifecycle.ShutdownPolicy != nil &&
-			*sandbox.Spec.Lifecycle.ShutdownPolicy == sandboxv1beta1.ShutdownPolicyDelete {
-			p.recordLifetime(id, now, sandbox.Spec.Lifecycle.ShutdownTime.Time)
-			return true, nil
-		}
-		updated := sandbox.DeepCopy()
-		shutdown := metav1.NewTime(target)
-		policy := sandboxv1beta1.ShutdownPolicyDelete
-		updated.Spec.Lifecycle.ShutdownTime = &shutdown
-		updated.Spec.Lifecycle.ShutdownPolicy = &policy
-		_, err = p.sandboxes.Update(ctx, updated, metav1.UpdateOptions{})
-		if retryableKubernetesError(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, mapKubernetesError("extend Sandbox lifetime", err)
-		}
-		p.recordLifetime(id, now, target)
-		return true, nil
-	})
-}
-
-func (p *Provider) extendLifetimeBestEffort(ctx context.Context, id string) {
-	if ctx.Err() != nil {
-		return
-	}
-	_ = p.ExtendLifetime(ctx, id)
-}
-
-func (p *Provider) clockNow() time.Time {
-	if p.now != nil {
-		return p.now().UTC()
-	}
-	return time.Now().UTC()
-}
-
-func (p *Provider) extendThrottle() time.Duration {
-	throttle := p.throttle
-	if throttle <= 0 {
-		throttle = defaultLifetimeThrottle
-	}
-	if quarter := p.config.TTL / 4; quarter > 0 && quarter < throttle {
-		throttle = quarter
-	}
-	return throttle
-}
-
-func (p *Provider) extendLead() time.Duration {
-	lead := 2 * p.extendThrottle()
-	if half := p.config.TTL / 2; half > 0 && lead > half {
-		lead = half
-	}
-	return lead
-}
-
-func (p *Provider) recordLifetime(id string, extendedAt, expiry time.Time) {
-	p.lifetimeMu.Lock()
-	if p.lastExtended == nil {
-		p.lastExtended = make(map[string]time.Time)
-	}
-	if p.knownExpiry == nil {
-		p.knownExpiry = make(map[string]time.Time)
-	}
-	p.lastExtended[id] = extendedAt.UTC()
-	if !expiry.IsZero() {
-		p.knownExpiry[id] = expiry.UTC()
-	}
-	p.lifetimeMu.Unlock()
-}
-
-func (p *Provider) recordKnownExpiry(id string, expiry time.Time) {
-	if expiry.IsZero() {
-		return
-	}
-	p.lifetimeMu.Lock()
-	if p.knownExpiry == nil {
-		p.knownExpiry = make(map[string]time.Time)
-	}
-	p.knownExpiry[id] = expiry.UTC()
-	p.lifetimeMu.Unlock()
-}
-
-func (p *Provider) forgetLifetime(id string) {
-	p.lifetimeMu.Lock()
-	delete(p.lastExtended, id)
-	delete(p.knownExpiry, id)
-	p.lifetimeMu.Unlock()
 }
 
 // sessionDir is the memory-backed directory capsuled keeps short-lived

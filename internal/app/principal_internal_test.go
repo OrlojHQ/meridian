@@ -68,6 +68,8 @@ var principalExempt = map[string]string{
 	"ConfigureArtifacts":             "startup wiring",
 	"ConfigureIsolation":             "startup wiring",
 	"ConfigureRuntimeLifetime":       "startup wiring",
+	"RuntimeLifetimeHeartbeat":       "startup wiring: a duration from the provider TTL",
+	"WaitRuntimeLifetimeExtensions":  "test-only helper in export_test.go",
 	"ConfigureChecks":                "startup wiring",
 	"SetCheckDebounce":               "startup wiring",
 	"StartChecks":                    "daemon loop",

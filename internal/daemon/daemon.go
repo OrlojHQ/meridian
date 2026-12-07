@@ -877,6 +877,32 @@ func run(ctx context.Context, config Config) error {
 			<-refreshDone
 		}()
 	}
+	if heartbeat := service.RuntimeLifetimeHeartbeat(); heartbeat > 0 {
+		// A provider with an idle lifetime deletes a runtime nobody extends.
+		// Started Runs keep theirs alive on this loop, independent of the
+		// live runtime refresh, and the first pass runs now so a restart
+		// does not leave a long Run unextended (ADR 0075).
+		lifetimeCtx, stopLifetime := context.WithCancel(systemCtx)
+		lifetimeDone := make(chan struct{})
+		go func() {
+			defer close(lifetimeDone)
+			_ = service.ExtendActiveRunLifetimes(lifetimeCtx)
+			ticker := time.NewTicker(heartbeat)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-lifetimeCtx.Done():
+					return
+				case <-ticker.C:
+					_ = service.ExtendActiveRunLifetimes(lifetimeCtx)
+				}
+			}
+		}()
+		defer func() {
+			stopLifetime()
+			<-lifetimeDone
+		}()
+	}
 	if config.AuditRetention > 0 {
 		auditCtx, stopAudit := context.WithCancel(systemCtx)
 		auditDone := make(chan struct{})

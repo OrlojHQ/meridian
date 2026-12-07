@@ -89,7 +89,8 @@ func TestIdleLifetimeCreatePauseResumeAndActivity(t *testing.T) {
 		t.Fatalf("Resume ShutdownPolicy = %v, want Delete", sb.Spec.Lifecycle.ShutdownPolicy)
 	}
 
-	// 4. Activity (StartStructured / SendStructured) moves ShutdownTime forward once past throttle.
+	// 4. Activity (StartStructured / SendStructured) moves ShutdownTime forward
+	// once past throttle, in the background.
 	current = current.Add(10 * time.Minute)
 	if _, err := provider.StartStructured(ctx, ports.RuntimeStructuredStartRequest{
 		RunID:      "structured-run",
@@ -102,6 +103,7 @@ func TestIdleLifetimeCreatePauseResumeAndActivity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("StartStructured: %v", err)
 	}
+	provider.lifetimeWG.Wait()
 	sb = getSandbox()
 	wantStartExpiry := current.Add(24 * time.Hour)
 	if !sb.Spec.Lifecycle.ShutdownTime.Time.Equal(wantStartExpiry) {
@@ -119,6 +121,7 @@ func TestIdleLifetimeCreatePauseResumeAndActivity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SendStructured: %v", err)
 	}
+	provider.lifetimeWG.Wait()
 	sb = getSandbox()
 	if !sb.Spec.Lifecycle.ShutdownTime.Time.Equal(current.Add(24 * time.Hour)) {
 		t.Fatalf("SendStructured ShutdownTime = %v, want %v", sb.Spec.Lifecycle.ShutdownTime.Time, current.Add(24*time.Hour))

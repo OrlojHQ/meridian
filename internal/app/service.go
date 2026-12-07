@@ -108,6 +108,9 @@ type Service struct {
 	queue                 ports.ReconcileQueue
 	runtime               ports.CapsuleRuntime
 	lifetime              ports.RuntimeLifetime
+	lifetimeMu            sync.Mutex
+	lifetimeInFlight      map[string]bool
+	lifetimeWG            sync.WaitGroup
 	preview               ports.PreviewRuntime
 	snapshotter           ports.WorkspaceSnapshotter
 	browser               ports.WorkspaceBrowser
@@ -243,57 +246,6 @@ func (s *Service) ConfigureSecrets(key *secrets.InstallationKey) {
 // ConfigureChecks attaches the Capsule supervisor that runs Project checks.
 func (s *Service) ConfigureChecks(runtime ports.CheckRuntime) {
 	s.checks = runtime
-}
-
-// ConfigureRuntimeLifetime attaches a provider whose runtimes expire after an
-// idle lifetime (such as Kubernetes Agent Sandbox), so activity and active
-// Runs extend the runtime deadline and Capsule reads expose expiresAt.
-func (s *Service) ConfigureRuntimeLifetime(lifetime ports.RuntimeLifetime) {
-	s.lifetime = lifetime
-}
-
-func (s *Service) providerIdleTTL() time.Duration {
-	if s.lifetime == nil {
-		return 0
-	}
-	return s.lifetime.IdleTTL()
-}
-
-func (s *Service) extendRuntimeLifetime(ctx context.Context, capsuleID domain.CapsuleID, resourceID string) {
-	if s.lifetime == nil || resourceID == "" {
-		return
-	}
-	err := s.lifetime.ExtendLifetime(ctx, resourceID)
-	if errors.Is(err, domain.ErrRuntimeDeleted) && s.queue != nil && capsuleID != "" {
-		_ = s.queue.Enqueue(ctx, capsuleID)
-	}
-}
-
-func (s *Service) attachCapsuleExpiry(capsule *domain.Capsule) {
-	if s.lifetime == nil || capsule == nil || capsule.ProviderResourceID == "" {
-		return
-	}
-	if capsule.State != domain.CapsuleReady && capsule.State != domain.CapsulePaused {
-		return
-	}
-	ttl := s.lifetime.IdleTTL()
-	if ttl <= 0 {
-		return
-	}
-	if expiresAt, ok := s.lifetime.RuntimeExpiresAt(capsule.ProviderResourceID); ok && !expiresAt.IsZero() {
-		capsule.ExpiresAt = expiresAt.UTC()
-		return
-	}
-	base := capsule.LastActivityAt
-	if base.IsZero() {
-		base = capsule.UpdatedAt
-	}
-	if base.IsZero() {
-		base = capsule.CreatedAt
-	}
-	if !base.IsZero() {
-		capsule.ExpiresAt = base.UTC().Add(ttl)
-	}
 }
 
 // SetCheckDebounce overrides how long an idle turn waits before checks run.

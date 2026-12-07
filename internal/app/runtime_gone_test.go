@@ -26,15 +26,22 @@ type idleTTLProvider struct {
 
 	mu          sync.Mutex
 	expiresAt   map[string]time.Time
+	extendedAt  map[string]time.Time
 	extendCalls int
+	// writes counts extensions that moved the expiry; throttled calls do not.
+	writes int
+	// extendHook, when set, runs before each extension and can block or fail
+	// it, as a slow or unavailable provider API would.
+	extendHook func(id string) error
 }
 
 func newIdleTTLProvider(clock *testClock, ttl time.Duration) *idleTTLProvider {
 	return &idleTTLProvider{
-		Provider:  fake.New(fake.Options{}),
-		clock:     clock,
-		idleTTL:   ttl,
-		expiresAt: make(map[string]time.Time),
+		Provider:   fake.New(fake.Options{}),
+		clock:      clock,
+		idleTTL:    ttl,
+		expiresAt:  make(map[string]time.Time),
+		extendedAt: make(map[string]time.Time),
 	}
 }
 
@@ -43,6 +50,7 @@ func (p *idleTTLProvider) Create(ctx context.Context, req ports.CreateCapsuleReq
 	if err == nil {
 		p.mu.Lock()
 		p.expiresAt[res.ID] = p.clock.Now().UTC().Add(p.idleTTL)
+		p.extendedAt[res.ID] = p.clock.Now().UTC()
 		p.mu.Unlock()
 	}
 	return res, err
@@ -53,6 +61,7 @@ func (p *idleTTLProvider) Resume(ctx context.Context, id string) (ports.Provider
 	if err == nil {
 		p.mu.Lock()
 		p.expiresAt[res.ID] = p.clock.Now().UTC().Add(p.idleTTL)
+		p.extendedAt[res.ID] = p.clock.Now().UTC()
 		p.mu.Unlock()
 	}
 	return res, err
@@ -67,14 +76,33 @@ func (p *idleTTLProvider) RuntimeExpiresAt(id string) (time.Time, bool) {
 	return t, ok
 }
 
+// ExtendLifetime throttles like the Agent Sandbox provider: an extension
+// within a quarter of the TTL of the last one is skipped unless the runtime
+// is within half the TTL of expiry.
 func (p *idleTTLProvider) ExtendLifetime(_ context.Context, id string) error {
+	p.mu.Lock()
+	p.extendCalls++
+	hook := p.extendHook
+	p.mu.Unlock()
+	if hook != nil {
+		if err := hook(id); err != nil {
+			return err
+		}
+	}
 	if p.Provider.State(id) == ports.ProviderDeleted {
 		return domain.ErrRuntimeDeleted
 	}
+	now := p.clock.Now().UTC()
 	p.mu.Lock()
-	p.extendCalls++
-	p.expiresAt[id] = p.clock.Now().UTC().Add(p.idleTTL)
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	last, extended := p.extendedAt[id]
+	near := p.expiresAt[id].Sub(now) <= p.idleTTL/2
+	if extended && !near && now.Sub(last) < p.idleTTL/4 {
+		return nil
+	}
+	p.extendedAt[id] = now
+	p.expiresAt[id] = now.Add(p.idleTTL)
+	p.writes++
 	return nil
 }
 
@@ -88,7 +116,19 @@ func (p *idleTTLProvider) expireResource(id string) {
 func (p *idleTTLProvider) extensions() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.writes
+}
+
+func (p *idleTTLProvider) calls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.extendCalls
+}
+
+func (p *idleTTLProvider) setExtendHook(hook func(id string) error) {
+	p.mu.Lock()
+	p.extendHook = hook
+	p.mu.Unlock()
 }
 
 func TestReconcilerDeletedResourceOnWakeGivesClearReasonAndStartFreshPath(t *testing.T) {
@@ -240,88 +280,5 @@ func TestReconcilerDeletedResourceOnWakeGivesClearReasonAndStartFreshPath(t *tes
 	if startFrames[0].Type != adapterproto.KindStart || startFrames[0].ResumeState != "" {
 		t.Fatalf("recreated runtime sent frame type=%q resumeState=%q, want fresh KindStart",
 			startFrames[0].Type, startFrames[0].ResumeState)
-	}
-}
-
-func TestActiveRunNearExpiryGetsExtendedByRuntimeRefresh(t *testing.T) {
-	ctx, cancel := context.WithCancel(operatorContext())
-	defer cancel()
-	store, err := sqlite.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-
-	clock := &testClock{now: time.Date(2026, 12, 6, 11, 20, 20, 0, time.UTC)}
-	ids := &testIDs{}
-	provider := newIdleTTLProvider(clock, 24*time.Hour)
-	reconciler := app.NewReconciler(store, provider, clock, ids)
-	key, err := transcripts.NewInstallationKey("active-run-extend", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer key.Zero()
-	structured := &structuredRuntime{}
-	service := app.NewService(store, clock, ids, reconciler)
-	service.ConfigureThreads(structured, key)
-	service.ConfigureRuntimeLifetime(provider)
-	reconciler.Start(ctx)
-	defer reconciler.Close()
-
-	project, err := service.CreateProject(ctx, "project", "proj-active")
-	if err != nil {
-		t.Fatal(err)
-	}
-	capsule, err := service.CreateCapsule(ctx, project.ID, "capsule", "cap-active")
-	if err != nil {
-		t.Fatal(err)
-	}
-	capsule = waitForCapsuleState(t, service, capsule.ID, domain.CapsuleReady)
-
-	if _, err := service.CreateThread(ctx, app.CreateThreadInput{
-		CapsuleID: capsule.ID, Harness: "mock", FirstMessage: "long running build",
-		Start: true, IdempotencyKey: "thread-active",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Simulate an active run approaching the 24h expiry (23h50m elapsed, only heartbeats).
-	setStructuredEvents(structured, structuredEvent(1, adapterproto.Frame{Type: adapterproto.KindHeartbeat}))
-	beforeRefresh, err := service.GetCapsule(ctx, capsule.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforeActivity := beforeRefresh.LastActivityAt
-	beforeExtensions := provider.extensions()
-	clock.mu.Lock()
-	clock.now = clock.now.Add(23*time.Hour + 50*time.Minute)
-	refreshBase := clock.now
-	clock.mu.Unlock()
-
-	if err := service.RefreshLiveRuntime(asSystem(ctx)); err != nil {
-		t.Fatalf("RefreshLiveRuntime: %v", err)
-	}
-	if provider.extensions() <= beforeExtensions {
-		t.Fatalf("expected active run to extend provider lifetime; extensions=%d before=%d",
-			provider.extensions(), beforeExtensions)
-	}
-	expiry, ok := provider.RuntimeExpiresAt(capsule.ProviderResourceID)
-	if !ok {
-		t.Fatal("missing provider expiry after extension")
-	}
-	minWantExpiry := refreshBase.UTC().Add(24 * time.Hour)
-	if expiry.Before(minWantExpiry) || expiry.After(minWantExpiry.Add(time.Second)) {
-		t.Fatalf("extended expiry = %v, want near %v", expiry, minWantExpiry)
-	}
-	// Heartbeat refresh must NOT have moved LastActivityAt (preserving idle-pause semantics).
-	updated, err := service.GetCapsule(ctx, capsule.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !updated.LastActivityAt.Equal(beforeActivity) {
-		t.Fatalf("heartbeat refresh moved LastActivityAt from %v to %v", beforeActivity, updated.LastActivityAt)
-	}
-	if !updated.ExpiresAt.Equal(expiry) {
-		t.Fatalf("Capsule.ExpiresAt = %v, want %v", updated.ExpiresAt, expiry)
 	}
 }

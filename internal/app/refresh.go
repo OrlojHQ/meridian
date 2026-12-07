@@ -130,15 +130,6 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeStopped)
 					}
 				}
-				if err == nil {
-					// Keep active-run runtimes from expiring under an idle
-					// provider TTL without touching LastActivityAt in SQLite
-					// (which remains gated on persisted agent output so idle
-					// pausing is unaffected).
-					if current, getErr := s.GetRunStored(ctx, item.run.ID); getErr == nil && !current.State.Terminal() {
-						s.extendRuntimeLifetime(ctx, item.capsule.ID, item.capsule.ProviderResourceID)
-					}
-				}
 				if err != nil && !errors.Is(err, domain.ErrConflict) &&
 					!errors.Is(err, domain.ErrNotFound) &&
 					!errors.Is(err, domain.ErrIllegalTransition) {
