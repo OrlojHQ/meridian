@@ -18,7 +18,7 @@ func TestSealMCPBindsOwnerAndMap(t *testing.T) {
 		Env:   map[string]string{"TOKEN": "super-secret-value"},
 		Files: map[string][]byte{"/secrets/token": []byte("file-secret")},
 	})
-	if err != nil || version != MCPEnvelopeVersion() || len(envCipher) == 0 || len(filesCipher) == 0 {
+	if err != nil || version != mcpEnvelopeVersion || len(envCipher) == 0 || len(filesCipher) == 0 {
 		t.Fatalf("seal = %v, version %d", err, version)
 	}
 	if bytes.Contains(envCipher, []byte("super-secret-value")) || bytes.Contains(filesCipher, []byte("file-secret")) {

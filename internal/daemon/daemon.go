@@ -475,6 +475,7 @@ func run(ctx context.Context, config Config) error {
 		mcpRuntime = source.MCPRuntime()
 	}
 	mcpBroker := mcpgateway.NewBroker(store, mcpRuntime, config.MaxWarmMCPs)
+	go mcpBroker.RunReaper(ctx, time.Second)
 	mcpGW := mcpgateway.NewGateway(mcpBroker)
 	if mcpRuntime != nil {
 		if err := mcpRuntime.CleanupOrphans(ctx); err != nil {

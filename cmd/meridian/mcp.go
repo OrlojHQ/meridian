@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func newMCPCommand(config *cliConfig) *cobra.Command {
 
 func newMCPAdd(config *cliConfig) *cobra.Command {
 	var image, idle string
-	var envKeys, filePaths []string
+	var envKeys, filePaths, fileLocals []string
 	command := &cobra.Command{
 		Use:   "add <name> --image <ref>",
 		Short: "Register an MCP server and probe its tools",
@@ -45,23 +46,14 @@ func newMCPAdd(config *cliConfig) *cobra.Command {
 				}
 				body.IdleTimeoutSeconds = client.NewOptInt(int(parsed / time.Second))
 			}
-			if len(envKeys) > 0 {
-				env, err := readSecretLines(config.stdin, envKeys)
-				if err != nil {
-					return err
-				}
+			env, files, err := readMCPSecrets(config.stdin, envKeys, filePaths, fileLocals)
+			if err != nil {
+				return err
+			}
+			if len(env) > 0 {
 				body.Env = client.NewOptMCPServerWriteEnv(env)
 			}
-			if len(filePaths) > 0 {
-				files := client.MCPServerWriteFiles{}
-				for _, path := range filePaths {
-					fmt.Fprintf(config.stdout, "contents for %s: ", path)
-					line, err := bufio.NewReader(config.stdin).ReadString('\n')
-					if err != nil && err != io.EOF {
-						return err
-					}
-					files[path] = strings.TrimRight(line, "\r\n")
-				}
+			if len(files) > 0 {
 				body.Files = client.NewOptMCPServerWriteFiles(files)
 			}
 			result, err := api.CreateMCPServer(cmd.Context(), body)
@@ -78,8 +70,9 @@ func newMCPAdd(config *cliConfig) *cobra.Command {
 	}
 	command.Flags().StringVar(&image, "image", "", "image reference or digest")
 	command.Flags().StringVar(&idle, "idle-timeout", "5m", "idle time before the container stops; 0s ties it to the Capsule")
-	command.Flags().StringArrayVar(&envKeys, "env-stdin", nil, "read an env secret from stdin")
-	command.Flags().StringArrayVar(&filePaths, "file-stdin", nil, "read a mount-path secret from stdin")
+	command.Flags().StringArrayVar(&envKeys, "env-stdin", nil, "read one env secret line from stdin")
+	command.Flags().StringArrayVar(&filePaths, "file-stdin", nil, "read one mount-path secret from the rest of stdin")
+	command.Flags().StringArrayVar(&fileLocals, "file", nil, "mount a local file at /container/path=./local")
 	_ = command.MarkFlagRequired("image")
 	return command
 }
@@ -317,18 +310,43 @@ func mcpByName(cmd *cobra.Command, config *cliConfig, name string) (*client.MCPS
 	return nil, fmt.Errorf("MCP server %q not found", name)
 }
 
-func readSecretLines(stdin io.Reader, keys []string) (map[string]string, error) {
-	reader := bufio.NewReader(stdin)
-	out := map[string]string{}
-	for _, key := range keys {
+func readMCPSecrets(stdin io.Reader, envKeys, fileStdin, fileLocals []string) (map[string]string, map[string]string, error) {
+	if len(fileStdin) > 1 {
+		return nil, nil, fmt.Errorf("only one --file-stdin is supported; use --file /container/path=./local for more")
+	}
+	var reader *bufio.Reader
+	if len(envKeys) > 0 || len(fileStdin) > 0 {
+		reader = bufio.NewReader(stdin)
+	}
+	env := map[string]string{}
+	for _, key := range envKeys {
 		line, err := reader.ReadString('\n')
 		if err != nil && err != io.EOF {
-			return nil, err
+			return nil, nil, err
 		}
-		out[key] = strings.TrimRight(line, "\r\n")
-		if out[key] == "" {
-			return nil, fmt.Errorf("env secret %s was empty", key)
+		env[key] = strings.TrimRight(line, "\r\n")
+		if env[key] == "" {
+			return nil, nil, fmt.Errorf("env secret %s was empty", key)
 		}
 	}
-	return out, nil
+	files := map[string]string{}
+	for _, pair := range fileLocals {
+		mountPath, local, ok := strings.Cut(pair, "=")
+		if !ok || mountPath == "" || local == "" {
+			return nil, nil, fmt.Errorf("--file must be /container/path=./local")
+		}
+		raw, err := os.ReadFile(local)
+		if err != nil {
+			return nil, nil, err
+		}
+		files[mountPath] = string(raw)
+	}
+	if len(fileStdin) == 1 {
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, nil, err
+		}
+		files[fileStdin[0]] = string(raw)
+	}
+	return env, files, nil
 }

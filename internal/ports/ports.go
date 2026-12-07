@@ -423,7 +423,9 @@ type MCPProcess interface {
 // MCPRuntime runs ephemeral Station MCP containers. Docker implements it.
 // A Kubernetes implementation is a later phase of the same interface.
 type MCPRuntime interface {
-	ResolveImage(ctx context.Context, ref string) (string, error)
+	// ResolveImage pins ref to name@sha256:…. forcePull pulls a tagged
+	// reference before inspecting it. A digest reference is never pulled.
+	ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error)
 	Start(ctx context.Context, launch MCPLaunch) (MCPProcess, error)
 	Stop(ctx context.Context, instanceID string) error
 	CleanupOrphans(ctx context.Context) error

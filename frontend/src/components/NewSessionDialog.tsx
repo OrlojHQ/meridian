@@ -323,14 +323,10 @@ export function NewSessionDialog({
   const chosenProject = projectItems.find((project) => project.id === projectId);
   const [disabledMcp, setDisabledMcp] = useState<string[]>([]);
   const projectMcp = useQuery({
-    queryKey: ["project-mcp-servers", chosenProject?.id],
-    queryFn: () => api.projectMcpServers(chosenProject!.id),
+    ...queries.projectMcpServers(chosenProject?.id ?? ""),
     enabled: Boolean(chosenProject),
   });
-  const stationMcp = useQuery({
-    queryKey: ["mcp-servers"],
-    queryFn: () => api.mcpServers(),
-  });
+  const stationMcp = useQuery(queries.mcpServers());
   const pinned = useMemo(
     () => (chosenProject ? pinnedLeads(items, chosenProject.id) : []),
     [chosenProject, items],

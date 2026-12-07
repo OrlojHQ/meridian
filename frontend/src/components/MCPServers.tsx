@@ -4,13 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { streamMcpServerEvents } from "../api/generated/sdk.gen";
 import type { McpServer, McpServerWrite } from "../api/generated/types.gen";
+import { queries } from "../api/queries";
 import { streamFetch } from "../api/streamFetch";
 
+type SecretRow = { key: string; value: string };
+
+const emptyRow = (): SecretRow => ({ key: "", value: "" });
+
 export function useMcpServers() {
-  return useQuery({
-    queryKey: ["mcp-servers"],
-    queryFn: ({ signal }) => api.mcpServers(signal),
-  });
+  return useQuery(queries.mcpServers());
 }
 
 export function useMcpStatusStream() {
@@ -68,23 +70,29 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
   const [name, setName] = useState("");
   const [image, setImage] = useState("");
   const [idle, setIdle] = useState("300");
-  const [envKey, setEnvKey] = useState("");
-  const [envValue, setEnvValue] = useState("");
-  const [filePath, setFilePath] = useState("");
-  const [fileValue, setFileValue] = useState("");
+  const [envRows, setEnvRows] = useState<SecretRow[]>([emptyRow()]);
+  const [fileRows, setFileRows] = useState<SecretRow[]>([emptyRow()]);
+  const [revokeEnv, setRevokeEnv] = useState(false);
+  const [revokeFiles, setRevokeFiles] = useState(false);
+  const [formError, setFormError] = useState("");
   const [openTools, setOpenTools] = useState<string | null>(null);
+  const resetForm = () => {
+    setEditing(null);
+    setName("");
+    setImage("");
+    setIdle("300");
+    setEnvRows([emptyRow()]);
+    setFileRows([emptyRow()]);
+    setRevokeEnv(false);
+    setRevokeFiles(false);
+    setFormError("");
+  };
   const items = servers.data?.items ?? [];
   const save = useMutation({
     mutationFn: (body: { id?: string; write: McpServerWrite }) =>
       body.id ? api.updateMcpServer(body.id, body.write) : api.createMcpServer(body.write),
     onSuccess: () => {
-      setEditing(null);
-      setName("");
-      setImage("");
-      setEnvKey("");
-      setEnvValue("");
-      setFilePath("");
-      setFileValue("");
+      resetForm();
       return cache.invalidateQueries({ queryKey: ["mcp-servers"] });
     },
   });
@@ -111,15 +119,31 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
     onSuccess: () => cache.invalidateQueries({ queryKey: ["mcp-servers"] }),
   });
 
+  const filled = (rows: SecretRow[]) => {
+    const out: Record<string, string> = {};
+    for (const row of rows) {
+      if (row.key && row.value) out[row.key] = row.value;
+    }
+    return out;
+  };
   const submit = () => {
-    const env = envKey && envValue ? { [envKey]: envValue } : undefined;
-    const files = filePath && fileValue ? { [filePath]: fileValue } : undefined;
+    const env = filled(envRows);
+    const files = filled(fileRows);
+    const savedEnv = editing?.envKeys.length ?? 0;
+    const savedFiles = editing?.filePaths.length ?? 0;
+    if ((savedEnv > 0 && !revokeEnv && Object.keys(env).length > 0) || (savedFiles > 0 && !revokeFiles && Object.keys(files).length > 0)) {
+      setFormError("Revoke the saved secrets before replacing them.");
+      return;
+    }
+    setFormError("");
+    const replaceEnv = revokeEnv || (!editing && Object.keys(env).length > 0) || (savedEnv === 0 && Object.keys(env).length > 0);
+    const replaceFiles = revokeFiles || (!editing && Object.keys(files).length > 0) || (savedFiles === 0 && Object.keys(files).length > 0);
     const write: McpServerWrite = {
       name: editing ? undefined : name,
       image,
       idleTimeoutSeconds: Number(idle),
-      ...(env ? { env, replaceEnv: true } : {}),
-      ...(files ? { files, replaceFiles: true } : {}),
+      ...(replaceEnv ? { env, replaceEnv: true } : {}),
+      ...(replaceFiles ? { files, replaceFiles: true } : {}),
       ...(editing ? { expectedResourceVersion: editing.resourceVersion } : {}),
     };
     save.mutate({ id: editing?.id, write });
@@ -185,11 +209,43 @@ export function MCPServers({ embedded = false }: { embedded?: boolean }) {
         <label>Image<input value={image} onChange={(event) => setImage(event.target.value)} required placeholder="ghcr.io/example/mcp:1.2.0" /></label>
         {save.isPending && <p role="status">Resolving image…</p>}
         <label>Idle timeout seconds<input value={idle} onChange={(event) => setIdle(event.target.value)} inputMode="numeric" /></label>
-        <label>Env secret name<input value={envKey} onChange={(event) => setEnvKey(event.target.value)} autoComplete="off" /></label>
-        <label>Env secret value<input type="password" value={envValue} onChange={(event) => setEnvValue(event.target.value)} autoComplete="off" /></label>
-        <label>Mount path<input value={filePath} onChange={(event) => setFilePath(event.target.value)} placeholder="/secrets/token" /></label>
-        <label>File secret<input type="password" value={fileValue} onChange={(event) => setFileValue(event.target.value)} autoComplete="off" /></label>
+        <fieldset>
+          <legend>Env secrets</legend>
+          {editing && editing.envKeys.length > 0 && (
+            <p>
+              Saved: {editing.envKeys.join(", ")}
+              <button type="button" onClick={() => setRevokeEnv(true)}>Revoke saved env secrets</button>
+              {revokeEnv && <span> Will replace saved env secrets on save.</span>}
+            </p>
+          )}
+          {envRows.map((row, index) => (
+            <div key={index}>
+              <label>Env secret name<input aria-label={`env name ${index + 1}`} value={row.key} autoComplete="off" onChange={(event) => setEnvRows(envRows.map((item, i) => i === index ? { ...item, key: event.target.value } : item))} /></label>
+              <label>Env secret value<input aria-label={`env value ${index + 1}`} type="password" value={row.value} autoComplete="off" onChange={(event) => setEnvRows(envRows.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} /></label>
+            </div>
+          ))}
+          <button type="button" onClick={() => setEnvRows([...envRows, emptyRow()])}>Add env secret</button>
+        </fieldset>
+        <fieldset>
+          <legend>File secrets</legend>
+          {editing && editing.filePaths.length > 0 && (
+            <p>
+              Saved: {editing.filePaths.join(", ")}
+              <button type="button" onClick={() => setRevokeFiles(true)}>Revoke saved file secrets</button>
+              {revokeFiles && <span> Will replace saved file secrets on save.</span>}
+            </p>
+          )}
+          {fileRows.map((row, index) => (
+            <div key={index}>
+              <label>Mount path<input aria-label={`file path ${index + 1}`} value={row.key} placeholder="/secrets/token" onChange={(event) => setFileRows(fileRows.map((item, i) => i === index ? { ...item, key: event.target.value } : item))} /></label>
+              <label>File secret<input aria-label={`file value ${index + 1}`} type="password" value={row.value} autoComplete="off" onChange={(event) => setFileRows(fileRows.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} /></label>
+            </div>
+          ))}
+          <button type="button" onClick={() => setFileRows([...fileRows, emptyRow()])}>Add file secret</button>
+        </fieldset>
         <button type="submit">{editing ? "Save" : "Add"}</button>
+        {editing && <button type="button" onClick={resetForm}>Cancel</button>}
+        {formError && <p role="alert">{formError}</p>}
         {save.isError && <p role="alert">{(save.error as Error).message}</p>}
       </form>
     </section>

@@ -40,4 +40,40 @@ func TestStdioDiscoversLocallyAndForwardsCalls(t *testing.T) {
 	if len(seen) != 1 || strings.Contains(seen[0], "server/discover") {
 		t.Fatalf("upstream saw %v", seen)
 	}
+	if !strings.Contains(text, "Starting mail MCP server") {
+		t.Fatalf("progress was not forwarded: %s", text)
+	}
+}
+
+func TestStdioDoesNotTreatJSONAsSSEAndRejectsGatewayErrors(t *testing.T) {
+	jsonUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"text":"event: not a frame"}}`)
+	}))
+	defer jsonUpstream.Close()
+	var out strings.Builder
+	err := Stdio(context.Background(), Config{
+		Server: "mail", GatewayURL: jsonUpstream.URL, Lease: "lease-token", HTTP: jsonUpstream.Client(),
+	}, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`+"\n"), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "event: not a frame") {
+		t.Fatalf("stdout = %s", out.String())
+	}
+
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "nope", http.StatusUnauthorized)
+	}))
+	defer denied.Close()
+	out.Reset()
+	err = Stdio(context.Background(), Config{
+		Server: "mail", GatewayURL: denied.URL, Lease: "lease-token", HTTP: denied.Client(),
+	}, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call"}`+"\n"), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "nope") || !strings.Contains(out.String(), "MCP gateway request failed") {
+		t.Fatalf("stdout = %s", out.String())
+	}
 }

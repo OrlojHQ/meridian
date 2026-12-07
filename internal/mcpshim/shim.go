@@ -42,7 +42,7 @@ func Stdio(ctx context.Context, config Config, in io.Reader, out io.Writer) erro
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		response, err := forward(ctx, config, lease, line)
+		response, err := forward(ctx, config, lease, line, out)
 		if err != nil {
 			return err
 		}
@@ -102,7 +102,7 @@ func call(ctx context.Context, config Config, method string, params any) (json.R
 	if err != nil {
 		return nil, err
 	}
-	response, err := forward(ctx, config, lease, body)
+	response, err := forward(ctx, config, lease, body, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func call(ctx context.Context, config Config, method string, params any) (json.R
 	return message.Result, nil
 }
 
-func forward(ctx context.Context, config Config, lease string, line []byte) ([]byte, error) {
+func forward(ctx context.Context, config Config, lease string, line []byte, progress io.Writer) ([]byte, error) {
 	var request struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -137,17 +137,17 @@ func forward(ctx context.Context, config Config, lease string, line []byte) ([]b
 	}
 	if len(request.ID) == 0 || string(request.ID) == "null" {
 		// Notifications have no response. Still forward them so initialized lands.
-		_, _ = post(ctx, config, lease, line)
+		_, _ = post(ctx, config, lease, line, nil)
 		return nil, nil
 	}
-	raw, err := post(ctx, config, lease, line)
+	raw, err := post(ctx, config, lease, line, progress)
 	if err != nil {
 		return errorLine(request.ID, -32000, "MCP gateway request failed"), nil
 	}
 	return raw, nil
 }
 
-func post(ctx context.Context, config Config, lease string, body []byte) ([]byte, error) {
+func post(ctx context.Context, config Config, lease string, body []byte, progress io.Writer) ([]byte, error) {
 	url := strings.TrimRight(config.GatewayURL, "/") + "/" + config.Server
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -165,6 +165,15 @@ func post(ctx context.Context, config Config, lease string, body []byte) ([]byte
 		return nil, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 400 {
+		return nil, fmt.Errorf("MCP gateway status %d", response.StatusCode)
+	}
+	if response.StatusCode == http.StatusAccepted {
+		return nil, nil
+	}
+	if strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
+		return readSSE(response.Body, progress)
+	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, maxMessage+1))
 	if err != nil {
 		return nil, err
@@ -172,25 +181,37 @@ func post(ctx context.Context, config Config, lease string, body []byte) ([]byte
 	if len(raw) > maxMessage {
 		return nil, fmt.Errorf("MCP response exceeds limit")
 	}
-	if response.Header.Get("Content-Type") == "text/event-stream" || bytes.Contains(raw, []byte("event:")) {
-		return lastSSEData(raw), nil
-	}
-	if response.StatusCode == http.StatusAccepted {
-		return nil, nil
-	}
 	return raw, nil
 }
 
-func lastSSEData(raw []byte) []byte {
+func readSSE(body io.Reader, progress io.Writer) ([]byte, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64<<10), maxMessage)
 	var last []byte
-	for _, block := range bytes.Split(raw, []byte("\n\n")) {
-		for _, line := range bytes.Split(block, []byte("\n")) {
-			if bytes.HasPrefix(line, []byte("data:")) {
-				last = bytes.TrimSpace(line[len("data:"):])
-			}
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
 		}
+		data := bytes.TrimSpace(line[len("data:"):])
+		var message struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(data, &message) == nil && message.Method != "" && (len(message.ID) == 0 || string(message.ID) == "null") {
+			if progress != nil {
+				if _, err := progress.Write(append(append([]byte(nil), data...), '\n')); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		last = append([]byte(nil), data...)
 	}
-	return last
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return last, nil
 }
 
 func errorLine(id json.RawMessage, code int, message string) []byte {

@@ -26,6 +26,19 @@ export function mcpColdStartLine(message: string) {
   return match ? `Starting ${match[1]} MCP server…` : "";
 }
 
+export function mcpToolMatchesServer(toolName: string, server: string) {
+  if (!server) return false;
+  const name = toolName.toLowerCase();
+  const id = server.toLowerCase();
+  return (
+    name === id ||
+    name.startsWith(`mcp__${id}__`) ||
+    name.startsWith(`mcp_${id}_`) ||
+    name.startsWith(`${id}__`) ||
+    name.startsWith(`${id}/`)
+  );
+}
+
 const MAX_MINI_DIFF_LINES = 60;
 const MAX_FORMATTED_INPUT_CHARS = 8_192;
 

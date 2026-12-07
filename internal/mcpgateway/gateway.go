@@ -131,6 +131,9 @@ func (g *Gateway) sweepLocked() {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodDelete {
+		if _, ok := g.authenticate(w, r); !ok {
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -165,9 +168,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	var notes []string
+	stream := &liveSSE{w: w}
 	result, callErr := g.broker.Handle(r.Context(), lease, name, request, func(message string) {
-		notes = append(notes, message)
+		if wantsStream(r) {
+			stream.progress(message)
+		}
 	})
 	var rpcErr *rpcError
 	if callErr != nil {
@@ -175,15 +180,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(callErr, &as) {
 			rpcErr = as
 		} else if errors.Is(callErr, domain.ErrNotFound) {
-			http.NotFound(w, r)
+			if !stream.active() {
+				http.NotFound(w, r)
+			}
 			return
 		} else {
 			rpcErr = &rpcError{Code: -32603, Message: "Internal error"}
 		}
 		result = nil
 	}
-	if wantsStream(r) && len(notes) > 0 {
-		writeSSE(w, request.ID, notes, result, rpcErr)
+	if stream.active() {
+		stream.finish(request.ID, result, rpcErr)
 		return
 	}
 	writeRPC(w, request.ID, result, rpcErr)
@@ -230,34 +237,66 @@ func writeRPC(w http.ResponseWriter, id json.RawMessage, result any, rpcErr *rpc
 	_, _ = w.Write(encoded)
 }
 
-func writeSSE(w http.ResponseWriter, id json.RawMessage, notes []string, result any, rpcErr *rpcError) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeRPC(w, id, result, rpcErr)
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	for _, note := range notes {
-		payload, _ := json.Marshal(map[string]any{
-			"jsonrpc": "2.0", "method": "notifications/progress",
-			"params": map[string]any{"message": note},
-		})
-		_, _ = w.Write([]byte("event: message\ndata: "))
-		_, _ = w.Write(payload)
-		_, _ = w.Write([]byte("\n\n"))
-		flusher.Flush()
-	}
+// liveSSE writes progress frames as the broker emits them, then the final
+// JSON-RPC result. Headers stay unset until the first progress note so a
+// catalog call that never wakes a container stays a plain JSON response.
+type liveSSE struct {
+	mu      sync.Mutex
+	w       http.ResponseWriter
+	flusher http.Flusher
+	started bool
+}
+
+func (s *liveSSE) active() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started
+}
+
+func (s *liveSSE) progress(message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.begin()
+	s.writeData(map[string]any{
+		"jsonrpc": "2.0", "method": "notifications/progress",
+		"params": map[string]any{"message": message},
+	})
+}
+
+func (s *liveSSE) finish(id json.RawMessage, result any, rpcErr *rpcError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.begin()
 	body := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id)}
 	if rpcErr != nil {
 		body["error"] = rpcErr
 	} else {
 		body["result"] = result
 	}
-	encoded, _ := json.Marshal(body)
-	_, _ = w.Write([]byte("event: message\ndata: "))
-	_, _ = w.Write(encoded)
-	_, _ = w.Write([]byte("\n\n"))
-	flusher.Flush()
+	s.writeData(body)
+}
+
+func (s *liveSSE) begin() {
+	if s.started {
+		return
+	}
+	s.flusher, _ = s.w.(http.Flusher)
+	s.w.Header().Set("Content-Type", "text/event-stream")
+	s.w.Header().Set("Cache-Control", "no-store")
+	s.w.Header().Set("X-Accel-Buffering", "no")
+	s.w.WriteHeader(http.StatusOK)
+	s.started = true
+}
+
+func (s *liveSSE) writeData(body any) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	_, _ = s.w.Write([]byte("event: message\ndata: "))
+	_, _ = s.w.Write(encoded)
+	_, _ = s.w.Write([]byte("\n\n"))
+	if s.flusher != nil {
+		s.flusher.Flush()
+	}
 }

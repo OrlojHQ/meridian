@@ -15,6 +15,16 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   only for a tool call. Secrets stay on the Station. `meridian-coord` still
   skips harness prompts; these servers do not (ADR 0075).
 
+### Fixed
+
+- Station MCP status events are limited to the caller's servers. Changing an
+  image, command, or secret stops the warm container. Idle containers are
+  reaped. Pi threads are not given a flag they do not accept. Refreshing
+  tools probes again, and refreshing a tag pulls before it reuses a cached
+  digest. Secret files are readable by the container user. A crashed
+  container is evicted, and one cancelled caller does not fail a coalesced
+  cold start.
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

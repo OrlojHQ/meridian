@@ -9,7 +9,7 @@ import type { McpServer } from "../api/generated/types.gen";
 import { MCPServers } from "../components/MCPServers";
 import { ProjectMCPServers } from "../components/ProjectMCPServers";
 import { filterSettings, settingsRegistry } from "../settings/registry";
-import { mcpColdStartLine } from "../components/toolPresentation";
+import { mcpColdStartLine, mcpToolMatchesServer } from "../components/toolPresentation";
 
 const server: McpServer = {
   id: "mcp_mail",
@@ -71,5 +71,29 @@ describe("MCP servers", () => {
     expect(filterSettings("ephemeral").map((item) => item.id)).toContain("mcp-servers");
     expect(settingsRegistry.some((item) => item.section === "mcp")).toBe(true);
     expect(mcpColdStartLine('{"message":"Starting mail MCP server…"}')).toBe("Starting mail MCP server…");
+    expect(mcpColdStartLine("Starting mail MCP server…")).toBe("Starting mail MCP server…");
+    expect(mcpToolMatchesServer("mcp__mail__list", "mail")).toBe(true);
+    expect(mcpToolMatchesServer("Bash", "mail")).toBe(false);
+  });
+
+  it("replaces every typed env secret and can cancel an edit", async () => {
+    vi.spyOn(api, "mcpServers").mockResolvedValue({ items: [server] });
+    const update = vi.spyOn(api, "updateMcpServer").mockResolvedValue(server);
+    renderWith(<MCPServers />);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await userEvent.click(screen.getByRole("button", { name: "Revoke saved env secrets" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add env secret" }));
+    await userEvent.type(screen.getByLabelText("env name 1"), "TOKEN");
+    await userEvent.type(screen.getByLabelText("env value 1"), "one");
+    await userEvent.type(screen.getByLabelText("env name 2"), "OTHER");
+    await userEvent.type(screen.getByLabelText("env value 2"), "two");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith("mcp_mail", expect.objectContaining({
+      replaceEnv: true,
+      env: { TOKEN: "one", OTHER: "two" },
+    }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 });

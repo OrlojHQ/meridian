@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ type MCPServerInput struct {
 	ReplaceEnv      bool
 	ReplaceFiles    bool
 	RefreshDigest   bool
+	Probe           bool
 	ExpectedVersion domain.ResourceVersion
 }
 
@@ -177,14 +179,11 @@ func (s *Service) prepareMCPServer(ctx context.Context, server domain.MCPServer,
 	if !domain.ValidMCPServerName(server.Name) || !domain.ValidMCPImageReference(server.Image) {
 		return domain.MCPServer{}, fmt.Errorf("%w: MCP server name or image is invalid", domain.ErrInvalid)
 	}
-	if server.IdleTimeout == 0 {
-		// Callers pass a negative duration to ask for the default. Zero is
-		// the Capsule lifetime. Create uses defaultMCPIdle unless set.
-	}
+	// A negative duration asks for the default. Zero is the Capsule lifetime.
 	if server.IdleTimeout < 0 {
 		server.IdleTimeout = defaultMCPIdle
 	}
-	resolved, err := s.mcpRuntime.ResolveImage(ctx, server.Image)
+	resolved, err := s.mcpRuntime.ResolveImage(ctx, server.Image, false)
 	if err != nil {
 		return domain.MCPServer{}, err
 	}
@@ -317,6 +316,8 @@ func (s *Service) mcpView(ctx context.Context, server domain.MCPServer) (MCPServ
 }
 
 // UpdateMCPServer replaces image, command, secrets, or tool policies.
+// Image resolution and catalog probes run before the write transaction so
+// a registry pull does not hold SQLite's writer lock.
 func (s *Service) UpdateMCPServer(ctx context.Context, id domain.MCPServerID, input MCPServerInput) (MCPServerView, error) {
 	if err := requirePrincipal(ctx); err != nil {
 		return MCPServerView{}, err
@@ -329,81 +330,107 @@ func (s *Service) UpdateMCPServer(ctx context.Context, id domain.MCPServerID, in
 		return MCPServerView{}, domain.ErrUnsupported
 	}
 	defer secrets.ZeroMCPSecrets(secrets.MCPSecrets{Files: input.Files})
-	var updated domain.MCPServer
+	var current domain.MCPServer
+	err = s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		current, err = reader.GetMCPServer(ctx, id)
+		return err
+	})
+	if err != nil {
+		return MCPServerView{}, err
+	}
+	if current.OwnerUserID != owner {
+		return MCPServerView{}, domain.ErrNotFound
+	}
+	if current.ResourceVersion != input.ExpectedVersion {
+		return MCPServerView{}, domain.ErrConflict
+	}
+	imageChanged := input.Image != "" && input.Image != current.Image
+	commandChanged := input.Command != nil && !slices.Equal(input.Command, current.Command)
+	argsChanged := input.Args != nil && !slices.Equal(input.Args, current.Args)
+	idleChanged := input.IdleTimeout >= 0 && input.IdleTimeout != current.IdleTimeout
+	stopWarm := imageChanged || commandChanged || argsChanged || idleChanged || input.ReplaceEnv || input.ReplaceFiles || input.RefreshDigest
+	if input.Image != "" {
+		current.Image = input.Image
+	}
+	if input.Command != nil {
+		current.Command = input.Command
+	}
+	if input.Args != nil {
+		current.Args = input.Args
+	}
+	if input.IdleTimeout >= 0 {
+		current.IdleTimeout = input.IdleTimeout
+	}
+	if input.ToolPolicies != nil {
+		current.ToolPolicies = input.ToolPolicies
+	}
+	opened, err := s.secretKey.OpenMCP(current)
+	if err != nil {
+		return MCPServerView{}, err
+	}
+	defer secrets.ZeroMCPSecrets(opened)
+	if input.ReplaceEnv {
+		opened.Env = input.Env
+	}
+	if input.ReplaceFiles {
+		opened.Files = input.Files
+	}
+	if imageChanged || input.RefreshDigest {
+		if s.mcpRuntime == nil {
+			return MCPServerView{}, domain.ErrUnsupported
+		}
+		force := input.RefreshDigest && !domain.ValidPinnedImage(current.Image)
+		resolved, err := s.mcpRuntime.ResolveImage(ctx, current.Image, force)
+		if err != nil {
+			return MCPServerView{}, err
+		}
+		current.ResolvedImage = resolved
+	}
+	current, err = s.sealMCP(current, opened)
+	if err != nil {
+		return MCPServerView{}, err
+	}
+	if input.Probe || imageChanged || input.RefreshDigest {
+		if s.mcpGateway == nil {
+			return MCPServerView{}, domain.ErrUnsupported
+		}
+		catalog, err := s.mcpGateway.Broker().Probe(ctx, current)
+		if err != nil {
+			return MCPServerView{}, fmt.Errorf("%w: probe MCP server: %v", domain.ErrInvalid, err)
+		}
+		current.Catalog = catalog
+		current.CatalogProbedAt = s.clock.Now().UTC()
+	}
+	previous := current.ResourceVersion
+	current.ResourceVersion++
+	current.UpdatedAt = s.clock.Now().UTC()
+	if err := current.Validate(); err != nil {
+		return MCPServerView{}, err
+	}
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
-		server, err := tx.GetMCPServer(ctx, id)
+		row, err := tx.GetMCPServer(ctx, id)
 		if err != nil {
 			return err
 		}
-		if server.OwnerUserID != owner {
+		if row.OwnerUserID != owner {
 			return domain.ErrNotFound
 		}
-		if server.ResourceVersion != input.ExpectedVersion {
+		if row.ResourceVersion != previous {
 			return domain.ErrConflict
 		}
-		imageChanged := input.Image != "" && input.Image != server.Image
-		if input.Image != "" {
-			server.Image = input.Image
-		}
-		if input.Command != nil {
-			server.Command = input.Command
-		}
-		if input.Args != nil {
-			server.Args = input.Args
-		}
-		if input.IdleTimeout >= 0 {
-			server.IdleTimeout = input.IdleTimeout
-		}
-		if input.ToolPolicies != nil {
-			server.ToolPolicies = input.ToolPolicies
-		}
-		opened, err := s.secretKey.OpenMCP(server)
-		if err != nil {
+		if err := tx.UpdateMCPServer(ctx, current, previous); err != nil {
 			return err
 		}
-		defer secrets.ZeroMCPSecrets(opened)
-		if input.ReplaceEnv {
-			opened.Env = input.Env
-		}
-		if input.ReplaceFiles {
-			opened.Files = input.Files
-		}
-		reprobe := input.RefreshDigest || imageChanged
-		if s.mcpRuntime != nil && (reprobe || input.Image != "") {
-			resolved, err := s.mcpRuntime.ResolveImage(ctx, server.Image)
-			if err != nil {
-				return err
-			}
-			server.ResolvedImage = resolved
-		}
-		server, err = s.sealMCP(server, opened)
-		if err != nil {
-			return err
-		}
-		if reprobe && s.mcpGateway != nil {
-			catalog, err := s.mcpGateway.Broker().Probe(ctx, server)
-			if err != nil {
-				return err
-			}
-			server.Catalog = catalog
-			server.CatalogProbedAt = s.clock.Now().UTC()
-		}
-		previous := server.ResourceVersion
-		server.ResourceVersion++
-		server.UpdatedAt = s.clock.Now().UTC()
-		if err := server.Validate(); err != nil {
-			return err
-		}
-		if err := tx.UpdateMCPServer(ctx, server, previous); err != nil {
-			return err
-		}
-		updated = server
 		return s.audit(ctx, tx, domain.AuditMCPServerUpdate, "mcp_server", string(id))
 	})
 	if err != nil {
 		return MCPServerView{}, err
 	}
-	return s.mcpView(ctx, updated)
+	if stopWarm && s.mcpGateway != nil {
+		s.mcpGateway.Broker().StopServer(owner, id)
+	}
+	return s.mcpView(ctx, current)
 }
 
 // ProbeMCPServer refreshes the cached catalog and, when refreshDigest is set, the pinned image.
@@ -411,7 +438,9 @@ func (s *Service) ProbeMCPServer(ctx context.Context, id domain.MCPServerID, ref
 	if err := requirePrincipal(ctx); err != nil {
 		return MCPServerView{}, err
 	}
-	return s.UpdateMCPServer(ctx, id, MCPServerInput{RefreshDigest: refreshDigest, ExpectedVersion: expected, IdleTimeout: -1})
+	return s.UpdateMCPServer(ctx, id, MCPServerInput{
+		Probe: true, RefreshDigest: refreshDigest, ExpectedVersion: expected, IdleTimeout: -1,
+	})
 }
 
 // DeleteMCPServer removes a server, its pins, and any warm container.

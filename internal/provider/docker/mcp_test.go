@@ -24,7 +24,7 @@ func TestResolveImagePinsDigestAndLaunchRejectsTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinned, err := runtime.ResolveImage(context.Background(), "ghcr.io/example/mcp-mail:1.2.0")
+	pinned, err := runtime.ResolveImage(context.Background(), "ghcr.io/example/mcp-mail:1.2.0", false)
 	if err != nil || pinned != engine.digests[0] {
 		t.Fatalf("resolve = %q, %v", pinned, err)
 	}
@@ -59,6 +59,47 @@ func TestStartScrubsSecretFilesWhenCreateFails(t *testing.T) {
 	}
 }
 
+func TestResolveImageRefreshPullsACachedTag(t *testing.T) {
+	old := "ghcr.io/example/mcp-mail@sha256:" + strings.Repeat("ab", 32)
+	next := "ghcr.io/example/mcp-mail@sha256:" + strings.Repeat("cd", 32)
+	engine := &mcpFakeEngine{digests: []string{old}, pulled: []string{next}}
+	runtime, err := NewMCPRuntime(engine, Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := runtime.ResolveImage(context.Background(), "ghcr.io/example/mcp-mail:1.2.0", false)
+	if err != nil || pinned != old || engine.pulls != 0 {
+		t.Fatalf("cached = %q pulls %d err %v", pinned, engine.pulls, err)
+	}
+	pinned, err = runtime.ResolveImage(context.Background(), "ghcr.io/example/mcp-mail:1.2.0", true)
+	if err != nil || pinned != next || engine.pulls != 1 {
+		t.Fatalf("refreshed = %q pulls %d err %v", pinned, engine.pulls, err)
+	}
+}
+
+func TestSecretFilesAreReadableByTheContainerUser(t *testing.T) {
+	runtime, err := NewMCPRuntime(&mcpFakeEngine{}, Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, mounts, err := runtime.materializeSecrets(ports.MCPLaunch{
+		InstanceID: "abc",
+		Files:      map[string][]byte{"/secrets/token": []byte("super-secret")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode = %v %v", info.Mode().Perm(), err)
+	}
+	file, err := os.Stat(mounts[0].Source)
+	if err != nil || file.Mode().Perm() != 0o444 {
+		t.Fatalf("file mode = %v %v", file.Mode().Perm(), err)
+	}
+}
+
 func TestCleanupOrphansRemovesLabeledContainers(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "mcp-secrets", "leftover"), 0o700); err != nil {
@@ -82,6 +123,8 @@ func TestCleanupOrphansRemovesLabeledContainers(t *testing.T) {
 
 type mcpFakeEngine struct {
 	digests   []string
+	pulled    []string
+	pulls     int
 	createErr error
 	created   bool
 	seenEnv   string
@@ -97,6 +140,10 @@ func (e *mcpFakeEngine) ImageInspect(context.Context, string, ...client.ImageIns
 }
 
 func (e *mcpFakeEngine) ImagePull(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
+	e.pulls++
+	if len(e.pulled) > 0 {
+		e.digests = e.pulled
+	}
 	return fakePull{ReadCloser: io.NopCloser(strings.NewReader(""))}, nil
 }
 

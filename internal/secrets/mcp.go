@@ -93,9 +93,6 @@ func (k *InstallationKey) OpenMCP(server domain.MCPServer) (MCPSecrets, error) {
 	return out, nil
 }
 
-// MCPEnvelopeVersion is the version stored on a sealed server.
-func MCPEnvelopeVersion() uint16 { return mcpEnvelopeVersion }
-
 // ZeroMCPSecrets wipes secret bytes. String values cannot be wiped in place;
 // callers drop the map.
 func ZeroMCPSecrets(secrets MCPSecrets) { zeroSecrets(secrets) }

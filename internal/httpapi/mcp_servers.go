@@ -8,6 +8,7 @@ import (
 
 	"github.com/OrlojHQ/meridian/internal/app"
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/principal"
 )
 
 func (s *Server) listMCPServers(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +150,11 @@ func (s *Server) putProjectMCPServers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamMCPServers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	caller, ok := principal.From(r.Context())
+	if !ok || caller.UserID() == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	gateway := s.service.MCPGateway()
 	if gateway == nil {
 		writeError(w, domain.ErrUnsupported)
@@ -171,9 +177,13 @@ func (s *Server) streamMCPServers(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			if event.Owner != caller.UserID() {
+				continue
+			}
 			payload, err := json.Marshal(map[string]any{
 				"serverId": string(event.ServerID), "name": event.Name,
-				"status": string(event.State), "message": event.Message,
+				"capsuleId": string(event.CapsuleID),
+				"status":    string(event.State), "message": event.Message,
 				"expiresAt": formatOptionalTime(event.ExpiresAt),
 			})
 			if err != nil {

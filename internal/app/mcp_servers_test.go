@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +69,44 @@ func TestMCPServerKeepsSecretsOutOfTheAPIAndIsolatesOwners(t *testing.T) {
 	if _, err := service.GetMCPServer(principal.With(ctx, other), view.Server.ID); err == nil {
 		t.Fatal("another user read the server")
 	}
+	probed, err := service.ProbeMCPServer(user, view.Server.ID, false, view.Server.ResourceVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.starts != 2 {
+		t.Fatalf("refresh tools starts = %d, want 2", runtime.starts)
+	}
+	token, err := gateway.Issue(mcpgateway.Lease{
+		OwnerUserID: domain.BootstrapOwnerID, CapsuleID: "capsule-mcp", ProjectID: "project-mcp",
+		Allowed: []domain.MCPServerID{view.Server.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/mcp-gateway/mail", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`,
+	))
+	request.Header.Set("Authorization", "Bearer "+token)
+	gateway.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("call = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if status, _ := gateway.Broker().Runtime(domain.BootstrapOwnerID, view.Server.ID); status != domain.MCPStatusWarm {
+		t.Fatalf("status after call = %s", status)
+	}
+	if _, err := service.UpdateMCPServer(user, view.Server.ID, app.MCPServerInput{
+		ReplaceEnv: true, Env: map[string]string{"TOKEN": "rotated-secret"},
+		ExpectedVersion: probed.Server.ResourceVersion, IdleTimeout: -1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.starts != 3 {
+		t.Fatalf("secret replace started %d containers, want the one warm call", runtime.starts)
+	}
+	if status, _ := gateway.Broker().Runtime(domain.BootstrapOwnerID, view.Server.ID); status != domain.MCPStatusSleeping {
+		t.Fatalf("status after secret replace = %s", status)
+	}
 }
 
 type nopQueue struct{}
@@ -78,9 +118,11 @@ type fakeMCPRuntime struct {
 	starts int
 }
 
-func (f *fakeMCPRuntime) ResolveImage(context.Context, string) (string, error) { return f.pinned, nil }
-func (f *fakeMCPRuntime) Stop(context.Context, string) error                   { return nil }
-func (f *fakeMCPRuntime) CleanupOrphans(context.Context) error                 { return nil }
+func (f *fakeMCPRuntime) ResolveImage(context.Context, string, bool) (string, error) {
+	return f.pinned, nil
+}
+func (f *fakeMCPRuntime) Stop(context.Context, string) error   { return nil }
+func (f *fakeMCPRuntime) CleanupOrphans(context.Context) error { return nil }
 func (f *fakeMCPRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProcess, error) {
 	f.starts++
 	inR, inW := io.Pipe()

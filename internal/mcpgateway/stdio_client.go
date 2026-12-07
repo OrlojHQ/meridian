@@ -14,18 +14,19 @@ const maxStdioMessage = 4 << 20
 
 // stdioClient speaks newline-delimited JSON-RPC 2.0 to one MCP container.
 type stdioClient struct {
-	write io.WriteCloser
-	mu    sync.Mutex
-	next  int64
-	wait  map[int64]chan json.RawMessage
-	err   error
-	done  chan struct{}
+	write   io.WriteCloser
+	writeMu sync.Mutex
+	mu      sync.Mutex
+	next    int64
+	wait    map[int64]chan stdioResult
+	err     error
+	done    chan struct{}
 }
 
 func newStdioClient(stdin io.WriteCloser, stdout io.Reader) *stdioClient {
 	client := &stdioClient{
 		write: stdin,
-		wait:  map[int64]chan json.RawMessage{},
+		wait:  map[int64]chan stdioResult{},
 		done:  make(chan struct{}),
 	}
 	go client.read(stdout)
@@ -48,9 +49,17 @@ func (c *stdioClient) Call(ctx context.Context, method string, params any) (json
 		return nil, ctx.Err()
 	case <-c.done:
 		return nil, errors.New("MCP server closed the connection")
-	case raw := <-ch:
-		return raw, nil
+	case result := <-ch:
+		if result.err != nil {
+			return nil, result.err
+		}
+		return result.raw, nil
 	}
+}
+
+type stdioResult struct {
+	raw json.RawMessage
+	err error
 }
 
 func (c *stdioClient) Notify(method string, params any) error {
@@ -61,14 +70,14 @@ func (c *stdioClient) Notify(method string, params any) error {
 	return c.send(body)
 }
 
-func (c *stdioClient) begin() (int64, chan json.RawMessage, error) {
+func (c *stdioClient) begin() (int64, chan stdioResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return 0, nil, c.err
 	}
 	c.next++
-	ch := make(chan json.RawMessage, 1)
+	ch := make(chan stdioResult, 1)
 	c.wait[c.next] = ch
 	return c.next, ch, nil
 }
@@ -86,10 +95,17 @@ func (c *stdioClient) send(body map[string]any) error {
 	}
 	encoded = append(encoded, '\n')
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.err != nil {
-		return c.err
+		err := c.err
+		c.mu.Unlock()
+		return err
 	}
+	c.mu.Unlock()
+	// The read loop must be able to deliver a response while a write waits
+	// for the container to read. A single mutex around both deadlocks when
+	// the container stops reading.
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	_, err = c.write.Write(encoded)
 	return err
 }
@@ -115,17 +131,15 @@ func (c *stdioClient) read(stdout io.Reader) {
 		if err != nil {
 			continue
 		}
-		payload := message.Result
+		result := stdioResult{raw: append(json.RawMessage(nil), message.Result...)}
 		if message.Error != nil {
-			encoded, _ := json.Marshal(message.Error)
-			payload = append([]byte(`{"error":`), encoded...)
-			payload = append(payload, '}')
+			result = stdioResult{err: message.Error}
 		}
 		c.mu.Lock()
 		ch := c.wait[id]
 		c.mu.Unlock()
 		if ch != nil {
-			ch <- append(json.RawMessage(nil), payload...)
+			ch <- result
 		}
 	}
 	c.mu.Lock()

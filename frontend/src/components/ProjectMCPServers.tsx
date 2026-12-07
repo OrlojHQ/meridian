@@ -1,14 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
+import { queries } from "../api/queries";
 import { useMcpServers } from "./MCPServers";
 
 export function ProjectMCPServers({ projectId }: { projectId: string }) {
   const servers = useMcpServers();
-  const bindings = useQuery({
-    queryKey: ["project-mcp-servers", projectId],
-    queryFn: ({ signal }) => api.projectMcpServers(projectId, signal),
-  });
+  const bindings = useQuery(queries.projectMcpServers(projectId));
   const cache = useQueryClient();
   const save = useMutation({
     mutationFn: (serverIds: string[]) =>

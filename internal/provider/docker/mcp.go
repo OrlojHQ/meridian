@@ -75,15 +75,21 @@ func (p *Provider) MCPRuntime() ports.MCPRuntime {
 	return runtime
 }
 
-// ResolveImage turns a tag into name@sha256:…. An already pinned reference is
-// checked and returned unchanged when the engine has that digest.
-func (r *MCPRuntime) ResolveImage(ctx context.Context, ref string) (string, error) {
+// ResolveImage turns a tag into name@sha256:…. forcePull pulls a tagged
+// reference before inspecting it, so a cached tag cannot hide a new digest.
+// An already pinned reference is checked and returned unchanged.
+func (r *MCPRuntime) ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if !domain.ValidMCPImageReference(ref) {
 		return "", fmt.Errorf("%w: image reference is invalid", domain.ErrInvalid)
 	}
+	if forcePull && !domain.ValidPinnedImage(ref) {
+		if err := r.pull(ctx, ref); err != nil {
+			return "", err
+		}
+	}
 	inspection, err := r.engine.ImageInspect(ctx, ref)
-	if err != nil && errdefs.IsNotFound(err) {
+	if err != nil && errdefs.IsNotFound(err) && !forcePull {
 		if err := r.pull(ctx, ref); err != nil {
 			return "", err
 		}
@@ -216,7 +222,7 @@ func (r *MCPRuntime) Start(ctx context.Context, launch ports.MCPLaunch) (ports.M
 	cleanup = false
 	return &mcpProcess{
 		engine: r.engine, id: created.ID, secretsDir: secretsDir,
-		stdin: attached.Conn, stdout: reader, attach: attached,
+		stdin: attached.Conn, stdout: reader, attach: attached, stderr: stderrRing,
 	}, nil
 }
 
@@ -287,11 +293,14 @@ func (r *MCPRuntime) materializeSecrets(launch ports.MCPLaunch) (string, []mount
 		}
 		index++
 		host := filepath.Join(dir, fmt.Sprintf("secret-%d", index))
-		if err := os.WriteFile(host, content, 0o400); err != nil {
+		// 0444 so the container user (65534, or the image user) can read a
+		// file the host daemon created. The directory stays 0700 and the
+		// mount is read-only.
+		if err := os.WriteFile(host, content, 0o444); err != nil {
 			_ = os.RemoveAll(dir)
 			return "", nil, err
 		}
-		if err := os.Chmod(host, 0o400); err != nil {
+		if err := os.Chmod(host, 0o444); err != nil {
 			_ = os.RemoveAll(dir)
 			return "", nil, err
 		}
@@ -389,6 +398,7 @@ type mcpProcess struct {
 	secretsDir string
 	stdin      io.WriteCloser
 	stdout     io.Reader
+	stderr     *ringWriter
 	attach     client.ContainerAttachResult
 	once       sync.Once
 	closeErr   error
@@ -396,6 +406,14 @@ type mcpProcess struct {
 
 func (p *mcpProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *mcpProcess) Stdout() io.Reader     { return p.stdout }
+
+// Diagnostics is the container's recent stderr, for a failed start.
+func (p *mcpProcess) Diagnostics() string {
+	if p.stderr == nil {
+		return ""
+	}
+	return p.stderr.text()
+}
 
 func (p *mcpProcess) Close() error {
 	p.once.Do(func() {
@@ -440,4 +458,10 @@ func (w *ringWriter) Write(p []byte) (int, error) {
 		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.max:]...)
 	}
 	return len(p), nil
+}
+
+func (w *ringWriter) text() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.buf)
 }

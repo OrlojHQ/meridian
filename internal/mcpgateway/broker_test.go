@@ -36,8 +36,6 @@ func TestBrokerAnswersCatalogWithoutWakingAndRejectsHiddenTools(t *testing.T) {
 	if !strings.Contains(hidden, "-32601") || runtime.starts.Load() != 0 {
 		t.Fatalf("hidden call = %s, starts %d", hidden, runtime.starts.Load())
 	}
-	other := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`, false)
-	_ = other
 	denied := postMCPStatus(t, gateway, "nope", "mail", `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
 	if denied != http.StatusUnauthorized {
 		t.Fatalf("bad lease status = %d", denied)
@@ -59,7 +57,7 @@ func TestColdStartCoalescesAndIdleEvictsWhenIdle(t *testing.T) {
 	var recordsMu sync.Mutex
 	var records []CallRecord
 	broker.SetAuditor(func(record CallRecord) {
-		if strings.Contains(record.Tool, "secret") || record.Tool == "" && false {
+		if strings.Contains(record.Tool, "secret") || record.Tool == "" {
 			t.Errorf("audit recorded an unexpected tool %q", record.Tool)
 		}
 		recordsMu.Lock()
@@ -265,28 +263,46 @@ func postMCPStatus(t *testing.T, gateway *Gateway, token, name, body string) int
 // scriptRuntime is an MCP container that answers initialize and tools/call
 // without Docker. hold, when set, blocks the first tools/call.
 type scriptRuntime struct {
-	starts atomic.Int32
-	closed atomic.Int32
-	mu     sync.Mutex
-	hold   chan struct{}
-	held   bool
+	starts     atomic.Int32
+	closed     atomic.Int32
+	mu         sync.Mutex
+	hold       chan struct{}
+	blockStart chan struct{}
+	held       bool
+	dropCall   bool
+	failInit   bool
+	diagnostic string
 }
 
-func (r *scriptRuntime) ResolveImage(context.Context, string) (string, error) { return "", nil }
-func (r *scriptRuntime) Stop(context.Context, string) error                   { return nil }
-func (r *scriptRuntime) CleanupOrphans(context.Context) error                 { return nil }
+func (r *scriptRuntime) ResolveImage(context.Context, string, bool) (string, error) { return "", nil }
+func (r *scriptRuntime) Stop(context.Context, string) error                         { return nil }
+func (r *scriptRuntime) CleanupOrphans(context.Context) error                       { return nil }
 
-func (r *scriptRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProcess, error) {
+func (r *scriptRuntime) Start(ctx context.Context, _ ports.MCPLaunch) (ports.MCPProcess, error) {
 	r.starts.Add(1)
+	if r.blockStart != nil {
+		select {
+		case <-r.blockStart:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	r.mu.Lock()
 	hold := r.hold
 	first := !r.held
+	drop := r.dropCall && first
+	fail := r.failInit && first
 	r.held = true
 	r.mu.Unlock()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	go serveScript(inR, outW, hold, first)
-	return &scriptProcess{stdin: inW, stdout: outR, onClose: func() {
+	go func() {
+		serveScript(inR, outW, hold, first, fail, drop)
+		if drop {
+			_ = outW.Close()
+		}
+	}()
+	return &scriptProcess{stdin: inW, stdout: outR, diagnostic: r.diagnostic, onClose: func() {
 		r.closed.Add(1)
 		_ = inW.Close()
 		_ = outW.Close()
@@ -294,20 +310,22 @@ func (r *scriptRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProces
 }
 
 type scriptProcess struct {
-	stdin   io.WriteCloser
-	stdout  io.Reader
-	onClose func()
-	once    sync.Once
+	stdin      io.WriteCloser
+	stdout     io.Reader
+	diagnostic string
+	onClose    func()
+	once       sync.Once
 }
 
 func (p *scriptProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *scriptProcess) Stdout() io.Reader     { return p.stdout }
+func (p *scriptProcess) Diagnostics() string   { return p.diagnostic }
 func (p *scriptProcess) Close() error {
 	p.once.Do(p.onClose)
 	return nil
 }
 
-func serveScript(in io.Reader, out io.Writer, hold chan struct{}, holdFirst bool) {
+func serveScript(in io.Reader, out io.Writer, hold chan struct{}, holdFirst, failInit, dropAfterInit bool) {
 	decoder := json.NewDecoder(in)
 	encoder := json.NewEncoder(out)
 	held := false
@@ -323,6 +341,13 @@ func serveScript(in io.Reader, out io.Writer, hold chan struct{}, holdFirst bool
 		if request.ID == nil {
 			continue
 		}
+		if request.Method == "initialize" && failInit {
+			_ = encoder.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": request.ID,
+				"error": map[string]any{"code": -32000, "message": "init failed"},
+			})
+			return
+		}
 		if request.Method == "tools/call" && hold != nil && holdFirst && !held {
 			held = true
 			<-hold
@@ -333,6 +358,13 @@ func serveScript(in io.Reader, out io.Writer, hold chan struct{}, holdFirst bool
 				"protocolVersion": protocolVersion,
 				"serverInfo":      map[string]any{"name": "mail", "version": "1"},
 			}
+			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+			if dropAfterInit {
+				if closer, ok := out.(io.Closer); ok {
+					_ = closer.Close()
+				}
+			}
+			continue
 		}
 		if request.Method == "tools/list" {
 			result = map[string]any{"tools": []any{}}
@@ -340,3 +372,214 @@ func serveScript(in io.Reader, out io.Writer, hold chan struct{}, holdFirst bool
 		_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
 	}
 }
+
+func TestCatalogUsesEmptyArraysAndAdvertisesCapabilities(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	server.Catalog.Instructions = "be brief"
+	server.Catalog.Resources = []domain.MCPResourceDefinition{{URI: "file://inbox", Name: "inbox"}}
+	server.Catalog.Prompts = []domain.MCPPromptDefinition{{Name: "triage"}}
+	server.ResourceVersion = 2
+	ctx := principal.WithSystem(context.Background())
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		return tx.UpdateMCPServer(ctx, server, 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	broker := NewBroker(store, &scriptRuntime{}, 2)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	init := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, false)
+	if !strings.Contains(init, `"instructions":"be brief"`) || !strings.Contains(init, `"resources"`) || !strings.Contains(init, `"prompts"`) {
+		t.Fatalf("initialize = %s", init)
+	}
+	resources := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":2,"method":"resources/list"}`, false)
+	if strings.Contains(resources, "null") || !strings.Contains(resources, "file://inbox") {
+		t.Fatalf("resources = %s", resources)
+	}
+	tools := postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`, false)
+	if strings.Contains(tools, `"tools":null`) {
+		t.Fatalf("tools = %s", tools)
+	}
+}
+
+func TestFailedInitializeDoesNotCacheAnEmptyCatalog(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	runtime := &scriptRuntime{failInit: true, diagnostic: "token super-secret broke"}
+	broker := NewBroker(store, runtime, 2)
+	broker.SetSecretOpener(func(context.Context, domain.MCPServer) (map[string]string, map[string][]byte, error) {
+		return map[string]string{"TOKEN": "super-secret"}, nil, nil
+	})
+	_, err := broker.Probe(context.Background(), server)
+	if err == nil || !strings.Contains(err.Error(), "[redacted]") || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("probe error = %v", err)
+	}
+}
+
+func TestCrashedContainerIsEvicted(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	runtime := &scriptRuntime{dropCall: true}
+	broker := NewBroker(store, runtime, 2)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`
+	first := postMCP(t, gateway, token, "mail", body, false)
+	if strings.Contains(first, `"ok":true`) {
+		t.Fatalf("crashed call succeeded: %s", first)
+	}
+	second := postMCP(t, gateway, token, "mail", body, false)
+	if !strings.Contains(second, `"ok":true`) || runtime.starts.Load() != 2 {
+		t.Fatalf("second = %s starts %d", second, runtime.starts.Load())
+	}
+}
+
+func TestCancelledCallerDoesNotFailTheCoalescedStart(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	block := make(chan struct{})
+	runtime := &scriptRuntime{blockStart: block}
+	broker := NewBroker(store, runtime, 2)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstDone := make(chan struct{}, 1)
+	go func() {
+		postMCPContext(gateway, ctx, token, "mail", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`)
+		firstDone <- struct{}{}
+	}()
+	deadline := time.After(2 * time.Second)
+	for runtime.starts.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("did not start")
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	secondDone := make(chan string, 1)
+	go func() {
+		_, body := postMCPContext(gateway, context.Background(), token, "mail", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list"}}`)
+		secondDone <- body
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	close(block)
+	if body := <-secondDone; !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("coalesced caller body = %s", body)
+	}
+	if runtime.starts.Load() != 1 {
+		t.Fatalf("starts = %d, want 1", runtime.starts.Load())
+	}
+	<-firstDone
+}
+
+func TestProgressStreamsBeforeTheCallReturns(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	release := make(chan struct{})
+	runtime := &scriptRuntime{hold: release}
+	broker := NewBroker(store, runtime, 2)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	writer := &captureWriter{header: http.Header{}, note: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() {
+		request := httptest.NewRequest(http.MethodPost, "/mcp-gateway/mail", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`,
+		))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Accept", "text/event-stream")
+		gateway.ServeHTTP(writer, request)
+		close(done)
+	}()
+	select {
+	case <-writer.note:
+	case <-time.After(2 * time.Second):
+		t.Fatal("progress was not written before the call finished")
+	}
+	close(release)
+	<-done
+}
+
+func TestDeleteRequiresALease(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	gateway := NewGateway(NewBroker(store, &scriptRuntime{}, 2))
+	if status := postMCPStatus(t, gateway, "", "mail", ""); status == http.StatusNoContent {
+		t.Fatal("delete without a method check")
+	}
+	request := httptest.NewRequest(http.MethodDelete, "/mcp-gateway/mail", nil)
+	recorder := httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated delete = %d", recorder.Code)
+	}
+	token := issueLease(t, gateway, server.ID)
+	request.Header.Set("Authorization", "Bearer "+token)
+	recorder = httptest.NewRecorder()
+	gateway.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("authenticated delete = %d", recorder.Code)
+	}
+}
+
+func TestRunReaperEvictsIdleContainers(t *testing.T) {
+	store := openMCPStore(t)
+	server := insertMailServer(t, store)
+	runtime := &scriptRuntime{}
+	broker := NewBroker(store, runtime, 2)
+	clock := &testClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	broker.SetClock(clock.Now)
+	gateway := NewGateway(broker)
+	token := issueLease(t, gateway, server.ID)
+	postMCP(t, gateway, token, "mail", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list"}}`, false)
+	clock.Advance(6 * time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go broker.RunReaper(ctx, 15*time.Millisecond)
+	deadline := time.After(2 * time.Second)
+	for runtime.closed.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("reaper did not stop the idle container")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+func postMCPContext(gateway *Gateway, ctx context.Context, token, name, body string) (int, string) {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp-gateway/"+name, strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+token)
+	gateway.ServeHTTP(recorder, request)
+	return recorder.Code, recorder.Body.String()
+}
+
+type captureWriter struct {
+	mu     sync.Mutex
+	header http.Header
+	body   strings.Builder
+	code   int
+	note   chan struct{}
+}
+
+func (w *captureWriter) Header() http.Header  { return w.header }
+func (w *captureWriter) WriteHeader(code int) { w.code = code }
+func (w *captureWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	_, _ = w.body.Write(p)
+	ready := strings.Contains(w.body.String(), "Starting")
+	w.mu.Unlock()
+	if ready {
+		select {
+		case w.note <- struct{}{}:
+		default:
+		}
+	}
+	return len(p), nil
+}
+func (w *captureWriter) Flush() {}

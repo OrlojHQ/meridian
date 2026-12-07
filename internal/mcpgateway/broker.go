@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,7 @@ import (
 const (
 	defaultMaxWarm  = 16
 	protocolVersion = "2025-06-18"
+	mcpStartTimeout = 2 * time.Minute
 )
 
 // CallRecord is the content-free trace of one forwarded MCP call.
@@ -162,6 +165,9 @@ func (b *Broker) Probe(ctx context.Context, server domain.MCPServer) (domain.MCP
 	client := newStdioClient(proc.Stdin(), proc.Stdout())
 	catalog, err := readCatalog(ctx, client, server.Name)
 	if err != nil {
+		if detail := scrubDiagnostics(proc, env, files); detail != "" {
+			return domain.MCPCatalog{}, fmt.Errorf("%w: %s", err, detail)
+		}
 		return domain.MCPCatalog{}, err
 	}
 	if err := domain.ValidateCatalog(catalog); err != nil {
@@ -184,9 +190,9 @@ func (b *Broker) Handle(ctx context.Context, lease Lease, serverName string, req
 	case "tools/list":
 		return map[string]any{"tools": visibleTools(server, overrides)}, nil
 	case "resources/list":
-		return map[string]any{"resources": server.Catalog.Resources}, nil
+		return map[string]any{"resources": nonNilResources(server.Catalog.Resources)}, nil
 	case "prompts/list":
-		return map[string]any{"prompts": server.Catalog.Prompts}, nil
+		return map[string]any{"prompts": nonNilPrompts(server.Catalog.Prompts)}, nil
 	case "server/discover":
 		return nil, &rpcError{Code: -32601, Message: "Method not found"}
 	case "tools/call", "resources/read", "prompts/get":
@@ -252,6 +258,24 @@ func (b *Broker) StopAll() {
 	}
 }
 
+// RunReaper calls Reap until ctx is cancelled. The daemon runs it once a second
+// so an idle container scales to zero without a manual stop.
+func (b *Broker) RunReaper(ctx context.Context, every time.Duration) {
+	if every <= 0 {
+		every = time.Second
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			b.Reap()
+		}
+	}
+}
+
 // Reap stops idle containers whose timeout has elapsed and that have no call
 // in flight. The daemon calls it about once a second.
 func (b *Broker) Reap() {
@@ -310,6 +334,7 @@ func (b *Broker) forward(ctx context.Context, lease Lease, server domain.MCPServ
 		}
 	}
 	started := b.now()
+	key := keyFor(server, lease)
 	inst, cold, err := b.acquire(ctx, lease, server, progress)
 	if err != nil {
 		b.record(lease, server.ID, tool, cold, b.now().Sub(started), false)
@@ -318,28 +343,18 @@ func (b *Broker) forward(ctx context.Context, lease Lease, server domain.MCPServ
 		}
 		return nil, &rpcError{Code: -32000, Message: "MCP server failed to start"}
 	}
-	b.mu.Lock()
-	inst.inFlight++
-	b.mu.Unlock()
-	defer func() {
-		b.mu.Lock()
-		inst.inFlight--
-		inst.lastUsed = b.now()
-		b.mu.Unlock()
-	}()
+	var transport bool
+	defer func() { b.finishCall(key, inst, transport) }()
 	raw, err := inst.client.Call(ctx, request.Method, json.RawMessage(request.Params))
-	ok := err == nil && !isErrorResult(raw)
+	transport = transportFailure(err)
+	ok := err == nil
 	b.record(lease, server.ID, tool, cold, b.now().Sub(started), ok)
 	if err != nil {
+		var rpc *rpcError
+		if errors.As(err, &rpc) {
+			return nil, rpc
+		}
 		return nil, &rpcError{Code: -32000, Message: "MCP server call failed"}
-	}
-	if isErrorResult(raw) {
-		var wrapped struct {
-			Error *rpcError `json:"error"`
-		}
-		if json.Unmarshal(raw, &wrapped) == nil && wrapped.Error != nil {
-			return nil, wrapped.Error
-		}
 	}
 	var result any
 	if len(raw) == 0 || string(raw) == "null" {
@@ -355,6 +370,7 @@ func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServ
 	key := keyFor(server, lease)
 	b.mu.Lock()
 	if inst, ok := b.warm[key]; ok {
+		inst.inFlight++
 		b.mu.Unlock()
 		return inst, false, nil
 	}
@@ -371,8 +387,14 @@ func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServ
 		case <-ctx.Done():
 			return nil, true, ctx.Err()
 		case <-slot.done:
-			return slot.inst, true, slot.err
 		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if slot.err != nil {
+			return nil, true, slot.err
+		}
+		return b.hold(key, slot.inst)
 	}
 	if len(b.warm)+len(b.starting) >= b.maxWarm {
 		b.mu.Unlock()
@@ -383,15 +405,25 @@ func (b *Broker) acquire(ctx context.Context, lease Lease, server domain.MCPServ
 	b.mu.Unlock()
 	b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID, State: domain.MCPStatusStarting, Message: progressMessage(server.Name)})
 
-	inst, err := b.start(ctx, key, server, lease, slot)
+	// A detached context so one caller's cancel does not fail everyone
+	// waiting on this cold start.
+	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpStartTimeout)
+	defer cancel()
+	inst, err := b.start(startCtx, key, server, lease, slot)
 	b.mu.Lock()
 	delete(b.starting, key)
 	if err == nil {
 		b.warm[key] = inst
+		if ctx.Err() == nil {
+			inst.inFlight++
+		}
 	}
 	b.mu.Unlock()
 	slot.inst, slot.cold, slot.err = inst, true, err
 	close(slot.done)
+	if ctx.Err() != nil && err == nil {
+		return nil, true, ctx.Err()
+	}
 	if err != nil {
 		b.publish(Status{ServerID: server.ID, Name: server.Name, Owner: server.OwnerUserID, State: domain.MCPStatusError, Message: "MCP server failed to start"})
 		return nil, true, err
@@ -425,7 +457,11 @@ func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPSe
 	}
 	client := newStdioClient(proc.Stdin(), proc.Stdout())
 	if err := initialize(ctx, client); err != nil {
+		detail := scrubDiagnostics(proc, env, files)
 		_ = proc.Close()
+		if detail != "" {
+			return nil, fmt.Errorf("%w: %s", err, detail)
+		}
 		return nil, err
 	}
 	return &warmInstance{
@@ -433,6 +469,41 @@ func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPSe
 		name: server.Name, server: server.ID, owner: server.OwnerUserID,
 		project: lease.ProjectID, capsule: key.capsule,
 	}, nil
+}
+
+func (b *Broker) hold(key instanceKey, inst *warmInstance) (*warmInstance, bool, error) {
+	if inst == nil {
+		return nil, true, errors.New("MCP server failed to start")
+	}
+	b.mu.Lock()
+	current, ok := b.warm[key]
+	if !ok || current != inst {
+		b.mu.Unlock()
+		return nil, true, errors.New("MCP server stopped during startup")
+	}
+	current.inFlight++
+	b.mu.Unlock()
+	return current, true, nil
+}
+
+func (b *Broker) finishCall(key instanceKey, inst *warmInstance, failed bool) {
+	b.mu.Lock()
+	if inst.inFlight > 0 {
+		inst.inFlight--
+	}
+	if failed {
+		if current, ok := b.warm[key]; ok && current == inst {
+			delete(b.warm, key)
+			b.mu.Unlock()
+			_ = inst.proc.Close()
+			b.publish(Status{ServerID: inst.server, Name: inst.name, Owner: inst.owner, State: domain.MCPStatusSleeping, ProjectID: inst.project, CapsuleID: inst.capsule})
+			return
+		}
+		b.mu.Unlock()
+		return
+	}
+	inst.lastUsed = b.now()
+	b.mu.Unlock()
 }
 
 func (s *startSlot) notify(message string) {
@@ -527,11 +598,36 @@ func initializeResult(server domain.MCPServer) map[string]any {
 	if info["version"] == "" {
 		info["version"] = "0"
 	}
-	return map[string]any{
+	capabilities := map[string]any{"tools": map[string]any{}}
+	if len(server.Catalog.Resources) > 0 {
+		capabilities["resources"] = map[string]any{}
+	}
+	if len(server.Catalog.Prompts) > 0 {
+		capabilities["prompts"] = map[string]any{}
+	}
+	result := map[string]any{
 		"protocolVersion": protocolVersion,
-		"capabilities":    map[string]any{"tools": map[string]any{}},
+		"capabilities":    capabilities,
 		"serverInfo":      info,
 	}
+	if server.Catalog.Instructions != "" {
+		result["instructions"] = server.Catalog.Instructions
+	}
+	return result
+}
+
+func nonNilResources(items []domain.MCPResourceDefinition) []domain.MCPResourceDefinition {
+	if items == nil {
+		return []domain.MCPResourceDefinition{}
+	}
+	return items
+}
+
+func nonNilPrompts(items []domain.MCPPromptDefinition) []domain.MCPPromptDefinition {
+	if items == nil {
+		return []domain.MCPPromptDefinition{}
+	}
+	return items
 }
 
 func visibleTools(server domain.MCPServer, overrides map[string]domain.MCPToolPolicy) []map[string]any {
@@ -562,11 +658,35 @@ func toolOf(request rpcRequest) string {
 	return params.Name
 }
 
-func isErrorResult(raw json.RawMessage) bool {
-	var wrapped struct {
-		Error *rpcError `json:"error"`
+func transportFailure(err error) bool {
+	if err == nil {
+		return false
 	}
-	return json.Unmarshal(raw, &wrapped) == nil && wrapped.Error != nil
+	var rpc *rpcError
+	if errors.As(err, &rpc) {
+		return false
+	}
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+func scrubDiagnostics(proc ports.MCPProcess, env map[string]string, files map[string][]byte) string {
+	type diagnostic interface{ Diagnostics() string }
+	source, ok := proc.(diagnostic)
+	if !ok {
+		return ""
+	}
+	text := source.Diagnostics()
+	for _, value := range env {
+		if value != "" {
+			text = strings.ReplaceAll(text, value, "[redacted]")
+		}
+	}
+	for _, value := range files {
+		if len(value) > 0 {
+			text = strings.ReplaceAll(text, string(value), "[redacted]")
+		}
+	}
+	return strings.TrimSpace(text)
 }
 
 func initialize(ctx context.Context, client *stdioClient) error {

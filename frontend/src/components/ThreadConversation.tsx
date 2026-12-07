@@ -77,6 +77,8 @@ import {
 } from "./threadPlan";
 import {
   formatToolRowSummary,
+  mcpColdStartLine,
+  mcpToolMatchesServer,
   parseToolDetails,
   summarizeTurnFileChanges,
 } from "./toolPresentation";
@@ -124,10 +126,14 @@ function toolIcon(name: string) {
   return <ToolIcon />;
 }
 
-const MCPColdStart = createContext("");
+const MCPColdStart = createContext<{ server: string; line: string } | null>(null);
 
 function ToolRow({ call }: { call: ToolCall }) {
   const coldStart = useContext(MCPColdStart);
+  const coldLine =
+    coldStart && call.state === "running" && mcpToolMatchesServer(call.name, coldStart.server)
+      ? coldStart.line
+      : "";
   const [open, setOpen] = useState(false);
   const outputId = useId();
   const displaySummary = useMemo(
@@ -145,7 +151,7 @@ function ToolRow({ call }: { call: ToolCall }) {
       <span className="tool-icon">{toolIcon(call.name)}</span>
       <span className="tool-name">{call.name}</span>
       {displaySummary && <span className="tool-summary">{displaySummary}</span>}
-      {call.state === "running" && coldStart && <span className="tool-progress">{coldStart}</span>}
+      {coldLine && <span className="tool-progress">{coldLine}</span>}
       <span className={`tool-state ${call.state}`}>
         {call.state === "running" && <span className="spinner" aria-hidden="true" />}
         {call.state === "done" && <CheckIcon />}
@@ -1581,7 +1587,7 @@ export function ThreadConversation({
   const models = useMemo(() => latestThreadModels(blocks), [blocks]);
   const isLead = Boolean(thread.coordinationGrantId && !thread.parentThreadId);
   const profiles = useQuery(queries.harnessProfiles(thread.capsuleId));
-  const [mcpLine, setMcpLine] = useState("");
+  const [mcpLine, setMcpLine] = useState<{ server: string; line: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let stopped = false;
@@ -1594,8 +1600,18 @@ export function ThreadConversation({
         for await (const event of result.stream) {
           if (stopped) return;
           const text = typeof event === "string" ? event : JSON.stringify(event);
-          const match = text.match(/Starting ([a-z0-9-]{1,48}) MCP server/);
-          setMcpLine(match ? `Starting ${match[1]} MCP server…` : "");
+          let payload: { capsuleId?: string; name?: string; message?: string } = {};
+          try {
+            payload = JSON.parse(text) as typeof payload;
+          } catch {
+            payload = {};
+          }
+          if (!payload.capsuleId || payload.capsuleId !== thread.capsuleId || !payload.name) {
+            setMcpLine(null);
+            continue;
+          }
+          const line = mcpColdStartLine(payload.message ?? "");
+          setMcpLine(line ? { server: payload.name, line } : null);
         }
       } catch {
         // The Station MCP gateway is optional.
