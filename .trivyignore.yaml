@@ -4,14 +4,38 @@
 #
 # undici 8.11.2 in images/capsule-dsh/package-lock.json
 #   @deepseek-ai/dsh-http-proxy and @deepseek-ai/dsh-web-fetch-http pin
-#   undici to exactly 8.11.2 in DeepSeek Harness 0.2.2-rc.1, the newest dsh
-#   release on npm. The fix is undici 8.12.2. The harness-pack installer
-#   (ADR 0030) installs the upstream lockfile as is and rejects npm
-#   overrides, so Meridian cannot bump undici without a new dsh release.
+#   undici to exactly 8.11.2 in DeepSeek Harness 0.2.2-rc.1. The fix is
+#   undici 8.12.2. The harness-pack installer (ADR 0030) installs the
+#   upstream lockfile as is and rejects npm overrides, so Meridian cannot
+#   bump undici without a new dsh release.
 #   The affected code runs only inside the dsh Capsule, which Meridian
 #   already treats as hostile; it is not part of meridiand, capsuled, or the
 #   CLI. Remove these entries once a dsh release ships undici 8.12.2 or
 #   later and the pack moves to it. A changed undici version no longer
+#   matches and fails the scan again.
+#
+# cross-spawn 7.0.6 in images/capsule-dsh/package-lock.json
+#   @modelcontextprotocol/client 2.2.0 depends on cross-spawn ^7.0.5, and the
+#   DeepSeek Harness 0.2.2-rc.1 lockfile resolves 7.0.6. The fixes for all
+#   three advisories are in 7.1.1. The harness-pack installer (ADR 0030)
+#   installs the upstream lockfile as is and rejects npm overrides, so
+#   Meridian cannot bump cross-spawn without a new dsh release.
+#   CVE-2026-137199, CVE-2026-137197, and CVE-2026-137198 are command and
+#   argument injection when spawning Windows batch files. This image runs on
+#   Linux, so those code paths do not run. Remove these entries once a dsh
+#   release ships cross-spawn 7.1.1 or later and the pack moves to it. A
+#   changed cross-spawn version no longer matches and fails the scan again.
+#
+# ws 8.22.1 in images/capsule-dsh/package-lock.json
+#   dsh-api-gateway, dsh-experimental-inspector, dsh-experimental-liveshare,
+#   and @google/genai depend on ws with a ^8.18 or ^8.21 range, and the same
+#   lockfile resolves 8.22.1. The fix is ws 8.23.0. The installer installs
+#   that lockfile as is and rejects npm overrides. CVE-2026-140009 is a
+#   memory-exhaustion denial of service that needs a WebSocket peer of the
+#   dsh process. That process runs only inside the dsh Capsule, which
+#   Meridian already treats as hostile; it is not part of meridiand,
+#   capsuled, or the CLI. Remove this entry once a dsh release ships ws
+#   8.23.0 or later and the pack moves to it. A changed ws version no longer
 #   matches and fails the scan again.
 vulnerabilities:
   - id: CVE-2026-109383
@@ -42,3 +66,31 @@ vulnerabilities:
       - pkg:npm/undici@8.11.2
     expired_at: 2027-01-07
     statement: Pinned by upstream DeepSeek Harness 0.2.2-rc.1; runs only in the dsh Capsule. Remove when a dsh release ships undici >= 8.12.2.
+  - id: CVE-2026-137199
+    paths:
+      - images/capsule-dsh/package-lock.json
+    purls:
+      - pkg:npm/cross-spawn@7.0.6
+    expired_at: 2027-01-07
+    statement: Pinned by upstream DeepSeek Harness 0.2.2-rc.1; Windows-only batch spawning, and this image runs on Linux. Remove when a dsh release ships cross-spawn >= 7.1.1.
+  - id: CVE-2026-137197
+    paths:
+      - images/capsule-dsh/package-lock.json
+    purls:
+      - pkg:npm/cross-spawn@7.0.6
+    expired_at: 2027-01-07
+    statement: Pinned by upstream DeepSeek Harness 0.2.2-rc.1; Windows-only batch spawning, and this image runs on Linux. Remove when a dsh release ships cross-spawn >= 7.1.1.
+  - id: CVE-2026-137198
+    paths:
+      - images/capsule-dsh/package-lock.json
+    purls:
+      - pkg:npm/cross-spawn@7.0.6
+    expired_at: 2027-01-07
+    statement: Pinned by upstream DeepSeek Harness 0.2.2-rc.1; Windows-only argument injection, and this image runs on Linux. Remove when a dsh release ships cross-spawn >= 7.1.1.
+  - id: CVE-2026-140009
+    paths:
+      - images/capsule-dsh/package-lock.json
+    purls:
+      - pkg:npm/ws@8.22.1
+    expired_at: 2027-01-07
+    statement: Pinned by upstream DeepSeek Harness 0.2.2-rc.1; memory-exhaustion DoS needs a WebSocket peer of the dsh process, which runs only in the dsh Capsule. Remove when a dsh release ships ws >= 8.23.0.

@@ -397,6 +397,19 @@ four findings for that lockfile and `undici` version only, until
 2027-01-07; remove the entries when the pack moves to a `dsh` release with
 `undici` 8.12.2 or later.
 
+The same lockfile resolves `cross-spawn` 7.0.6 from
+`@modelcontextprotocol/client` and `ws` 8.22.1 from `dsh-api-gateway`,
+`dsh-experimental-inspector`, `dsh-experimental-liveshare`, and
+`@google/genai`. `cross-spawn` 7.0.6 has command and argument injection when
+spawning Windows batch files (CVE-2026-137199, CVE-2026-137197,
+CVE-2026-137198), fixed in 7.1.1. This image runs on Linux, so those paths
+do not run. `ws` 8.22.1 has a memory-exhaustion denial of service that needs
+a WebSocket peer of the process (CVE-2026-140009), fixed in 8.23.0. That
+process runs only inside the `dsh` Capsule. The pack cannot override either
+pin. `.trivyignore.yaml` accepts those four findings for that lockfile and
+those versions only, until 2027-01-07; remove them when the pack moves to a
+`dsh` release with `cross-spawn` 7.1.1 or later and `ws` 8.23.0 or later.
+
 DeepSeek Harness reports no `available_commands_update`, so its `/` menu
 lists only Meridian's own commands. It asks permission when a shell command
 requests more than its default workspace-write sandbox, and offers "Allow
