@@ -27,16 +27,26 @@ const (
 
 // Lease is a memory-only Capsule credential for the MCP gateway.
 type Lease struct {
-	OwnerUserID domain.UserID
-	CapsuleID   domain.CapsuleID
-	ProjectID   domain.ProjectID
-	Allowed     []domain.MCPServerID
-	Expires     time.Time
+	OwnerUserID  domain.UserID
+	CapsuleID    domain.CapsuleID
+	ProjectID    domain.ProjectID
+	Allowed      []domain.MCPServerID
+	AllowVirtual []string
+	Expires      time.Time
 }
 
 func (l Lease) allows(id domain.MCPServerID) bool {
 	for _, item := range l.Allowed {
 		if item == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (l Lease) allowsVirtual(name string) bool {
+	for _, item := range l.AllowVirtual {
+		if item == name {
 			return true
 		}
 	}

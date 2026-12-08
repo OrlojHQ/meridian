@@ -64,6 +64,17 @@ spec:
               meridian.orloj.io/role: pod
       ports:
         - {protocol: TCP, port: 7778}
+    # ADR 0078: meridian-screend supervisor port inside ephemeral screen sandboxes.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ default (include "meridian.namespace" .) .Values.agentSandbox.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: meridian
+              meridian.orloj.io/role: screen
+      ports:
+        - {protocol: TCP, port: 7790}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -156,4 +167,54 @@ spec:
       app.kubernetes.io/managed-by: meridian
       meridian.orloj.io/role: mcp-warm
   policyTypes: [Ingress, Egress]
+---
+# ADR 0078: Ephemeral screen sandboxes accept ingress only from the control plane
+# on port 7790 and reach DNS, the control-plane preview bridge, and configured
+# public egress CIDRs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "meridian.fullname" . }}-screen
+  namespace: {{ include "meridian.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: meridian
+      meridian.orloj.io/role: screen
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "meridian.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: control-plane
+      ports:
+        - {protocol: TCP, port: 7790}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsNamespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsPodSelector | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "meridian.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: control-plane
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- range .Values.networkPolicy.screenEgressCIDRs }}
+    - to:
+        - ipBlock: {cidr: {{ . | quote }}}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 443}
+    {{- end }}
 {{- end }}

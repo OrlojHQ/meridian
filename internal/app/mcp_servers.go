@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -657,23 +658,46 @@ func (s *Service) stationMCPDelivery(ctx context.Context, capsule domain.Capsule
 		return nil, nil
 	}
 	var pins []domain.CapsuleMCPServer
+	var screenSettings domain.ProjectScreenSettings
 	err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		pins, err = reader.ListCapsuleMCPServers(ctx, capsule.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		if s.ScreenAvailable() {
+			screenSettings, err = reader.GetProjectScreenSettings(ctx, capsule.ProjectID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+		}
+		return nil
 	})
-	if err != nil || len(pins) == 0 {
+	if err != nil {
 		return nil, err
 	}
+	var allowVirtual []string
+	if s.ScreenAvailable() && screenSettings.Enabled {
+		allowVirtual = append(allowVirtual, domain.ScreenMCPServerName)
+	}
+	if len(pins) == 0 && len(allowVirtual) == 0 {
+		return nil, nil
+	}
 	allowed := make([]domain.MCPServerID, 0, len(pins))
-	servers := make([]ports.StationMCPServer, 0, len(pins))
+	servers := make([]ports.StationMCPServer, 0, len(pins)+len(allowVirtual))
 	for _, pin := range pins {
 		allowed = append(allowed, pin.MCPServerID)
 		servers = append(servers, ports.StationMCPServer{Name: pin.ServerName})
 	}
+	for _, vname := range allowVirtual {
+		servers = append(servers, ports.StationMCPServer{Name: vname})
+	}
 	token, err := s.mcpGateway.Issue(mcpgateway.Lease{
-		OwnerUserID: capsule.OwnerUserID, CapsuleID: capsule.ID, ProjectID: capsule.ProjectID,
-		Allowed: allowed,
+		OwnerUserID:  capsule.OwnerUserID,
+		CapsuleID:    capsule.ID,
+		ProjectID:    capsule.ProjectID,
+		Allowed:      allowed,
+		AllowVirtual: allowVirtual,
 	})
 	if err != nil {
 		return nil, err

@@ -133,6 +133,8 @@ networkPolicy:
   # HTTPS destinations for ephemeral MCP sandboxes. Empty leaves those
   # sandboxes with DNS only. They are not granted Capsule or API CIDRs.
   mcpEgressCIDRs: []
+  # HTTP/HTTPS destinations for ephemeral VM screen sandboxes (ADR 0078).
+  screenEgressCIDRs: []
 
 resourceQuota:
   enabled: true

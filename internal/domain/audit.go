@@ -103,6 +103,15 @@ const (
 	AuditProjectServiceUpdate AuditAction = "project_service.update"
 	AuditProjectServiceDelete AuditAction = "project_service.delete"
 	AuditCapsuleServiceReset  AuditAction = "capsule_service.reset"
+
+	// Ephemeral VM screen and proof-of-work media (ADR 0078). Records carry
+	// ids and modes only, never URLs, captions, screenshots, or recordings.
+	AuditProjectScreenUpdate AuditAction = "project.screen_update"
+	AuditCapsuleScreenStart  AuditAction = "capsule_screen.start"
+	AuditCapsuleScreenStop   AuditAction = "capsule_screen.stop"
+	AuditCapsuleScreenAttach AuditAction = "capsule_screen.attach"
+	AuditCapsuleMediaCreate  AuditAction = "capsule_media.create"
+	AuditCapsuleMediaDelete  AuditAction = "capsule_media.delete"
 )
 
 // AuditRecord is one append-only audit line. It holds ids only: no secret

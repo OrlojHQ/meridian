@@ -19,7 +19,7 @@ PACK_IMAGES := $(PACKS:%=capsule-%-image)
 
 .PHONY: bootstrap build test tui-test ui-test lint ui-build generate check-generated api-lint \
 	desktop-sidecar desktop-test desktop-build desktop-dev \
-	format-check vet vulncheck frontend-typecheck capsule-image $(PACK_IMAGES) \
+	format-check vet vulncheck frontend-typecheck capsule-image screen-image $(PACK_IMAGES) \
 	capsule-integration-image docker-integration helm-tool helm-test \
 	agentsandbox-integration agentsandbox-kata-validation clean release-check release-snapshot release-smoke \
 	meridiand-image release-docker-validate meridiand-up meridiand-down \
@@ -37,6 +37,7 @@ build:
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-harness-adapter ./cmd/meridian-harness-adapter
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-coord ./cmd/meridian-coord
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-mcp ./cmd/meridian-mcp
+	go build -ldflags "$(LDFLAGS)" -o bin/meridian-screend ./cmd/meridian-screend
 
 test:
 	go test ./... -count=1
@@ -100,6 +101,14 @@ capsule-image:
 		--build-arg BUILD_DATE="$(BUILD_DATE)" \
 		-t meridian-capsule:dev \
 		-f images/capsule/Dockerfile .
+
+screen-image:
+	docker build \
+		--build-arg VERSION="$(VERSION)" \
+		--build-arg COMMIT="$(COMMIT)" \
+		--build-arg BUILD_DATE="$(BUILD_DATE)" \
+		-t meridian-screen:dev \
+		-f images/screen/Dockerfile .
 
 meridiand-image:
 	docker build \

@@ -5350,6 +5350,230 @@ paths:
         "423": {$ref: "#/components/responses/Locked"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
         default: {$ref: "#/components/responses/DefaultError"}
+  /projects/{projectId}/screen:
+    get:
+      operationId: getProjectScreen
+      summary: Get Project Browser Screen configuration
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Project Browser Screen settings
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectScreenSettings"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    put:
+      operationId: putProjectScreen
+      summary: Update Project Browser Screen configuration
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PutProjectScreenRequest"}
+      responses:
+        "200":
+          description: Updated Project Browser Screen settings
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectScreenSettings"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen:
+    get:
+      operationId: getCapsuleScreen
+      summary: Get live ephemeral browser screen status for a Capsule
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      responses:
+        "200":
+          description: Screen status
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScreenStatus"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/start:
+    post:
+      operationId: startCapsuleScreen
+      summary: Wake a Capsule's ephemeral browser screen
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StartScreenRequest"}
+      responses:
+        "200":
+          description: Screen awake
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScreenStatus"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "429": {$ref: "#/components/responses/DefaultError"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/stop:
+    post:
+      operationId: stopCapsuleScreen
+      summary: Put a Capsule's ephemeral browser screen to sleep
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      responses:
+        "200":
+          description: Screen sleeping
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScreenStatus"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/ticket:
+    post:
+      operationId: createScreenTicket
+      summary: Mint a single-use 30-second WebSocket attach ticket for a Capsule's browser screen
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ScreenTicketRequest"}
+      responses:
+        "201":
+          description: Single-use RFB attach ticket
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AttachTicket"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/screenshot:
+    post:
+      operationId: captureCapsuleScreenshot
+      summary: Capture a proof-of-work PNG screenshot from the Capsule's browser screen
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CaptureScreenshotRequest"}
+      responses:
+        "201":
+          description: Captured screenshot artifact
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CapsuleMediaArtifact"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/recording/start:
+    post:
+      operationId: startCapsuleRecording
+      summary: Start a bounded WebM proof-of-work recording on the Capsule's browser screen
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      responses:
+        "200":
+          description: Recording started
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScreenStatus"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/screen/recording/stop:
+    post:
+      operationId: stopCapsuleRecording
+      summary: Stop the active WebM recording and persist it as a proof-of-work artifact
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StopRecordingRequest"}
+      responses:
+        "201":
+          description: Saved WebM recording artifact
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CapsuleMediaArtifact"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/media:
+    get:
+      operationId: listCapsuleMedia
+      summary: List proof-of-work screenshots and recordings for a Capsule
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      responses:
+        "200":
+          description: Capsule proof-of-work media artifacts
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CapsuleMediaList"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/media/{mediaId}:
+    get:
+      operationId: getCapsuleMedia
+      summary: Download one validated proof-of-work screenshot or WebM clip
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+        - name: mediaId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Raw validated PNG, WebP, or WebM media content
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+            video/webm:
+              schema: {type: string, format: binary}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    delete:
+      operationId: deleteCapsuleMedia
+      summary: Delete one proof-of-work media artifact
+      tags: [screen]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+        - name: mediaId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "204":
+          description: Media artifact deleted
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
 components:
   securitySchemes:
     bearerAuth:
@@ -5664,6 +5888,9 @@ components:
         preview:
           type: boolean
           description: False unless a provider exposes bounded port discovery and Capsule-scoped proxying.
+        screen:
+          type: boolean
+          description: True when this Station has an ephemeral VM browser screen runtime configured (ADR 0078).
         browse:
           type: boolean
           description: False unless a provider exposes the authenticated bounded workspace browser.
@@ -9700,7 +9927,101 @@ components:
         items:
           type: array
           items: {$ref: "#/components/schemas/CapsuleService"}
+    ProjectScreenSettings:
+      type: object
+      additionalProperties: false
+      required: [enabled, egress, resourceVersion]
+      properties:
+        enabled: {type: boolean}
+        egress:
+          type: string
+          enum: [public, capsule_only]
+        resourceVersion: {type: integer, format: int64}
+    PutProjectScreenRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled, egress, expectedResourceVersion]
+      properties:
+        enabled: {type: boolean}
+        egress:
+          type: string
+          enum: [public, capsule_only]
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    ScreenStatus:
+      type: object
+      additionalProperties: false
+      required: [capsuleId, state, activeViewers, hasController, agentDriving, recording]
+      properties:
+        capsuleId: {type: string}
+        state:
+          type: string
+          enum: [sleeping, starting, active, error]
+        currentUrl: {type: string}
+        activeViewers: {type: integer}
+        hasController: {type: boolean}
+        agentDriving: {type: boolean}
+        recording: {type: boolean}
+        lastError: {type: string}
+    StartScreenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        initialUrl: {type: string, maxLength: 2048}
+    ScreenTicketRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum: [view, control]
+        takeover: {type: boolean}
+    CaptureScreenshotRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        caption: {type: string, maxLength: 240}
+        fullPage: {type: boolean}
+    StopRecordingRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        caption: {type: string, maxLength: 240}
+    CapsuleMediaArtifact:
+      type: object
+      additionalProperties: false
+      required: [id, capsuleId, kind, mediaType, sizeBytes, createdBy, createdAt, contentUrl]
+      properties:
+        id: {type: string}
+        capsuleId: {type: string}
+        threadId: {type: string}
+        kind:
+          type: string
+          enum: [screenshot, recording]
+        mediaType:
+          type: string
+          enum: [image/png, image/webp, video/webm]
+        caption: {type: string}
+        urlPath: {type: string}
+        sizeBytes: {type: integer, format: int64}
+        durationMs: {type: integer, format: int64}
+        width: {type: integer}
+        height: {type: integer}
+        createdBy:
+          type: string
+          enum: [agent, operator]
+        createdAt: {type: string, format: date-time}
+        contentUrl: {type: string}
+    CapsuleMediaList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CapsuleMediaArtifact"}
 tags:
+  - name: screen
+    description: Ephemeral VM browser screen and proof-of-work screenshots/recordings (ADR 0078).
   - name: services
     description: Ephemeral companion backing services per Project and Capsule (ADR 0077).
   - name: probes

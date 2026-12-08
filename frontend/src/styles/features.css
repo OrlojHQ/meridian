@@ -6564,3 +6564,257 @@ button.turn-changes-chip:hover {
   align-items: center;
   gap: 0.35rem;
 }
+
+/* Ephemeral VM Screen & Proof-of-Work Gallery (ADR 0078) */
+.screen-live-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--ok, #34d399);
+  margin-left: 0.25rem;
+}
+
+.screen-live-dot.is-driving {
+  background: var(--accent, #60a5fa);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #60a5fa) 30%, transparent);
+}
+
+.screen-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.screen-asleep {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface);
+}
+
+.screen-launch-actions,
+.screen-port-jumps,
+.screen-mode-toggle,
+.screen-overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.screen-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface);
+}
+
+.screen-toolbar-left,
+.screen-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.screen-url {
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.screen-viewport-wrap {
+  position: relative;
+  min-height: 22rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  overflow: hidden;
+  background: #121614;
+}
+
+.screen-canvas-host {
+  width: 100%;
+  height: 28rem;
+}
+
+.screen-overlay-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: rgba(18, 22, 20, 0.8);
+  color: #e7eee9;
+  padding: 1rem;
+  text-align: center;
+  margin: 0;
+}
+
+.screen-settings-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.screen-egress-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 0.35rem);
+  padding: 0.65rem 0.8rem;
+}
+
+.radio-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+
+.pow-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  padding: 0.65rem;
+  background: var(--surface);
+}
+
+.pow-gallery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pow-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.65rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pow-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 0.35rem);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.pow-card-media {
+  background: #121614;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+}
+
+.pow-thumb-button {
+  all: unset;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
+}
+
+.pow-thumb,
+.pow-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pow-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.45rem 0.55rem;
+}
+
+.pow-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.pow-caption {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.pow-path {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pow-card-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.pow-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.pow-lightbox-content {
+  max-width: 92vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  padding: 0.75rem;
+}
+
+.pow-lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pow-lightbox-image {
+  max-width: 100%;
+  max-height: 78vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm, 0.35rem);
+}

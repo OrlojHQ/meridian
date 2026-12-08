@@ -10,6 +10,7 @@ import { ProjectChecks } from "./ProjectChecks";
 import { ProjectEnvironment } from "./ProjectEnvironment";
 import { ProjectHarnesses } from "./ProjectHarnesses";
 import { ProjectMCPServers } from "./ProjectMCPServers";
+import { ProjectScreenSettings } from "./ProjectScreenSettings";
 import { ProjectServices } from "./ProjectServices";
 import { ProjectNotes } from "./ProjectNotes";
 import { ProjectRoutines } from "./Routines";
@@ -100,6 +101,7 @@ export function ProjectSettings() {
           <ProjectHarnesses key={project.id} project={project} />
           <ProjectMCPServers projectId={project.id} />
           <ProjectServices key={project.id} projectId={project.id} />
+          <ProjectScreenSettings projectId={project.id} />
           <ProjectChecks projectId={project.id} />
           <ProjectRoutines project={project} />
           <ProjectEnvironment projectId={project.id} />

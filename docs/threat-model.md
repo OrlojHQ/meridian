@@ -2595,3 +2595,65 @@ Residual risks:
   and egress policy, so a custom companion image on Kubernetes has the same
   egress as the Capsule itself. Operators who want stricter image trust should
   use the built-in presets or review custom image digests before pinning them.
+
+### Ephemeral VM screen and proof-of-work artifacts (ADR 0078)
+
+An operator or agent may wake a throwaway `meridian-screen` browser container
+bound 1:1 to one Capsule, watch or take over its framebuffer via noVNC, drive
+Chromium via the built-in `meridian-browser` MCP server, and capture bounded
+PNG/WebP/WebM proof-of-work artifacts. Controls and boundaries:
+
+- **Scale-to-zero and hardened non-root execution.** Zero screen containers run
+  at rest. `meridian-screen` runs as `10002:10002` with `CapDrop: ALL`,
+  `no-new-privileges`, `ReadonlyRootfs: true`, bounded tmpfs (`/tmp`,
+  `/home/screen`, `/dev/shm` 256 MiB), memory (`1.5 GiB`), CPU (`2`), PID
+  (`256`), and Station-wide `--max-warm-screens` (default 4) limits, with no
+  Docker socket or workspace mount. On Kubernetes, screen sandboxes use the
+  verified `RuntimeClass` (ADR 0050), `automountServiceAccountToken: false`,
+  and a dedicated `-screen` `NetworkPolicy` permitting ingress only from the
+  control plane on the screen supervisor port.
+- **Server-side RFB view-vs-control enforcement.** Live streaming authenticates
+  with 30-second, single-use, SHA-256-digest-backed WebSocket tickets bound to
+  `{Principal, CapsuleID, Mode}`, origin validation, owner auth (ADR 0046), an
+  exclusive single-holder `control` lock (with up to 4 concurrent `view`
+  viewers), and immediate revocation on Pause, Seal, Delete, Sleep, or member
+  disable. In `view` mode, `meridian-screend` parses the RFB client stream
+  server-side and drops `KeyEvent`, `PointerEvent`, and `ClientCutText` frames
+  so a tampered client cannot inject input while an agent is driving.
+- **Cookie and redirect confinement.** `/v1/screen-preview/{port}/{path...}` on
+  `capsuled` is reachable only by `meridiand`'s per-screen preview bridge for
+  the single bound Capsule (enforcing discovered loopback ports `>= 1024`,
+  excluding `7777`, `7778`, and reserved companion service ports, with 16 MiB
+  body bounds). Preserved cookies, auth headers, `3xx` redirects, and
+  WebSockets remain strictly inside the throwaway Chromium container and never
+  touch the operator's host browser.
+- **SSRF-guarded egress (`public` vs `capsule_only`).** On Docker, screen
+  containers sit on an `internal: true` network with zero direct egress; in
+  `public` mode outbound HTTP/HTTPS passes through a Station proxy guarded by
+  `internal/dialpolicy.Blocked(...)` (blocking loopback, RFC1918 private
+  networks, link-local / cloud metadata `169.254.169.254`, and `100.64.0.0/10`,
+  re-checked on every redirect hop). In `capsule_only` mode, the proxy is
+  disabled so Chromium can reach only the Capsule's discovered preview ports.
+- **Untrusted MCP boundary.** `meridian-browser` is registered with
+  `Trusted: false` (`--untrusted-mcp-server`, ADR 0045 / ADR 0075) and never
+  bypasses harness permission prompts unless general auto-approve (ADR 0068) is
+  enabled.
+- **Proof-of-work media validation and safe serving.** Captured media are
+  bounded (`4 MiB` PNG/WebP, `15 MiB` / `60s` WebM, `32` items and `64 MiB` per
+  Capsule), verified against strict magic-byte headers (rejecting SVG, HTML, or
+  mismatched MIME bytes), stored in `internal/artifacts` CAS with unreferenced
+  blob GC on Capsule/Project delete, and served to the owner only with
+  `Content-Security-Policy: default-src 'none'`,
+  `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store`.
+
+Residual risks:
+
+- In `public` egress mode, a prompt-injected agent driving `meridian-browser`
+  can browse public websites or exfiltrate workspace text pasted into a public
+  web form, subject to harness permission prompts (or auto-approve). Projects
+  that require strict preview-only browsing should set `screenEgress` to
+  `capsule_only`.
+- A hostile web page rendered in Chromium could attempt a renderer/browser
+  exploit against the throwaway `meridian-screen` container; that container
+  holds no workspace mount, no host credentials, and no Docker socket, and is
+  discarded on idle timeout or Capsule teardown.

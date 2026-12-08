@@ -53,6 +53,10 @@ type CancelThreadRes interface {
 	cancelThreadRes()
 }
 
+type CaptureCapsuleScreenshotRes interface {
+	captureCapsuleScreenshotRes()
+}
+
 type CaptureMomentRes interface {
 	captureMomentRes()
 }
@@ -117,6 +121,10 @@ type CreateRunAttachTicketRes interface {
 	createRunAttachTicketRes()
 }
 
+type CreateScreenTicketRes interface {
+	createScreenTicketRes()
+}
+
 type CreateShardRes interface {
 	createShardRes()
 }
@@ -127,6 +135,10 @@ type CreateShellAttachTicketRes interface {
 
 type CreateThreadRes interface {
 	createThreadRes()
+}
+
+type DeleteCapsuleMediaRes interface {
+	deleteCapsuleMediaRes()
 }
 
 type DeleteCapsuleRes interface {
@@ -209,6 +221,10 @@ type GetCapsuleGitStatusRes interface {
 	getCapsuleGitStatusRes()
 }
 
+type GetCapsuleMediaRes interface {
+	getCapsuleMediaRes()
+}
+
 type GetCapsuleProfileDiagnosticRes interface {
 	getCapsuleProfileDiagnosticRes()
 }
@@ -219,6 +235,10 @@ type GetCapsuleRemoteCIRes interface {
 
 type GetCapsuleRes interface {
 	getCapsuleRes()
+}
+
+type GetCapsuleScreenRes interface {
+	getCapsuleScreenRes()
 }
 
 type GetCoordinationGrantRes interface {
@@ -259,6 +279,10 @@ type GetProjectNoteRes interface {
 
 type GetProjectRes interface {
 	getProjectRes()
+}
+
+type GetProjectScreenRes interface {
+	getProjectScreenRes()
 }
 
 type GetProjectThreadIntentRes interface {
@@ -323,6 +347,10 @@ type ListCapsuleDeliveriesRes interface {
 
 type ListCapsuleFilesRes interface {
 	listCapsuleFilesRes()
+}
+
+type ListCapsuleMediaRes interface {
+	listCapsuleMediaRes()
 }
 
 type ListCapsulePreviewPortsRes interface {
@@ -489,6 +517,10 @@ type PutProjectNoteRes interface {
 	putProjectNoteRes()
 }
 
+type PutProjectScreenRes interface {
+	putProjectScreenRes()
+}
+
 type PutSecretRes interface {
 	putSecretRes()
 }
@@ -621,12 +653,28 @@ type SignOutRes interface {
 	signOutRes()
 }
 
+type StartCapsuleRecordingRes interface {
+	startCapsuleRecordingRes()
+}
+
+type StartCapsuleScreenRes interface {
+	startCapsuleScreenRes()
+}
+
 type StartRunRes interface {
 	startRunRes()
 }
 
 type StartThreadRes interface {
 	startThreadRes()
+}
+
+type StopCapsuleRecordingRes interface {
+	stopCapsuleRecordingRes()
+}
+
+type StopCapsuleScreenRes interface {
+	stopCapsuleScreenRes()
 }
 
 type StopMCPServerRes interface {

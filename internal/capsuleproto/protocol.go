@@ -350,6 +350,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+DeliveryPath+"/push", s.authenticate(http.HandlerFunc(s.deliveryPush)))
 	mux.Handle("GET "+PreviewsPath, s.authenticate(http.HandlerFunc(s.previewPorts)))
 	mux.Handle(PreviewsPath+"/{port}/{path...}", s.authenticate(http.HandlerFunc(s.forwardPreview)))
+	mux.Handle(ScreenPreviewsPath+"/{port}/{path...}", s.authenticate(http.HandlerFunc(s.forwardScreenPreview)))
 	mux.Handle("GET "+CoordinationRequestsPath, s.authenticate(http.HandlerFunc(s.coordinationRequests)))
 	mux.Handle("POST "+CoordinationRepliesPath, s.authenticate(http.HandlerFunc(s.coordinationReplies)))
 	mux.Handle("POST "+CoordinationNotificationsPath, s.authenticate(http.HandlerFunc(s.coordinationNotifications)))

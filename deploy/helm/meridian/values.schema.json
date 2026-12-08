@@ -130,7 +130,7 @@
     },
     "networkPolicy": {
       "type": "object", "additionalProperties": false,
-      "required": ["enabled", "kubernetesAPIServerCIDRs", "kubernetesAPIServerPorts", "dnsNamespaceSelector", "dnsPodSelector", "providerEgressCIDRs", "capsuleEgressCIDRs", "mcpEgressCIDRs"],
+      "required": ["enabled", "kubernetesAPIServerCIDRs", "kubernetesAPIServerPorts", "dnsNamespaceSelector", "dnsPodSelector", "providerEgressCIDRs", "capsuleEgressCIDRs", "mcpEgressCIDRs", "screenEgressCIDRs"],
       "properties": {
         "enabled": {"type": "boolean"},
         "kubernetesAPIServerCIDRs": {"type": "array", "items": {"type": "string", "minLength": 3}},
@@ -142,7 +142,8 @@
         "dnsPodSelector": {"type": "object", "additionalProperties": {"type": "string"}},
         "providerEgressCIDRs": {"type": "array", "items": {"type": "string", "minLength": 3}},
         "capsuleEgressCIDRs": {"type": "array", "items": {"type": "string"}},
-        "mcpEgressCIDRs": {"type": "array", "items": {"type": "string"}}
+        "mcpEgressCIDRs": {"type": "array", "items": {"type": "string"}},
+        "screenEgressCIDRs": {"type": "array", "items": {"type": "string"}}
       }
     },
     "resourceQuota": {

@@ -28,10 +28,12 @@ import {
   PreviewIcon,
   PullRequestIcon,
   QueueIcon,
+  ScreenIcon,
   TerminalIcon,
 } from "../components/ui/Icons";
 import { countOpenPullRequests, PullRequestsPane } from "../components/PullRequestsPane";
 import { CapsuleServicesList } from "../components/ProjectServices";
+import { ProofOfWorkGallery } from "../components/ProofOfWorkGallery";
 import { WorkQueuePane } from "../components/WorkQueuePane";
 import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
 
@@ -53,7 +55,13 @@ const TerminalView = lazy(() =>
   })),
 );
 
-export type ContextTab = "queue" | "prs" | "changes" | "preview" | "files" | "terminal" | "activity";
+const ScreenView = lazy(() =>
+  import("../components/ScreenView").then((module) => ({
+    default: module.ScreenView,
+  })),
+);
+
+export type ContextTab = "queue" | "prs" | "changes" | "preview" | "screen" | "files" | "terminal" | "activity";
 
 // A location that asks for a Capsule tool. Opening a Thread or a Capsule
 // does not: tools stay closed until the operator opens them, or follows
@@ -61,6 +69,7 @@ export type ContextTab = "queue" | "prs" | "changes" | "preview" | "files" | "te
 export function requestedTool(pathname: string, hash: string): ContextTab | undefined {
   if (hash === "#queue") return "queue";
   if (hash === "#prs") return "prs";
+  if (hash === "#screen") return "screen";
   if (hash === "#terminal") return "terminal";
   if (pathname.endsWith("/diff")) return "changes";
   return undefined;
@@ -177,6 +186,7 @@ function ChangesPane({
           Full review
         </Link>
       </div>
+      <ProofOfWorkGallery capsuleId={capsule.id} compact collapsible />
       <ReviewBatch capsule={capsule} files={files} structured={structured} />
       <Suspense fallback={<p className="tool-loading" role="status">Loading diff…</p>}>
         <DiffViewer
@@ -478,6 +488,10 @@ export function WorkspaceContext({
     enabled: Boolean(leadThreadId),
   });
   const loadedDiff = useLoadedDiff(capsuleId, false);
+  const screenStatus = useQuery({
+    ...queries.capsuleScreen(capsuleId),
+    enabled: capabilities?.screen === true && capsule.data?.state === "Ready",
+  });
 
   if (capsule.isPending || runs.isPending) {
     return (
@@ -507,6 +521,9 @@ export function WorkspaceContext({
       : []),
     { id: "changes", label: "Changes", icon: ChangesIcon },
     { id: "preview", label: "Preview", icon: PreviewIcon },
+    ...(capabilities?.screen === true
+      ? [{ id: "screen" as const, label: "Screen", icon: ScreenIcon }]
+      : []),
     { id: "files", label: "Files", icon: FilesIcon },
     { id: "terminal", label: "Terminal", icon: TerminalIcon },
     { id: "activity", label: "Activity", icon: ActivityIcon },
@@ -558,6 +575,13 @@ export function WorkspaceContext({
             >
               <TabIcon />
               <span>{label}</span>
+              {id === "screen" &&
+                (screenStatus.data?.state === "active" || screenStatus.data?.state === "starting") && (
+                  <small
+                    className={`screen-live-dot${screenStatus.data.agentDriving ? " is-driving" : ""}`}
+                    aria-hidden="true"
+                  />
+                )}
               {prOpenCount !== undefined && (
                 <small
                   className={`tab-count${prCounts.failing > 0 ? " is-failing" : ""}`}
@@ -603,6 +627,11 @@ export function WorkspaceContext({
         )}
         {!isStarting(capsule.data) && tab === "preview" && (
           <PreviewPane capsule={capsule.data} supported={capabilities?.preview === true} />
+        )}
+        {!isStarting(capsule.data) && tab === "screen" && (
+          <Suspense fallback={<p className="tool-loading" role="status">Loading screen…</p>}>
+            <ScreenView capsule={capsule.data} supported={capabilities?.screen === true} />
+          </Suspense>
         )}
         {!isStarting(capsule.data) && tab === "files" && (
           <FilesPane

@@ -32,6 +32,7 @@ import (
 	agentsandboxprovider "github.com/OrlojHQ/meridian/internal/provider/agentsandbox"
 	dockerprovider "github.com/OrlojHQ/meridian/internal/provider/docker"
 	"github.com/OrlojHQ/meridian/internal/providergateway"
+	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/OrlojHQ/meridian/internal/secrets"
 	"github.com/OrlojHQ/meridian/internal/store/sqlite"
 	"github.com/OrlojHQ/meridian/internal/system"
@@ -57,6 +58,8 @@ type Config struct {
 	MaxWarmMCPs            int
 	MaxCapsuleServices     int
 	MaxCompanionContainers int
+	ScreenImage            string
+	MaxWarmScreens         int
 	OfficialPackTag        string
 	Logger                 *log.Logger
 	Docker                 dockerprovider.Config
@@ -549,6 +552,89 @@ func run(ctx context.Context, config Config) error {
 	defer service.CloseGitGateway()
 	defer service.CloseMCPGateway()
 	reconciler.SetMCPRevoker(service.RevokeCapsuleMCP)
+	var screenBridgeServer *http.Server
+	var screenEgressProxy *screengateway.EgressProxy
+	if strings.TrimSpace(config.ScreenImage) != "" {
+		var screenRuntime ports.ScreenRuntime
+		if source, ok := provider.(interface{ ScreenRuntime() ports.ScreenRuntime }); ok {
+			screenRuntime = source.ScreenRuntime()
+		}
+		screenPreview, _ := provider.(ports.ScreenPreviewRuntime)
+		if screenRuntime != nil {
+			if err := screenRuntime.CleanupOrphans(ctx); err != nil {
+				config.Logger.Printf("WARNING: leftover screen workloads could not be removed: %v", err)
+			}
+			egressBindHost := "127.0.0.1"
+			bridgeHost := "host.docker.internal"
+			if gatewayListener != nil {
+				if h, _, err := net.SplitHostPort(gatewayListener.Addr().String()); err == nil && h != "" {
+					egressBindHost = h
+				}
+				if uHost := strings.TrimPrefix(strings.TrimPrefix(gatewayOrigin, "https://"), "http://"); uHost != "" {
+					if h, _, err := net.SplitHostPort(uHost); err == nil && h != "" {
+						bridgeHost = h
+					}
+				}
+			}
+			var egressProxyURL string
+			if config.Provider == "docker" {
+				screenEgressProxy = screengateway.NewEgressProxy(nil)
+				if addr, err := screenEgressProxy.Start(net.JoinHostPort(egressBindHost, "0")); err != nil {
+					config.Logger.Printf("WARNING: screen egress proxy failed to start: %v", err)
+				} else if _, port, err := net.SplitHostPort(addr); err == nil {
+					egressProxyURL = "http://" + net.JoinHostPort(bridgeHost, port)
+				}
+			}
+			previewBridgeURL := ""
+			if config.ProviderGatewayURL != "" {
+				previewBridgeURL = strings.TrimRight(config.ProviderGatewayURL, "/") + "/screen-preview-bridge"
+			}
+			var screenBridgeLn net.Listener
+			if previewBridgeURL == "" && screenPreview != nil {
+				if ln, err := net.Listen("tcp", net.JoinHostPort(egressBindHost, "0")); err == nil {
+					screenBridgeLn = ln
+					if _, port, err := net.SplitHostPort(ln.Addr().String()); err == nil {
+						previewBridgeURL = "http://" + net.JoinHostPort(bridgeHost, port) + "/screen-preview-bridge"
+					}
+				}
+			}
+			screenMgr := screengateway.NewManager(screengateway.ManagerConfig{
+				Runtime:          screenRuntime,
+				ImageRef:         config.ScreenImage,
+				MaxWarmScreens:   config.MaxWarmScreens,
+				IdleTimeout:      domain.DefaultScreenIdleTimeout,
+				PreviewBridgeURL: previewBridgeURL,
+				EgressProxyURL:   egressProxyURL,
+				Lookup: func(lookupCtx context.Context, id domain.CapsuleID) (screengateway.CapsuleContext, error) {
+					return service.ScreenCapsuleContext(principal.WithSystem(lookupCtx), id)
+				},
+			})
+			service.ConfigureScreen(screenMgr, screenPreview)
+			reconciler.SetScreenStopper(service.RevokeCapsuleScreen)
+			mcpBroker.RegisterVirtual(screengateway.NewMCPAdapter(screenMgr, func(saveCtx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
+				return service.SaveAgentMediaArtifact(principal.WithSystem(saveCtx), in)
+			}))
+			go screenMgr.RunReaper(ctx, time.Second)
+			if screenBridgeLn != nil {
+				screenBridgeServer = &http.Server{
+					Handler:           service.ScreenPreviewBridge(),
+					ReadHeaderTimeout: 10 * time.Second,
+				}
+				go func() {
+					_ = screenBridgeServer.Serve(screenBridgeLn)
+				}()
+			}
+		}
+	}
+	defer func() {
+		service.CloseScreen()
+		if screenBridgeServer != nil {
+			_ = screenBridgeServer.Close()
+		}
+		if screenEgressProxy != nil {
+			_ = screenEgressProxy.Close()
+		}
+	}()
 	switch {
 	case pushInCapsule:
 		config.Logger.Printf("WARNING: --delivery-push=capsule sends each push credential into its Capsule; " +

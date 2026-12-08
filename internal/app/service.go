@@ -21,6 +21,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
 	"github.com/OrlojHQ/meridian/internal/providergateway"
+	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/OrlojHQ/meridian/internal/secrets"
 	"github.com/OrlojHQ/meridian/internal/transcripts"
 )
@@ -99,6 +100,8 @@ type Service struct {
 	mcpTrust              func() (string, error)
 	serviceRuntime        ports.ServiceRuntime
 	maxCapsuleServices    int
+	screenManager         *screengateway.Manager
+	screenPreview         ports.ScreenPreviewRuntime
 	deliveryPushInCapsule bool
 	store                 ports.Store
 	clock                 ports.Clock

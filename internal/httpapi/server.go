@@ -26,6 +26,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/observability"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
+	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/OrlojHQ/meridian/internal/webui"
 	"github.com/coder/websocket"
 	"github.com/felixge/httpsnoop"
@@ -119,6 +120,14 @@ func (s *Server) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	if strings.HasPrefix(request.URL.Path, mcpgateway.Prefix) && s.service.MCPGatewayOnAPIListener() {
 		if handler := s.service.MCPGateway(); handler != nil {
+			handler.ServeHTTP(writer, request)
+			return
+		}
+	}
+	// The internal screen preview bridge authenticates each screen's ephemeral
+	// bridge token itself and routes strictly to that Capsule's preview runtime (ADR 0078).
+	if strings.HasPrefix(request.URL.Path, screengateway.PreviewBridgePrefix) {
+		if handler := s.service.ScreenPreviewBridge(); handler != nil {
 			handler.ServeHTTP(writer, request)
 			return
 		}
@@ -228,6 +237,19 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /projects/{projectId}/services/{serviceId}", s.deleteProjectService)
 	s.mux.HandleFunc("GET /capsules/{capsuleId}/services", s.listCapsuleServices)
 	s.mux.HandleFunc("POST /capsules/{capsuleId}/services/{name}/reset", s.resetCapsuleService)
+	s.mux.HandleFunc("GET /projects/{projectId}/screen", s.getProjectScreen)
+	s.mux.HandleFunc("PUT /projects/{projectId}/screen", s.putProjectScreen)
+	s.mux.HandleFunc("GET /capsules/{capsuleId}/screen", s.getCapsuleScreen)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/start", s.startCapsuleScreen)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/stop", s.stopCapsuleScreen)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/ticket", s.createScreenTicket)
+	s.mux.HandleFunc("GET /capsules/{capsuleId}/screen/attach", s.attachScreen)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/screenshot", s.captureCapsuleScreenshot)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/recording/start", s.startCapsuleRecording)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/screen/recording/stop", s.stopCapsuleRecording)
+	s.mux.HandleFunc("GET /capsules/{capsuleId}/media", s.listCapsuleMedia)
+	s.mux.HandleFunc("GET /capsules/{capsuleId}/media/{mediaId}", s.getCapsuleMedia)
+	s.mux.HandleFunc("DELETE /capsules/{capsuleId}/media/{mediaId}", s.deleteCapsuleMedia)
 	s.mux.HandleFunc("PUT /projects/{projectId}/lazy-npx", s.putProjectLazyNpx)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
 	s.mux.HandleFunc("POST /provider-connections", s.putProviderConnection)
@@ -555,7 +577,10 @@ func authExempt(request *http.Request) bool {
 	if len(parts) == 3 && parts[0] == "runs" && parts[1] != "" && parts[2] == "attach" {
 		return true
 	}
-	return len(parts) == 4 && parts[0] == "capsules" && parts[1] != "" && parts[2] == "shell" && parts[3] == "attach"
+	if len(parts) == 4 && parts[0] == "capsules" && parts[1] != "" && parts[2] == "shell" && parts[3] == "attach" {
+		return true
+	}
+	return len(parts) == 4 && parts[0] == "capsules" && parts[1] != "" && parts[2] == "screen" && parts[3] == "attach"
 }
 
 func safeMethod(method string) bool {
@@ -1134,6 +1159,7 @@ func (s *Server) sealCapsule(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	s.previews.revokeCapsule(domain.CapsuleID(request.PathValue("capsuleId")))
+	s.service.RevokeCapsuleScreen(domain.CapsuleID(request.PathValue("capsuleId")))
 	s.writeSeal(writer, request, http.StatusCreated, result)
 }
 
@@ -1169,6 +1195,7 @@ func (s *Server) getCapabilities(writer http.ResponseWriter, request *http.Reque
 		Snapshot:        s.capabilities.Snapshot,
 		Clone:           s.capabilities.Clone,
 		Preview:         s.capabilities.Preview && s.previewBase != "" && s.service != nil,
+		Screen:          s.service != nil && s.service.ScreenAvailable(),
 		Browse:          s.capabilities.Browse,
 		Delivery:        s.capabilities.Delivery,
 		UpgradeImage:    s.capabilities.UpgradeImage,
@@ -2005,11 +2032,14 @@ func (s *Server) listDeliveries(writer http.ResponseWriter, request *http.Reques
 }
 
 type attachTicket struct {
-	RunID     domain.RunID
-	CapsuleID domain.CapsuleID
-	Shell     bool
-	ExpiresAt time.Time
-	After     uint64
+	RunID          domain.RunID
+	CapsuleID      domain.CapsuleID
+	Shell          bool
+	Screen         bool
+	ScreenMode     domain.ScreenMode
+	ScreenTakeover bool
+	ExpiresAt      time.Time
+	After          uint64
 	// Principal minted the ticket; redemption is unauthenticated and acts
 	// as this principal.
 	Principal principal.Principal
@@ -2066,7 +2096,7 @@ func (s *Server) attachRun(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	request = request.WithContext(principal.With(request.Context(), ticket.Principal))
-	if ticket.Shell {
+	if ticket.Shell || ticket.Screen {
 		writeError(writer, fmt.Errorf("%w: attach ticket is expired or out of scope", domain.ErrInvalid))
 		return
 	}
@@ -2128,7 +2158,7 @@ func (s *Server) attachShell(writer http.ResponseWriter, request *http.Request) 
 	}
 	ticketValue := request.URL.Query().Get("ticket")
 	ticket, found := s.tickets.take(ticketValue, time.Now().UTC())
-	if !found || !ticket.Shell || ticket.CapsuleID != domain.CapsuleID(request.PathValue("capsuleId")) {
+	if !found || !ticket.Shell || ticket.Screen || ticket.CapsuleID != domain.CapsuleID(request.PathValue("capsuleId")) {
 		writeError(writer, fmt.Errorf("%w: attach ticket is invalid", domain.ErrInvalid))
 		return
 	}
@@ -2546,6 +2576,7 @@ type capabilitiesJSON struct {
 	Snapshot           bool                        `json:"snapshot"`
 	Clone              bool                        `json:"clone"`
 	Preview            bool                        `json:"preview"`
+	Screen             bool                        `json:"screen"`
 	Browse             bool                        `json:"browse"`
 	Delivery           bool                        `json:"delivery"`
 	UpgradeImage       bool                        `json:"upgradeImage,omitempty"`

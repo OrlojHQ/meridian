@@ -1,0 +1,232 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/ports"
+	"github.com/OrlojHQ/meridian/internal/screengateway"
+)
+
+// SaveAgentMediaArtifact persists a screenshot or WebM recording captured by the
+// built-in meridian-browser MCP adapter (system principal only).
+func (s *Service) SaveAgentMediaArtifact(ctx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
+	if err := requireSystem(ctx); err != nil {
+		return domain.CapsuleMediaArtifact{}, err
+	}
+	return s.saveCapsuleMedia(ctx, in)
+}
+
+func (s *Service) saveCapsuleMedia(ctx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
+	if s.artifacts == nil {
+		return domain.CapsuleMediaArtifact{}, domain.ErrUnsupported
+	}
+	if !domain.ValidMediaTypeForKind(in.Kind, in.MediaType) {
+		return domain.CapsuleMediaArtifact{}, fmt.Errorf("%w: unsupported media type %q", domain.ErrInvalid, in.MediaType)
+	}
+	if err := domain.ValidateMediaMagicBytes(in.MediaType, in.Data); err != nil {
+		return domain.CapsuleMediaArtifact{}, err
+	}
+	size := int64(len(in.Data))
+	if in.Kind == domain.MediaKindScreenshot && size > domain.MaxScreenshotBytes {
+		return domain.CapsuleMediaArtifact{}, fmt.Errorf("%w: screenshot exceeds %d bytes", domain.ErrInvalid, domain.MaxScreenshotBytes)
+	}
+	if in.Kind == domain.MediaKindRecording {
+		if size > domain.MaxRecordingBytes {
+			return domain.CapsuleMediaArtifact{}, fmt.Errorf("%w: recording exceeds %d bytes", domain.ErrInvalid, domain.MaxRecordingBytes)
+		}
+		if in.DurationMs < 0 || in.DurationMs > domain.MaxRecordingDurationMs {
+			return domain.CapsuleMediaArtifact{}, fmt.Errorf("%w: recording exceeds %d ms", domain.ErrInvalid, domain.MaxRecordingDurationMs)
+		}
+	}
+
+	var capsule domain.Capsule
+	var threadID domain.ThreadID
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		capsule, err = reader.GetCapsule(ctx, in.CapsuleID)
+		if err != nil {
+			return err
+		}
+		existing, err := reader.ListCapsuleMediaArtifacts(ctx, in.CapsuleID)
+		if err != nil {
+			return err
+		}
+		if len(existing) >= domain.MaxMediaItemsPerCapsule {
+			return fmt.Errorf("%w: capsule reached maximum %d media artifacts", domain.ErrResourceExhausted, domain.MaxMediaItemsPerCapsule)
+		}
+		var total int64
+		for _, item := range existing {
+			total += item.SizeBytes
+		}
+		if total+size > domain.MaxMediaTotalBytesPerCapsule {
+			return fmt.Errorf("%w: capsule media storage cap (%d bytes) exceeded", domain.ErrResourceExhausted, domain.MaxMediaTotalBytesPerCapsule)
+		}
+		if thread, err := reader.GetActiveThread(ctx, in.CapsuleID); err == nil {
+			threadID = thread.ID
+		}
+		return nil
+	}); err != nil {
+		return domain.CapsuleMediaArtifact{}, err
+	}
+
+	published, err := s.artifacts.Publish(ctx, bytes.NewReader(in.Data))
+	if err != nil {
+		return domain.CapsuleMediaArtifact{}, fmt.Errorf("publish media artifact: %w", err)
+	}
+
+	caption := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(in.Caption, "\r", " "), "\n", " "))
+	if len(caption) > domain.MaxMediaCaptionBytes {
+		caption = caption[:domain.MaxMediaCaptionBytes]
+	}
+	urlPath := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(in.URLPath, "\r", ""), "\n", ""))
+	if len(urlPath) > domain.MaxMediaURLPathBytes {
+		urlPath = urlPath[:domain.MaxMediaURLPathBytes]
+	}
+
+	artifact := domain.CapsuleMediaArtifact{
+		ID:             domain.MediaArtifactID("med_" + s.ids.NewID()),
+		CapsuleID:      capsule.ID,
+		OwnerUserID:    capsule.OwnerUserID,
+		ThreadID:       threadID,
+		Kind:           in.Kind,
+		MediaType:      in.MediaType,
+		Caption:        caption,
+		URLPath:        urlPath,
+		ArtifactDigest: published.Digest,
+		SizeBytes:      published.Size,
+		DurationMs:     in.DurationMs,
+		Width:          in.Width,
+		Height:         in.Height,
+		CreatedBy:      in.CreatedBy,
+		CreatedAt:      s.clock.Now().UTC(),
+	}
+	if err := artifact.Validate(); err != nil {
+		_ = s.releaseArtifacts(ctx, []string{published.Digest})
+		return domain.CapsuleMediaArtifact{}, err
+	}
+
+	if err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+		if err := tx.InsertCapsuleMediaArtifact(ctx, artifact); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, domain.AuditCapsuleMediaCreate, "capsule", string(capsule.ID))
+	}); err != nil {
+		_ = s.releaseArtifacts(ctx, []string{published.Digest})
+		return domain.CapsuleMediaArtifact{}, err
+	}
+	return artifact, nil
+}
+
+// ListCapsuleMedia returns proof-of-work screenshots and recordings for a Capsule.
+func (s *Service) ListCapsuleMedia(ctx context.Context, capsuleID domain.CapsuleID) ([]domain.CapsuleMediaArtifact, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return nil, err
+	}
+	var items []domain.CapsuleMediaArtifact
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		if _, err := reader.GetCapsule(ctx, capsuleID); err != nil {
+			return err
+		}
+		var err error
+		items, err = reader.ListCapsuleMediaArtifacts(ctx, capsuleID)
+		return err
+	})
+	return items, err
+}
+
+// OpenCapsuleMedia opens a proof-of-work media blob after checking ownership
+// and validating its magic bytes against its recorded media type.
+func (s *Service) OpenCapsuleMedia(
+	ctx context.Context,
+	capsuleID domain.CapsuleID,
+	mediaID domain.MediaArtifactID,
+) (domain.CapsuleMediaArtifact, io.ReadCloser, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return domain.CapsuleMediaArtifact{}, nil, err
+	}
+	if s.artifacts == nil {
+		return domain.CapsuleMediaArtifact{}, nil, domain.ErrUnsupported
+	}
+	var item domain.CapsuleMediaArtifact
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		if _, err := reader.GetCapsule(ctx, capsuleID); err != nil {
+			return err
+		}
+		var err error
+		item, err = reader.GetCapsuleMediaArtifact(ctx, mediaID)
+		if err != nil {
+			return err
+		}
+		if item.CapsuleID != capsuleID {
+			return domain.ErrNotFound
+		}
+		return nil
+	}); err != nil {
+		return domain.CapsuleMediaArtifact{}, nil, err
+	}
+
+	reader, _, err := s.artifacts.Open(ctx, item.ArtifactDigest)
+	if err != nil {
+		return domain.CapsuleMediaArtifact{}, nil, err
+	}
+	header := make([]byte, 16)
+	n, readErr := io.ReadFull(reader, header)
+	if readErr != nil && readErr != io.ErrUnexpectedEOF {
+		_ = reader.Close()
+		return domain.CapsuleMediaArtifact{}, nil, readErr
+	}
+	header = header[:n]
+	if err := domain.ValidateMediaMagicBytes(item.MediaType, header); err != nil {
+		_ = reader.Close()
+		return domain.CapsuleMediaArtifact{}, nil, fmt.Errorf("%w: stored media magic-byte mismatch", domain.ErrCorrupt)
+	}
+
+	combined := struct {
+		io.Reader
+		io.Closer
+	}{
+		Reader: io.MultiReader(bytes.NewReader(header), reader),
+		Closer: reader,
+	}
+	return item, combined, nil
+}
+
+// DeleteCapsuleMedia deletes one proof-of-work artifact row and GCs its CAS blob
+// if no longer referenced.
+func (s *Service) DeleteCapsuleMedia(ctx context.Context, capsuleID domain.CapsuleID, mediaID domain.MediaArtifactID) error {
+	if err := requirePrincipal(ctx); err != nil {
+		return err
+	}
+	if _, err := ownerOf(ctx); err != nil {
+		return err
+	}
+	var digest string
+	if err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+		if _, err := tx.GetCapsule(ctx, capsuleID); err != nil {
+			return err
+		}
+		item, err := tx.GetCapsuleMediaArtifact(ctx, mediaID)
+		if err != nil {
+			return err
+		}
+		if item.CapsuleID != capsuleID {
+			return domain.ErrNotFound
+		}
+		digest, err = tx.DeleteCapsuleMediaArtifact(ctx, mediaID)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, domain.AuditCapsuleMediaDelete, "capsule", string(capsuleID))
+	}); err != nil {
+		return err
+	}
+	if digest != "" {
+		_ = s.releaseArtifacts(ctx, []string{digest})
+	}
+	return nil
+}

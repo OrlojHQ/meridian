@@ -54,6 +54,10 @@ export type Capabilities = {
      */
     preview: boolean;
     /**
+     * True when this Station has an ephemeral VM browser screen runtime configured (ADR 0078).
+     */
+    screen?: boolean;
+    /**
      * False unless a provider exposes the authenticated bounded workspace browser.
      */
     browse: boolean;
@@ -3082,6 +3086,68 @@ export type CapsuleServicePage = {
     items: Array<CapsuleService>;
 };
 
+export type ProjectScreenSettings = {
+    enabled: boolean;
+    egress: 'public' | 'capsule_only';
+    resourceVersion: number;
+};
+
+export type PutProjectScreenRequest = {
+    enabled: boolean;
+    egress: 'public' | 'capsule_only';
+    expectedResourceVersion: number;
+};
+
+export type ScreenStatus = {
+    capsuleId: string;
+    state: 'sleeping' | 'starting' | 'active' | 'error';
+    currentUrl?: string;
+    activeViewers: number;
+    hasController: boolean;
+    agentDriving: boolean;
+    recording: boolean;
+    lastError?: string;
+};
+
+export type StartScreenRequest = {
+    initialUrl?: string;
+};
+
+export type ScreenTicketRequest = {
+    mode?: 'view' | 'control';
+    takeover?: boolean;
+};
+
+export type CaptureScreenshotRequest = {
+    caption?: string;
+    fullPage?: boolean;
+};
+
+export type StopRecordingRequest = {
+    caption?: string;
+};
+
+export type CapsuleMediaArtifact = {
+    id: string;
+    capsuleId: string;
+    threadId?: string;
+    kind: 'screenshot' | 'recording';
+    mediaType: 'image/png' | 'image/webp' | 'video/webm';
+    caption?: string;
+    urlPath?: string;
+    sizeBytes: number;
+    durationMs?: number;
+    width?: number;
+    height?: number;
+    createdBy: 'agent' | 'operator';
+    createdAt: string;
+    contentUrl: string;
+};
+
+export type CapsuleMediaList = {
+    items: Array<CapsuleMediaArtifact>;
+};
+
 export type CapabilitiesWritable = {
     build?: BuildInfo;
     providerVersion: string;
@@ -3115,6 +3181,10 @@ export type CapabilitiesWritable = {
      * False unless a provider exposes bounded port discovery and Capsule-scoped proxying.
      */
     preview: boolean;
+    /**
+     * True when this Station has an ephemeral VM browser screen runtime configured (ADR 0078).
+     */
+    screen?: boolean;
     /**
      * False unless a provider exposes the authenticated bounded workspace browser.
      */
@@ -11518,3 +11588,409 @@ export type ResetCapsuleServiceResponses = {
 };
 
 export type ResetCapsuleServiceResponse = ResetCapsuleServiceResponses[keyof ResetCapsuleServiceResponses];
+
+export type GetProjectScreenData = {
+    body?: never;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/screen';
+};
+
+export type GetProjectScreenErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetProjectScreenError = GetProjectScreenErrors[keyof GetProjectScreenErrors];
+
+export type GetProjectScreenResponses = {
+    /**
+     * Project Browser Screen settings
+     */
+    200: ProjectScreenSettings;
+};
+
+export type GetProjectScreenResponse = GetProjectScreenResponses[keyof GetProjectScreenResponses];
+
+export type PutProjectScreenData = {
+    body: PutProjectScreenRequest;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/screen';
+};
+
+export type PutProjectScreenErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type PutProjectScreenError = PutProjectScreenErrors[keyof PutProjectScreenErrors];
+
+export type PutProjectScreenResponses = {
+    /**
+     * Updated Project Browser Screen settings
+     */
+    200: ProjectScreenSettings;
+};
+
+export type PutProjectScreenResponse = PutProjectScreenResponses[keyof PutProjectScreenResponses];
+
+export type GetCapsuleScreenData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen';
+};
+
+export type GetCapsuleScreenErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetCapsuleScreenError = GetCapsuleScreenErrors[keyof GetCapsuleScreenErrors];
+
+export type GetCapsuleScreenResponses = {
+    /**
+     * Screen status
+     */
+    200: ScreenStatus;
+};
+
+export type GetCapsuleScreenResponse = GetCapsuleScreenResponses[keyof GetCapsuleScreenResponses];
+
+export type StartCapsuleScreenData = {
+    body?: StartScreenRequest;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/start';
+};
+
+export type StartCapsuleScreenErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    429: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StartCapsuleScreenError = StartCapsuleScreenErrors[keyof StartCapsuleScreenErrors];
+
+export type StartCapsuleScreenResponses = {
+    /**
+     * Screen awake
+     */
+    200: ScreenStatus;
+};
+
+export type StartCapsuleScreenResponse = StartCapsuleScreenResponses[keyof StartCapsuleScreenResponses];
+
+export type StopCapsuleScreenData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/stop';
+};
+
+export type StopCapsuleScreenErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StopCapsuleScreenError = StopCapsuleScreenErrors[keyof StopCapsuleScreenErrors];
+
+export type StopCapsuleScreenResponses = {
+    /**
+     * Screen sleeping
+     */
+    200: ScreenStatus;
+};
+
+export type StopCapsuleScreenResponse = StopCapsuleScreenResponses[keyof StopCapsuleScreenResponses];
+
+export type CreateScreenTicketData = {
+    body?: ScreenTicketRequest;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/ticket';
+};
+
+export type CreateScreenTicketErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CreateScreenTicketError = CreateScreenTicketErrors[keyof CreateScreenTicketErrors];
+
+export type CreateScreenTicketResponses = {
+    /**
+     * Single-use RFB attach ticket
+     */
+    201: AttachTicket;
+};
+
+export type CreateScreenTicketResponse = CreateScreenTicketResponses[keyof CreateScreenTicketResponses];
+
+export type CaptureCapsuleScreenshotData = {
+    body?: CaptureScreenshotRequest;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/screenshot';
+};
+
+export type CaptureCapsuleScreenshotErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CaptureCapsuleScreenshotError = CaptureCapsuleScreenshotErrors[keyof CaptureCapsuleScreenshotErrors];
+
+export type CaptureCapsuleScreenshotResponses = {
+    /**
+     * Captured screenshot artifact
+     */
+    201: CapsuleMediaArtifact;
+};
+
+export type CaptureCapsuleScreenshotResponse = CaptureCapsuleScreenshotResponses[keyof CaptureCapsuleScreenshotResponses];
+
+export type StartCapsuleRecordingData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/recording/start';
+};
+
+export type StartCapsuleRecordingErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StartCapsuleRecordingError = StartCapsuleRecordingErrors[keyof StartCapsuleRecordingErrors];
+
+export type StartCapsuleRecordingResponses = {
+    /**
+     * Recording started
+     */
+    200: ScreenStatus;
+};
+
+export type StartCapsuleRecordingResponse = StartCapsuleRecordingResponses[keyof StartCapsuleRecordingResponses];
+
+export type StopCapsuleRecordingData = {
+    body?: StopRecordingRequest;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/screen/recording/stop';
+};
+
+export type StopCapsuleRecordingErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type StopCapsuleRecordingError = StopCapsuleRecordingErrors[keyof StopCapsuleRecordingErrors];
+
+export type StopCapsuleRecordingResponses = {
+    /**
+     * Saved WebM recording artifact
+     */
+    201: CapsuleMediaArtifact;
+};
+
+export type StopCapsuleRecordingResponse = StopCapsuleRecordingResponses[keyof StopCapsuleRecordingResponses];
+
+export type ListCapsuleMediaData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/media';
+};
+
+export type ListCapsuleMediaErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListCapsuleMediaError = ListCapsuleMediaErrors[keyof ListCapsuleMediaErrors];
+
+export type ListCapsuleMediaResponses = {
+    /**
+     * Capsule proof-of-work media artifacts
+     */
+    200: CapsuleMediaList;
+};
+
+export type ListCapsuleMediaResponse = ListCapsuleMediaResponses[keyof ListCapsuleMediaResponses];
+
+export type DeleteCapsuleMediaData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+        mediaId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/media/{mediaId}';
+};
+
+export type DeleteCapsuleMediaErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type DeleteCapsuleMediaError = DeleteCapsuleMediaErrors[keyof DeleteCapsuleMediaErrors];
+
+export type DeleteCapsuleMediaResponses = {
+    /**
+     * Media artifact deleted
+     */
+    204: void;
+};
+
+export type DeleteCapsuleMediaResponse = DeleteCapsuleMediaResponses[keyof DeleteCapsuleMediaResponses];
+
+export type GetCapsuleMediaData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+        mediaId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/media/{mediaId}';
+};
+
+export type GetCapsuleMediaErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type GetCapsuleMediaError = GetCapsuleMediaErrors[keyof GetCapsuleMediaErrors];
+
+export type GetCapsuleMediaResponses = {
+    /**
+     * Raw validated PNG, WebP, or WebM media content
+     */
+    200: Blob | File;
+};
+
+export type GetCapsuleMediaResponse = GetCapsuleMediaResponses[keyof GetCapsuleMediaResponses];
