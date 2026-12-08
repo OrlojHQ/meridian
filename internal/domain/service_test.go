@@ -107,3 +107,40 @@ func TestComputeServiceCapsuleEnv(t *testing.T) {
 		t.Fatalf("unexpected custom env: %#v", custom)
 	}
 }
+
+func TestFirstOfPresetPrefersDefaultName(t *testing.T) {
+	cases := []struct {
+		preset                 ServicePreset
+		defaultName, otherName string
+		port                   uint16
+		creds                  map[string]string
+		defaultKey, otherKey   string
+	}{
+		{ServicePresetPostgres, "postgres", "analytics", 5432, map[string]string{"PGPASSWORD": "pw"}, "DATABASE_URL", "ANALYTICS_URL"},
+		{ServicePresetRedis, "redis", "cache", 6379, nil, "REDIS_URL", "CACHE_URL"},
+		{ServicePresetMinIO, "minio", "assets", 9000, map[string]string{"AWS_ACCESS_KEY_ID": "ak", "AWS_SECRET_ACCESS_KEY": "sk"}, "S3_ENDPOINT", "ASSETS_ENDPOINT"},
+	}
+	for _, tc := range cases {
+		first := FirstOfPreset(map[string]ServicePreset{tc.otherName: tc.preset, tc.defaultName: tc.preset})
+		if !first[tc.defaultName] || first[tc.otherName] {
+			t.Fatalf("%s first = %#v, want default name %q", tc.preset, first, tc.defaultName)
+		}
+		defaultEnv := ComputeServiceCapsuleEnv(tc.preset, tc.defaultName, tc.port, tc.creds, nil, first[tc.defaultName])
+		otherEnv := ComputeServiceCapsuleEnv(tc.preset, tc.otherName, tc.port, tc.creds, nil, first[tc.otherName])
+		if defaultEnv[tc.defaultKey] == "" || otherEnv[tc.otherKey] == "" {
+			t.Fatalf("%s env default=%#v other=%#v", tc.preset, defaultEnv, otherEnv)
+		}
+		if defaultEnv[tc.defaultKey] == otherEnv[tc.otherKey] {
+			t.Fatalf("%s env values are not distinct: %q", tc.preset, defaultEnv[tc.defaultKey])
+		}
+	}
+
+	// Neither name is the preset default, so alphabetical order still wins.
+	fallback := FirstOfPreset(map[string]ServicePreset{
+		"warehouse": ServicePresetPostgres,
+		"analytics": ServicePresetPostgres,
+	})
+	if !fallback["analytics"] || fallback["warehouse"] {
+		t.Fatalf("alphabetical fallback = %#v", fallback)
+	}
+}

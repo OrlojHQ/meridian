@@ -985,6 +985,16 @@ func (p *Provider) discoverCapsuleID(
 	} else if !errdefs.IsNotFound(err) {
 		return "", fmt.Errorf("inspect Capsule network: %w", err)
 	}
+	if names.servicesNetwork != "" {
+		servicesInspection, err := p.engine.NetworkInspect(ctx, names.servicesNetwork, client.NetworkInspectOptions{})
+		if err == nil {
+			if err := check(servicesInspection.Network.Labels, servicesNetworkRole); err != nil {
+				return "", err
+			}
+		} else if !errdefs.IsNotFound(err) {
+			return "", fmt.Errorf("inspect Capsule services network: %w", err)
+		}
+	}
 	volumeInspection, err := p.engine.VolumeInspect(ctx, names.volume, client.VolumeInspectOptions{})
 	if err == nil {
 		if err := check(volumeInspection.Volume.Labels, "workspace"); err != nil {

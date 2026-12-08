@@ -71,6 +71,11 @@ func TestServiceEnvelopeRejectsCorruptNonceAndUnsafeSecrets(t *testing.T) {
 			t.Fatalf("nonce length %d: got %v, want ErrCorrupt", len(bad), err)
 		}
 	}
+	for _, bad := range [][]byte{cipher[:4], {1, 2, 3}} {
+		if _, err := key.OpenCapsuleServiceEnv("cap-1", "postgres", "ephemeral-creds", ver, key.ID, key.Version, nonce, bad); !errors.Is(err, domain.ErrCorrupt) {
+			t.Fatalf("ciphertext length %d: got %v, want ErrCorrupt", len(bad), err)
+		}
+	}
 	for _, env := range []map[string]string{
 		{"MERIDIAN_TOKEN": "x"},
 		{"meridian_token": "x"},

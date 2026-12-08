@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
@@ -125,11 +127,29 @@ type mcpFakeEngine struct {
 	digests   []string
 	pulled    []string
 	pulls     int
+	pullBody  string
 	createErr error
 	created   bool
 	seenEnv   string
 	listed    []string
 	removed   []string
+}
+
+func TestResolveImageFailsWhenPullStreamReportsAnError(t *testing.T) {
+	engine := &mcpFakeEngine{
+		pullBody: `{"errorDetail":{"message":"manifest unknown"},"error":"manifest unknown"}` + "\n",
+	}
+	runtime, err := NewMCPRuntime(engine, Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runtime.ResolveImage(context.Background(), "ghcr.io/example/mcp-mail:1.2.0", true)
+	if !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("resolve = %v, want the pull stream error to fail the resolve", err)
+	}
+	if engine.pulls != 1 {
+		t.Fatalf("pulls = %d", engine.pulls)
+	}
 }
 
 func (e *mcpFakeEngine) ImageInspect(context.Context, string, ...client.ImageInspectOption) (client.ImageInspectResult, error) {
@@ -144,7 +164,7 @@ func (e *mcpFakeEngine) ImagePull(context.Context, string, client.ImagePullOptio
 	if len(e.pulled) > 0 {
 		e.digests = e.pulled
 	}
-	return fakePull{ReadCloser: io.NopCloser(strings.NewReader(""))}, nil
+	return fakePull{ReadCloser: io.NopCloser(strings.NewReader(e.pullBody))}, nil
 }
 
 func (e *mcpFakeEngine) ContainerCreate(_ context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error) {

@@ -269,7 +269,11 @@ func buildCapsuleServiceLaunches(
 	launches := make([]ports.CapsuleServiceLaunch, 0, len(sorted))
 	mergedCapsuleEnv := make(map[string]string)
 	excludedPorts := make([]uint16, 0, len(sorted))
-	seenPreset := make(map[domain.ServicePreset]bool)
+	presets := make(map[string]domain.ServicePreset, len(sorted))
+	for _, pin := range sorted {
+		presets[pin.Name] = pin.Preset
+	}
+	firstOfPreset := domain.FirstOfPreset(presets)
 
 	for _, pin := range sorted {
 		// A sealed envelope that cannot be opened fails the launch: a service
@@ -317,6 +321,9 @@ func buildCapsuleServiceLaunches(
 				containerEnv["POSTGRES_PASSWORD"] = pw
 			}
 		case domain.ServicePresetMinIO:
+			// The console listens on a random port in the Capsule network
+			// namespace. Preview discovery would publish it, so leave it off.
+			containerEnv["MINIO_BROWSER"] = "off"
 			if ak := creds["AWS_ACCESS_KEY_ID"]; ak != "" {
 				containerEnv["MINIO_ROOT_USER"] = ak
 			}
@@ -325,9 +332,7 @@ func buildCapsuleServiceLaunches(
 			}
 		}
 
-		isFirst := !seenPreset[pin.Preset]
-		seenPreset[pin.Preset] = true
-		capEnv := domain.ComputeServiceCapsuleEnv(pin.Preset, pin.Name, pin.Port, creds, pin.CapsuleEnv, isFirst)
+		capEnv := domain.ComputeServiceCapsuleEnv(pin.Preset, pin.Name, pin.Port, creds, pin.CapsuleEnv, firstOfPreset[pin.Name])
 		for k, v := range capEnv {
 			mergedCapsuleEnv[k] = v
 		}
@@ -339,7 +344,6 @@ func buildCapsuleServiceLaunches(
 			Port:       pin.Port,
 			MemoryMB:   pin.MemoryMB,
 			Env:        containerEnv,
-			CapsuleEnv: capEnv,
 			TmpfsPaths: append([]string(nil), pin.TmpfsPaths...),
 			InitSQL:    pin.InitSQL,
 		})
@@ -478,26 +482,29 @@ func (s *Service) ResetCapsuleService(ctx context.Context, capsuleID domain.Caps
 
 	var updated domain.CapsuleService
 	var all []domain.CapsuleService
-	err = s.store.Transact(context.WithoutCancel(ctx), func(tx ports.Transaction) error {
-		if err := tx.UpdateCapsuleServiceState(ctx, capsuleID, name, state, failureMsg, s.clock.Now().UTC()); err != nil {
+	// The reset already happened. A client cancel must not drop the state
+	// update or the audit record that records it.
+	recordCtx := context.WithoutCancel(ctx)
+	err = s.store.Transact(recordCtx, func(tx ports.Transaction) error {
+		if err := tx.UpdateCapsuleServiceState(recordCtx, capsuleID, name, state, failureMsg, s.clock.Now().UTC()); err != nil {
 			return err
 		}
 		result := domain.AuditAllowed
 		if resetErr != nil {
 			result = domain.AuditFailed
 		}
-		record, ok := auditRecordFor(ctx, s.clock.Now(), domain.AuditCapsuleServiceReset, "capsule_service", string(capsuleID)+"/"+name, result)
+		record, ok := auditRecordFor(recordCtx, s.clock.Now(), domain.AuditCapsuleServiceReset, "capsule_service", string(capsuleID)+"/"+name, result)
 		if !ok {
 			return principal.ErrMissing
 		}
-		if err := tx.AppendAuditRecord(ctx, record); err != nil {
+		if err := tx.AppendAuditRecord(recordCtx, record); err != nil {
 			return err
 		}
 		var err error
-		if updated, err = tx.GetCapsuleService(ctx, capsuleID, name); err != nil {
+		if updated, err = tx.GetCapsuleService(recordCtx, capsuleID, name); err != nil {
 			return err
 		}
-		all, err = tx.ListCapsuleServices(ctx, capsuleID)
+		all, err = tx.ListCapsuleServices(recordCtx, capsuleID)
 		return err
 	})
 	if err != nil {

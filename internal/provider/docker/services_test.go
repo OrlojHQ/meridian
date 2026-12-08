@@ -116,6 +116,61 @@ func TestDockerServiceContainerHardeningPresets(t *testing.T) {
 	}
 }
 
+func TestServiceRuntimeResolveImageFailsWhenPullStreamReportsAnError(t *testing.T) {
+	eng := newFakeServiceEngine()
+	eng.missing = true
+	eng.pullBody = pullStream{strings.NewReader(
+		`{"errorDetail":{"message":"manifest unknown"},"error":"manifest unknown"}` + "\n",
+	)}
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewServiceRuntime(provider, eng, provider.config, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.ResolveImage(context.Background(), "ghcr.io/example/svc:1.0", false)
+	if !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("resolve = %v, want the pull stream error to fail the resolve", err)
+	}
+}
+
+func TestDeleteRetryRemovesLeftoverServicesNetworkAndCompanions(t *testing.T) {
+	eng := newFakeServiceEngine()
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsuleID := domain.CapsuleID("capsule-partial-delete")
+	names := provider.resourceNames(capsuleID)
+	// A failed Delete already removed the container, network, and volumes.
+	// The services network and a companion are all that is left.
+	eng.networks[names.servicesNetwork] = network.Inspect{Network: network.Network{
+		Name:   names.servicesNetwork,
+		ID:     names.servicesNetwork,
+		Labels: provider.labels(capsuleID, servicesNetworkRole, ""),
+	}}
+	companion := serviceContainerName(names.container, "postgres")
+	labels := provider.labels(capsuleID, serviceRole, "")
+	labels[provider.label("service.name")] = "postgres"
+	eng.containers[companion] = container.InspectResponse{
+		ID:     companion,
+		Name:   "/" + companion,
+		Config: &container.Config{Labels: labels},
+		State:  &container.State{Running: true, Status: container.StateRunning},
+	}
+	if err := provider.Delete(context.Background(), names.container); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := eng.networks[names.servicesNetwork]; ok {
+		t.Fatal("services network survived a delete retry")
+	}
+	if _, ok := eng.containers[companion]; ok {
+		t.Fatal("companion container survived a delete retry")
+	}
+}
+
 func TestDockerServicesNetworkIsInternalAndCleanedOnStopAndOrphanReap(t *testing.T) {
 	eng := newFakeServiceEngine()
 	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)

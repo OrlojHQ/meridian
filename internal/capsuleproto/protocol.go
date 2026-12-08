@@ -68,13 +68,11 @@ type StatusResponse struct {
 }
 
 type PrepareRequest struct {
-	Force                bool                `json:"force,omitempty"`
-	RepositoryURL        string              `json:"repositoryUrl,omitempty"`
-	Destination          string              `json:"destination"`
-	Setup                []string            `json:"setup,omitempty"`
-	GitCredential        *GitHTTPSCredential `json:"gitCredential,omitempty"`
-	ServiceEnv           map[string]string   `json:"serviceEnv,omitempty"`
-	ExcludedPreviewPorts []uint16            `json:"excludedPreviewPorts,omitempty"`
+	Force         bool                `json:"force,omitempty"`
+	RepositoryURL string              `json:"repositoryUrl,omitempty"`
+	Destination   string              `json:"destination"`
+	Setup         []string            `json:"setup,omitempty"`
+	GitCredential *GitHTTPSCredential `json:"gitCredential,omitempty"`
 }
 
 type GitHTTPSCredential struct {
@@ -650,14 +648,6 @@ func (s *Server) prepareWorkspace(ctx context.Context, input PrepareRequest) err
 	if err := ensurePrivateWorktreeExcludes(input.Destination); err != nil {
 		return err
 	}
-	if len(input.ServiceEnv) > 0 || len(input.ExcludedPreviewPorts) > 0 {
-		if err := s.applyServicesConfig(ServicesConfigRequest{
-			Env:                  input.ServiceEnv,
-			ExcludedPreviewPorts: input.ExcludedPreviewPorts,
-		}); err != nil {
-			return err
-		}
-	}
 	if len(input.Setup) > 0 {
 		var setupErr error
 		if s.config.captureClone && len(s.serviceEnvSnapshot()) > 0 {
@@ -874,27 +864,7 @@ func (w *limitWriter) Write(value []byte) (int, error) {
 }
 
 func runCommand(ctx context.Context, name string, arguments []string, directory string, outputLimit int64) error {
-	command := exec.Command(name, arguments...)
-	command.Env = childEnvironment(nil)
-	command.WaitDelay = 2 * time.Second
-	command.Dir = directory
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	output := &limitWriter{remaining: outputLimit}
-	command.Stdout, command.Stderr = output, output
-	if err := command.Start(); err != nil {
-		return err
-	}
-	defer syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		return ctx.Err()
-	}
+	return runCommandWithEnv(ctx, name, arguments, directory, outputLimit, nil)
 }
 
 func boundedError(err error) string {

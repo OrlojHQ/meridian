@@ -48,11 +48,9 @@ type serviceEngine interface {
 
 // ServiceRuntime implements ports.ServiceRuntime using Docker Engine (ADR 0077).
 type ServiceRuntime struct {
-	provider      *Provider
-	engine        serviceEngine
-	config        Config
-	maxCompanions int
-	resolver      *MCPRuntime
+	provider *Provider
+	engine   serviceEngine
+	config   Config
 }
 
 // ServiceRuntime returns the Docker companion service runtime, or nil if the
@@ -71,16 +69,10 @@ func (p *Provider) ServiceRuntime(maxCompanions int) ports.ServiceRuntime {
 	p.companionMu.Lock()
 	p.maxCompanions = maxCompanions
 	p.companionMu.Unlock()
-	var resolver *MCPRuntime
-	if p.owned != nil {
-		resolver, _ = NewMCPRuntime(p.owned, p.config)
-	}
 	return &ServiceRuntime{
-		provider:      p,
-		engine:        se,
-		config:        p.config,
-		maxCompanions: maxCompanions,
-		resolver:      resolver,
+		provider: p,
+		engine:   se,
+		config:   p.config,
 	}
 }
 
@@ -102,23 +94,27 @@ func NewServiceRuntime(provider *Provider, engine serviceEngine, config Config, 
 		provider.companionMu.Unlock()
 	}
 	return &ServiceRuntime{
-		provider:      provider,
-		engine:        engine,
-		config:        resolved,
-		maxCompanions: maxCompanions,
+		provider: provider,
+		engine:   engine,
+		config:   resolved,
 	}, nil
+}
+
+// dockerImageSource is the Engine surface digest resolution needs. The
+// Capsule service engine and the MCP engine both satisfy it, so both pulls
+// read the full progress stream.
+type dockerImageSource interface {
+	ImageInspect(context.Context, string, ...client.ImageInspectOption) (client.ImageInspectResult, error)
+	ImagePull(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error)
 }
 
 // ResolveImage turns a tag into an immutable name@sha256:… digest using the
 // shared Docker image resolution pipeline (ADR 0075, ADR 0077).
 func (r *ServiceRuntime) ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error) {
-	if r.resolver != nil {
-		return r.resolver.ResolveImage(ctx, ref, forcePull)
-	}
-	return resolveDockerImageDigest(ctx, r.engine, r.config.SetupTimeout, ref, forcePull)
+	return resolveDockerImageDigest(ctx, r.engine, r.config.SetupTimeout, ref, forcePull, "service")
 }
 
-func resolveDockerImageDigest(ctx context.Context, engine Engine, pullTimeout time.Duration, ref string, forcePull bool) (string, error) {
+func resolveDockerImageDigest(ctx context.Context, engine dockerImageSource, pullTimeout time.Duration, ref string, forcePull bool, kind string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if !domain.ValidMCPImageReference(ref) {
 		return "", fmt.Errorf("%w: image reference is invalid", domain.ErrInvalid)
@@ -128,13 +124,13 @@ func resolveDockerImageDigest(ctx context.Context, engine Engine, pullTimeout ti
 		defer cancel()
 		response, err := engine.ImagePull(pullCtx, ref, client.ImagePullOptions{})
 		if err != nil {
-			return fmt.Errorf("%w: pull service image", domain.ErrInvalid)
+			return fmt.Errorf("%w: pull %s image", domain.ErrInvalid, kind)
 		}
 		defer response.Close()
 		// Read the whole bounded progress stream: an error object in it
 		// fails the pull, and stopping early would truncate the pull.
 		if err := readPullProgress(pullCtx, response, nil); err != nil {
-			return fmt.Errorf("%w: pull service image", domain.ErrInvalid)
+			return fmt.Errorf("%w: pull %s image", domain.ErrInvalid, kind)
 		}
 		return nil
 	}
@@ -151,7 +147,7 @@ func resolveDockerImageDigest(ctx context.Context, engine Engine, pullTimeout ti
 		inspection, err = engine.ImageInspect(ctx, ref)
 	}
 	if err != nil {
-		return "", fmt.Errorf("resolve service image: %w", err)
+		return "", fmt.Errorf("resolve %s image: %w", kind, err)
 	}
 	if domain.ValidPinnedImage(ref) {
 		for _, digest := range inspection.RepoDigests {

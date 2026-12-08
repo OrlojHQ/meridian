@@ -16,9 +16,10 @@ import (
 )
 
 type fakeServiceRuntime struct {
-	resolved   map[string]string
-	resetCalls int
-	lastReset  ports.CapsuleServiceLaunch
+	resolved      map[string]string
+	resetCalls    int
+	lastReset     ports.CapsuleServiceLaunch
+	cancelOnReset context.CancelFunc
 }
 
 func (f *fakeServiceRuntime) ResolveImage(_ context.Context, ref string, _ bool) (string, error) {
@@ -47,6 +48,9 @@ func (f *fakeServiceRuntime) StopCapsuleServices(context.Context, domain.Capsule
 func (f *fakeServiceRuntime) ResetCapsuleService(_ context.Context, _ domain.CapsuleID, _ string, service ports.CapsuleServiceLaunch, _ map[string]string, _ []uint16) (ports.CapsuleServiceResult, error) {
 	f.resetCalls++
 	f.lastReset = service
+	if f.cancelOnReset != nil {
+		f.cancelOnReset()
+	}
 	return ports.CapsuleServiceResult{Name: service.Name, State: domain.CapsuleServiceReady}, nil
 }
 
@@ -185,5 +189,92 @@ func TestProjectServicesCRUDPinningOwnerIsolationAndReset(t *testing.T) {
 	}
 	if rt.resetCalls != 1 || rt.lastReset.Name != "postgres" || rt.lastReset.Env["POSTGRES_PASSWORD"] == "" || resetView.Service.State != domain.CapsuleServiceReady {
 		t.Fatalf("unexpected reset result: calls=%d launch=%+v view=%+v", rt.resetCalls, rt.lastReset, resetView)
+	}
+}
+
+func TestResetCapsuleServiceRecordsStateAfterCancel(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	key, err := secrets.OpenOrCreateKey(secrets.DefaultKeyPath(dir), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	svc := app.NewService(store, &testClock{now: now}, &testIDs{}, nopQueue{})
+	svc.ConfigureSecrets(key)
+	resetCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	rt := &fakeServiceRuntime{cancelOnReset: cancel}
+	svc.ConfigureServices(rt, 2)
+
+	pA, _ := principal.User(domain.BootstrapOwnerID)
+	ownerA := principal.With(ctx, pA)
+	project, err := svc.CreateProject(ownerA, "app-with-db", "idem-proj-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateProjectService(ownerA, project.ID, app.ProjectServiceInput{
+		Preset: domain.ServicePresetPostgres,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cap, err := svc.CreateCapsule(ownerA, project.ID, "with-services", "idem-cap-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(principal.WithSystem(ctx), func(tx ports.Transaction) error {
+		cur, err := tx.GetCapsule(ctx, cap.ID)
+		if err != nil {
+			return err
+		}
+		prev := cur.ResourceVersion
+		cur.ProviderResourceID = "meridian-cap-cancel"
+		cur.State = domain.CapsuleReady
+		cur.ResourceVersion++
+		return tx.UpdateCapsule(ctx, cur, prev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerCtx := principal.With(resetCtx, pA)
+	view, err := svc.ResetCapsuleService(ownerCtx, cap.ID, "postgres")
+	if err != nil {
+		t.Fatalf("ResetCapsuleService after cancel: %v", err)
+	}
+	if view.Service.State != domain.CapsuleServiceReady {
+		t.Fatalf("state = %s", view.Service.State)
+	}
+	if resetCtx.Err() == nil {
+		t.Fatal("expected the caller context to be cancelled during reset")
+	}
+
+	listed, err := svc.ListCapsuleServices(ownerA, cap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Service.State != domain.CapsuleServiceReady {
+		t.Fatalf("persisted services = %+v", listed)
+	}
+	page, err := svc.ListAuditRecords(ownerA, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, record := range page.Items {
+		if record.Action == domain.AuditCapsuleServiceReset && record.Result == domain.AuditAllowed &&
+			record.ObjectID == string(cap.ID)+"/postgres" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("audit record missing: %+v", page.Items)
 	}
 }

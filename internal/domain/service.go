@@ -78,7 +78,6 @@ type ServicePresetSpec struct {
 	DefaultImage string
 	DefaultPort  uint16
 	DefaultMemMB int
-	EnvVarNames  []string
 }
 
 var servicePresets = map[ServicePreset]ServicePresetSpec{
@@ -88,7 +87,6 @@ var servicePresets = map[ServicePreset]ServicePresetSpec{
 		DefaultImage: "postgres:16-alpine",
 		DefaultPort:  5432,
 		DefaultMemMB: 512,
-		EnvVarNames:  []string{"DATABASE_URL", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"},
 	},
 	ServicePresetRedis: {
 		Preset:       ServicePresetRedis,
@@ -96,7 +94,6 @@ var servicePresets = map[ServicePreset]ServicePresetSpec{
 		DefaultImage: "redis:7-alpine",
 		DefaultPort:  6379,
 		DefaultMemMB: 256,
-		EnvVarNames:  []string{"REDIS_URL", "REDIS_HOST", "REDIS_PORT"},
 	},
 	ServicePresetMinIO: {
 		Preset:       ServicePresetMinIO,
@@ -104,7 +101,6 @@ var servicePresets = map[ServicePreset]ServicePresetSpec{
 		DefaultImage: "minio/minio:RELEASE.2025-04-22T22-12-26Z",
 		DefaultPort:  9000,
 		DefaultMemMB: 512,
-		EnvVarNames:  []string{"S3_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"},
 	},
 	ServicePresetCustom: {
 		Preset:       ServicePresetCustom,
@@ -477,8 +473,8 @@ func ComputeServiceCapsuleEnv(
 }
 
 // ServiceInjectedEnvNames returns the sorted list of Capsule env var names a
-// service will inject. isFirstOfPreset says whether the service is the first
-// of its preset by name (FirstOfPreset), which alone sets the unprefixed names.
+// service will inject. isFirstOfPreset says whether the service owns the
+// preset's unprefixed names (FirstOfPreset).
 func ServiceInjectedEnvNames(preset ServicePreset, name string, templates map[string]string, isFirstOfPreset bool) []string {
 	computed := ComputeServiceCapsuleEnv(preset, name, 5432, map[string]string{
 		"PGPASSWORD":            "x",
@@ -502,21 +498,32 @@ func BoundServiceFailure(raw string) string {
 	return redacted
 }
 
-// FirstOfPreset reports, for each service name, whether it is the first of
-// its preset in name order. That service alone sets the preset's unprefixed
-// Capsule variables (DATABASE_URL, REDIS_URL, S3_ENDPOINT, ...).
+// FirstOfPreset reports, for each service name, whether it owns the preset's
+// unprefixed Capsule variables (DATABASE_URL, REDIS_URL, S3_ENDPOINT, ...).
+// The service whose name equals the preset's default name wins, so a
+// default-named Postgres still receives DATABASE_URL when another Postgres
+// sorts earlier. When no service uses the default name, the alphabetically
+// first name of that preset wins.
 func FirstOfPreset(services map[string]ServicePreset) map[string]bool {
 	names := make([]string, 0, len(services))
 	for name := range services {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	seen := make(map[ServicePreset]bool, len(names))
-	out := make(map[string]bool, len(names))
+	chosen := make(map[ServicePreset]string, len(names))
 	for _, name := range names {
 		preset := services[name]
-		out[name] = !seen[preset]
-		seen[preset] = true
+		if _, ok := chosen[preset]; !ok {
+			chosen[preset] = name
+		}
+		spec, ok := servicePresets[preset]
+		if ok && spec.DefaultName != "" && name == spec.DefaultName {
+			chosen[preset] = name
+		}
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[name] = chosen[services[name]] == name
 	}
 	return out
 }

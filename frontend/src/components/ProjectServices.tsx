@@ -9,31 +9,10 @@ import { Badge } from "./ui/Badge";
 const PRESET_CARDS: Array<{
   preset: Exclude<ServicePreset, "custom">;
   label: string;
-  image: string;
-  port: number;
-  envPreview: string[];
 }> = [
-  {
-    preset: "postgres",
-    label: "+ Add Postgres",
-    image: "postgres:16-alpine",
-    port: 5432,
-    envPreview: ["DATABASE_URL", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"],
-  },
-  {
-    preset: "redis",
-    label: "+ Add Redis",
-    image: "redis:7-alpine",
-    port: 6379,
-    envPreview: ["REDIS_URL", "REDIS_HOST", "REDIS_PORT"],
-  },
-  {
-    preset: "minio",
-    label: "+ Add MinIO",
-    image: "minio/minio",
-    port: 9000,
-    envPreview: ["S3_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
-  },
+  { preset: "postgres", label: "+ Add Postgres" },
+  { preset: "redis", label: "+ Add Redis" },
+  { preset: "minio", label: "+ Add MinIO" },
 ];
 
 function shortDigest(resolved: string): string {
