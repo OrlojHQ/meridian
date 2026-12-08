@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,10 +59,15 @@ type managedProcess struct {
 }
 
 type Server struct {
-	config    ServerConfig
-	cdp       *CDPClient
-	recorder  *Recorder
-	forwarder *PreviewForwarder
+	config   ServerConfig
+	cdp      *CDPClient
+	recorder *Recorder
+
+	// ports is the set of Capsule preview ports the browser proxy may open.
+	// Chromium sends loopback traffic to that proxy, which opens preview
+	// streams itself, so nothing listens on these ports.
+	portsMu sync.Mutex
+	ports   map[uint16]bool
 
 	sessionMu sync.Mutex
 	session   *yamux.Session
@@ -72,25 +78,19 @@ type Server struct {
 	procs  []*managedProcess
 }
 
-// NormalizeEgressMode maps an egress setting to a known mode. Empty means
-// public; anything unknown is refused rather than treated as public.
-func NormalizeEgressMode(value string) (string, error) {
-	switch strings.TrimSpace(value) {
-	case "", egressPublic:
-		return egressPublic, nil
-	case egressCapsuleOnly:
-		return egressCapsuleOnly, nil
-	default:
-		return "", fmt.Errorf("unknown screen egress mode %q", value)
+// NormalizeEgressMode maps an egress setting to a known mode. Only an
+// explicit "public" is public. A missing or unknown value fails closed to
+// capsule_only (ADR 0078). The Project column default and the API request
+// are the only places that default to public.
+func NormalizeEgressMode(value string) string {
+	if strings.TrimSpace(value) == egressPublic {
+		return egressPublic
 	}
+	return egressCapsuleOnly
 }
 
 func NewServer(cfg ServerConfig) (*Server, error) {
-	mode, err := NormalizeEgressMode(cfg.EgressMode)
-	if err != nil {
-		return nil, err
-	}
-	cfg.EgressMode = mode
+	cfg.EgressMode = NormalizeEgressMode(cfg.EgressMode)
 	if cfg.Display == "" {
 		cfg.Display = DefaultDisplay
 	}
@@ -113,8 +113,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		config:   cfg,
 		cdp:      NewCDPClient(cfg.CDPURL),
 		recorder: NewRecorder(cfg.Display, cfg.TempDir, cfg.Width, cfg.Height),
+		ports:    make(map[uint16]bool),
 	}
-	s.forwarder = NewPreviewForwarder(s.openStream)
 	s.cdp.SetURLPolicy(s.validateNavigation)
 	s.cdp.SetScreenSize(cfg.Width, cfg.Height)
 	return s, nil
@@ -335,7 +335,6 @@ func (s *Server) Alive() (bool, string) {
 
 func (s *Server) Close() {
 	s.recorder.Close()
-	s.forwarder.Close()
 	_ = s.cdp.Close()
 	if s.proxySrv != nil {
 		_ = s.proxySrv.Close()
@@ -367,7 +366,6 @@ func (s *Server) Close() {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /v1/status", s.handleStatus)
 	mux.HandleFunc("GET /v1/screen/rfb", s.handleRFB)
 	mux.HandleFunc("POST /v1/browser/action", s.handleAction)
 	mux.HandleFunc("POST /v1/recording/start", s.handleRecordingStart)
@@ -386,14 +384,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":     "active",
-		"currentUrl": s.cdp.CurrentURL(),
-		"recording":  s.recorder.IsRecording(),
-	})
 }
 
 // validateNavigation admits http(s) URLs only. A loopback host must be a
@@ -420,7 +410,7 @@ func (s *Server) validateNavigation(raw string) error {
 		}
 	}
 	port, err := strconv.ParseUint(portValue, 10, 16)
-	if err != nil || reservedLoopbackPort(uint16(port)) || !s.forwarder.Forwarding(uint16(port)) {
+	if err != nil || reservedLoopbackPort(uint16(port)) || !s.Forwarding(uint16(port)) {
 		return errors.New("loopback URL must name one of the Capsule's preview ports")
 	}
 	return nil
@@ -434,12 +424,96 @@ func loopbackHost(host string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.IsLoopback() || ip.IsUnspecified()
 	}
-	// Chromium accepts shorthand and numeric IPv4 forms that net.ParseIP
-	// does not, such as 127.1 and 2130706433.
-	if strings.Trim(host, "0123456789.x") == "" {
-		return true
+	// Chromium accepts numeric IPv4 forms net.ParseIP does not: hex
+	// (0x7f000001, 0x7f.0.0.1), octal, and fewer than four labels.
+	if ip, ok := numericIPv4(host); ok {
+		return ip.IsLoopback() || ip.IsUnspecified()
 	}
 	return false
+}
+
+// numericIPv4 parses a dotted IPv4 literal the way Chromium does. Every
+// label must be a base-0 integer (decimal, 0x hex, or 0 octal). A name such
+// as x.x is not numeric.
+func numericIPv4(host string) (net.IP, bool) {
+	labels := strings.Split(host, ".")
+	if len(labels) == 0 || len(labels) > 4 {
+		return nil, false
+	}
+	parts := make([]uint64, len(labels))
+	for i, label := range labels {
+		if label == "" {
+			return nil, false
+		}
+		value, err := strconv.ParseUint(label, 0, 32)
+		if err != nil {
+			return nil, false
+		}
+		parts[i] = value
+	}
+	var ip uint32
+	switch len(parts) {
+	case 1:
+		ip = uint32(parts[0])
+	case 2:
+		if parts[0] > 0xff || parts[1] > 0xffffff {
+			return nil, false
+		}
+		ip = uint32(parts[0]<<24 | parts[1])
+	case 3:
+		if parts[0] > 0xff || parts[1] > 0xff || parts[2] > 0xffff {
+			return nil, false
+		}
+		ip = uint32(parts[0]<<24 | parts[1]<<16 | parts[2])
+	case 4:
+		for _, part := range parts {
+			if part > 0xff {
+				return nil, false
+			}
+		}
+		ip = uint32(parts[0]<<24 | parts[1]<<16 | parts[2]<<8 | parts[3])
+	}
+	return net.IPv4(byte(ip>>24), byte(ip>>16), byte(ip>>8), byte(ip)), true
+}
+
+// reservedLoopbackPort reports ports inside the screen workload that belong
+// to the screen itself and so are never Capsule previews or browser targets.
+func reservedLoopbackPort(port uint16) bool {
+	return port < 1024 || port == cdpPort || port == egressProxyPort || port == 7777 || port == 7778
+}
+
+// SyncPorts records the Capsule preview ports the browser proxy may open.
+// Reserved screen ports are ignored. Nothing is bound: Chromium's proxy
+// opens a preview stream for an allowed port directly.
+func (s *Server) SyncPorts(ports []uint16) {
+	want := make(map[uint16]bool, len(ports))
+	for _, port := range ports {
+		if !reservedLoopbackPort(port) {
+			want[port] = true
+		}
+	}
+	s.portsMu.Lock()
+	s.ports = want
+	s.portsMu.Unlock()
+}
+
+// Ports returns the preview ports currently forwarded, in ascending order.
+func (s *Server) Ports() []uint16 {
+	s.portsMu.Lock()
+	defer s.portsMu.Unlock()
+	out := make([]uint16, 0, len(s.ports))
+	for port := range s.ports {
+		out = append(out, port)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// Forwarding reports whether port is a forwarded Capsule preview port.
+func (s *Server) Forwarding(port uint16) bool {
+	s.portsMu.Lock()
+	defer s.portsMu.Unlock()
+	return s.ports[port]
 }
 
 func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
@@ -494,10 +568,7 @@ func (s *Server) handlePreviewPorts(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "too many preview ports")
 		return
 	}
-	if err := s.forwarder.SyncPorts(req.Ports); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "some preview ports could not be forwarded")
-		return
-	}
+	s.SyncPorts(req.Ports)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

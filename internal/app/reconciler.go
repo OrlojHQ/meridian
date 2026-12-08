@@ -903,28 +903,7 @@ func (r *Reconciler) deleteCapsuleMedia(ctx context.Context, capsuleID domain.Ca
 	}); err != nil || len(digests) == 0 {
 		return
 	}
-	remover, ok := r.artifacts.(artifactRemover)
-	if !ok {
-		return
-	}
-	artifactGC.Lock()
-	defer artifactGC.Unlock()
-	seen := map[string]struct{}{}
-	for _, digest := range digests {
-		if _, dup := seen[digest]; dup {
-			continue
-		}
-		seen[digest] = struct{}{}
-		var referenced bool
-		if err := r.store.View(ctx, func(reader ports.Reader) error {
-			var err error
-			referenced, err = reader.ArtifactReferenced(ctx, digest)
-			return err
-		}); err != nil || referenced {
-			continue
-		}
-		_ = remover.Remove(ctx, digest)
-	}
+	_ = releaseUnreferencedArtifacts(ctx, r.store, r.artifacts, digests)
 }
 
 func (r *Reconciler) getCapsule(ctx context.Context, id domain.CapsuleID) (domain.Capsule, error) {

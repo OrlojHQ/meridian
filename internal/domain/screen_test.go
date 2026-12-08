@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // ebmlHeader builds an EBML header like ffmpeg's, with sizeBytes-long sizes.
@@ -58,6 +59,23 @@ func TestValidateMediaMagicBytes(t *testing.T) {
 	}
 	if err := ValidateMediaMagicBytes("video/webm", ebmlHeader("webm", 1)[:20]); err == nil {
 		t.Fatal("EBML header cut before its DocType was accepted")
+	}
+	// 8-byte VINTs push DocType past the old 64-byte read. OpenCapsuleMedia
+	// only feeds ValidateMediaMagicBytes the header window, so that window
+	// has to be enough on its own.
+	wide := ebmlHeader("webm", 8)
+	if len(wide) <= 64 {
+		t.Fatalf("8-byte VINT WebM header is %d bytes; expected it to exceed 64", len(wide))
+	}
+	if err := ValidateMediaMagicBytes("video/webm", wide[:64]); err == nil {
+		t.Fatal("64-byte window accepted a WebM header whose DocType sits past byte 64")
+	}
+	window := wide
+	if len(window) > MediaMagicHeaderBytes {
+		window = window[:MediaMagicHeaderBytes]
+	}
+	if err := ValidateMediaMagicBytes("video/webm", window); err != nil {
+		t.Fatalf("WebM header window of %d bytes rejected: %v", len(window), err)
 	}
 	// Reject SVG/HTML masquerading as PNG or unsupported types.
 	if err := ValidateMediaMagicBytes("image/png", []byte("<svg onload=alert(1)>")); err == nil {
@@ -133,5 +151,11 @@ func TestTruncateUTF8KeepsRunesWhole(t *testing.T) {
 	long := strings.Repeat("界", 100)
 	if got := SanitizeMediaCaption(long); len(got) > MaxMediaCaptionBytes || !strings.HasPrefix(long, got) {
 		t.Fatalf("SanitizeMediaCaption produced %d bytes", len(got))
+	}
+	if got := SanitizeMediaCaption("a\x00b\n"); got != "a b" {
+		t.Fatalf("SanitizeMediaCaption = %q", got)
+	}
+	if got := SanitizeMediaURLPath("/a\x00b\n/界"); got != "/ab/界" || !utf8.ValidString(got) {
+		t.Fatalf("SanitizeMediaURLPath = %q", got)
 	}
 }

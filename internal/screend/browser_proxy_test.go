@@ -133,9 +133,7 @@ func newProxyTestServer(t *testing.T, egress string) (*Server, uint16) {
 	t.Cleanup(s.Close)
 	fakeStation(t, s)
 	preview := freeLoopbackPort(t)
-	if err := s.forwarder.SyncPorts([]uint16{preview}); err != nil {
-		t.Fatal(err)
-	}
+	s.SyncPorts([]uint16{preview})
 	return s, preview
 }
 
@@ -162,6 +160,8 @@ func TestBrowserProxyPublicScreen(t *testing.T) {
 		"http://localhost:9222/json/list",
 		"http://127.1:9222/",
 		"http://2130706433:9222/",
+		"http://0x7f000001:9222/",
+		"http://0x7f.0.0.1:9222/",
 		"http://0.0.0.0:3128/",
 		"http://127.0.0.1:7777/",
 		"http://127.0.0.1/",

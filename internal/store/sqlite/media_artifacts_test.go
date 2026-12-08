@@ -116,4 +116,28 @@ func TestScreenSettingsAndMediaArtifactsStore(t *testing.T) {
 	}); err != nil || referenced {
 		t.Fatalf("expected artifact digest to no longer be referenced: %v, %v", referenced, err)
 	}
+
+	// A corrupt stored egress value fails closed. The column CHECK normally
+	// rejects this; the read path still refuses to treat it as public.
+	conn, err := store.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA ignore_check_constraints = ON`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE projects SET screen_egress = ? WHERE id = ?`, "bogus", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.View(ctx, func(r ports.Reader) error {
+		var err error
+		settings, err = r.GetProjectScreenSettings(ctx, project.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Egress != domain.ScreenEgressCapsuleOnly {
+		t.Fatalf("invalid stored egress = %q, want capsule_only", settings.Egress)
+	}
 }

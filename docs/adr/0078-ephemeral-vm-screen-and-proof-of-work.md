@@ -106,8 +106,8 @@ sessions are limited to 4 per screen, plus one controller.
 
 `POST /v1/browser/action` drives Chromium over CDP (pure Go, no
 Node.js/Playwright) for `navigate`, `snapshot`, `click` (and double click),
-`type`, `press_key`, `scroll`, `back`, `reload`, `viewport`, `screenshot`,
-`console_logs`, and `network_errors`. A `navigate` target must be `http` or
+`type`, `press_key`, `scroll`, `screenshot`, `console_logs`, and
+`network_errors`. A `navigate` target must be `http` or
 `https` without userinfo, and is checked against the browser proxy's policy
 (below) so the agent gets a clear refusal. Screenshots are capped at 4 MiB
 and recordings at 60 seconds and 15 MiB; a recording that is never stopped
@@ -123,7 +123,7 @@ subresource, and WebSocket, whether the agent, the operator, or a page
 started it:
 
 - a loopback host (any spelling: `localhost`, `*.localhost`, `127.1`,
-  `2130706433`, `[::1]`, `0.0.0.0`) on a forwarded Capsule preview port goes
+  `2130706433`, `0x7f000001`, `0x7f.0.0.1`, `[::1]`, `0.0.0.0`) on a forwarded Capsule preview port goes
   to that preview;
 - any other loopback target (DevTools, the proxy itself, `7777`/`7778`, ports
   below `1024`, unforwarded ports) is refused;
@@ -133,10 +133,10 @@ started it:
 ### Capsule previews
 
 For each preview port `meridiand` reports, `meridian-screend` marks the port
-forwarded (and listens on `127.0.0.1:<port>`), and the browser proxy carries
-each request for it over a `preview <port>` stream. `meridiand` serves that
-stream only for the
-screen's own Capsule, through `capsuled`'s internal route
+forwarded. The browser proxy carries each request for it over a
+`preview <port>` stream; Chromium never dials that port itself
+(`--proxy-server` with `--proxy-bypass-list=<-loopback>`). `meridiand` serves that
+stream only for the screen's own Capsule, through `capsuled`'s internal route
 `/v1/screen-preview/{port}/{path...}`. Paths are validated on their escaped
 form (no dot segments, encoded or hidden behind an encoded slash, no
 backslash or control characters), bodies and WebSocket messages are capped at
@@ -164,10 +164,13 @@ Each Project configures `screenEnabled` and `screenEgress`.
   `egress` stream from it too.
 
 An unknown or missing egress setting fails closed to `capsule_only`. A
-screen's policy is fixed at start. `meridiand` re-checks it whenever the
-screen is used and stops the screen when the Capsule leaves Ready, the
-Project disables Browser Screen or changes egress, or the Capsule's owner
-changes or is disabled (ADR 0046).
+start re-reads policy before the screen becomes warm, so a change during
+startup does not publish a screen the new policy refuses. `meridiand`
+re-checks it whenever the screen is used and stops the screen when the
+Capsule leaves Ready, the Project disables Browser Screen or changes egress,
+or the Capsule's owner changes or is disabled (ADR 0046). A tunnel that
+closes (the workload exited, was OOM-killed, or hit its shutdown time) drops
+the warm entry immediately, so the next use starts a new screen.
 
 ### Built-in `meridian-browser` MCP server
 

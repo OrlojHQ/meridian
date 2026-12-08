@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/coder/websocket"
 )
 
@@ -41,8 +42,6 @@ type ActionRequest struct {
 	Key         string  `json:"key,omitempty"`
 	DeltaX      float64 `json:"deltaX,omitempty"`
 	DeltaY      float64 `json:"deltaY,omitempty"`
-	Width       int     `json:"width,omitempty"`
-	Height      int     `json:"height,omitempty"`
 	FullPage    bool    `json:"fullPage,omitempty"`
 	Format      string  `json:"format,omitempty"`
 }
@@ -262,6 +261,9 @@ func (c *CDPClient) ensureConnected(ctx context.Context) (*cdpConn, error) {
 	// errors, and navigations stream continuously.
 	for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
 		if _, err := c.callOn(ctx, conn, method, nil); err != nil {
+			// A half-initialized socket would stay installed and break later
+			// calls. Closing it makes reader clear c.conn so the next call redials.
+			_ = conn.ws.Close(websocket.StatusInternalError, "enable failed")
 			return nil, err
 		}
 	}
@@ -336,7 +338,7 @@ func (c *CDPClient) reader(conn *cdpConn) {
 			if ch != nil {
 				var reply cdpReply
 				if msg.Error != nil {
-					reply.Err = fmt.Errorf("CDP error %d: %s", msg.Error.Code, truncateString(msg.Error.Message, 256))
+					reply.Err = fmt.Errorf("CDP error %d: %s", msg.Error.Code, domain.TruncateUTF8(msg.Error.Message, 256))
 				} else {
 					reply.Result = msg.Result
 				}
@@ -361,7 +363,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 		if json.Unmarshal(params, &ev) == nil && ev.Frame.ParentID == "" {
 			c.stateMu.Lock()
 			c.mainFrameID = ev.Frame.ID
-			c.currentURL = truncateString(ev.Frame.URL, 2048)
+			c.currentURL = domain.TruncateUTF8(ev.Frame.URL, 2048)
 			c.stateMu.Unlock()
 		}
 
@@ -373,7 +375,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 		if json.Unmarshal(params, &ev) == nil {
 			c.stateMu.Lock()
 			if ev.FrameID != "" && ev.FrameID == c.mainFrameID {
-				c.currentURL = truncateString(ev.URL, 2048)
+				c.currentURL = domain.TruncateUTF8(ev.URL, 2048)
 			}
 			c.stateMu.Unlock()
 		}
@@ -398,8 +400,8 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			}
 		}
 		c.appendConsole(ConsoleEntry{
-			Level:     truncateString(ev.Type, 32),
-			Text:      truncateString(strings.Join(parts, " "), 512),
+			Level:     domain.TruncateUTF8(ev.Type, 32),
+			Text:      domain.TruncateUTF8(strings.Join(parts, " "), 512),
 			Timestamp: time.Now().UTC(),
 		})
 
@@ -421,7 +423,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 		}
 		c.appendConsole(ConsoleEntry{
 			Level:     "exception",
-			Text:      truncateString(text, 512),
+			Text:      domain.TruncateUTF8(text, 512),
 			Timestamp: time.Now().UTC(),
 		})
 
@@ -439,7 +441,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 				c.reqURLs = make(map[string]struct{ url, method string })
 			}
 			c.reqURLs[ev.RequestID] = struct{ url, method string }{
-				truncateString(ev.Request.URL, 512), truncateString(ev.Request.Method, 16),
+				domain.TruncateUTF8(ev.Request.URL, 512), domain.TruncateUTF8(ev.Request.Method, 16),
 			}
 			c.stateMu.Unlock()
 		}
@@ -457,7 +459,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			info := c.reqURLs[ev.RequestID]
 			c.stateMu.Unlock()
 			c.appendNetworkError(NetworkErrorEntry{
-				URL:       truncateString(ev.Response.URL, 512),
+				URL:       domain.TruncateUTF8(ev.Response.URL, 512),
 				Method:    info.method,
 				Status:    ev.Response.Status,
 				Timestamp: time.Now().UTC(),
@@ -476,7 +478,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			c.appendNetworkError(NetworkErrorEntry{
 				URL:       info.url,
 				Method:    info.method,
-				ErrorText: truncateString(ev.ErrorText, 256),
+				ErrorText: domain.TruncateUTF8(ev.ErrorText, 256),
 				Timestamp: time.Now().UTC(),
 			})
 		}
@@ -597,7 +599,7 @@ func resolveKey(name string) (keyDefinition, error) {
 		return def, nil
 	}
 	if utf8.RuneCountInString(name) != 1 {
-		return keyDefinition{}, fmt.Errorf("unsupported key %q", truncateString(name, 32))
+		return keyDefinition{}, fmt.Errorf("unsupported key %q", domain.TruncateUTF8(name, 32))
 	}
 	r, _ := utf8.DecodeRuneInString(name)
 	def := keyDefinition{key: name, text: name}
@@ -661,7 +663,7 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 			ErrorText string `json:"errorText"`
 		}
 		if json.Unmarshal(raw, &nav) == nil && nav.ErrorText != "" {
-			return ActionResponse{}, fmt.Errorf("navigation failed: %s", truncateString(nav.ErrorText, 128))
+			return ActionResponse{}, fmt.Errorf("navigation failed: %s", domain.TruncateUTF8(nav.ErrorText, 128))
 		}
 		c.stateMu.Lock()
 		c.currentURL = target
@@ -760,52 +762,6 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		}
 		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
 
-	case "back":
-		raw, err := c.call(ctx, "Page.getNavigationHistory", nil)
-		if err != nil {
-			return ActionResponse{}, err
-		}
-		var hist struct {
-			CurrentIndex int `json:"currentIndex"`
-			Entries      []struct {
-				ID  int    `json:"id"`
-				URL string `json:"url"`
-			} `json:"entries"`
-		}
-		if json.Unmarshal(raw, &hist) == nil && hist.CurrentIndex > 0 && hist.CurrentIndex-1 < len(hist.Entries) {
-			entry := hist.Entries[hist.CurrentIndex-1]
-			if _, err := c.call(ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": entry.ID}); err != nil {
-				return ActionResponse{}, err
-			}
-			c.stateMu.Lock()
-			c.currentURL = truncateString(entry.URL, 2048)
-			c.stateMu.Unlock()
-		}
-		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
-
-	case "reload":
-		if _, err := c.call(ctx, "Page.reload", nil); err != nil {
-			return ActionResponse{}, err
-		}
-		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
-
-	case "viewport":
-		if req.Width < 320 || req.Width > 3840 || req.Height < 240 || req.Height > 2160 {
-			return ActionResponse{}, errors.New("viewport dimensions out of range")
-		}
-		if _, err := c.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-			"width":             req.Width,
-			"height":            req.Height,
-			"deviceScaleFactor": 1,
-			"mobile":            false,
-		}); err != nil {
-			return ActionResponse{}, err
-		}
-		c.stateMu.Lock()
-		c.viewport = ViewportSize{Width: req.Width, Height: req.Height}
-		c.stateMu.Unlock()
-		return ActionResponse{OK: true, URL: c.CurrentURL(), Viewport: &ViewportSize{Width: req.Width, Height: req.Height}}, nil
-
 	case "screenshot":
 		return c.screenshot(ctx, req)
 
@@ -824,7 +780,7 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		return ActionResponse{OK: true, URL: curURL, NetworkErrors: errs}, nil
 
 	default:
-		return ActionResponse{}, fmt.Errorf("unsupported browser action %q", truncateString(req.Action, 32))
+		return ActionResponse{}, fmt.Errorf("unsupported browser action %q", domain.TruncateUTF8(req.Action, 32))
 	}
 }
 
@@ -964,14 +920,14 @@ func (c *CDPClient) snapshot(ctx context.Context) (ActionResponse, error) {
 	if len(val.Snapshot) > maxSnapshotNodes {
 		val.Snapshot = val.Snapshot[:maxSnapshotNodes]
 	}
-	val.URL = truncateString(val.URL, 2048)
-	val.Title = truncateString(val.Title, 256)
-	val.Text = truncateString(val.Text, 4096)
+	val.URL = domain.TruncateUTF8(val.URL, 2048)
+	val.Title = domain.TruncateUTF8(val.Title, 256)
+	val.Text = domain.TruncateUTF8(val.Text, 4096)
 	refMap := make(map[string]ElementRef, len(val.Snapshot))
 	for i := range val.Snapshot {
-		val.Snapshot[i].Name = truncateString(val.Snapshot[i].Name, 120)
-		val.Snapshot[i].Role = truncateString(val.Snapshot[i].Role, 32)
-		val.Snapshot[i].Tag = truncateString(val.Snapshot[i].Tag, 32)
+		val.Snapshot[i].Name = domain.TruncateUTF8(val.Snapshot[i].Name, 120)
+		val.Snapshot[i].Role = domain.TruncateUTF8(val.Snapshot[i].Role, 32)
+		val.Snapshot[i].Tag = domain.TruncateUTF8(val.Snapshot[i].Tag, 32)
 		refMap[val.Snapshot[i].Ref] = val.Snapshot[i]
 	}
 	c.stateMu.Lock()
@@ -1003,19 +959,7 @@ func (c *CDPClient) resolveCoords(ref string, x, y float64) (float64, float64, e
 	el, ok := c.refs[ref]
 	c.stateMu.RUnlock()
 	if !ok {
-		return 0, 0, fmt.Errorf("element ref %q not found; run browser_snapshot first", truncateString(ref, 16))
+		return 0, 0, fmt.Errorf("element ref %q not found; run browser_snapshot first", domain.TruncateUTF8(ref, 16))
 	}
 	return el.X, el.Y, nil
-}
-
-// truncateString shortens s to at most max bytes without splitting a rune.
-func truncateString(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
 }

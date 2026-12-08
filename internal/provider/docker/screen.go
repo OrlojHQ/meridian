@@ -105,7 +105,7 @@ func NewScreenRuntime(engine screenEngine, config Config) (*ScreenRuntime, error
 }
 
 func (r *ScreenRuntime) ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error) {
-	return resolveDockerImageDigest(ctx, r.engine, r.config.SetupTimeout, ref, forcePull)
+	return resolveDockerImageDigest(ctx, r.engine, r.config.SetupTimeout, ref, forcePull, "screen")
 }
 
 // ContainerCreateOptions builds hardened Docker options for meridian-screen (exported for tests).
@@ -257,8 +257,8 @@ func (r *ScreenRuntime) Stop(ctx context.Context, instanceID string) error {
 	return nil
 }
 
-// CleanupOrphans removes screen containers left by an earlier daemon, and
-// the per-screen networks older releases created.
+// CleanupOrphans removes screen containers left by an earlier daemon.
+// Screen containers use network mode none, so there is no per-screen network to drop.
 func (r *ScreenRuntime) CleanupOrphans(ctx context.Context) error {
 	filters := make(client.Filters).
 		Add("label", r.label(mcpLabelManaged)+"=true").
@@ -272,16 +272,6 @@ func (r *ScreenRuntime) CleanupOrphans(ctx context.Context) error {
 			timeout := 2
 			_, _ = r.engine.ContainerStop(ctx, item.ID, client.ContainerStopOptions{Timeout: &timeout})
 			if _, rmErr := r.engine.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
-				errs = append(errs, rmErr)
-			}
-		}
-	}
-	nets, err := r.engine.NetworkList(ctx, client.NetworkListOptions{Filters: filters})
-	if err != nil {
-		errs = append(errs, fmt.Errorf("list screen networks: %w", err))
-	} else {
-		for _, item := range nets.Items {
-			if _, rmErr := r.engine.NetworkRemove(ctx, item.ID, client.NetworkRemoveOptions{}); rmErr != nil && !errdefs.IsNotFound(rmErr) {
 				errs = append(errs, rmErr)
 			}
 		}

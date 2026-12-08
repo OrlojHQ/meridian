@@ -108,31 +108,24 @@ func TestValidateNavigationPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer public.forwarder.Close()
+	defer public.Close()
 	capsuleOnly, err := NewServer(ServerConfig{TempDir: t.TempDir(), EgressMode: "capsule_only"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer capsuleOnly.forwarder.Close()
+	defer capsuleOnly.Close()
 
-	// A forwarded preview port needs a stream opener; it is never dialed here.
-	public.forwarder.open = func() (net.Conn, error) { return nil, net.ErrClosed }
-	capsuleOnly.forwarder.open = public.forwarder.open
 	preview := freeLoopbackPort(t)
-	if err := public.forwarder.SyncPorts([]uint16{preview, cdpPort, egressProxyPort, 7777, 22}); err != nil {
-		t.Fatalf("sync ports: %v", err)
-	}
-	if got := public.forwarder.Ports(); len(got) != 1 || got[0] != preview {
+	public.SyncPorts([]uint16{preview, cdpPort, egressProxyPort, 7777, 22})
+	if got := public.Ports(); len(got) != 1 || got[0] != preview {
 		t.Fatalf("expected only the preview port forwarded, got %v", got)
 	}
 	capsulePreview := freeLoopbackPort(t)
-	if err := capsuleOnly.forwarder.SyncPorts([]uint16{capsulePreview}); err != nil {
-		t.Fatal(err)
-	}
+	capsuleOnly.SyncPorts([]uint16{capsulePreview})
 
 	previewURL := "http://127.0.0.1:" + itoa(preview) + "/app"
 	allowedPublic := []string{"https://example.com/", "http://example.com:8443/x", previewURL,
-		"http://localhost:" + itoa(preview) + "/"}
+		"http://localhost:" + itoa(preview) + "/", "http://x.x/", "http://8.8.8.8/"}
 	for _, raw := range allowedPublic {
 		if err := public.validateNavigation(raw); err != nil {
 			t.Errorf("public screen refused %q: %v", raw, err)
@@ -148,6 +141,9 @@ func TestValidateNavigationPolicy(t *testing.T) {
 		"http://127.0.0.1:7777/",
 		"http://127.1:9222/",
 		"http://2130706433:9222/",
+		"http://0x7f000001:9222/",
+		"http://0x7f.0.0.1:9222/",
+		"http://0177.0.0.1:9222/",
 		"http://[::1]:9222/",
 		"http://0.0.0.0:9222/",
 		"http://devtools.localhost:9222/",
@@ -171,14 +167,12 @@ func TestValidateNavigationPolicy(t *testing.T) {
 }
 
 func TestNormalizeEgressModeFailsClosed(t *testing.T) {
-	for in, want := range map[string]string{"": "public", "public": "public", "capsule_only": "capsule_only"} {
-		if got, err := NormalizeEgressMode(in); err != nil || got != want {
-			t.Errorf("NormalizeEgressMode(%q) = %q, %v", in, got, err)
-		}
+	if got := NormalizeEgressMode("public"); got != egressPublic {
+		t.Fatalf("NormalizeEgressMode(public) = %q", got)
 	}
-	for _, in := range []string{"Public", "open", "none", "capsule-only"} {
-		if _, err := NormalizeEgressMode(in); err == nil {
-			t.Errorf("NormalizeEgressMode(%q) accepted an unknown mode", in)
+	for _, in := range []string{"", "capsule_only", "Public", "open", "none", "capsule-only", "everything"} {
+		if got := NormalizeEgressMode(in); got != egressCapsuleOnly {
+			t.Errorf("NormalizeEgressMode(%q) = %q, want capsule_only", in, got)
 		}
 	}
 }

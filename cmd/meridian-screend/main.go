@@ -69,11 +69,7 @@ func newRootCommand() *cobra.Command {
 				opts.egressMode = os.Getenv("MERIDIAN_SCREEN_EGRESS")
 			}
 			scrubEnvironment()
-			egress, err := screend.NormalizeEgressMode(opts.egressMode)
-			if err != nil {
-				return err
-			}
-			return runServe(cmd.Context(), opts, egress)
+			return runServe(cmd.Context(), opts, screend.NormalizeEgressMode(opts.egressMode))
 		},
 	}
 	serve.Flags().StringVar(&opts.tunnel, "tunnel", "stdio", "tunnel transport: stdio (Docker attach) or tls (pod network)")
@@ -81,7 +77,7 @@ func newRootCommand() *cobra.Command {
 	serve.Flags().StringVar(&opts.tlsCertFile, "tls-cert-file", "", "server certificate for --tunnel=tls")
 	serve.Flags().StringVar(&opts.tlsKeyFile, "tls-key-file", "", "server key for --tunnel=tls")
 	serve.Flags().StringVar(&opts.tlsClientCert, "tls-client-cert-file", "", "the only client certificate accepted for --tunnel=tls")
-	serve.Flags().StringVar(&opts.egressMode, "egress", "", "egress mode: public or capsule_only (default: $MERIDIAN_SCREEN_EGRESS, else public)")
+	serve.Flags().StringVar(&opts.egressMode, "egress", "", "egress mode: public or capsule_only (default: $MERIDIAN_SCREEN_EGRESS, else capsule_only)")
 	serve.Flags().IntVar(&opts.width, "width", 1280, "virtual framebuffer width")
 	serve.Flags().IntVar(&opts.height, "height", 800, "virtual framebuffer height")
 

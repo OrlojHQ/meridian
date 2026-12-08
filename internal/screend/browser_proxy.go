@@ -211,7 +211,7 @@ func (c *prefixedConn) CloseWrite() error {
 // previewPort reports whether port is a forwarded Capsule preview port that
 // the browser may reach.
 func (s *Server) previewPort(port uint16) bool {
-	return !reservedLoopbackPort(port) && s.forwarder.Forwarding(port)
+	return !reservedLoopbackPort(port) && s.Forwarding(port)
 }
 
 // openTypedStream opens a tunnel stream toward meridiand and names it.

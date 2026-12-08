@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
@@ -142,7 +141,6 @@ type Manager struct {
 	warm          map[domain.CapsuleID]*screenEntry
 	starting      map[domain.CapsuleID]*startSlot
 	lastErrors    map[domain.CapsuleID]string
-	subs          map[chan ScreenStatus]struct{}
 }
 
 func NewManager(cfg ManagerConfig) *Manager {
@@ -165,7 +163,6 @@ func NewManager(cfg ManagerConfig) *Manager {
 		warm:        make(map[domain.CapsuleID]*screenEntry),
 		starting:    make(map[domain.CapsuleID]*startSlot),
 		lastErrors:  make(map[domain.CapsuleID]string),
-		subs:        make(map[chan ScreenStatus]struct{}),
 	}
 	if cfg.Preview != nil {
 		m.bridge = NewPreviewBridge(cfg.Preview)
@@ -188,33 +185,6 @@ func (m *Manager) SetClock(now func() time.Time) {
 
 func (m *Manager) now() time.Time {
 	return m.clock.Load().(func() time.Time)()
-}
-
-// Subscribe returns a channel of live screen status transitions.
-func (m *Manager) Subscribe() (<-chan ScreenStatus, func()) {
-	ch := make(chan ScreenStatus, 32)
-	m.mu.Lock()
-	m.subs[ch] = struct{}{}
-	m.mu.Unlock()
-	return ch, func() {
-		m.mu.Lock()
-		if _, ok := m.subs[ch]; ok {
-			delete(m.subs, ch)
-			close(ch)
-		}
-		m.mu.Unlock()
-	}
-}
-
-func (m *Manager) publish(status ScreenStatus) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for ch := range m.subs {
-		select {
-		case ch <- status:
-		default:
-		}
-	}
 }
 
 // Status returns the current live screen state for one Capsule.
@@ -271,15 +241,12 @@ func (m *Manager) Stop(capsuleID domain.CapsuleID) {
 	if ok {
 		delete(m.warm, capsuleID)
 	}
-	aborted := m.abortStartLocked(capsuleID)
+	m.abortStartLocked(capsuleID)
 	delete(m.lastErrors, capsuleID)
 	m.mu.Unlock()
 
 	if ok {
 		closeEntry(ent)
-	}
-	if ok || aborted {
-		m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenSleeping})
 	}
 }
 
@@ -363,7 +330,6 @@ func (m *Manager) stopEntry(ent *screenEntry) {
 	delete(m.warm, ent.capsuleID)
 	m.mu.Unlock()
 	closeEntry(ent)
-	m.publish(ScreenStatus{CapsuleID: ent.capsuleID, State: domain.ScreenSleeping})
 }
 
 // StopAll terminates every warm screen and start in progress, refuses new
@@ -429,20 +395,7 @@ func (m *Manager) Reap() {
 
 	for _, ent := range drop {
 		closeEntry(ent)
-		m.publish(ScreenStatus{CapsuleID: ent.capsuleID, State: domain.ScreenSleeping})
 	}
-}
-
-// SyncPreviewPorts pushes the Capsule's currently discovered preview ports to
-// the warm screen container if one is running.
-func (m *Manager) SyncPreviewPorts(ctx context.Context, capsuleID domain.CapsuleID, ports []uint16) error {
-	m.mu.Lock()
-	ent, ok := m.warm[capsuleID]
-	m.mu.Unlock()
-	if !ok {
-		return nil
-	}
-	return m.pushPreviewPorts(ctx, ent, ports)
 }
 
 // Action executes a CDP browser action on a Capsule's screen (waking it if needed).
@@ -474,7 +427,6 @@ func (m *Manager) StartRecording(ctx context.Context, capsuleID domain.CapsuleID
 	ent.recordingDeadline = m.now().Add(time.Duration(domain.MaxRecordingDurationMs)*time.Millisecond + recordingGrace)
 	status := m.statusLocked(capsuleID)
 	m.mu.Unlock()
-	m.publish(status)
 	return status, nil
 }
 
@@ -504,9 +456,7 @@ func (m *Manager) StopRecording(ctx context.Context, capsuleID domain.CapsuleID)
 	if postErr == nil && out.URL != "" {
 		ent.currentURL = out.URL
 	}
-	status := m.statusLocked(capsuleID)
 	m.mu.Unlock()
-	m.publish(status)
 	if postErr != nil {
 		return RecordingCapture{}, postErr
 	}
@@ -575,13 +525,11 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 		ent.controllerID = viewerID
 	}
 	ent.lastUsed = m.now()
-	status := m.statusLocked(capsuleID)
 	m.mu.Unlock()
 
 	if displacedCancel != nil {
 		displacedCancel()
 	}
-	m.publish(status)
 
 	defer func() {
 		m.mu.Lock()
@@ -591,10 +539,6 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 				ent.controllerID = ""
 			}
 			ent.lastUsed = m.now()
-			st := m.statusLocked(capsuleID)
-			m.mu.Unlock()
-			m.publish(st)
-			return
 		}
 		m.mu.Unlock()
 	}()
@@ -647,52 +591,76 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 }
 
 // ensureWarm returns the Capsule's warm screen, starting it if needed. A warm
-// screen is re-checked against the Capsule's current policy first.
+// screen is re-checked against the Capsule's current policy first. A tunnel
+// that has already closed is evicted and started again, so a crashed screen
+// cannot stay warm and refresh its idle clock.
 func (m *Manager) ensureWarm(ctx context.Context, capsuleID domain.CapsuleID, progress func(string)) (*screenEntry, bool, error) {
 	if !m.Enabled() {
 		return nil, false, domain.ErrUnsupported
 	}
-	m.mu.Lock()
-	if ent, ok := m.warm[capsuleID]; ok {
-		m.mu.Unlock()
-		if err := m.checkPolicy(ctx, ent); err != nil {
-			m.stopEntry(ent)
+	for {
+		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
 		m.mu.Lock()
-		ent.lastUsed = m.now()
-		m.mu.Unlock()
-		return ent, false, nil
-	}
-	if m.closed {
-		m.mu.Unlock()
-		return nil, false, errScreenStopped
-	}
-	slot, coalesced := m.starting[capsuleID]
-	if !coalesced {
-		if len(m.warm)+len(m.starting) >= m.maxWarm {
+		if ent, ok := m.warm[capsuleID]; ok {
+			dead := screenTunnelDead(ent)
 			m.mu.Unlock()
-			return nil, false, fmt.Errorf("%w: maximum concurrent warm screens (%d) reached", domain.ErrResourceExhausted, m.maxWarm)
+			if dead {
+				m.stopEntry(ent)
+				continue
+			}
+			if err := m.checkPolicy(ctx, ent); err != nil {
+				m.stopEntry(ent)
+				return nil, false, err
+			}
+			m.mu.Lock()
+			cur, still := m.warm[capsuleID]
+			if !still || cur != ent || screenTunnelDead(ent) {
+				m.mu.Unlock()
+				if still && cur == ent {
+					m.stopEntry(ent)
+				}
+				continue
+			}
+			ent.lastUsed = m.now()
+			m.mu.Unlock()
+			return ent, false, nil
 		}
-		startCtx, cancel := context.WithTimeout(m.baseCtx, coldStartTimeout)
-		slot = &startSlot{done: make(chan struct{}), cancel: cancel}
-		m.starting[capsuleID] = slot
-		delete(m.lastErrors, capsuleID)
-		go m.runStart(startCtx, cancel, capsuleID, slot)
-	}
-	m.mu.Unlock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, false, errScreenStopped
+		}
+		slot, coalesced := m.starting[capsuleID]
+		if !coalesced {
+			if len(m.warm)+len(m.starting) >= m.maxWarm {
+				m.mu.Unlock()
+				return nil, false, fmt.Errorf("%w: maximum concurrent warm screens (%d) reached", domain.ErrResourceExhausted, m.maxWarm)
+			}
+			startCtx, cancel := context.WithTimeout(m.baseCtx, coldStartTimeout)
+			slot = &startSlot{done: make(chan struct{}), cancel: cancel}
+			m.starting[capsuleID] = slot
+			delete(m.lastErrors, capsuleID)
+			go m.runStart(startCtx, cancel, capsuleID, slot)
+		}
+		m.mu.Unlock()
 
-	if !coalesced {
-		m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenStarting})
-	}
-	if progress != nil {
-		progress("Starting browser screen…")
-	}
-	select {
-	case <-slot.done:
-		return slot.ent, true, slot.err
-	case <-ctx.Done():
-		return nil, true, ctx.Err()
+		if progress != nil {
+			progress("Starting browser screen…")
+		}
+		select {
+		case <-slot.done:
+			if slot.err != nil || screenTunnelDead(slot.ent) {
+				if slot.err == nil {
+					m.stopEntry(slot.ent)
+					continue
+				}
+				return nil, true, slot.err
+			}
+			return slot.ent, true, nil
+		case <-ctx.Done():
+			return nil, true, ctx.Err()
+		}
 	}
 }
 
@@ -716,28 +684,27 @@ func (m *Manager) runStart(ctx context.Context, cancel context.CancelFunc, capsu
 		}
 		slot.err = err
 		close(slot.done)
-		st := m.statusLocked(capsuleID)
 		m.mu.Unlock()
-		m.publish(st)
 		return
 	}
 	m.warm[capsuleID] = ent
 	slot.ent = ent
 	close(slot.done)
-	st := m.statusLocked(capsuleID)
 	m.mu.Unlock()
-	m.publish(st)
+	if ent.tunnel != nil {
+		go func() {
+			<-ent.tunnel.closed()
+			m.stopEntry(ent)
+		}()
+	}
 }
 
 func boundError(err error) string {
-	msg := strings.ToValidUTF8(err.Error(), "")
-	if len(msg) > maxLastErrorLen {
-		msg = msg[:maxLastErrorLen]
-		for len(msg) > 0 && !utf8.ValidString(msg) {
-			msg = msg[:len(msg)-1]
-		}
-	}
-	return msg
+	return domain.TruncateUTF8(strings.ToValidUTF8(err.Error(), ""), maxLastErrorLen)
+}
+
+func screenTunnelDead(ent *screenEntry) bool {
+	return ent == nil || ent.tunnel == nil || ent.tunnel.session == nil || ent.tunnel.session.IsClosed()
 }
 
 func (m *Manager) lookupCapsule(ctx context.Context, capsuleID domain.CapsuleID) (CapsuleContext, error) {
@@ -760,7 +727,8 @@ func (m *Manager) allowedContext(ctx context.Context, capsuleID domain.CapsuleID
 		return CapsuleContext{}, fmt.Errorf("%w: browser screen is disabled for this project", domain.ErrConflict)
 	}
 	if !cctx.EgressMode.Valid() {
-		cctx.EgressMode = domain.ScreenEgressPublic
+		// An unknown or missing egress fails closed to Capsule-only (ADR 0078).
+		cctx.EgressMode = domain.ScreenEgressCapsuleOnly
 	}
 	return cctx, nil
 }
@@ -845,6 +813,12 @@ func (m *Manager) coldStart(ctx context.Context, capsuleID domain.CapsuleID, slo
 			return nil, err
 		}
 	}
+	// Policy can change while the workload is booting. Re-read it before the
+	// screen becomes warm, and close what we started when it no longer matches.
+	if err := m.checkPolicy(ctx, ent); err != nil {
+		closeEntry(ent)
+		return nil, err
+	}
 	return ent, nil
 }
 
@@ -911,9 +885,7 @@ func (m *Manager) executeAction(ctx context.Context, ent *screenEntry, req scree
 	if resp.URL != "" {
 		m.mu.Lock()
 		ent.currentURL = resp.URL
-		status := m.statusLocked(ent.capsuleID)
 		m.mu.Unlock()
-		m.publish(status)
 	}
 	return resp, nil
 }
@@ -973,11 +945,7 @@ func (m *Manager) beginCall(ent *screenEntry, agentDriven bool) {
 	if agentDriven {
 		ent.agentDriving++
 	}
-	status := m.statusLocked(ent.capsuleID)
 	m.mu.Unlock()
-	if agentDriven {
-		m.publish(status)
-	}
 }
 
 func (m *Manager) endCall(ent *screenEntry, agentDriven bool) {
@@ -989,11 +957,7 @@ func (m *Manager) endCall(ent *screenEntry, agentDriven bool) {
 		ent.agentDriving--
 	}
 	ent.lastUsed = m.now()
-	status := m.statusLocked(ent.capsuleID)
 	m.mu.Unlock()
-	if agentDriven {
-		m.publish(status)
-	}
 }
 
 func closeEntry(ent *screenEntry) {

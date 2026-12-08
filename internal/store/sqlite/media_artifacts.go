@@ -17,7 +17,9 @@ func (r *repository) GetProjectScreenSettings(ctx context.Context, projectID dom
 	}
 	mode := domain.ScreenEgress(egress)
 	if !mode.Valid() {
-		mode = domain.ScreenEgressPublic
+		// A missing or corrupt stored value fails closed to Capsule-only.
+		// The column default and the API request stay public.
+		mode = domain.ScreenEgressCapsuleOnly
 	}
 	return domain.ProjectScreenSettings{
 		Enabled: enabled != 0,

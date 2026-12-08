@@ -678,3 +678,112 @@ func TestVirtualBrowserMCPAdapterThroughGateway(t *testing.T) {
 		t.Fatalf("unexpected saved media: %+v", saved)
 	}
 }
+
+func TestManagerDeadTunnelIsRestarted(t *testing.T) {
+	rt := &fakeScreenRuntime{}
+	policy := newCapsulePolicy()
+	mgr := NewManager(ManagerConfig{Runtime: rt, ImageRef: "screen:dev", Lookup: policy.lookup})
+	defer mgr.StopAll()
+
+	if _, err := mgr.Start(context.Background(), "cap_1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.screen(t, 0).session.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	restarted := false
+	for time.Now().Before(deadline) {
+		if mgr.Status("cap_1").State != domain.ScreenActive {
+			if _, err := mgr.Start(context.Background(), "cap_1", ""); err != nil {
+				t.Fatalf("restart after tunnel close: %v", err)
+			}
+			restarted = true
+			break
+		}
+		_, err := mgr.Action(context.Background(), "cap_1", screend.ActionRequest{Action: "snapshot"}, false, nil)
+		if err == nil && rt.startCount.Load() >= 2 {
+			restarted = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !restarted || rt.startCount.Load() < 2 || mgr.Status("cap_1").State != domain.ScreenActive {
+		t.Fatalf("dead tunnel stayed warm: starts=%d state=%s", rt.startCount.Load(), mgr.Status("cap_1").State)
+	}
+}
+
+func TestManagerRechecksPolicyBeforeBecomingWarm(t *testing.T) {
+	rt := &fakeScreenRuntime{startGate: make(chan struct{}), startEntered: make(chan struct{}, 1)}
+	policy := newCapsulePolicy()
+	mgr := NewManager(ManagerConfig{Runtime: rt, ImageRef: "screen:dev", Lookup: policy.lookup})
+	defer mgr.StopAll()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := mgr.Start(context.Background(), "cap_1", "")
+		errCh <- err
+	}()
+	<-rt.startEntered
+	policy.set(func(p *capsulePolicy) { p.egress = domain.ScreenEgressCapsuleOnly })
+	close(rt.startGate)
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("expected ErrConflict after an egress change during start, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("start did not finish")
+	}
+	if mgr.Status("cap_1").State == domain.ScreenActive {
+		t.Fatal("a public-to-capsule_only switch during start left a warm screen")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for rt.startCount.Load() != rt.closeCount.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rt.startCount.Load() != rt.closeCount.Load() {
+		t.Fatalf("expected the refused screen to be closed: started=%d closed=%d", rt.startCount.Load(), rt.closeCount.Load())
+	}
+}
+
+func TestInvalidEgressFailsClosed(t *testing.T) {
+	rt := &fakeScreenRuntime{}
+	egress := NewEgressProxy(func(netip.Addr) bool { return false })
+	mgr := NewManager(ManagerConfig{
+		Runtime:  rt,
+		ImageRef: "screen:dev",
+		Egress:   egress,
+		Lookup: func(_ context.Context, id domain.CapsuleID) (CapsuleContext, error) {
+			return CapsuleContext{
+				CapsuleID:      id,
+				OwnerUserID:    "usr_1",
+				ResourceID:     "res_1",
+				EgressMode:     "bogus",
+				PreviewPorts:   []uint16{3000},
+				ScreenEnabled:  true,
+				CapsuleIsReady: true,
+			}, nil
+		},
+	})
+	defer mgr.StopAll()
+	if _, err := mgr.Start(context.Background(), "cap_1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.screen(t, 0).launch.EgressMode; got != domain.ScreenEgressCapsuleOnly {
+		t.Fatalf("invalid egress launched as %q", got)
+	}
+}
+
+func TestExtractURLPathStripsControls(t *testing.T) {
+	got := ExtractURLPath("http://127.0.0.1:3000/a%00b/%E7%95%8C")
+	if got != "/ab/界" {
+		t.Fatalf("ExtractURLPath = %q", got)
+	}
+	got = ExtractURLPath("http://h/" + strings.Repeat("界", 200))
+	if strings.ContainsRune(got, 0) || len(got) > domain.MaxMediaURLPathBytes {
+		t.Fatalf("bounded path len=%d %q", len(got), got)
+	}
+}

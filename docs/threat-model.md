@@ -2632,7 +2632,8 @@ everything they send are hostile. Controls and boundaries:
   preview WebSocket and CONNECT tunnel that crossed it.
 - **One browser proxy for all traffic.** Chromium sends every request,
   loopback included (`--proxy-bypass-list=<-loopback>`), to
-  `meridian-screend`'s proxy. A loopback target in any spelling reaches only a
+  `meridian-screend`'s proxy. A loopback target in any spelling, including
+  hexadecimal IPv4 (`0x7f000001`, `0x7f.0.0.1`), reaches only a
   forwarded Capsule preview port; DevTools (`9222`), the proxy, `7777`/`7778`,
   ports below `1024`, and unforwarded ports are refused, whichever tab, frame,
   or script asked. Xvnc serves RFB on a Unix socket only, so no TCP listener
@@ -2650,10 +2651,12 @@ everything they send are hostile. Controls and boundaries:
 - **Revocation.** Screens and their viewers stop immediately on Capsule
   Pause, Seal, or Delete, Project deletion, subagent removal, Sleep, and member
   disable (ADR 0046). A screen's egress, owner, and resource are fixed at
-  start and re-checked whenever it is used; a Project settings change stops
-  screens the new settings no longer permit. A start that is stopped while it
-  runs closes what it created instead of becoming warm, and one caller leaving
-  does not abort another caller's start.
+  start, re-read before the screen becomes warm, and re-checked whenever it
+  is used; a Project settings change stops screens the new settings no longer
+  permit. A start that is stopped while it runs closes what it created
+  instead of becoming warm, and one caller leaving does not abort another
+  caller's start. A closed tunnel is dropped immediately, so a crashed or
+  expired screen cannot stay warm.
 - **Cookie and redirect confinement.** `capsuled`'s
   `/v1/screen-preview/{port}/{path...}` is reachable only through `meridiand`,
   only for the tunnel's own Capsule, on discovered loopback ports `>= 1024`

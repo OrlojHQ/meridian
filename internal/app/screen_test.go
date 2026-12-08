@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -146,6 +148,94 @@ func TestScreenSettingsAndMediaArtifactLifecycle(t *testing.T) {
 	if _, _, err := artStore.Open(ctx, saved.ArtifactDigest); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected CAS blob GC'd after delete, got %v", err)
 	}
+
+	// An 8-byte-VINT WebM header is longer than 64 bytes through DocType.
+	// Saving validates the whole buffer; opening must accept the same bytes.
+	webm := ebmlHeaderWide("webm")
+	if len(webm) <= 64 {
+		t.Fatalf("wide WebM header is %d bytes", len(webm))
+	}
+	savedWebM, err := svc.SaveAgentMediaArtifact(sysCtx, screengateway.MediaSaveInput{
+		OwnerUserID: capObj.OwnerUserID,
+		CapsuleID:   capObj.ID,
+		Kind:        domain.MediaKindRecording,
+		MediaType:   "video/webm",
+		Caption:     "clip\x00ok",
+		URLPath:     "/a\x00b",
+		Data:        webm,
+		DurationMs:  1000,
+		Width:       1280,
+		Height:      800,
+		CreatedBy:   domain.MediaCreatorAgent,
+	})
+	if err != nil {
+		t.Fatalf("save wide webm: %v", err)
+	}
+	if savedWebM.Caption != "clip ok" || savedWebM.URLPath != "/ab" {
+		t.Fatalf("control characters survived: caption=%q path=%q", savedWebM.Caption, savedWebM.URLPath)
+	}
+	meta, rc, err = svc.OpenCapsuleMedia(ownerCtx, capObj.ID, savedWebM.ID)
+	if err != nil {
+		t.Fatalf("open wide webm: %v", err)
+	}
+	gotBytes, err = io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || string(gotBytes) != string(webm) {
+		t.Fatalf("opened webm mismatch: len=%d err=%v", len(gotBytes), err)
+	}
+
+	before := blobCount(t, dir)
+	if _, err := svc.SaveAgentMediaArtifact(sysCtx, screengateway.MediaSaveInput{
+		OwnerUserID: capObj.OwnerUserID,
+		CapsuleID:   capObj.ID,
+		Kind:        domain.MediaKindScreenshot,
+		MediaType:   "image/png",
+		Caption:     "too wide\x00",
+		Data:        png,
+		Width:       9000,
+		Height:      800,
+		CreatedBy:   domain.MediaCreatorAgent,
+	}); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for an out-of-range screenshot, got %v", err)
+	}
+	if after := blobCount(t, dir); after != before {
+		t.Fatalf("rejected media published a blob: before=%d after=%d", before, after)
+	}
+}
+
+func blobCount(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "artifacts", "sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
+// ebmlHeaderWide builds an EBML header with 8-byte sizes, matching ffmpeg.
+func ebmlHeaderWide(docType string) []byte {
+	const sizeBytes = 8
+	vint := func(n int) []byte {
+		out := make([]byte, sizeBytes)
+		out[0] = 0x80 >> (sizeBytes - 1)
+		for i := sizeBytes - 1; i > 0; i-- {
+			out[i] = byte(n)
+			n >>= 8
+		}
+		out[0] |= byte(n)
+		return out
+	}
+	element := func(id, payload []byte) []byte {
+		return append(append(append([]byte{}, id...), vint(len(payload))...), payload...)
+	}
+	var body []byte
+	body = append(body, element([]byte{0x42, 0x86}, []byte{1})...)
+	body = append(body, element([]byte{0x42, 0xf7}, []byte{1})...)
+	body = append(body, element([]byte{0x42, 0xf2}, []byte{4})...)
+	body = append(body, element([]byte{0x42, 0xf3}, []byte{8})...)
+	body = append(body, element([]byte{0x42, 0x82}, []byte(docType))...)
+	body = append(body, element([]byte{0x42, 0x87}, []byte{4})...)
+	return append(append([]byte{0x1a, 0x45, 0xdf, 0xa3}, vint(len(body))...), body...)
 }
 
 type fixedClock struct{ now time.Time }

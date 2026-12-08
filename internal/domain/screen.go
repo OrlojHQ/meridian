@@ -21,15 +21,6 @@ const (
 	ScreenError    ScreenState = "error"
 )
 
-func (s ScreenState) Valid() bool {
-	switch s {
-	case ScreenSleeping, ScreenStarting, ScreenActive, ScreenError:
-		return true
-	default:
-		return false
-	}
-}
-
 // ScreenMode selects read-only Watch or interactive Take Over on a live screen.
 type ScreenMode string
 
@@ -188,9 +179,11 @@ var (
 	ebmlMagic = []byte{0x1a, 0x45, 0xdf, 0xa3}
 )
 
-// MediaMagicHeaderBytes is how many leading bytes ValidateMediaMagicBytes
-// needs to recognize every supported type.
-const MediaMagicHeaderBytes = 64
+// MediaMagicHeaderBytes is how many leading bytes OpenCapsuleMedia reads
+// before ValidateMediaMagicBytes. An EBML header with 8-byte VINTs or a
+// leading Void element does not fit in a short prefix; ebmlVint refuses a
+// size above this cap, so the window is large enough to reach DocType.
+const MediaMagicHeaderBytes = 4096
 
 // ValidateMediaMagicBytes verifies the leading bytes of a screenshot or
 // recording strictly match the declared MIME type (ADR 0078). A PNG must
@@ -306,4 +299,15 @@ func SanitizeMediaCaption(raw string) string {
 		return r
 	}, strings.TrimSpace(raw))
 	return strings.TrimSpace(TruncateUTF8(clean, MaxMediaCaptionBytes))
+}
+
+// SanitizeMediaURLPath strips control characters and caps length for a stored route path.
+func SanitizeMediaURLPath(raw string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	return TruncateUTF8(clean, MaxMediaURLPathBytes)
 }

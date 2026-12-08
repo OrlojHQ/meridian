@@ -379,32 +379,43 @@ type artifactRemover interface {
 var artifactGC sync.RWMutex
 
 func (s *Service) releaseArtifacts(ctx context.Context, digests []string) error {
-	remover, ok := s.artifacts.(artifactRemover)
-	if !ok || len(digests) == 0 {
+	return releaseUnreferencedArtifacts(ctx, s.store, s.artifacts, digests)
+}
+
+// releaseUnreferencedArtifacts removes CAS blobs that no row still references.
+// It holds artifactGC exclusively from each reference check through Remove,
+// the same order a publisher holds the lock shared across Publish and commit.
+func releaseUnreferencedArtifacts(ctx context.Context, store ports.Store, artifacts ports.ArtifactStore, digests []string) error {
+	remover, ok := artifacts.(artifactRemover)
+	if !ok || remover == nil || len(digests) == 0 {
 		return nil
 	}
 	artifactGC.Lock()
 	defer artifactGC.Unlock()
 	seen := map[string]struct{}{}
+	var failed error
 	for _, digest := range digests {
-		if _, ok := seen[digest]; ok {
+		if _, dup := seen[digest]; dup {
 			continue
 		}
 		seen[digest] = struct{}{}
 		var referenced bool
-		if err := s.store.View(ctx, func(reader ports.Reader) error {
+		if err := store.View(ctx, func(reader ports.Reader) error {
 			var err error
 			referenced, err = reader.ArtifactReferenced(ctx, digest)
 			return err
 		}); err != nil {
-			return err
+			if failed == nil {
+				failed = err
+			}
+			continue
 		}
 		if referenced {
 			continue
 		}
-		if err := remover.Remove(ctx, digest); err != nil {
-			return err
+		if err := remover.Remove(ctx, digest); err != nil && failed == nil {
+			failed = err
 		}
 	}
-	return nil
+	return failed
 }

@@ -246,7 +246,7 @@ func (a *MCPAdapter) CallTool(ctx context.Context, lease mcpgateway.Lease, tool 
 				CapsuleID:   lease.CapsuleID,
 				Kind:        domain.MediaKindScreenshot,
 				MediaType:   mediaType,
-				Caption:     sanitizeCaption(in.Caption),
+				Caption:     domain.SanitizeMediaCaption(in.Caption),
 				URLPath:     ExtractURLPath(resp.URL),
 				Data:        raw,
 				Width:       resp.Width,
@@ -309,7 +309,7 @@ func (a *MCPAdapter) CallTool(ctx context.Context, lease mcpgateway.Lease, tool 
 				CapsuleID:   lease.CapsuleID,
 				Kind:        domain.MediaKindRecording,
 				MediaType:   "video/webm",
-				Caption:     sanitizeCaption(in.Caption),
+				Caption:     domain.SanitizeMediaCaption(in.Caption),
 				URLPath:     ExtractURLPath(rec.URL),
 				Data:        rec.Data,
 				DurationMs:  rec.DurationMs,
@@ -351,23 +351,11 @@ func textContent(v any) map[string]any {
 	}
 }
 
-func sanitizeCaption(caption string) string {
-	caption = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(caption, "\r", " "), "\n", " "))
-	if len(caption) > domain.MaxMediaCaptionBytes {
-		caption = caption[:domain.MaxMediaCaptionBytes]
-	}
-	return caption
-}
-
 // ExtractURLPath returns a bounded route path (without query credentials) from a browser URL.
 func ExtractURLPath(rawURL string) string {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Path == "" {
 		return ""
 	}
-	p := strings.ReplaceAll(strings.ReplaceAll(parsed.Path, "\r", ""), "\n", "")
-	if len(p) > domain.MaxMediaURLPathBytes {
-		p = p[:domain.MaxMediaURLPathBytes]
-	}
-	return p
+	return domain.SanitizeMediaURLPath(parsed.Path)
 }

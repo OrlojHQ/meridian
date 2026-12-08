@@ -66,6 +66,32 @@ func (s *Service) saveCapsuleMedia(ctx context.Context, in screengateway.MediaSa
 		return domain.CapsuleMediaArtifact{}, err
 	}
 
+	caption := domain.SanitizeMediaCaption(in.Caption)
+	urlPath := domain.SanitizeMediaURLPath(in.URLPath)
+	now := s.clock.Now().UTC()
+	// Validate everything except the digest before publishing, so a rejection
+	// does not leave an orphan blob in CAS.
+	artifact := domain.CapsuleMediaArtifact{
+		ID:             domain.MediaArtifactID("med_" + s.ids.NewID()),
+		CapsuleID:      capsule.ID,
+		OwnerUserID:    capsule.OwnerUserID,
+		ThreadID:       threadID,
+		Kind:           in.Kind,
+		MediaType:      in.MediaType,
+		Caption:        caption,
+		URLPath:        urlPath,
+		ArtifactDigest: strings.Repeat("0", 64),
+		SizeBytes:      size,
+		DurationMs:     in.DurationMs,
+		Width:          in.Width,
+		Height:         in.Height,
+		CreatedBy:      in.CreatedBy,
+		CreatedAt:      now,
+	}
+	if err := artifact.Validate(); err != nil {
+		return domain.CapsuleMediaArtifact{}, err
+	}
+
 	artifactGC.RLock()
 	held := true
 	unlock := func() {
@@ -80,27 +106,8 @@ func (s *Service) saveCapsuleMedia(ctx context.Context, in screengateway.MediaSa
 	if err != nil {
 		return domain.CapsuleMediaArtifact{}, fmt.Errorf("publish media artifact: %w", err)
 	}
-
-	caption := domain.TruncateUTF8(strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(in.Caption, "\r", " "), "\n", " ")), domain.MaxMediaCaptionBytes)
-	urlPath := domain.TruncateUTF8(strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(in.URLPath, "\r", ""), "\n", "")), domain.MaxMediaURLPathBytes)
-
-	artifact := domain.CapsuleMediaArtifact{
-		ID:             domain.MediaArtifactID("med_" + s.ids.NewID()),
-		CapsuleID:      capsule.ID,
-		OwnerUserID:    capsule.OwnerUserID,
-		ThreadID:       threadID,
-		Kind:           in.Kind,
-		MediaType:      in.MediaType,
-		Caption:        caption,
-		URLPath:        urlPath,
-		ArtifactDigest: published.Digest,
-		SizeBytes:      published.Size,
-		DurationMs:     in.DurationMs,
-		Width:          in.Width,
-		Height:         in.Height,
-		CreatedBy:      in.CreatedBy,
-		CreatedAt:      s.clock.Now().UTC(),
-	}
+	artifact.ArtifactDigest = published.Digest
+	artifact.SizeBytes = published.Size
 	if err := artifact.Validate(); err != nil {
 		unlock()
 		_ = s.releaseArtifacts(ctx, []string{published.Digest})
