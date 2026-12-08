@@ -142,6 +142,15 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 			env["MERIDIAN_MODEL_EFFORTS"] = strings.Join(efforts, ",")
 		}
 	case "opencode":
+		// The first session folds imported providers onto the gateway and
+		// deletes them. A later session in this process does not rewrite the
+		// setup home, so editing that file again would see only the gateway
+		// provider and rebuild OPENCODE_CONFIG_CONTENT with the default model.
+		// Put the request's provider entries back first. meridiand sends the
+		// catalog a new Capsule would pin, so a wake renders the current one.
+		if err = s.restoreOpenCodeCatalog(root, setup); err != nil {
+			break
+		}
 		p := ".config/opencode/opencode.json"
 		if _, e := root.Stat(".config/opencode/opencode.jsonc"); e == nil {
 			p = ".config/opencode/opencode.jsonc"
@@ -872,6 +881,55 @@ func (s *Server) editSetupConfig(revision string, pick func(*os.Root) (string, e
 		return err
 	}
 	return editNativeConfig(root, path, edit)
+}
+
+// restoreOpenCodeCatalog writes the request bundle's provider entries onto
+// the setup home's OpenCode config before the gateway rewrite. The rest of
+// the on-disk file, including MCP servers and instructions edited in the
+// Capsule, stays. A home this process already reset is not rewritten from
+// the bundle, so without this step the next rewrite folds nothing.
+func (s *Server) restoreOpenCodeCatalog(root *os.Root, setup *harnesssetup.RuntimeSetup) error {
+	if setup == nil {
+		return nil
+	}
+	diskPath := ".config/opencode/opencode.json"
+	if _, err := root.Stat(".config/opencode/opencode.jsonc"); err == nil {
+		diskPath = ".config/opencode/opencode.jsonc"
+	}
+	catalog := ""
+	for _, file := range setup.Bundle.Files {
+		if !harnesssetup.OpenCodeConfig(file.Path) {
+			continue
+		}
+		if catalog == "" || strings.HasSuffix(diskPath, filepath.Base(file.Path)) {
+			catalog = file.Content
+		}
+	}
+	if strings.TrimSpace(catalog) == "" {
+		return nil
+	}
+	base := ""
+	if f, err := root.Open(diskPath); err == nil {
+		raw, readErr := io.ReadAll(io.LimitReader(f, (128<<10)+1))
+		closeErr := f.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if len(raw) > 128<<10 {
+			return errors.New("configuration exceeds limit")
+		}
+		base = string(raw)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	merged, err := harnesssetup.MergeOpenCodeProviderCatalog(base, catalog, diskPath)
+	if err != nil || merged == base {
+		return err
+	}
+	return writeSetupFile(root, diskPath, []byte(merged))
 }
 
 func opencodeConfigPath(root *os.Root) (string, error) {

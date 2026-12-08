@@ -303,6 +303,120 @@ func connectAction(provider OpenCodeProvider, model string) (ConnectAction, bool
 	return action, true
 }
 
+// OpenCodeConfig reports whether path is an OpenCode config document.
+func OpenCodeConfig(path string) bool {
+	return strings.HasSuffix(path, "opencode.json") || strings.HasSuffix(path, "opencode.jsonc")
+}
+
+// OverlayOpenCodeProviderCatalog copies provider entries from current onto
+// pinned OpenCode config files. MCP servers, agents, instructions, and every
+// other key stay on the pinned files. A Capsule keeps the setup revision it
+// pinned at creation, and the provider catalog is rendered again from the
+// saved setup a new Capsule would pin. An unchanged pair is returned as pinned.
+func OverlayOpenCodeProviderCatalog(pinned, current []File) []File {
+	catalogs := map[string]string{}
+	var fallback string
+	for _, file := range current {
+		if !OpenCodeConfig(file.Path) || strings.TrimSpace(file.Content) == "" {
+			continue
+		}
+		catalogs[file.Path] = file.Content
+		if fallback == "" {
+			fallback = file.Content
+		}
+	}
+	if fallback == "" {
+		return pinned
+	}
+	out := append([]File(nil), pinned...)
+	replaced := false
+	for i, file := range out {
+		if !OpenCodeConfig(file.Path) {
+			continue
+		}
+		catalog := catalogs[file.Path]
+		if catalog == "" {
+			catalog = fallback
+		}
+		merged, err := MergeOpenCodeProviderCatalog(file.Content, catalog, file.Path)
+		if err != nil || merged == file.Content {
+			continue
+		}
+		out[i].Content = merged
+		replaced = true
+	}
+	if replaced {
+		return out
+	}
+	// The pin has no OpenCode config. Add the current provider entries so the
+	// Capsule can fold them, without copying the rest of that file.
+	merged, err := MergeOpenCodeProviderCatalog("", fallback, ".config/opencode/opencode.json")
+	if err != nil || strings.TrimSpace(merged) == "" || merged == "{}" {
+		return pinned
+	}
+	return append(out, File{Path: ".config/opencode/opencode.json", Content: merged})
+}
+
+// MergeOpenCodeProviderCatalog replaces provider and providers in base with
+// the same keys from catalog. Other keys in base are kept. An empty base
+// becomes a document that holds only those keys. The result is JSON.
+func MergeOpenCodeProviderCatalog(baseContent, catalogContent, path string) (string, error) {
+	if strings.TrimSpace(catalogContent) == "" {
+		return baseContent, nil
+	}
+	if path == "" {
+		path = ".config/opencode/opencode.json"
+	}
+	catalogValue, err := parseConfig(path, catalogContent)
+	if err != nil {
+		return "", err
+	}
+	catalog, _ := catalogValue.(map[string]any)
+	if catalog == nil {
+		return baseContent, nil
+	}
+	base := map[string]any{}
+	if strings.TrimSpace(baseContent) != "" {
+		baseValue, err := parseConfig(path, baseContent)
+		if err != nil {
+			return "", err
+		}
+		parsed, _ := baseValue.(map[string]any)
+		if parsed != nil {
+			base = parsed
+		}
+	}
+	changed := false
+	for _, key := range []string{"provider", "providers"} {
+		value, ok := catalog[key]
+		if !ok {
+			continue
+		}
+		base[key] = cloneJSON(value)
+		changed = true
+	}
+	if !changed {
+		return baseContent, nil
+	}
+	raw, err := json.MarshalIndent(base, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func cloneJSON(value any) any {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var out any
+	if json.Unmarshal(raw, &out) != nil {
+		return value
+	}
+	return out
+}
+
 // OpenCodeFoldIDs returns imported provider ids whose endpoint matches
 // baseURL. The Capsule uses the ids to copy models onto the gateway
 // provider. The address itself is not returned.

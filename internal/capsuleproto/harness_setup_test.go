@@ -832,3 +832,169 @@ func TestOpenCodeAllowPolicyIsAddedOnce(t *testing.T) {
 		t.Fatalf("enabled_providers = %#v", providers)
 	}
 }
+
+// TestOpenCodeCatalogSurvivesHarnessRestart is a wake: the Capsule container
+// stays up, so capsuled does not reset the setup home, and only the harness
+// process starts again. The second start must keep every folded model and
+// must render a catalog sent with that start, not the document left on disk.
+func TestOpenCodeCatalogSurvivesHarnessRestart(t *testing.T) {
+	token := strings.Repeat("c", 64)
+	pinned := `{
+  "mcp": {"notes": {"type": "remote", "url": "https://mcp.example.test/mcp"}},
+  "instructions": ["Keep answers short."],
+  "providers": {
+    "proxy": {
+      "name": "Old proxy",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {"baseURL": "https://proxy.example.test/v1"},
+      "models": {
+        "default-model": {"name": "Default"},
+        "example.other": {"name": "Other"}
+      }
+    }
+  }
+}`
+	current := `{
+  "providers": {
+    "proxy": {
+      "name": "Current catalog",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {"baseURL": "https://proxy.example.test/v1"},
+      "models": {
+        "default-model": {"name": "Default"},
+        "example.other": {"name": "Other"},
+        "example.third": {"name": "Third"}
+      }
+    }
+  }
+}`
+	home := t.TempDir()
+	server := &Server{config: ServerConfig{HarnessHome: home}}
+	setup := &harnesssetup.RuntimeSetup{Revision: "rev-wake"}
+	connection := func() *harnesssetup.Connection {
+		return &harnesssetup.Connection{
+			Provider: "openai-compatible", URL: "https://meridian.example/provider-gateway/openai-compatible",
+			Token: token, Model: "default-model", Name: "Connection record", Fold: []string{"proxy"},
+		}
+	}
+	render := func(t *testing.T, s *Server, bundle string) string {
+		t.Helper()
+		setup.Bundle = harnesssetup.Bundle{Harness: "opencode", Files: []harnesssetup.File{{Path: ".config/opencode/opencode.jsonc", Content: bundle}}}
+		env, err := s.prepareHarnessSetup(context.Background(), setup, "opencode")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err = s.prepareProviderConnection(context.Background(), connection(), setup, "opencode", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		document := env["OPENCODE_CONFIG_CONTENT"]
+		if strings.Contains(document, token) {
+			t.Fatal("lease written into OPENCODE_CONFIG_CONTENT")
+		}
+		return document
+	}
+	assertCatalog := func(t *testing.T, document, name string, models ...string) {
+		t.Helper()
+		if !strings.Contains(document, `"name":"`+name+`"`) {
+			t.Fatalf("provider name %s missing from %s", name, document)
+		}
+		if strings.Contains(document, "Connection record") {
+			t.Fatalf("connection record name replaced the catalog name: %s", document)
+		}
+		for _, model := range models {
+			if !strings.Contains(document, `"`+model+`"`) {
+				t.Fatalf("model %s missing from %s", model, document)
+			}
+		}
+	}
+
+	first := render(t, server, pinned)
+	assertCatalog(t, first, "Old proxy", "default-model", "example.other")
+	// Same process, same pinned catalog: the on-disk file is already folded.
+	second := render(t, server, pinned)
+	assertCatalog(t, second, "Old proxy", "default-model", "example.other")
+	raw, err := os.ReadFile(filepath.Join(home, ".meridian-setup-rev-wake", ".config/opencode/opencode.jsonc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "https://mcp.example.test/mcp") || !strings.Contains(string(raw), "Keep answers short.") {
+		t.Fatalf("pinned OpenCode settings dropped on restart: %s", raw)
+	}
+	// The saved setup's catalog changed. The home revision does not.
+	third := render(t, server, current)
+	assertCatalog(t, third, "Current catalog", "default-model", "example.other", "example.third")
+
+	// A new capsuled, as after the runtime process starts again on the same home.
+	restarted := &Server{config: ServerConfig{HarnessHome: home}}
+	again := render(t, restarted, current)
+	assertCatalog(t, again, "Current catalog", "default-model", "example.other", "example.third")
+}
+
+// TestConnectionRerendersOnHarnessRestart checks harnesses whose provider
+// entry is the connection itself. A second start in the same process must
+// use the connection passed with that start.
+func TestConnectionRerendersOnHarnessRestart(t *testing.T) {
+	token := strings.Repeat("b", 64)
+	server := &Server{config: ServerConfig{HarnessHome: t.TempDir()}}
+	start := func(t *testing.T, harness, provider, model string) map[string]string {
+		t.Helper()
+		env, err := server.prepareProviderConnection(context.Background(), &harnesssetup.Connection{
+			Provider: provider, URL: "https://meridian.example/provider-gateway/" + provider,
+			Token: token, Model: model,
+		}, nil, harness, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+	t.Run("codex", func(t *testing.T) {
+		_ = start(t, "codex", "openai-compatible", "first-model")
+		env := start(t, "codex", "openai-compatible", "second-model")
+		config := map[string]any{}
+		raw, err := os.ReadFile(filepath.Join(env["HOME"], ".codex/config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := toml.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["model"] != "second-model" {
+			t.Fatalf("model = %v", config["model"])
+		}
+	})
+	t.Run("pi", func(t *testing.T) {
+		_ = start(t, "pi", "openai-compatible", "first-model")
+		env := start(t, "pi", "openai-compatible", "second-model")
+		var config map[string]any
+		raw, err := os.ReadFile(filepath.Join(env["HOME"], ".pi/agent/models.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		models := config["providers"].(map[string]any)["meridian"].(map[string]any)["models"].([]any)
+		if len(models) != 1 || models[0].(map[string]any)["id"] != "second-model" {
+			t.Fatalf("models = %v", models)
+		}
+	})
+	t.Run("claude", func(t *testing.T) {
+		_ = start(t, "claude", "anthropic-compatible", "first-model")
+		env := start(t, "claude", "anthropic-compatible", "second-model")
+		if env["ANTHROPIC_MODEL"] != "second-model" || env["ANTHROPIC_API_KEY"] != token {
+			t.Fatalf("claude env = %v", env)
+		}
+	})
+	t.Run("dsh", func(t *testing.T) {
+		_ = start(t, "dsh", "openai-compatible", "first-model")
+		env := start(t, "dsh", "openai-compatible", "second-model")
+		raw, err := os.ReadFile(filepath.Join(env["HOME"], ".dsh/cordis.patch.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "second-model") || strings.Contains(string(raw), "first-model") {
+			t.Fatalf("patch = %s", raw)
+		}
+	})
+}

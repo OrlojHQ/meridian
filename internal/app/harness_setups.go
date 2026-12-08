@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
@@ -366,22 +367,11 @@ func (s *Service) runtimeHarnessSetup(ctx context.Context, id domain.CapsuleID, 
 		if err != nil || revision == "" {
 			return err
 		}
-		item, err := r.GetHarnessSetupRevision(ctx, revision)
+		bundle, err := s.openHarnessBundle(ctx, r, revision)
 		if err != nil {
 			return err
 		}
-		raw, err := s.secretKey.OpenSetup(setupEnvelopeID(item), item.KeyID, item.Nonce, item.Ciphertext)
-		if err != nil {
-			return err
-		}
-		defer wipe(raw)
-		result = &harnesssetup.RuntimeSetup{Revision: revision}
-		if err := json.Unmarshal(raw, &result.Bundle); err != nil {
-			return domain.ErrCorrupt
-		}
-		if result.Bundle.Digest() != item.Digest {
-			return domain.ErrCorrupt
-		}
+		result = &harnesssetup.RuntimeSetup{Revision: revision, Bundle: bundle}
 		capsule, err := r.GetCapsule(ctx, id)
 		if err != nil {
 			return err
@@ -391,9 +381,79 @@ func (s *Service) runtimeHarnessSetup(ctx context.Context, id domain.CapsuleID, 
 			return err
 		}
 		result.LazyNpx = project.LazyNpxMCP
+		if harness == "opencode" {
+			if err := s.overlayCurrentOpenCodeCatalog(ctx, r, capsule, result); err != nil {
+				return err
+			}
+		}
 		return result.Bundle.Validate()
 	})
 	return result, err
+}
+
+// overlayCurrentOpenCodeCatalog replaces provider entries in the pinned
+// OpenCode config with the entries a new Capsule would pin. The revision id
+// stays the pin, so the Capsule home and its session files do not move. MCP
+// servers, agents, and other pinned keys stay. The provider catalog is not
+// part of that snapshot: a wake renders the current one.
+func (s *Service) overlayCurrentOpenCodeCatalog(ctx context.Context, r ports.Reader, capsule domain.Capsule, setup *harnesssetup.RuntimeSetup) error {
+	if s.secretKey == nil || setup == nil {
+		return nil
+	}
+	items, err := r.ListHarnessSetups(ctx)
+	if err != nil {
+		return err
+	}
+	owned := make([]domain.HarnessSetup, 0, len(items))
+	for _, item := range items {
+		if item.OwnerUserID == capsule.OwnerUserID {
+			owned = append(owned, item)
+		}
+	}
+	overrides, err := r.ProjectHarnessSetups(ctx, capsule.ProjectID)
+	if err != nil {
+		return err
+	}
+	selected, err := resolveHarnessSetups(owned, overrides)
+	if err != nil {
+		return err
+	}
+	current, ok := selected["opencode"]
+	if !ok || current.Revision == "" || current.Revision == setup.Revision {
+		return nil
+	}
+	bundle, err := s.openHarnessBundle(ctx, r, current.Revision)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	setup.Bundle.Files = harnesssetup.OverlayOpenCodeProviderCatalog(setup.Bundle.Files, bundle.Files)
+	return nil
+}
+
+func (s *Service) openHarnessBundle(ctx context.Context, r ports.Reader, revision string) (harnesssetup.Bundle, error) {
+	item, err := r.GetHarnessSetupRevision(ctx, revision)
+	if err != nil {
+		return harnesssetup.Bundle{}, err
+	}
+	raw, err := s.secretKey.OpenSetup(setupEnvelopeID(item), item.KeyID, item.Nonce, item.Ciphertext)
+	if err != nil {
+		return harnesssetup.Bundle{}, err
+	}
+	defer wipe(raw)
+	var bundle harnesssetup.Bundle
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		return harnesssetup.Bundle{}, domain.ErrCorrupt
+	}
+	if bundle.Digest() != item.Digest {
+		return harnesssetup.Bundle{}, domain.ErrCorrupt
+	}
+	if err := bundle.Validate(); err != nil {
+		return harnesssetup.Bundle{}, err
+	}
+	return bundle, nil
 }
 
 func (s *Service) ProjectHarnessSetups(ctx context.Context, id domain.ProjectID) (map[string]string, error) {
