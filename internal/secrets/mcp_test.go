@@ -3,6 +3,7 @@ package secrets
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
@@ -43,6 +44,29 @@ func TestSealMCPBindsOwnerAndMap(t *testing.T) {
 	swapped.EnvCiphertext, swapped.FilesCiphertext = server.FilesCiphertext, server.EnvCiphertext
 	if _, err := key.OpenMCP(swapped); err == nil {
 		t.Fatal("env ciphertext opened as a file map")
+	}
+	oauthNonce, oauthCipher, err := key.SealMCPOAuth(server, MCPOAuthSecret{
+		RefreshToken: "refresh-token-value", AccessToken: "access-token-value",
+		Expiry: time.Unix(1_800_000_000, 0),
+	})
+	if err != nil || bytes.Contains(oauthCipher, []byte("refresh-token-value")) || bytes.Contains(oauthCipher, []byte("access-token-value")) {
+		t.Fatal("oauth ciphertext contains plaintext")
+	}
+	server.OAuthNonce, server.OAuthCiphertext = oauthNonce, oauthCipher
+	server.OAuthKEKID, server.OAuthKEKVersion = key.ID, key.Version
+	openedOAuth, err := key.OpenMCPOAuth(server)
+	if err != nil || openedOAuth.AccessToken != "access-token-value" {
+		t.Fatalf("open oauth = %+v %v", openedOAuth, err)
+	}
+	otherOAuth := server
+	otherOAuth.OwnerUserID = "usr_b"
+	if _, err := key.OpenMCPOAuth(otherOAuth); err == nil {
+		t.Fatal("oauth ciphertext opened for a different owner")
+	}
+	asEnv := server
+	asEnv.EnvNonce, asEnv.EnvCiphertext = oauthNonce, oauthCipher
+	if _, err := key.OpenMCP(asEnv); err == nil {
+		t.Fatal("oauth ciphertext opened as an env map")
 	}
 	emptyNonce, emptyCipher, _, _, emptyVersion, err := key.SealMCP(server, MCPSecrets{})
 	if err != nil || emptyVersion != 0 || emptyNonce != nil || emptyCipher != nil {

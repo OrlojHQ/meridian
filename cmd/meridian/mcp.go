@@ -20,6 +20,7 @@ func newMCPCommand(config *cliConfig) *cobra.Command {
 	root.AddCommand(
 		newMCPAdd(config), newMCPList(config), newMCPShow(config),
 		newMCPProbe(config), newMCPStop(config), newMCPRemove(config),
+		newMCPOAuth(config),
 	)
 	return root
 }
@@ -115,7 +116,7 @@ func newMCPShow(config *cliConfig) *cobra.Command {
 			if config.json {
 				return writeJSON(config.stdout, server)
 			}
-			fmt.Fprintf(config.stdout, "%s\nimage %s\npinned %s\nidle %ds\nstatus %s\n", server.Name, server.Image, server.ResolvedImage, server.IdleTimeoutSeconds, server.Status)
+			fmt.Fprintf(config.stdout, "%s\nimage %s\npinned %s\nidle %ds\nstatus %s\noauth %s\n", server.Name, server.Image, server.ResolvedImage, server.IdleTimeoutSeconds, server.Status, server.OauthStatus)
 			fmt.Fprintf(config.stdout, "env %s\nfiles %s\nprojects %s\n", strings.Join(server.EnvKeys, ","), strings.Join(server.FilePaths, ","), strings.Join(server.Projects, ","))
 			for _, tool := range server.Tools {
 				policy := server.ToolPolicies[tool.Name]
@@ -205,6 +206,134 @@ func newMCPRemove(config *cliConfig) *cobra.Command {
 			}
 			return nil
 		},
+	}
+}
+
+func newMCPOAuth(config *cliConfig) *cobra.Command {
+	root := &cobra.Command{Use: "oauth", Short: "Connect an OAuth provider for a Station MCP server"}
+	var authorize, tokenURL, clientID, scopes, inject string
+	var fromStdin bool
+	connect := &cobra.Command{
+		Use: "connect <name>", Short: "Start an OAuth connect and optionally exchange a pasted code", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			mode, target, err := splitOAuthInjection(inject)
+			if err != nil {
+				return err
+			}
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			server, err := mcpByName(cmd, config, args[0])
+			if err != nil {
+				return err
+			}
+			body := &client.MCPOAuthConnect{
+				AuthorizeUrl: authorize, TokenUrl: tokenURL, ClientId: clientID,
+				Mode: mode, Target: target, ExpectedResourceVersion: server.ResourceVersion,
+			}
+			if scopes != "" {
+				body.Scopes = client.NewOptString(scopes)
+			}
+			started, err := api.BeginMCPOAuth(cmd.Context(), body, client.BeginMCPOAuthParams{ServerId: server.ID})
+			if err != nil {
+				return apiCallError(err)
+			}
+			pending, ok := started.(*client.MCPOAuthStart)
+			if !ok {
+				return fmt.Errorf("unexpected MCP response")
+			}
+			fmt.Fprintf(config.stdout, "authorize %s\n", pending.AuthorizeUrl)
+			if !fromStdin {
+				return nil
+			}
+			raw, err := io.ReadAll(config.stdin)
+			if err != nil {
+				return err
+			}
+			code := strings.TrimSpace(string(raw))
+			if code == "" {
+				return fmt.Errorf("oauth code was empty")
+			}
+			result, err := api.CompleteMCPOAuth(cmd.Context(), &client.CompleteMCPOAuthReq{
+				LoginId: pending.LoginId, Code: code,
+			}, client.CompleteMCPOAuthParams{ServerId: server.ID})
+			if err != nil {
+				return apiCallError(err)
+			}
+			updated, ok := result.(*client.MCPServer)
+			if !ok {
+				return fmt.Errorf("unexpected MCP response")
+			}
+			fmt.Fprintf(config.stdout, "oauth %s\n", updated.OauthStatus)
+			return nil
+		},
+	}
+	connect.Flags().StringVar(&authorize, "authorize-url", "", "authorization endpoint")
+	connect.Flags().StringVar(&tokenURL, "token-url", "", "token endpoint")
+	connect.Flags().StringVar(&clientID, "client-id", "", "public client id")
+	connect.Flags().StringVar(&scopes, "scope", "", "space-separated scopes")
+	connect.Flags().StringVar(&inject, "inject", "", "env:NAME or file:/path for the access token")
+	connect.Flags().BoolVar(&fromStdin, "stdin", false, "read the authorization code from stdin")
+	_ = connect.MarkFlagRequired("authorize-url")
+	_ = connect.MarkFlagRequired("token-url")
+	_ = connect.MarkFlagRequired("client-id")
+	_ = connect.MarkFlagRequired("inject")
+	disconnect := &cobra.Command{
+		Use: "disconnect <name>", Short: "Remove the stored OAuth grant", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			server, err := mcpByName(cmd, config, args[0])
+			if err != nil {
+				return err
+			}
+			result, err := api.DisconnectMCPOAuth(cmd.Context(), &client.DisconnectMCPOAuthReq{
+				ExpectedResourceVersion: server.ResourceVersion,
+			}, client.DisconnectMCPOAuthParams{ServerId: server.ID})
+			if err != nil {
+				return apiCallError(err)
+			}
+			updated, ok := result.(*client.MCPServer)
+			if !ok {
+				return fmt.Errorf("unexpected MCP response")
+			}
+			fmt.Fprintf(config.stdout, "oauth %s\n", updated.OauthStatus)
+			return nil
+		},
+	}
+	status := &cobra.Command{
+		Use: "status <name>", Short: "Show OAuth status without tokens", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			server, err := mcpByName(cmd, config, args[0])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(config.stdout, "oauth %s\n", server.OauthStatus)
+			if server.OauthInjection.Set {
+				fmt.Fprintf(config.stdout, "inject %s\n", server.OauthInjection.Value)
+			}
+			return nil
+		},
+	}
+	root.AddCommand(connect, disconnect, status)
+	return root
+}
+
+func splitOAuthInjection(value string) (client.MCPOAuthConnectMode, string, error) {
+	mode, target, ok := strings.Cut(value, ":")
+	if !ok || target == "" {
+		return "", "", fmt.Errorf("--inject must be env:NAME or file:/path")
+	}
+	switch mode {
+	case "env":
+		return client.MCPOAuthConnectModeEnv, target, nil
+	case "file":
+		return client.MCPOAuthConnectModeFile, target, nil
+	default:
+		return "", "", fmt.Errorf("--inject must be env:NAME or file:/path")
 	}
 }
 

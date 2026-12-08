@@ -228,6 +228,19 @@ func (s *Service) TransferDepartedMember(ctx context.Context, from, to domain.Us
 				secrets.ZeroMCPSecrets(payload)
 			}
 		}()
+		oauthPayloads := make([]secrets.MCPOAuthSecret, len(mcpServers))
+		oauthReadable := make([]bool, len(mcpServers))
+		for index, server := range mcpServers {
+			if len(server.OAuthCiphertext) == 0 {
+				continue
+			}
+			opened, err := s.secretKey.OpenMCPOAuth(server)
+			if err != nil {
+				continue
+			}
+			oauthReadable[index] = true
+			oauthPayloads[index] = opened
+		}
 		if err := tx.TransferOwnership(system, from, to); err != nil {
 			return err
 		}
@@ -235,14 +248,25 @@ func (s *Service) TransferDepartedMember(ctx context.Context, from, to domain.Us
 			return err
 		}
 		for index, server := range mcpServers {
-			if !mcpReadable[index] {
+			if !mcpReadable[index] && !oauthReadable[index] {
 				continue
 			}
 			next := server
 			next.OwnerUserID = to
-			next, err = s.sealMCP(next, mcpPayloads[index])
-			if err != nil {
-				return err
+			if mcpReadable[index] {
+				next, err = s.sealMCP(next, mcpPayloads[index])
+				if err != nil {
+					return err
+				}
+			}
+			if oauthReadable[index] {
+				nonce, cipher, err := s.secretKey.SealMCPOAuth(next, oauthPayloads[index])
+				if err != nil {
+					return err
+				}
+				next.OAuthNonce, next.OAuthCiphertext = nonce, cipher
+				next.OAuthKEKID = s.secretKey.ID
+				next.OAuthKEKVersion = s.secretKey.Version
 			}
 			previous := next.ResourceVersion
 			next.ResourceVersion++

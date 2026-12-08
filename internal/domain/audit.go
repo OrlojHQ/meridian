@@ -87,13 +87,15 @@ const (
 
 	// Ephemeral Station MCP servers (ADR 0075). Records carry ids, tool
 	// names, and outcomes only — never arguments, outputs, or secret values.
-	AuditMCPServerCreate AuditAction = "mcp_server.create"
-	AuditMCPServerUpdate AuditAction = "mcp_server.update"
-	AuditMCPServerDelete AuditAction = "mcp_server.delete"
-	AuditMCPServerProbe  AuditAction = "mcp_server.probe"
-	AuditMCPServerStop   AuditAction = "mcp_server.stop"
-	AuditMCPServerCall   AuditAction = "mcp_server.call"
-	AuditProjectMCPGrant AuditAction = "project.grant_mcp"
+	AuditMCPServerCreate    AuditAction = "mcp_server.create"
+	AuditMCPServerUpdate    AuditAction = "mcp_server.update"
+	AuditMCPServerDelete    AuditAction = "mcp_server.delete"
+	AuditMCPServerProbe     AuditAction = "mcp_server.probe"
+	AuditMCPServerStop      AuditAction = "mcp_server.stop"
+	AuditMCPServerCall      AuditAction = "mcp_server.call"
+	AuditMCPOAuthConnect    AuditAction = "mcp_server.oauth_connect"
+	AuditMCPOAuthDisconnect AuditAction = "mcp_server.oauth_disconnect"
+	AuditProjectMCPGrant    AuditAction = "project.grant_mcp"
 )
 
 // AuditRecord is one append-only audit line. It holds ids only: no secret

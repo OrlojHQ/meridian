@@ -37,6 +37,10 @@ type BeginGitHubDeviceRes interface {
 	beginGitHubDeviceRes()
 }
 
+type BeginMCPOAuthRes interface {
+	beginMCPOAuthRes()
+}
+
 type BeginMemberIdentityRebindRes interface {
 	beginMemberIdentityRebindRes()
 }
@@ -55,6 +59,10 @@ type CaptureMomentRes interface {
 
 type ClaimInstallationRes interface {
 	claimInstallationRes()
+}
+
+type CompleteMCPOAuthRes interface {
+	completeMCPOAuthRes()
 }
 
 type CompleteMemberIdentityRebindRes interface {
@@ -163,6 +171,10 @@ type DisableMemberRes interface {
 
 type DisconnectGitHubRes interface {
 	disconnectGitHubRes()
+}
+
+type DisconnectMCPOAuthRes interface {
+	disconnectMCPOAuthRes()
 }
 
 type EnableMemberRes interface {
@@ -559,6 +571,10 @@ type SendThreadMessageRes interface {
 
 type SetMemberRoleRes interface {
 	setMemberRoleRes()
+}
+
+type SetProjectLazyNpxRes interface {
+	setProjectLazyNpxRes()
 }
 
 type SetProjectNotesDeliveryRes interface {

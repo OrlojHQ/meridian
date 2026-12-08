@@ -204,6 +204,13 @@ type Service struct {
 	claudeByState    map[string]string
 	claudeTokenURL   string
 
+	mcpOAuthMu        sync.Mutex
+	mcpOAuth          map[string]*mcpOAuthCeremony
+	mcpOAuthByState   map[string]string
+	mcpOAuthPublicURL string
+	mcpRefreshMu      sync.Mutex
+	mcpRefresh        map[domain.MCPServerID]*sync.Mutex
+
 	githubOAuthClientID string
 	githubHost          GitHubHost
 	githubOAuth         GitHubOAuth
@@ -632,6 +639,38 @@ func (s *Service) UpdateProjectHarnessImages(
 			ctx, tx, "project", string(project.ID), "project.harness_images_updated",
 			project.ResourceVersion, nil,
 		); err != nil {
+			return err
+		}
+		result = project
+		return nil
+	})
+	return result, err
+}
+
+// SetProjectLazyNpx opts a Project into the in-Capsule lazy npx wrapper.
+func (s *Service) SetProjectLazyNpx(ctx context.Context, id domain.ProjectID, enabled bool, expected domain.ResourceVersion) (domain.Project, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return domain.Project{}, err
+	}
+	if expected <= 0 {
+		return domain.Project{}, fmt.Errorf("%w: expected resource version is required", domain.ErrInvalid)
+	}
+	var result domain.Project
+	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
+		project, err := tx.GetProject(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := projectAcceptsWork(project); err != nil {
+			return err
+		}
+		if project.ResourceVersion != expected {
+			return domain.ErrConflict
+		}
+		project.LazyNpxMCP = enabled
+		project.UpdatedAt = s.clock.Now().UTC()
+		project.ResourceVersion++
+		if err := tx.UpdateProject(ctx, project, expected); err != nil {
 			return err
 		}
 		result = project

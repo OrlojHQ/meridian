@@ -27,7 +27,7 @@ func (s *Server) prepareHarnessSetup(ctx context.Context, setup *harnesssetup.Ru
 	if err := setup.Bundle.Validate(); err != nil {
 		return nil, err
 	}
-	return s.materializeSetupHome(ctx, setup.Bundle.Harness, setup.Revision, setup.Bundle.Files, setup.Bundle.Dependencies)
+	return s.materializeSetupHome(ctx, setup.Bundle.Harness, setup.Revision, setup.Bundle.Files, setup.Bundle.Dependencies, setup.LazyNpx)
 }
 
 // materializeSetupHome creates the private home for a validated revision and
@@ -37,7 +37,7 @@ func (s *Server) prepareHarnessSetup(ctx context.Context, setup *harnesssetup.Ru
 // home gave each boot before ADR 0064. Later sessions in the same process
 // reuse it, preserving their edits as before. Harness session files live
 // outside the manifest paths and survive.
-func (s *Server) materializeSetupHome(ctx context.Context, harness, revision string, files []harnesssetup.File, dependencies []string) (map[string]string, error) {
+func (s *Server) materializeSetupHome(ctx context.Context, harness, revision string, files []harnesssetup.File, dependencies []string, lazyNpx bool) (map[string]string, error) {
 	base := s.config.HarnessHome
 	if base == "" {
 		base = "/home/capsule"
@@ -60,7 +60,7 @@ func (s *Server) materializeSetupHome(ctx context.Context, harness, revision str
 		}
 		defer root.RemoveAll(temp)
 		for _, file := range files {
-			if err := writeSetupBundleFile(root, temp, targetHome, file); err != nil {
+			if err := writeSetupBundleFile(root, temp, targetHome, file, lazyNpx); err != nil {
 				return nil, err
 			}
 		}
@@ -81,7 +81,7 @@ func (s *Server) materializeSetupHome(ctx context.Context, harness, revision str
 		s.markSetupReset(target)
 	} else if err != nil {
 		return nil, err
-	} else if err := s.resetSetupHomeOnce(root, harness, target, targetHome, files); err != nil {
+	} else if err := s.resetSetupHomeOnce(root, harness, target, targetHome, files, lazyNpx); err != nil {
 		return nil, err
 	}
 	if !strings.HasPrefix(revision, "connection-") {
@@ -103,7 +103,7 @@ func (s *Server) materializeSetupHome(ctx context.Context, harness, revision str
 // resetSetupHomeOnce removes every path the harness manifest owns from an
 // existing setup home and rewrites the bundle, the first time this capsuled
 // process uses the revision (ADR 0064).
-func (s *Server) resetSetupHomeOnce(root *os.Root, harness, target, targetHome string, files []harnesssetup.File) error {
+func (s *Server) resetSetupHomeOnce(root *os.Root, harness, target, targetHome string, files []harnesssetup.File, lazyNpx bool) error {
 	s.setupResetMu.Lock()
 	defer s.setupResetMu.Unlock()
 	if s.setupReset[target] {
@@ -120,7 +120,7 @@ func (s *Server) resetSetupHomeOnce(root *os.Root, harness, target, targetHome s
 		}
 	}
 	for _, file := range files {
-		if err := refreshSetupBundleFile(targetRoot, targetHome, file); err != nil {
+		if err := refreshSetupBundleFile(targetRoot, targetHome, file, lazyNpx); err != nil {
 			return err
 		}
 	}
@@ -179,7 +179,7 @@ func setupOwnedPaths(harness string) []string {
 	return append(owned, manifest.HomeFiles...)
 }
 
-func renderSetupBundleFile(targetHome string, file harnesssetup.File) (string, os.FileMode, error) {
+func renderSetupBundleFile(targetHome string, file harnesssetup.File, lazyNpx bool) (string, os.FileMode, error) {
 	mode := os.FileMode(0o600)
 	if file.Executable {
 		mode = 0o700
@@ -191,6 +191,11 @@ func renderSetupBundleFile(targetHome string, file harnesssetup.File) (string, o
 		if expandErr == nil {
 			content, expandErr = harnesssetup.OfflineNpx(file.Path, content)
 		}
+		if expandErr == nil {
+			content, expandErr = harnesssetup.LazyNpx(file.Path, content, harnesssetup.LazyOptions{
+				Enabled: lazyNpx, Home: targetHome,
+			})
+		}
 		if expandErr != nil {
 			return "", 0, expandErr
 		}
@@ -198,8 +203,8 @@ func renderSetupBundleFile(targetHome string, file harnesssetup.File) (string, o
 	return content, mode, nil
 }
 
-func writeSetupBundleFile(root *os.Root, dir, targetHome string, file harnesssetup.File) error {
-	content, mode, err := renderSetupBundleFile(targetHome, file)
+func writeSetupBundleFile(root *os.Root, dir, targetHome string, file harnesssetup.File, lazyNpx bool) error {
+	content, mode, err := renderSetupBundleFile(targetHome, file, lazyNpx)
 	if err != nil {
 		return err
 	}
@@ -219,8 +224,8 @@ func writeSetupBundleFile(root *os.Root, dir, targetHome string, file harnessset
 	return closeErr
 }
 
-func refreshSetupBundleFile(targetRoot *os.Root, targetHome string, file harnesssetup.File) error {
-	content, mode, err := renderSetupBundleFile(targetHome, file)
+func refreshSetupBundleFile(targetRoot *os.Root, targetHome string, file harnesssetup.File, lazyNpx bool) error {
+	content, mode, err := renderSetupBundleFile(targetHome, file, lazyNpx)
 	if err != nil {
 		return err
 	}

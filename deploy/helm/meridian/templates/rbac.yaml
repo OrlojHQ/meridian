@@ -8,15 +8,19 @@ metadata:
 rules:
   - apiGroups: ["agents.x-k8s.io"]
     resources: ["sandboxes"]
-    verbs: ["create", "get", "update", "delete"]
+    verbs: ["create", "get", "list", "update", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "get", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["list"]
+    verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["pods/portforward"]
+    verbs: ["create"]
+  # ADR 0076: stdio to an ephemeral MCP sandbox. exec is not granted.
+  - apiGroups: [""]
+    resources: ["pods/attach"]
     verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

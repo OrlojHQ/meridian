@@ -410,6 +410,11 @@ type MCPLaunch struct {
 	MemoryBytes int64
 	NanoCPUs    int64
 	PIDs        int64
+	// Idle is how long the caller keeps this process. Runtimes that enforce
+	// their own TTL (Agent Sandbox ShutdownTime) use it so the controller
+	// does not delete a process the broker still considers warm. Zero means
+	// the process lives until the caller stops it.
+	Idle time.Duration
 }
 
 // MCPProcess is a running MCP container's stdio. Close stops and removes the
@@ -420,8 +425,8 @@ type MCPProcess interface {
 	Close() error
 }
 
-// MCPRuntime runs ephemeral Station MCP containers. Docker implements it.
-// A Kubernetes implementation is a later phase of the same interface.
+// MCPRuntime runs ephemeral Station MCP workloads. Docker and Agent Sandbox
+// both implement it. The daemon uses the one that matches the Station provider.
 type MCPRuntime interface {
 	// ResolveImage pins ref to name@sha256:…. forcePull pulls a tagged
 	// reference before inspecting it. A digest reference is never pulled.

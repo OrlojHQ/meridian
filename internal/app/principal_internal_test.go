@@ -77,6 +77,7 @@ var principalExempt = map[string]string{
 	"SetClaudeTokenURL":              "startup wiring",
 	"ConfigureGitGateway":            "startup wiring",
 	"ConfigureMCPGateway":            "startup wiring",
+	"ConfigureMCPOAuthPublicURL":     "startup wiring",
 	"ConfigureDeliveryPushInCapsule": "startup wiring",
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",
@@ -108,6 +109,9 @@ var principalExempt = map[string]string{
 	// The unauthenticated loopback callback. Its single-use state is what
 	// authorizes it, and it acts as the principal that began the sign-in.
 	"CompleteClaudeCallback": "state-authorized; acts as the sign-in's starter",
+	// The unauthenticated MCP OAuth redirect. Its single-use state authorizes
+	// it, and the grant is written as the principal that began the connect.
+	"FinishMCPOAuthCallback": "state-authorized; acts as the connect's starter",
 	// The manifest redirect has no session cookie. The one-time state
 	// authorizes it, and the call then acts as the user who started setup.
 	"CompleteGitHubAppSetup": "state-authorized; acts as the setup's starter",

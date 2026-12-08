@@ -382,6 +382,15 @@ func (s *Service) runtimeHarnessSetup(ctx context.Context, id domain.CapsuleID, 
 		if result.Bundle.Digest() != item.Digest {
 			return domain.ErrCorrupt
 		}
+		capsule, err := r.GetCapsule(ctx, id)
+		if err != nil {
+			return err
+		}
+		project, err := r.GetProject(ctx, capsule.ProjectID)
+		if err != nil {
+			return err
+		}
+		result.LazyNpx = project.LazyNpxMCP
 		return result.Bundle.Validate()
 	})
 	return result, err

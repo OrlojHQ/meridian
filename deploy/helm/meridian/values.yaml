@@ -72,6 +72,9 @@ agentSandbox:
     cpu: "2"
     memory: 2Gi
     ephemeralStorage: 2Gi
+  # Standby MCP sandboxes per digest so the RuntimeClass has already pulled
+  # the image. Zero disables the pool (ADR 0076).
+  mcpWarmPool: 0
 
 persistence:
   storageClassName: ""
@@ -127,6 +130,9 @@ networkPolicy:
   # denied unless explicitly scoped. Capsules already receive in-namespace
   # TCP to the control-plane provider gateway.
   capsuleEgressCIDRs: []
+  # HTTPS destinations for ephemeral MCP sandboxes. Empty leaves those
+  # sandboxes with DNS only. They are not granted Capsule or API CIDRs.
+  mcpEgressCIDRs: []
 
 resourceQuota:
   enabled: true

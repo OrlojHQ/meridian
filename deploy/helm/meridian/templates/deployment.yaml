@@ -123,6 +123,7 @@ spec:
             - --agentsandbox-cpu-limit={{ .Values.agentSandbox.limits.cpu }}
             - --agentsandbox-memory-limit={{ .Values.agentSandbox.limits.memory }}
             - --agentsandbox-ephemeral-limit={{ .Values.agentSandbox.limits.ephemeralStorage }}
+            - --mcp-warm-pool={{ .Values.agentSandbox.mcpWarmPool }}
           ports:
             - name: http
               containerPort: 8080

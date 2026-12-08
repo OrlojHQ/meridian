@@ -2472,3 +2472,59 @@ Residual risks:
   name.
 - Interactive OAuth for MCP providers and a Kubernetes runtime are not in
   this change. Phase 1 seals env vars and mount-path files and runs on Docker.
+
+### Kubernetes MCP sandboxes, brokered OAuth, and lazy npx (ADR 0076)
+
+Agent Sandbox Stations run the same ephemeral MCP servers as Docker. The
+workload is a separate Sandbox from any Capsule. Controls and boundaries:
+
+- **The RuntimeClass is the one ADR 0050 already verified.** MCP pods do not
+  pick a different handler. They run as uid 65534, drop all capabilities,
+  set `allowPrivilegeEscalation: false`, and use a read-only root filesystem
+  with a bounded memory-backed `/tmp`. Images must be digest-pinned.
+- **Secrets are a namespace Secret for that sandbox only.** The pod spec
+  stores a key reference, not the value. The Secret is deleted on stop and
+  on a failed start. Capsule pods do not mount it. The chart's extra RBAC is
+  `list` on sandboxes, `get` on pods, and `create` on `pods/attach`.
+  Secrets stay create, get, and delete. `pods/exec` is not granted. A
+  Secret's owner reference drops it when the controller deletes the Sandbox.
+- **Egress is a separate NetworkPolicy.** Pods labeled
+  `meridian.orloj.io/role: mcp` may reach DNS and the CIDRs in
+  `networkPolicy.mcpEgressCIDRs`. The default list is empty, so they have
+  DNS only. They have no ingress rule and are not granted Capsule or
+  API-server selectors. Standby warm-pool pods (`role: mcp-warm`) have a
+  policy with no ingress and no egress rules.
+- **Registry and token dials are not an SSRF path.** Image resolution and
+  the OAuth token client do not follow redirects and refuse loopback,
+  link-local, and private addresses, including the cloud metadata address.
+- **Controller TTL cannot wedge a session.** `ShutdownTime` is the Station
+  TTL. The idle reaper is the sliding timer. If the controller deletes the
+  Sandbox at the TTL, the broker drops the warm entry and the next call
+  starts a new one.
+- **OAuth refresh tokens stay on the Station.** They are sealed with the
+  installation KEK and associated data bound to the owner, the server id, and
+  the server name. Spawn injects only a short-lived access token into that
+  MCP workload. The API, audit log, callback page, and Capsule do not receive
+  the refresh token, the access token, or the authorization code. A provider
+  refusal is `needs_reconnect` and later spawns do not inject a token. A
+  transport failure leaves the grant connected. Disconnect and a new connect
+  stop the warm sandbox. The redirect for a non-loopback daemon is the
+  configured public URL.
+- **The lazy npx wrapper is inside the Capsule and off by default.** It
+  applies only when the Project opts in, and only to imported npx servers
+  with no env, headers, or URL. A fresh catalog answers `tools/list` without
+  a process. A tool call starts npx. A missing or stale catalog starts npx
+  directly. The wrapper does not hold Station credentials. A hostile
+  workspace can read the npx process once it starts, which is the same
+  boundary as running npx directly.
+
+Residual risks:
+
+- An MCP sandbox's egress is whatever CIDR the operator set. A wide CIDR is
+  an egress path for a process that holds the operator's secret. It is not a
+  Capsule and it is not a multi-tenant boundary.
+- Compromise of the control plane and the credential KEK reveals an MCP OAuth
+  refresh token, as with other sealed credentials.
+- Kubernetes does not expose a portable per-pod PID limit. `podPidsLimit`
+  remains an operator setting. The sandbox does not read the image's
+  configured user; it always runs as uid 65534.

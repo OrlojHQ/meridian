@@ -215,8 +215,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /mcp-servers/{serverId}", s.deleteMCPServer)
 	s.mux.HandleFunc("POST /mcp-servers/{serverId}/probe", s.probeMCPServer)
 	s.mux.HandleFunc("POST /mcp-servers/{serverId}/stop", s.stopMCPServer)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/oauth", s.beginMCPOAuth)
+	s.mux.HandleFunc("POST /mcp-servers/{serverId}/oauth/complete", s.completeMCPOAuth)
+	s.mux.HandleFunc("DELETE /mcp-servers/{serverId}/oauth", s.disconnectMCPOAuth)
+	s.mux.HandleFunc("GET /mcp-oauth/callback", s.mcpOAuthCallback)
+	s.mux.HandleFunc("GET /mcp-oauth/finished", s.mcpOAuthFinished)
 	s.mux.HandleFunc("GET /projects/{projectId}/mcp-servers", s.listProjectMCPServers)
 	s.mux.HandleFunc("PUT /projects/{projectId}/mcp-servers", s.putProjectMCPServers)
+	s.mux.HandleFunc("PUT /projects/{projectId}/lazy-npx", s.putProjectLazyNpx)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
 	s.mux.HandleFunc("POST /provider-connections", s.putProviderConnection)
 	s.mux.HandleFunc("POST /provider-connections/models", s.listEndpointModels)
@@ -516,6 +522,7 @@ func authExempt(request *http.Request) bool {
 	if request.Method == http.MethodGet &&
 		(request.URL.Path == "/healthz" || request.URL.Path == "/readyz" ||
 			request.URL.Path == "/callback" || request.URL.Path == "/claude-login/finished" ||
+			request.URL.Path == "/mcp-oauth/callback" || request.URL.Path == "/mcp-oauth/finished" ||
 			request.URL.Path == "/auth/mode" || request.URL.Path == "/auth/oidc/start" ||
 			request.URL.Path == "/auth/oidc/callback" ||
 			request.URL.Path == "/github/app/callback" ||
@@ -2718,6 +2725,7 @@ type projectJSON struct {
 	CommitAuthorEmail   string             `json:"commitAuthorEmail,omitempty"`
 	DefaultBaseBranch   string             `json:"defaultBaseBranch,omitempty"`
 	RequiredIsolation   string             `json:"requiredIsolation,omitempty"`
+	LazyNpxMCP          bool               `json:"lazyNpxMcp"`
 	State               string             `json:"state,omitempty"`
 	Failure             string             `json:"failure,omitempty"`
 	CreatedAt           string             `json:"createdAt"`
@@ -3050,6 +3058,7 @@ func projectResponse(project domain.Project) projectJSON {
 		CommitAuthorEmail:   project.CommitAuthorEmail,
 		DefaultBaseBranch:   project.DefaultBaseBranch,
 		RequiredIsolation:   string(project.RequiredIsolation),
+		LazyNpxMCP:          project.LazyNpxMCP,
 		State:               projectStateJSON(project.State),
 		Failure:             project.Failure,
 		CreatedAt:           project.CreatedAt.UTC().Format(time.RFC3339Nano),

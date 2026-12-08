@@ -13,6 +13,7 @@ import (
 
 	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/domain"
+	"github.com/OrlojHQ/meridian/internal/mcpgateway"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -214,7 +215,7 @@ func (r *MCPRuntime) Start(ctx context.Context, launch ports.MCPLaunch) (ports.M
 		return nil, fmt.Errorf("start MCP container: %w", err)
 	}
 	reader, writer := io.Pipe()
-	stderrRing := &ringWriter{max: mcpStderrLimit}
+	stderrRing := mcpgateway.NewByteRing(mcpStderrLimit)
 	go func() {
 		_, _ = stdcopy.StdCopy(writer, stderrRing, attached.Reader)
 		_ = writer.Close()
@@ -398,7 +399,7 @@ type mcpProcess struct {
 	secretsDir string
 	stdin      io.WriteCloser
 	stdout     io.Reader
-	stderr     *ringWriter
+	stderr     *mcpgateway.ByteRing
 	attach     client.ContainerAttachResult
 	once       sync.Once
 	closeErr   error
@@ -412,7 +413,7 @@ func (p *mcpProcess) Diagnostics() string {
 	if p.stderr == nil {
 		return ""
 	}
-	return p.stderr.text()
+	return p.stderr.Text()
 }
 
 func (p *mcpProcess) Close() error {
@@ -442,26 +443,4 @@ func stationMCPDelivery(in *ports.StationMCPDelivery) *capsuleproto.StationMCPDe
 		out.Servers = append(out.Servers, capsuleproto.StationMCPServer{Name: server.Name})
 	}
 	return out
-}
-
-type ringWriter struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
-}
-
-func (w *ringWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.buf = append(w.buf, p...)
-	if len(w.buf) > w.max {
-		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.max:]...)
-	}
-	return len(p), nil
-}
-
-func (w *ringWriter) text() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return string(w.buf)
 }

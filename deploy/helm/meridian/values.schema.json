@@ -55,7 +55,7 @@
     },
     "agentSandbox": {
       "type": "object", "additionalProperties": false,
-      "required": ["namespace", "class", "runtimeClassName", "isolationClass", "isolationHandlers", "storageClassName", "workspaceSize", "homeSize", "ttl", "operationTimeout", "startTimeout", "setupTimeout", "limits"],
+      "required": ["namespace", "class", "runtimeClassName", "isolationClass", "isolationHandlers", "storageClassName", "workspaceSize", "homeSize", "ttl", "operationTimeout", "startTimeout", "setupTimeout", "limits", "mcpWarmPool"],
       "properties": {
         "namespace": {"type": "string"}, "class": {"type": "string"},
         "runtimeClassName": {"type": "string"},
@@ -79,7 +79,8 @@
             "memory": {"type": "string", "minLength": 1},
             "ephemeralStorage": {"type": "string", "minLength": 1}
           }
-        }
+        },
+        "mcpWarmPool": {"type": "integer", "minimum": 0, "maximum": 8}
       }
     },
     "persistence": {
@@ -129,7 +130,7 @@
     },
     "networkPolicy": {
       "type": "object", "additionalProperties": false,
-      "required": ["enabled", "kubernetesAPIServerCIDRs", "kubernetesAPIServerPorts", "dnsNamespaceSelector", "dnsPodSelector", "providerEgressCIDRs", "capsuleEgressCIDRs"],
+      "required": ["enabled", "kubernetesAPIServerCIDRs", "kubernetesAPIServerPorts", "dnsNamespaceSelector", "dnsPodSelector", "providerEgressCIDRs", "capsuleEgressCIDRs", "mcpEgressCIDRs"],
       "properties": {
         "enabled": {"type": "boolean"},
         "kubernetesAPIServerCIDRs": {"type": "array", "items": {"type": "string", "minLength": 3}},
@@ -140,7 +141,8 @@
         "dnsNamespaceSelector": {"type": "object", "additionalProperties": {"type": "string"}},
         "dnsPodSelector": {"type": "object", "additionalProperties": {"type": "string"}},
         "providerEgressCIDRs": {"type": "array", "items": {"type": "string", "minLength": 3}},
-        "capsuleEgressCIDRs": {"type": "array", "items": {"type": "string"}}
+        "capsuleEgressCIDRs": {"type": "array", "items": {"type": "string"}},
+        "mcpEgressCIDRs": {"type": "array", "items": {"type": "string"}}
       }
     },
     "resourceQuota": {

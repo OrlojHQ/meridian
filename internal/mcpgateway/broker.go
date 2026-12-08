@@ -21,6 +21,7 @@ const (
 	defaultMaxWarm  = 16
 	protocolVersion = "2025-06-18"
 	mcpStartTimeout = 2 * time.Minute
+	missingInterval = 30 * time.Second
 )
 
 // CallRecord is the content-free trace of one forwarded MCP call.
@@ -64,6 +65,7 @@ type Broker struct {
 	starting     map[instanceKey]*startSlot
 	subs         map[chan Status]struct{}
 	beforeNotify func()
+	lastMissing  time.Time
 }
 
 type instanceKey struct {
@@ -74,16 +76,17 @@ type instanceKey struct {
 }
 
 type warmInstance struct {
-	proc     ports.MCPProcess
-	client   *stdioClient
-	inFlight int
-	lastUsed time.Time
-	idle     time.Duration
-	name     string
-	server   domain.MCPServerID
-	owner    domain.UserID
-	project  domain.ProjectID
-	capsule  domain.CapsuleID
+	proc       ports.MCPProcess
+	client     *stdioClient
+	instanceID string
+	inFlight   int
+	lastUsed   time.Time
+	idle       time.Duration
+	name       string
+	server     domain.MCPServerID
+	owner      domain.UserID
+	project    domain.ProjectID
+	capsule    domain.CapsuleID
 }
 
 type startSlot struct {
@@ -158,6 +161,7 @@ func (b *Broker) Probe(ctx context.Context, server domain.MCPServer) (domain.MCP
 		InstanceID: newInstanceID(), Image: server.ResolvedImage,
 		Command: server.Command, Args: server.Args, Env: env, Files: files,
 		Owner: string(server.OwnerUserID), Server: string(server.ID),
+		Idle: server.IdleTimeout,
 	})
 	if err != nil {
 		return domain.MCPCatalog{}, err
@@ -278,8 +282,12 @@ func (b *Broker) RunReaper(ctx context.Context, every time.Duration) {
 }
 
 // Reap stops idle containers whose timeout has elapsed and that have no call
-// in flight. The daemon calls it about once a second.
+// in flight. It also drops warm entries whose workload the runtime no longer
+// has, so a controller TTL cannot leave a session that will never answer.
+// The daemon calls it about once a second.
 func (b *Broker) Reap() {
+	b.dropClosed()
+	b.dropMissing()
 	now := b.now()
 	b.mu.Lock()
 	var drop []instanceKey
@@ -453,10 +461,12 @@ func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPSe
 		return nil, err
 	}
 	defer wipeFiles(files)
+	instanceID := newInstanceID()
 	proc, err := b.runtime.Start(ctx, ports.MCPLaunch{
-		InstanceID: newInstanceID(), Image: server.ResolvedImage,
+		InstanceID: instanceID, Image: server.ResolvedImage,
 		Command: server.Command, Args: server.Args, Env: env, Files: files,
 		Owner: string(server.OwnerUserID), Server: string(server.ID),
+		Idle: server.IdleTimeout,
 	})
 	if err != nil {
 		return nil, err
@@ -471,7 +481,7 @@ func (b *Broker) start(ctx context.Context, key instanceKey, server domain.MCPSe
 		return nil, err
 	}
 	return &warmInstance{
-		proc: proc, client: client, lastUsed: b.now(), idle: server.IdleTimeout,
+		proc: proc, client: client, instanceID: instanceID, lastUsed: b.now(), idle: server.IdleTimeout,
 		name: server.Name, server: server.ID, owner: server.OwnerUserID,
 		project: lease.ProjectID, capsule: key.capsule,
 	}, nil
@@ -572,6 +582,96 @@ func (b *Broker) record(lease Lease, server domain.MCPServerID, tool string, col
 		OwnerUserID: lease.OwnerUserID, CapsuleID: lease.CapsuleID, ProjectID: lease.ProjectID,
 		ServerID: server, Tool: tool, ColdStart: cold, Duration: duration, OK: ok,
 	})
+}
+
+// dropMissing removes warm entries the runtime reports as gone. Agent Sandbox
+// deletes a Sandbox at ShutdownTime even when meridiand's idle timer has not
+// fired; leaving that entry in the map would wedge the next call on a dead
+// stdio stream.
+func (b *Broker) dropClosed() {
+	b.mu.Lock()
+	var drop []instanceKey
+	for key, inst := range b.warm {
+		if inst.client != nil && inst.client.Closed() {
+			drop = append(drop, key)
+		}
+	}
+	b.dropLocked(drop)
+}
+
+// dropMissing asks the runtime which warm sandboxes are gone. It runs at
+// most every missingInterval so a one-second idle reap does not list pods
+// for every warm server on every tick.
+func (b *Broker) dropMissing() {
+	type presence interface {
+		Missing(context.Context, []string) ([]string, error)
+	}
+	watcher, ok := b.runtime.(presence)
+	if !ok || watcher == nil {
+		return
+	}
+	now := b.now()
+	b.mu.Lock()
+	if !b.lastMissing.IsZero() && now.Sub(b.lastMissing) < missingInterval {
+		b.mu.Unlock()
+		return
+	}
+	b.lastMissing = now
+	b.mu.Unlock()
+	b.mu.Lock()
+	ids := make([]string, 0, len(b.warm))
+	index := make(map[string]instanceKey, len(b.warm))
+	for key, inst := range b.warm {
+		if inst.instanceID == "" {
+			continue
+		}
+		ids = append(ids, inst.instanceID)
+		index[inst.instanceID] = key
+	}
+	b.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	gone, err := watcher.Missing(ctx, ids)
+	if err != nil || len(gone) == 0 {
+		return
+	}
+	b.mu.Lock()
+	var drop []instanceKey
+	for _, id := range gone {
+		key, ok := index[id]
+		if !ok {
+			continue
+		}
+		inst, ok := b.warm[key]
+		if !ok || inst.instanceID != id {
+			continue
+		}
+		drop = append(drop, key)
+	}
+	b.dropLocked(drop)
+}
+
+func (b *Broker) dropLocked(keys []instanceKey) {
+	instances := make([]*warmInstance, 0, len(keys))
+	for _, key := range keys {
+		inst, ok := b.warm[key]
+		if !ok {
+			continue
+		}
+		delete(b.warm, key)
+		instances = append(instances, inst)
+	}
+	b.mu.Unlock()
+	for _, inst := range instances {
+		_ = inst.proc.Close()
+		b.publish(Status{
+			ServerID: inst.server, Name: inst.name, Owner: inst.owner,
+			State: domain.MCPStatusSleeping, ProjectID: inst.project, CapsuleID: inst.capsule,
+		})
+	}
 }
 
 func (b *Broker) publish(status Status) {

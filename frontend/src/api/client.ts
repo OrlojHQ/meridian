@@ -112,6 +112,7 @@ import {
   getThreadWorkQueue, updateThreadWorkQueue, addWorkQueueItem, updateWorkQueueItem, reorderWorkQueue,
   listMcpServers, createMcpServer, getMcpServer, updateMcpServer, deleteMcpServer,
   probeMcpServer, stopMcpServer, stopAllMcpServers, listProjectMcpServers, putProjectMcpServers,
+  beginMcpoAuth, completeMcpoAuth, disconnectMcpoAuth, setProjectLazyNpx,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -120,7 +121,7 @@ import type {
   MemberPage,
 } from "./generated/types.gen";
 import type { Profile, UpdateProfileRequest, ProfileDiagnostic, EndpointModelList, ListEndpointModelsRequestWritable } from "./generated/types.gen";
-import type { McpServer, McpServerPage, McpServerWrite, ProjectMcpServer, ProjectMcpServerPage } from "./generated/types.gen";
+import type { McpServer, McpServerPage, McpServerWrite, McpoAuthConnect, McpoAuthStart, ProjectMcpServer, ProjectMcpServerPage } from "./generated/types.gen";
 import type {
   CheckAutoReworkRequest, CheckRun, CheckRunPage, CheckRunRequest, CheckSuggestion,
   ProjectChecks, ProjectChecksUpdate, RemoteCi,
@@ -533,6 +534,16 @@ export const api = {
     call<ProjectMcpServerPage>(listProjectMcpServers({ ...generatedOptions(signal), path: { projectId } })),
   putProjectMcpServers: (projectId: string, items: ProjectMcpServer[]) =>
     call<ProjectMcpServerPage>(putProjectMcpServers({ ...generatedOptions(), path: { projectId }, body: { items } })),
+  beginMcpOAuth: (serverId: string, body: McpoAuthConnect) =>
+    call<McpoAuthStart>(beginMcpoAuth({ ...generatedOptions(), path: { serverId }, body })),
+  completeMcpOAuth: (serverId: string, loginId: string, code: string) =>
+    call<McpServer>(completeMcpoAuth({ ...generatedOptions(), path: { serverId }, body: { loginId, code } })),
+  disconnectMcpOAuth: (serverId: string, expectedResourceVersion: number) =>
+    call<McpServer>(disconnectMcpoAuth({ ...generatedOptions(), path: { serverId }, body: { expectedResourceVersion } })),
+  project: (projectId: string, signal?: AbortSignal) =>
+    call<Project>(getProject({ ...generatedOptions(signal), path: { projectId } })),
+  setProjectLazyNpx: (projectId: string, enabled: boolean, expectedResourceVersion: number) =>
+    call<Project>(setProjectLazyNpx({ ...generatedOptions(), path: { projectId }, body: { enabled, expectedResourceVersion } })),
   board: (expand: BoardExpand, signal?: AbortSignal) =>
     call<BoardPage>(getBoard({ ...generatedOptions(signal), query: { expand } })),
   threadLinks: (threadId: string, signal?: AbortSignal) =>

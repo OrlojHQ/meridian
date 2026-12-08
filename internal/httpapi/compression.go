@@ -90,7 +90,7 @@ func shouldCompressRequest(request *http.Request) bool {
 		return false
 	case strings.HasPrefix(p, "/sessions"):
 		return false
-	case strings.HasPrefix(p, "/claude-login") || p == "/callback":
+	case strings.HasPrefix(p, "/claude-login") || p == "/callback" || strings.HasPrefix(p, "/mcp-oauth/"):
 		return false
 	case strings.HasSuffix(p, "/blocks/stream") || strings.HasSuffix(p, "/events/stream"):
 		return false

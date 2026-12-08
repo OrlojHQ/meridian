@@ -44,6 +44,11 @@ type AttachShellWebSocketParams struct {
 	Ticket    string
 }
 
+// BeginMCPOAuthParams is parameters of beginMCPOAuth operation.
+type BeginMCPOAuthParams struct {
+	ServerId string
+}
+
 // BeginMemberIdentityRebindParams is parameters of beginMemberIdentityRebind operation.
 type BeginMemberIdentityRebindParams struct {
 	UserId string
@@ -95,6 +100,11 @@ type CompleteChatGPTSignInParams struct {
 // CompleteClaudeLoginParams is parameters of completeClaudeLogin operation.
 type CompleteClaudeLoginParams struct {
 	LoginId string
+}
+
+// CompleteMCPOAuthParams is parameters of completeMCPOAuth operation.
+type CompleteMCPOAuthParams struct {
+	ServerId string
 }
 
 // CompleteMemberIdentityRebindParams is parameters of completeMemberIdentityRebind operation.
@@ -260,6 +270,11 @@ type DisableMemberParams struct {
 // DisconnectGitHubParams is parameters of disconnectGitHub operation.
 type DisconnectGitHubParams struct {
 	IdempotencyKey string
+}
+
+// DisconnectMCPOAuthParams is parameters of disconnectMCPOAuth operation.
+type DisconnectMCPOAuthParams struct {
+	ServerId string
 }
 
 // EnableMemberParams is parameters of enableMember operation.
@@ -872,6 +887,11 @@ type SetMemberRoleParams struct {
 type SetProjectHarnessSetupParams struct {
 	ProjectId string
 	Harness   string
+}
+
+// SetProjectLazyNpxParams is parameters of setProjectLazyNpx operation.
+type SetProjectLazyNpxParams struct {
+	ProjectId string
 }
 
 // SetProjectNotesDeliveryParams is parameters of setProjectNotesDelivery operation.

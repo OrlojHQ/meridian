@@ -121,6 +121,11 @@ export type CreateProjectRequest = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+     *
+     */
+    lazyNpxMcp?: boolean;
 };
 
 export type PatchProjectRequest = {
@@ -241,6 +246,11 @@ export type Project = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076).
+     *
+     */
+    lazyNpxMcp?: boolean;
     state?: ProjectState;
     /**
      * Why deletion stopped. Set when state is failed.
@@ -2857,6 +2867,18 @@ export type McpServer = {
     };
     projects: Array<string>;
     status: 'sleeping' | 'starting' | 'warm' | 'error';
+    /**
+     * Station-brokered OAuth. needs_reconnect means a refresh failed and no access token will be injected until the operator connects again. This is not a token.
+     */
+    oauthStatus: 'disconnected' | 'connected' | 'needs_reconnect';
+    /**
+     * Where the access token is injected, as env:NAME or file:/path. The token itself is never returned.
+     */
+    oauthInjection?: string;
+    /**
+     * Public OAuth client id. Not a secret.
+     */
+    oauthClientId?: string;
     expiresAt?: string;
     catalogProbedAt?: string;
     resourceVersion: number;
@@ -2896,6 +2918,32 @@ export type McpServerWrite = {
     replaceEnv?: boolean;
     replaceFiles?: boolean;
     expectedResourceVersion?: number;
+};
+
+export type McpoAuthConnect = {
+    authorizeUrl: string;
+    tokenUrl: string;
+    /**
+     * Public client id. Not a secret.
+     */
+    clientId: string;
+    scopes?: string;
+    mode: 'env' | 'file';
+    /**
+     * Env name or absolute file path. Not a token.
+     */
+    target: string;
+    expectedResourceVersion: number;
+};
+
+export type McpoAuthStart = {
+    loginId: string;
+    authorizeUrl: string;
+    expiresAt: string;
+    /**
+     * True when the operator pastes the code because the browser is not on loopback.
+     */
+    manual: boolean;
 };
 
 export type ProbeMcpServerRequest = {
@@ -3022,6 +3070,11 @@ export type CreateProjectRequestWritable = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+     *
+     */
+    lazyNpxMcp?: boolean;
 };
 
 export type PatchProjectRequestWritable = {
@@ -3062,6 +3115,11 @@ export type ProjectWritable = {
      *
      */
     requiredIsolation?: IsolationClass;
+    /**
+     * When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio wrapper (ADR 0076).
+     *
+     */
+    lazyNpxMcp?: boolean;
     state?: ProjectState;
     /**
      * Why deletion stopped. Set when state is failed.
@@ -10888,6 +10946,154 @@ export type StopMcpServerResponses = {
 };
 
 export type StopMcpServerResponse = StopMcpServerResponses[keyof StopMcpServerResponses];
+
+export type DisconnectMcpoAuthData = {
+    body: {
+        expectedResourceVersion: number;
+    };
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}/oauth';
+};
+
+export type DisconnectMcpoAuthErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type DisconnectMcpoAuthError = DisconnectMcpoAuthErrors[keyof DisconnectMcpoAuthErrors];
+
+export type DisconnectMcpoAuthResponses = {
+    /**
+     * Disconnected server
+     */
+    200: McpServer;
+};
+
+export type DisconnectMcpoAuthResponse = DisconnectMcpoAuthResponses[keyof DisconnectMcpoAuthResponses];
+
+export type BeginMcpoAuthData = {
+    body: McpoAuthConnect;
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}/oauth';
+};
+
+export type BeginMcpoAuthErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type BeginMcpoAuthError = BeginMcpoAuthErrors[keyof BeginMcpoAuthErrors];
+
+export type BeginMcpoAuthResponses = {
+    /**
+     * Authorization started
+     */
+    200: McpoAuthStart;
+};
+
+export type BeginMcpoAuthResponse = BeginMcpoAuthResponses[keyof BeginMcpoAuthResponses];
+
+export type CompleteMcpoAuthData = {
+    body: {
+        loginId: string;
+        code: string;
+    };
+    path: {
+        serverId: string;
+    };
+    query?: never;
+    url: '/mcp-servers/{serverId}/oauth/complete';
+};
+
+export type CompleteMcpoAuthErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CompleteMcpoAuthError = CompleteMcpoAuthErrors[keyof CompleteMcpoAuthErrors];
+
+export type CompleteMcpoAuthResponses = {
+    /**
+     * Connected server
+     */
+    200: McpServer;
+};
+
+export type CompleteMcpoAuthResponse = CompleteMcpoAuthResponses[keyof CompleteMcpoAuthResponses];
+
+export type SetProjectLazyNpxData = {
+    body: {
+        enabled: boolean;
+        expectedResourceVersion: number;
+    };
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/lazy-npx';
+};
+
+export type SetProjectLazyNpxErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type SetProjectLazyNpxError = SetProjectLazyNpxErrors[keyof SetProjectLazyNpxErrors];
+
+export type SetProjectLazyNpxResponses = {
+    /**
+     * Updated project
+     */
+    200: Project;
+};
+
+export type SetProjectLazyNpxResponse = SetProjectLazyNpxResponses[keyof SetProjectLazyNpxResponses];
 
 export type ListProjectMcpServersData = {
     body?: never;

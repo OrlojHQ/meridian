@@ -59,13 +59,18 @@ func (r *repository) InsertMCPServer(ctx context.Context, item domain.MCPServer)
 			idle_timeout_seconds, envelope_version, kek_id, kek_version,
 			env_nonce, env_ciphertext, files_nonce, files_ciphertext,
 			catalog_json, catalog_probed_at, tool_policies_json,
-			resource_version, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			resource_version, created_at, updated_at,
+			oauth_status, oauth_authorize_url, oauth_token_url, oauth_client_id, oauth_scopes,
+			oauth_injection, oauth_kek_id, oauth_kek_version, oauth_nonce, oauth_ciphertext, oauth_expires_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.OwnerUserID, item.Name, item.Image, item.ResolvedImage, command, args,
 		int(item.IdleTimeout/time.Second), item.EnvelopeVersion, item.KEKID, item.KEKVersion,
 		nullBytes(item.EnvNonce), nullBytes(item.EnvCiphertext), nullBytes(item.FilesNonce), nullBytes(item.FilesCiphertext),
 		catalog, formatOptionalTime(item.CatalogProbedAt), policies,
 		item.ResourceVersion, formatTime(item.CreatedAt), formatTime(item.UpdatedAt),
+		item.OAuthStatus, item.OAuthAuthorizeURL, item.OAuthTokenURL, item.OAuthClientID, item.OAuthScopes,
+		item.OAuthInjection, item.OAuthKEKID, item.OAuthKEKVersion,
+		nullBytes(item.OAuthNonce), nullBytes(item.OAuthCiphertext), formatOptionalTime(item.OAuthExpiresAt),
 	)
 	return mapError(err)
 }
@@ -87,13 +92,19 @@ func (r *repository) UpdateMCPServer(ctx context.Context, item domain.MCPServer,
 			idle_timeout_seconds = ?, envelope_version = ?, kek_id = ?, kek_version = ?,
 			env_nonce = ?, env_ciphertext = ?, files_nonce = ?, files_ciphertext = ?,
 			catalog_json = ?, catalog_probed_at = ?, tool_policies_json = ?,
-			resource_version = ?, updated_at = ?
+			resource_version = ?, updated_at = ?,
+			oauth_status = ?, oauth_authorize_url = ?, oauth_token_url = ?, oauth_client_id = ?,
+			oauth_scopes = ?, oauth_injection = ?, oauth_kek_id = ?, oauth_kek_version = ?,
+			oauth_nonce = ?, oauth_ciphertext = ?, oauth_expires_at = ?
 		WHERE id = ? AND owner_user_id = ? AND resource_version = ?`,
 		item.Image, item.ResolvedImage, command, args,
 		int(item.IdleTimeout/time.Second), item.EnvelopeVersion, item.KEKID, item.KEKVersion,
 		nullBytes(item.EnvNonce), nullBytes(item.EnvCiphertext), nullBytes(item.FilesNonce), nullBytes(item.FilesCiphertext),
 		catalog, formatOptionalTime(item.CatalogProbedAt), policies,
 		item.ResourceVersion, formatTime(item.UpdatedAt),
+		item.OAuthStatus, item.OAuthAuthorizeURL, item.OAuthTokenURL, item.OAuthClientID,
+		item.OAuthScopes, item.OAuthInjection, item.OAuthKEKID, item.OAuthKEKVersion,
+		nullBytes(item.OAuthNonce), nullBytes(item.OAuthCiphertext), formatOptionalTime(item.OAuthExpiresAt),
 		item.ID, item.OwnerUserID, expected,
 	)
 	return expectOneRow(result, err)
@@ -217,20 +228,24 @@ const mcpServerSelect = `
 		idle_timeout_seconds, envelope_version, kek_id, kek_version,
 		env_nonce, env_ciphertext, files_nonce, files_ciphertext,
 		catalog_json, catalog_probed_at, tool_policies_json,
-		resource_version, created_at, updated_at
+		resource_version, created_at, updated_at,
+		oauth_status, oauth_authorize_url, oauth_token_url, oauth_client_id, oauth_scopes,
+		oauth_injection, oauth_kek_id, oauth_kek_version, oauth_nonce, oauth_ciphertext, oauth_expires_at
 	FROM mcp_servers`
 
 func scanMCPServer(row scanner) (domain.MCPServer, error) {
 	var item domain.MCPServer
-	var command, args, catalog, probed, policies, created, updated string
+	var command, args, catalog, probed, policies, created, updated, oauthExpires string
 	var idle int
-	var envNonce, envCipher, filesNonce, filesCipher []byte
+	var envNonce, envCipher, filesNonce, filesCipher, oauthNonce, oauthCipher []byte
 	err := row.Scan(
 		&item.ID, &item.OwnerUserID, &item.Name, &item.Image, &item.ResolvedImage, &command, &args,
 		&idle, &item.EnvelopeVersion, &item.KEKID, &item.KEKVersion,
 		&envNonce, &envCipher, &filesNonce, &filesCipher,
 		&catalog, &probed, &policies,
 		&item.ResourceVersion, &created, &updated,
+		&item.OAuthStatus, &item.OAuthAuthorizeURL, &item.OAuthTokenURL, &item.OAuthClientID, &item.OAuthScopes,
+		&item.OAuthInjection, &item.OAuthKEKID, &item.OAuthKEKVersion, &oauthNonce, &oauthCipher, &oauthExpires,
 	)
 	if err != nil {
 		return domain.MCPServer{}, mapError(err)
@@ -238,6 +253,7 @@ func scanMCPServer(row scanner) (domain.MCPServer, error) {
 	item.IdleTimeout = time.Duration(idle) * time.Second
 	item.EnvNonce, item.EnvCiphertext = envNonce, envCipher
 	item.FilesNonce, item.FilesCiphertext = filesNonce, filesCipher
+	item.OAuthNonce, item.OAuthCiphertext = oauthNonce, oauthCipher
 	if err := json.Unmarshal([]byte(command), &item.Command); err != nil {
 		return domain.MCPServer{}, domain.ErrCorrupt
 	}
@@ -260,6 +276,10 @@ func scanMCPServer(row scanner) (domain.MCPServer, error) {
 		return domain.MCPServer{}, err
 	}
 	item.CatalogProbedAt, err = parseOptionalTime(probed)
+	if err != nil {
+		return domain.MCPServer{}, err
+	}
+	item.OAuthExpiresAt, err = parseOptionalTime(oauthExpires)
 	if err != nil {
 		return domain.MCPServer{}, err
 	}

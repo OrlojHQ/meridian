@@ -33,6 +33,17 @@ func newStdioClient(stdin io.WriteCloser, stdout io.Reader) *stdioClient {
 	return client
 }
 
+// Closed reports whether stdout ended, including a container the runtime
+// already removed.
+func (c *stdioClient) Closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *stdioClient) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id, ch, err := c.begin()
 	if err != nil {

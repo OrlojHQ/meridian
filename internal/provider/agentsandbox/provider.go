@@ -71,6 +71,9 @@ type Config struct {
 	OperationTimeout  time.Duration
 	StartTimeout      time.Duration
 	SetupTimeout      time.Duration
+	// MCPWarmPool is how many standby sandboxes to keep per MCP image so
+	// the runtime class has already pulled it. Zero disables the pool.
+	MCPWarmPool int
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -187,6 +190,9 @@ func (c Config) withDefaults() (Config, error) {
 			"%w: Agent Sandbox TTL must exceed operation, start, and setup timeouts",
 			domain.ErrInvalid,
 		)
+	}
+	if c.MCPWarmPool < 0 || c.MCPWarmPool > maxMCPWarmPool {
+		return Config{}, fmt.Errorf("%w: MCP warm pool must be between 0 and %d", domain.ErrInvalid, maxMCPWarmPool)
 	}
 	for name, value := range map[string]string{
 		"volume size": c.VolumeSize, "home volume size": c.HomeVolumeSize, "memory limit": c.MemoryLimit,

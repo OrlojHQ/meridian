@@ -983,6 +983,14 @@ func (s *BeginGitHubDeviceRequest) SetExpectedResourceVersion(val int64) {
 	s.ExpectedResourceVersion = val
 }
 
+type BeginMCPOAuthConflict ErrorEnvelope
+
+func (*BeginMCPOAuthConflict) beginMCPOAuthRes() {}
+
+type BeginMCPOAuthNotFound ErrorEnvelope
+
+func (*BeginMCPOAuthNotFound) beginMCPOAuthRes() {}
+
 type BeginMemberIdentityRebindBadRequest ErrorEnvelope
 
 func (*BeginMemberIdentityRebindBadRequest) beginMemberIdentityRebindRes() {}
@@ -4101,6 +4109,39 @@ func (s *CommitAuthorDiagnosticSource) UnmarshalText(data []byte) error {
 	}
 }
 
+type CompleteMCPOAuthBadRequest ErrorEnvelope
+
+func (*CompleteMCPOAuthBadRequest) completeMCPOAuthRes() {}
+
+type CompleteMCPOAuthNotFound ErrorEnvelope
+
+func (*CompleteMCPOAuthNotFound) completeMCPOAuthRes() {}
+
+type CompleteMCPOAuthReq struct {
+	LoginId string `json:"loginId"`
+	Code    string `json:"code"`
+}
+
+// GetLoginId returns the value of LoginId.
+func (s *CompleteMCPOAuthReq) GetLoginId() string {
+	return s.LoginId
+}
+
+// GetCode returns the value of Code.
+func (s *CompleteMCPOAuthReq) GetCode() string {
+	return s.Code
+}
+
+// SetLoginId sets the value of LoginId.
+func (s *CompleteMCPOAuthReq) SetLoginId(val string) {
+	s.LoginId = val
+}
+
+// SetCode sets the value of Code.
+func (s *CompleteMCPOAuthReq) SetCode(val string) {
+	s.Code = val
+}
+
 // CompleteMemberIdentityRebindAccepted is response for CompleteMemberIdentityRebind operation.
 type CompleteMemberIdentityRebindAccepted struct{}
 
@@ -5638,6 +5679,9 @@ type CreateProjectRequest struct {
 	// Minimum isolation class every Capsule in this Project must run behind (ADR 0050). Omit for no
 	// requirement. Set once at creation; later requests cannot change it.
 	RequiredIsolation OptIsolationClass `json:"requiredIsolation"`
+	// When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio
+	// wrapper (ADR 0076). Omitted or false leaves those servers spawning directly.
+	LazyNpxMcp OptBool `json:"lazyNpxMcp"`
 }
 
 // GetName returns the value of Name.
@@ -5705,6 +5749,11 @@ func (s *CreateProjectRequest) GetRequiredIsolation() OptIsolationClass {
 	return s.RequiredIsolation
 }
 
+// GetLazyNpxMcp returns the value of LazyNpxMcp.
+func (s *CreateProjectRequest) GetLazyNpxMcp() OptBool {
+	return s.LazyNpxMcp
+}
+
 // SetName sets the value of Name.
 func (s *CreateProjectRequest) SetName(val string) {
 	s.Name = val
@@ -5768,6 +5817,11 @@ func (s *CreateProjectRequest) SetDefaultBaseBranch(val OptString) {
 // SetRequiredIsolation sets the value of RequiredIsolation.
 func (s *CreateProjectRequest) SetRequiredIsolation(val OptIsolationClass) {
 	s.RequiredIsolation = val
+}
+
+// SetLazyNpxMcp sets the value of LazyNpxMcp.
+func (s *CreateProjectRequest) SetLazyNpxMcp(val OptBool) {
+	s.LazyNpxMcp = val
 }
 
 type CreateProjectRoutineBadRequest ErrorEnvelope
@@ -7633,6 +7687,28 @@ func (s *DisconnectGitHubRequest) GetExpectedResourceVersion() int64 {
 
 // SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
 func (s *DisconnectGitHubRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
+type DisconnectMCPOAuthConflict ErrorEnvelope
+
+func (*DisconnectMCPOAuthConflict) disconnectMCPOAuthRes() {}
+
+type DisconnectMCPOAuthNotFound ErrorEnvelope
+
+func (*DisconnectMCPOAuthNotFound) disconnectMCPOAuthRes() {}
+
+type DisconnectMCPOAuthReq struct {
+	ExpectedResourceVersion int64 `json:"expectedResourceVersion"`
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *DisconnectMCPOAuthReq) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *DisconnectMCPOAuthReq) SetExpectedResourceVersion(val int64) {
 	s.ExpectedResourceVersion = val
 }
 
@@ -10666,6 +10742,181 @@ type ListThreadBlocksNotFound ErrorEnvelope
 
 func (*ListThreadBlocksNotFound) listThreadBlocksRes() {}
 
+// Ref: #/components/schemas/MCPOAuthConnect
+type MCPOAuthConnect struct {
+	AuthorizeUrl string `json:"authorizeUrl"`
+	TokenUrl     string `json:"tokenUrl"`
+	// Public client id. Not a secret.
+	ClientId string              `json:"clientId"`
+	Scopes   OptString           `json:"scopes"`
+	Mode     MCPOAuthConnectMode `json:"mode"`
+	// Env name or absolute file path. Not a token.
+	Target                  string `json:"target"`
+	ExpectedResourceVersion int64  `json:"expectedResourceVersion"`
+}
+
+// GetAuthorizeUrl returns the value of AuthorizeUrl.
+func (s *MCPOAuthConnect) GetAuthorizeUrl() string {
+	return s.AuthorizeUrl
+}
+
+// GetTokenUrl returns the value of TokenUrl.
+func (s *MCPOAuthConnect) GetTokenUrl() string {
+	return s.TokenUrl
+}
+
+// GetClientId returns the value of ClientId.
+func (s *MCPOAuthConnect) GetClientId() string {
+	return s.ClientId
+}
+
+// GetScopes returns the value of Scopes.
+func (s *MCPOAuthConnect) GetScopes() OptString {
+	return s.Scopes
+}
+
+// GetMode returns the value of Mode.
+func (s *MCPOAuthConnect) GetMode() MCPOAuthConnectMode {
+	return s.Mode
+}
+
+// GetTarget returns the value of Target.
+func (s *MCPOAuthConnect) GetTarget() string {
+	return s.Target
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *MCPOAuthConnect) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetAuthorizeUrl sets the value of AuthorizeUrl.
+func (s *MCPOAuthConnect) SetAuthorizeUrl(val string) {
+	s.AuthorizeUrl = val
+}
+
+// SetTokenUrl sets the value of TokenUrl.
+func (s *MCPOAuthConnect) SetTokenUrl(val string) {
+	s.TokenUrl = val
+}
+
+// SetClientId sets the value of ClientId.
+func (s *MCPOAuthConnect) SetClientId(val string) {
+	s.ClientId = val
+}
+
+// SetScopes sets the value of Scopes.
+func (s *MCPOAuthConnect) SetScopes(val OptString) {
+	s.Scopes = val
+}
+
+// SetMode sets the value of Mode.
+func (s *MCPOAuthConnect) SetMode(val MCPOAuthConnectMode) {
+	s.Mode = val
+}
+
+// SetTarget sets the value of Target.
+func (s *MCPOAuthConnect) SetTarget(val string) {
+	s.Target = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *MCPOAuthConnect) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
+type MCPOAuthConnectMode string
+
+const (
+	MCPOAuthConnectModeEnv  MCPOAuthConnectMode = "env"
+	MCPOAuthConnectModeFile MCPOAuthConnectMode = "file"
+)
+
+// AllValues returns all MCPOAuthConnectMode values.
+func (MCPOAuthConnectMode) AllValues() []MCPOAuthConnectMode {
+	return []MCPOAuthConnectMode{
+		MCPOAuthConnectModeEnv,
+		MCPOAuthConnectModeFile,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s MCPOAuthConnectMode) MarshalText() ([]byte, error) {
+	switch s {
+	case MCPOAuthConnectModeEnv:
+		return []byte(s), nil
+	case MCPOAuthConnectModeFile:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *MCPOAuthConnectMode) UnmarshalText(data []byte) error {
+	switch MCPOAuthConnectMode(data) {
+	case MCPOAuthConnectModeEnv:
+		*s = MCPOAuthConnectModeEnv
+		return nil
+	case MCPOAuthConnectModeFile:
+		*s = MCPOAuthConnectModeFile
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/MCPOAuthStart
+type MCPOAuthStart struct {
+	LoginId      string    `json:"loginId"`
+	AuthorizeUrl string    `json:"authorizeUrl"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+	// True when the operator pastes the code because the browser is not on loopback.
+	Manual bool `json:"manual"`
+}
+
+// GetLoginId returns the value of LoginId.
+func (s *MCPOAuthStart) GetLoginId() string {
+	return s.LoginId
+}
+
+// GetAuthorizeUrl returns the value of AuthorizeUrl.
+func (s *MCPOAuthStart) GetAuthorizeUrl() string {
+	return s.AuthorizeUrl
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *MCPOAuthStart) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetManual returns the value of Manual.
+func (s *MCPOAuthStart) GetManual() bool {
+	return s.Manual
+}
+
+// SetLoginId sets the value of LoginId.
+func (s *MCPOAuthStart) SetLoginId(val string) {
+	s.LoginId = val
+}
+
+// SetAuthorizeUrl sets the value of AuthorizeUrl.
+func (s *MCPOAuthStart) SetAuthorizeUrl(val string) {
+	s.AuthorizeUrl = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *MCPOAuthStart) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetManual sets the value of Manual.
+func (s *MCPOAuthStart) SetManual(val bool) {
+	s.Manual = val
+}
+
+func (*MCPOAuthStart) beginMCPOAuthRes() {}
+
 // Ref: #/components/schemas/MCPServer
 type MCPServer struct {
 	ID   string `json:"id"`
@@ -10681,16 +10932,23 @@ type MCPServer struct {
 	// Secret env names. Values are never returned.
 	EnvKeys []string `json:"envKeys"`
 	// Secret mount paths. Contents are never returned.
-	FilePaths       []string              `json:"filePaths"`
-	Tools           []MCPTool             `json:"tools"`
-	ToolPolicies    MCPServerToolPolicies `json:"toolPolicies"`
-	Projects        []string              `json:"projects"`
-	Status          MCPServerStatus       `json:"status"`
-	ExpiresAt       OptDateTime           `json:"expiresAt"`
-	CatalogProbedAt OptDateTime           `json:"catalogProbedAt"`
-	ResourceVersion int64                 `json:"resourceVersion"`
-	CreatedAt       time.Time             `json:"createdAt"`
-	UpdatedAt       time.Time             `json:"updatedAt"`
+	FilePaths    []string              `json:"filePaths"`
+	Tools        []MCPTool             `json:"tools"`
+	ToolPolicies MCPServerToolPolicies `json:"toolPolicies"`
+	Projects     []string              `json:"projects"`
+	Status       MCPServerStatus       `json:"status"`
+	// Station-brokered OAuth. needs_reconnect means a refresh failed and no access token will be injected
+	// until the operator connects again. This is not a token.
+	OauthStatus MCPServerOauthStatus `json:"oauthStatus"`
+	// Where the access token is injected, as env:NAME or file:/path. The token itself is never returned.
+	OauthInjection OptString `json:"oauthInjection"`
+	// Public OAuth client id. Not a secret.
+	OauthClientId   OptString   `json:"oauthClientId"`
+	ExpiresAt       OptDateTime `json:"expiresAt"`
+	CatalogProbedAt OptDateTime `json:"catalogProbedAt"`
+	ResourceVersion int64       `json:"resourceVersion"`
+	CreatedAt       time.Time   `json:"createdAt"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
 }
 
 // GetID returns the value of ID.
@@ -10756,6 +11014,21 @@ func (s *MCPServer) GetProjects() []string {
 // GetStatus returns the value of Status.
 func (s *MCPServer) GetStatus() MCPServerStatus {
 	return s.Status
+}
+
+// GetOauthStatus returns the value of OauthStatus.
+func (s *MCPServer) GetOauthStatus() MCPServerOauthStatus {
+	return s.OauthStatus
+}
+
+// GetOauthInjection returns the value of OauthInjection.
+func (s *MCPServer) GetOauthInjection() OptString {
+	return s.OauthInjection
+}
+
+// GetOauthClientId returns the value of OauthClientId.
+func (s *MCPServer) GetOauthClientId() OptString {
+	return s.OauthClientId
 }
 
 // GetExpiresAt returns the value of ExpiresAt.
@@ -10848,6 +11121,21 @@ func (s *MCPServer) SetStatus(val MCPServerStatus) {
 	s.Status = val
 }
 
+// SetOauthStatus sets the value of OauthStatus.
+func (s *MCPServer) SetOauthStatus(val MCPServerOauthStatus) {
+	s.OauthStatus = val
+}
+
+// SetOauthInjection sets the value of OauthInjection.
+func (s *MCPServer) SetOauthInjection(val OptString) {
+	s.OauthInjection = val
+}
+
+// SetOauthClientId sets the value of OauthClientId.
+func (s *MCPServer) SetOauthClientId(val OptString) {
+	s.OauthClientId = val
+}
+
 // SetExpiresAt sets the value of ExpiresAt.
 func (s *MCPServer) SetExpiresAt(val OptDateTime) {
 	s.ExpiresAt = val
@@ -10873,10 +11161,62 @@ func (s *MCPServer) SetUpdatedAt(val time.Time) {
 	s.UpdatedAt = val
 }
 
-func (*MCPServer) createMCPServerRes() {}
-func (*MCPServer) getMCPServerRes()    {}
-func (*MCPServer) probeMCPServerRes()  {}
-func (*MCPServer) updateMCPServerRes() {}
+func (*MCPServer) completeMCPOAuthRes()   {}
+func (*MCPServer) createMCPServerRes()    {}
+func (*MCPServer) disconnectMCPOAuthRes() {}
+func (*MCPServer) getMCPServerRes()       {}
+func (*MCPServer) probeMCPServerRes()     {}
+func (*MCPServer) updateMCPServerRes()    {}
+
+// Station-brokered OAuth. needs_reconnect means a refresh failed and no access token will be injected
+// until the operator connects again. This is not a token.
+type MCPServerOauthStatus string
+
+const (
+	MCPServerOauthStatusDisconnected   MCPServerOauthStatus = "disconnected"
+	MCPServerOauthStatusConnected      MCPServerOauthStatus = "connected"
+	MCPServerOauthStatusNeedsReconnect MCPServerOauthStatus = "needs_reconnect"
+)
+
+// AllValues returns all MCPServerOauthStatus values.
+func (MCPServerOauthStatus) AllValues() []MCPServerOauthStatus {
+	return []MCPServerOauthStatus{
+		MCPServerOauthStatusDisconnected,
+		MCPServerOauthStatusConnected,
+		MCPServerOauthStatusNeedsReconnect,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s MCPServerOauthStatus) MarshalText() ([]byte, error) {
+	switch s {
+	case MCPServerOauthStatusDisconnected:
+		return []byte(s), nil
+	case MCPServerOauthStatusConnected:
+		return []byte(s), nil
+	case MCPServerOauthStatusNeedsReconnect:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *MCPServerOauthStatus) UnmarshalText(data []byte) error {
+	switch MCPServerOauthStatus(data) {
+	case MCPServerOauthStatusDisconnected:
+		*s = MCPServerOauthStatusDisconnected
+		return nil
+	case MCPServerOauthStatusConnected:
+		*s = MCPServerOauthStatusConnected
+		return nil
+	case MCPServerOauthStatusNeedsReconnect:
+		*s = MCPServerOauthStatusNeedsReconnect
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/MCPServerPage
 type MCPServerPage struct {
@@ -18205,7 +18545,10 @@ type Project struct {
 	// Minimum isolation class every Capsule in this Project must run behind (ADR 0050). Omitted when the
 	// Project has no requirement.
 	RequiredIsolation OptIsolationClass `json:"requiredIsolation"`
-	State             OptProjectState   `json:"state"`
+	// When true, imported unauthenticated npx MCP servers in this Project use the in-Capsule lazy stdio
+	// wrapper (ADR 0076).
+	LazyNpxMcp OptBool         `json:"lazyNpxMcp"`
+	State      OptProjectState `json:"state"`
 	// Why deletion stopped. Set when state is failed.
 	Failure         OptString `json:"failure"`
 	CreatedAt       time.Time `json:"createdAt"`
@@ -18281,6 +18624,11 @@ func (s *Project) GetDefaultBaseBranch() OptString {
 // GetRequiredIsolation returns the value of RequiredIsolation.
 func (s *Project) GetRequiredIsolation() OptIsolationClass {
 	return s.RequiredIsolation
+}
+
+// GetLazyNpxMcp returns the value of LazyNpxMcp.
+func (s *Project) GetLazyNpxMcp() OptBool {
+	return s.LazyNpxMcp
 }
 
 // GetState returns the value of State.
@@ -18378,6 +18726,11 @@ func (s *Project) SetRequiredIsolation(val OptIsolationClass) {
 	s.RequiredIsolation = val
 }
 
+// SetLazyNpxMcp sets the value of LazyNpxMcp.
+func (s *Project) SetLazyNpxMcp(val OptBool) {
+	s.LazyNpxMcp = val
+}
+
 // SetState sets the value of State.
 func (s *Project) SetState(val OptProjectState) {
 	s.State = val
@@ -18402,6 +18755,8 @@ func (s *Project) SetUpdatedAt(val time.Time) {
 func (s *Project) SetResourceVersion(val int64) {
 	s.ResourceVersion = val
 }
+
+func (*Project) setProjectLazyNpxRes() {}
 
 // Ref: #/components/schemas/ProjectChecks
 type ProjectChecks struct {
@@ -22679,6 +23034,39 @@ func (s *SetMemberRoleReqRole) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+type SetProjectLazyNpxConflict ErrorEnvelope
+
+func (*SetProjectLazyNpxConflict) setProjectLazyNpxRes() {}
+
+type SetProjectLazyNpxNotFound ErrorEnvelope
+
+func (*SetProjectLazyNpxNotFound) setProjectLazyNpxRes() {}
+
+type SetProjectLazyNpxReq struct {
+	Enabled                 bool  `json:"enabled"`
+	ExpectedResourceVersion int64 `json:"expectedResourceVersion"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *SetProjectLazyNpxReq) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *SetProjectLazyNpxReq) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *SetProjectLazyNpxReq) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *SetProjectLazyNpxReq) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
 }
 
 type SetProjectNotesDeliveryBadRequest ErrorEnvelope

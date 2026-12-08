@@ -124,11 +124,9 @@ not wake a container.
 
 ### Out of scope
 
-- A Kubernetes runtime. `ports.MCPRuntime` is the seam; only Docker implements
-  it here.
-- Interactive OAuth for MCP providers. Phase 1 seals env vars and mount-path
-  files.
-- A lazy in-Capsule wrapper for imported `npx` MCP servers.
+Phase 1 seals env vars and mount-path files and runs on Docker. A Kubernetes
+runtime, Station-brokered OAuth, and the in-Capsule lazy npx wrapper are
+ADR 0076.
 
 ## Consequences
 

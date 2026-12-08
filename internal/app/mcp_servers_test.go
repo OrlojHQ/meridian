@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,8 +115,10 @@ type nopQueue struct{}
 func (nopQueue) Enqueue(context.Context, domain.CapsuleID) error { return nil }
 
 type fakeMCPRuntime struct {
-	pinned string
-	starts int
+	pinned  string
+	starts  int
+	closes  atomic.Int32
+	lastEnv map[string]string
 }
 
 func (f *fakeMCPRuntime) ResolveImage(context.Context, string, bool) (string, error) {
@@ -123,8 +126,9 @@ func (f *fakeMCPRuntime) ResolveImage(context.Context, string, bool) (string, er
 }
 func (f *fakeMCPRuntime) Stop(context.Context, string) error   { return nil }
 func (f *fakeMCPRuntime) CleanupOrphans(context.Context) error { return nil }
-func (f *fakeMCPRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProcess, error) {
+func (f *fakeMCPRuntime) Start(_ context.Context, launch ports.MCPLaunch) (ports.MCPProcess, error) {
 	f.starts++
+	f.lastEnv = launch.Env
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	go func() {
@@ -152,18 +156,24 @@ func (f *fakeMCPRuntime) Start(context.Context, ports.MCPLaunch) (ports.MCPProce
 			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
 		}
 	}()
-	return &fakeMCPProcess{stdin: inW, stdout: outR}, nil
+	return &fakeMCPProcess{stdin: inW, stdout: outR, onClose: func() { f.closes.Add(1) }}, nil
 }
 
 type fakeMCPProcess struct {
-	stdin  io.WriteCloser
-	stdout io.Reader
-	once   sync.Once
+	stdin   io.WriteCloser
+	stdout  io.Reader
+	onClose func()
+	once    sync.Once
 }
 
 func (p *fakeMCPProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *fakeMCPProcess) Stdout() io.Reader     { return p.stdout }
 func (p *fakeMCPProcess) Close() error {
-	p.once.Do(func() { _ = p.stdin.Close() })
+	p.once.Do(func() {
+		if p.onClose != nil {
+			p.onClose()
+		}
+		_ = p.stdin.Close()
+	})
 	return nil
 }
