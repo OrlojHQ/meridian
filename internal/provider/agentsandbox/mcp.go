@@ -59,8 +59,12 @@ type MCPRuntime struct {
 	rest      *rest.Config
 	attach    mcpAttacher
 	resolve   func(context.Context, string) (string, error)
-	recheck   func(context.Context) error
-	now       func() time.Time
+	// registryHTTP is nil in production. nil selects dialpolicy.PublicClient,
+	// which refuses redirects and private, link-local, and loopback addresses.
+	// A test may set a PublicClient that trusts a local certificate.
+	registryHTTP *http.Client
+	recheck      func(context.Context) error
+	now          func() time.Time
 }
 
 // NewMCPRuntime builds a runtime. rest may be nil when attach is replaced
@@ -107,7 +111,7 @@ func (r *MCPRuntime) ResolveImage(ctx context.Context, ref string, _ bool) (stri
 	resolve := r.resolve
 	if resolve == nil {
 		resolve = func(ctx context.Context, ref string) (string, error) {
-			return resolveRegistryDigest(ctx, http.DefaultClient, ref)
+			return resolveRegistryDigest(ctx, r.registryHTTP, ref)
 		}
 	}
 	pinned, err := resolve(ctx, ref)

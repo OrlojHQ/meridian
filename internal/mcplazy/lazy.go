@@ -398,9 +398,6 @@ func (c *childProc) readResponse(id json.RawMessage, forward ...io.Writer) ([]by
 					return nil, err
 				}
 			}
-			if err != nil && len(line) == 0 {
-				return nil, err
-			}
 			continue
 		}
 		for _, writer := range forward {

@@ -2,6 +2,8 @@ package agentsandbox
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -347,17 +350,48 @@ func TestDockerHubResolvesThroughTheRegistryAPIHost(t *testing.T) {
 	}
 }
 
-func TestResolveImageDoesNotDialALoopbackRegistry(t *testing.T) {
+func TestResolveImageRejectsLoopbackPrivateAndRedirects(t *testing.T) {
 	dialpolicy.SetAllowLoopbackHTTP(false)
 	t.Cleanup(func() { dialpolicy.SetAllowLoopbackHTTP(false) })
+	var hits atomic.Int32
+	var followed atomic.Bool
+	digest := "sha256:" + strings.Repeat("ab", 32)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("loopback registry was contacted: %s", r.URL.Path)
-		w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("ab", 32))
+		hits.Add(1)
+		if r.URL.Path == "/landed" {
+			followed.Store(true)
+			w.Header().Set("Docker-Content-Digest", digest)
+			return
+		}
+		http.Redirect(w, r, "/landed", http.StatusFound)
 	}))
 	t.Cleanup(server.Close)
 	host := strings.TrimPrefix(server.URL, "https://")
-	if _, err := resolveRegistryDigest(context.Background(), nil, host+"/acme/mcp:1.2.3"); err == nil {
-		t.Fatal("loopback registry lookup succeeded")
+	runtime, _, _ := testMCPCluster(t, 0)
+	if runtime.registryHTTP != nil || runtime.resolve != nil {
+		t.Fatal("production runtime overrides the registry client")
+	}
+	if _, err := runtime.ResolveImage(context.Background(), host+"/acme/mcp:1.2.3", false); err == nil || hits.Load() != 0 {
+		t.Fatalf("loopback registry err=%v hits=%d", err, hits.Load())
+	}
+	for _, ref := range []string{"10.1.2.3/acme/mcp:1.2.3", "169.254.169.254/acme/mcp:1.2.3", "192.168.1.1/acme/mcp:1.2.3"} {
+		if _, err := runtime.ResolveImage(context.Background(), ref, false); err == nil {
+			t.Fatalf("private registry %s resolved", ref)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a blocked registry was contacted")
+	}
+	// The redirect check has to reach the local server. Trust only its
+	// certificate, and keep the production dial policy's redirect refusal.
+	dialpolicy.SetAllowLoopbackHTTP(true)
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	client := dialpolicy.PublicClient()
+	client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	runtime.registryHTTP = client
+	if _, err := runtime.ResolveImage(context.Background(), host+"/acme/mcp:1.2.3", false); err == nil || followed.Load() || hits.Load() == 0 {
+		t.Fatalf("redirect err=%v followed=%t hits=%d", err, followed.Load(), hits.Load())
 	}
 }
 
