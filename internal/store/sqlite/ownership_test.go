@@ -31,6 +31,7 @@ var ownedTables = []string{
 	"note_scopes", "notes", "note_revisions", "note_proposals", "thread_notes",
 	"work_queues", "work_queue_items",
 	"mcp_servers",
+	"capsule_media_artifacts",
 }
 
 func TestOwnershipMigrationStampsEveryExistingRow(t *testing.T) {

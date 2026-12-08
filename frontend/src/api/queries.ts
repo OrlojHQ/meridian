@@ -387,4 +387,30 @@ export const queries = {
       enabled: Boolean(capsuleId),
       refetchInterval: 5_000,
     }),
+  projectScreen: (projectId: string) =>
+    queryOptions({
+      queryKey: ["project-screen", projectId],
+      queryFn: ({ signal }) => api.projectScreen(projectId, signal),
+      enabled: Boolean(projectId),
+    }),
+  capsuleScreen: (capsuleId: string) =>
+    queryOptions({
+      queryKey: ["capsule-screen", capsuleId],
+      queryFn: ({ signal }) => api.capsuleScreen(capsuleId, signal),
+      enabled: Boolean(capsuleId),
+      // Poll closely only while a screen is up; an asleep screen changes
+      // only when someone (or the agent) starts it.
+      refetchInterval: (query) => {
+        const state = query.state.data?.state;
+        return state === "active" || state === "starting" ? 3_000 : 15_000;
+      },
+    }),
+  capsuleMedia: (capsuleId: string, live = false) =>
+    queryOptions({
+      queryKey: ["capsule-media", capsuleId],
+      queryFn: ({ signal }) => api.capsuleMedia(capsuleId, signal),
+      enabled: Boolean(capsuleId),
+      // Only a gallery beside a live screen polls for new captures.
+      refetchInterval: live ? 10_000 : false,
+    }),
 };

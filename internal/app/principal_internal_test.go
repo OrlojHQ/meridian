@@ -65,6 +65,7 @@ var principalExempt = map[string]string{
 	"ConfigureHarnessPacks":          "startup wiring",
 	"ConfigureImageUpgrade":          "startup wiring",
 	"ConfigureTemporal":              "startup wiring",
+	"ConfigureArtifacts":             "startup wiring",
 	"ConfigureIsolation":             "startup wiring",
 	"ConfigureChecks":                "startup wiring",
 	"SetCheckDebounce":               "startup wiring",
@@ -79,6 +80,7 @@ var principalExempt = map[string]string{
 	"ConfigureMCPGateway":            "startup wiring",
 	"ConfigureMCPOAuthPublicURL":     "startup wiring",
 	"ConfigureServices":              "startup wiring",
+	"ConfigureScreen":                "startup wiring",
 	"ConfigureDeliveryPushInCapsule": "startup wiring",
 	// Installation capability flags; they name no object.
 	"ChatGPTAvailable":                 "capability flag",
@@ -91,6 +93,7 @@ var principalExempt = map[string]string{
 	"ProviderGatewayAllowsPrivateHTTP": "capability flag",
 	"GitGatewayOnAPIListener":          "capability flag",
 	"MCPGatewayOnAPIListener":          "capability flag",
+	"ScreenAvailable":                  "capability flag",
 	// The gateway handler authenticates each Capsule lease itself, and the
 	// request then acts as that Capsule.
 	"ProviderGateway": "lease-authenticated handler",
@@ -107,6 +110,9 @@ var principalExempt = map[string]string{
 	"CloseGitGateway":      "shutdown",
 	"CloseMCPGateway":      "shutdown",
 	"RevokeCapsuleMCP":     "in-memory lease revoke after an authorized Capsule pause or delete",
+	"CloseScreen":          "shutdown",
+	"RevokeCapsuleScreen":  "in-memory screen stop after an authorized Capsule pause, seal, or delete",
+	"RevokeOwnerScreens":   "in-memory screen stop from the member-disable hook (ADR 0046)",
 	// The unauthenticated loopback callback. Its single-use state is what
 	// authorizes it, and it acts as the principal that began the sign-in.
 	"CompleteClaudeCallback": "state-authorized; acts as the sign-in's starter",

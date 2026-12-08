@@ -169,6 +169,13 @@ type CapsuleMCPServer struct {
 	CreatedAt   time.Time
 }
 
+// ReservedMCPServerName reports names that belong to Station built-in
+// servers, such as Browser Screen's meridian-browser (ADR 0078). A user
+// server may not take one: the built-in server would shadow it.
+func ReservedMCPServerName(name string) bool {
+	return name == ScreenMCPServerName
+}
+
 // ValidMCPServerName reports whether name matches [a-z0-9-]{1,48}.
 func ValidMCPServerName(name string) bool {
 	if name == "" || len(name) > MaxMCPNameLen {

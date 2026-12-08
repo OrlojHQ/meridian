@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, normalizeAPIError } from "../api/client";
 import { queries } from "../api/queries";
 import { checkBanner } from "../shell/checks";
+import { ProofOfWorkGallery } from "./ProofOfWorkGallery";
 import { boundedThreadText, safeInline } from "./threadText";
 
 const MAX_PROPOSAL_TITLE = 512;
@@ -87,6 +88,7 @@ export function DeliveryDecision({
         </div>
       </dl>
       {body ? <pre className="proposal-body">{body}</pre> : null}
+      <ProofOfWorkGallery capsuleId={capsuleId} compact />
       {inspection.isPending ? <p role="status">Inspecting exact Git state…</p> : null}
       {inspection.isError ? (
         <p role="alert" className="inline-error">{normalizeAPIError(inspection.error).message}</p>

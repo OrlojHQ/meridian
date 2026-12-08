@@ -52,6 +52,15 @@ type Status struct {
 // not be logged. Nil maps mean the server has no secrets of that kind.
 type SecretOpener func(context.Context, domain.MCPServer) (map[string]string, map[string][]byte, error)
 
+// VirtualHandler serves a built-in Station MCP server (such as meridian-browser)
+// directly inside meridiand without requiring a user-registered MCPServer row.
+type VirtualHandler interface {
+	Name() string
+	Instructions() string
+	Tools() []domain.MCPToolDefinition
+	CallTool(ctx context.Context, lease Lease, tool string, args json.RawMessage, progress func(string)) (any, error)
+}
+
 // Broker answers catalog methods from SQLite and wakes a container for calls.
 type Broker struct {
 	store        ports.Store
@@ -63,6 +72,7 @@ type Broker struct {
 	mu           sync.Mutex
 	warm         map[instanceKey]*warmInstance
 	starting     map[instanceKey]*startSlot
+	virtual      map[string]VirtualHandler
 	subs         map[chan Status]struct{}
 	beforeNotify func()
 	lastMissing  time.Time
@@ -108,7 +118,8 @@ func NewBroker(store ports.Store, runtime ports.MCPRuntime, maxWarm int) *Broker
 	broker := &Broker{
 		store: store, runtime: runtime, maxWarm: maxWarm,
 		warm: map[instanceKey]*warmInstance{}, starting: map[instanceKey]*startSlot{},
-		subs: map[chan Status]struct{}{},
+		virtual: map[string]VirtualHandler{},
+		subs:    map[chan Status]struct{}{},
 	}
 	broker.clock.Store(time.Now)
 	return broker
@@ -116,6 +127,16 @@ func NewBroker(store ports.Store, runtime ports.MCPRuntime, maxWarm int) *Broker
 
 // SetSecretOpener installs the function that unseals env and file secrets.
 func (b *Broker) SetSecretOpener(open SecretOpener) { b.open = open }
+
+// RegisterVirtual registers a built-in virtual MCP server handled in-process.
+func (b *Broker) RegisterVirtual(h VirtualHandler) {
+	if h == nil || strings.TrimSpace(h.Name()) == "" {
+		return
+	}
+	b.mu.Lock()
+	b.virtual[h.Name()] = h
+	b.mu.Unlock()
+}
 
 // SetAuditor receives one record per forwarded call. It must not retain tool arguments.
 func (b *Broker) SetAuditor(audit func(CallRecord)) { b.audit = audit }
@@ -183,6 +204,12 @@ func (b *Broker) Probe(ctx context.Context, server domain.MCPServer) (domain.MCP
 
 // Handle answers one JSON-RPC request for a leased Capsule.
 func (b *Broker) Handle(ctx context.Context, lease Lease, serverName string, request rpcRequest, progress func(string)) (any, error) {
+	if handler := b.virtualHandler(serverName); handler != nil {
+		if !lease.allowsVirtual(serverName) {
+			return nil, domain.ErrNotFound
+		}
+		return b.handleVirtual(ctx, lease, handler, request, progress)
+	}
 	server, overrides, err := b.lookup(ctx, lease, serverName)
 	if err != nil {
 		return nil, err
@@ -674,6 +701,70 @@ func (b *Broker) dropLocked(keys []instanceKey) {
 	}
 }
 
+func (b *Broker) virtualHandler(name string) VirtualHandler {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.virtual[name]
+}
+
+func (b *Broker) handleVirtual(ctx context.Context, lease Lease, h VirtualHandler, request rpcRequest, progress func(string)) (any, error) {
+	switch request.Method {
+	case "initialize":
+		result := map[string]any{
+			"protocolVersion": protocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": h.Name(), "version": "1"},
+		}
+		if inst := strings.TrimSpace(h.Instructions()); inst != "" {
+			result["instructions"] = inst
+		}
+		return result, nil
+	case "notifications/initialized", "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		defs := h.Tools()
+		tools := make([]map[string]any, 0, len(defs))
+		for _, tool := range defs {
+			item := map[string]any{"name": tool.Name, "description": tool.Description}
+			if len(tool.InputSchema) > 0 {
+				var schema any
+				if json.Unmarshal(tool.InputSchema, &schema) == nil {
+					item["inputSchema"] = schema
+				}
+			} else {
+				item["inputSchema"] = map[string]any{"type": "object"}
+			}
+			tools = append(tools, item)
+		}
+		return map[string]any{"tools": tools}, nil
+	case "resources/list":
+		return map[string]any{"resources": []domain.MCPResourceDefinition{}}, nil
+	case "prompts/list":
+		return map[string]any{"prompts": []domain.MCPPromptDefinition{}}, nil
+	case "tools/call":
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(request.Params, &params); err != nil || params.Name == "" {
+			return nil, &rpcError{Code: -32602, Message: "Invalid params"}
+		}
+		started := b.now()
+		res, err := h.CallTool(ctx, lease, params.Name, params.Arguments, progress)
+		b.record(lease, domain.MCPServerID("virtual:"+h.Name()), params.Name, false, b.now().Sub(started), err == nil)
+		if err != nil {
+			var rpc *rpcError
+			if errors.As(err, &rpc) {
+				return nil, rpc
+			}
+			return nil, virtualToolError(err)
+		}
+		return res, nil
+	default:
+		return nil, &rpcError{Code: -32601, Message: "Method not found"}
+	}
+}
+
 func (b *Broker) publish(status Status) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -883,4 +974,35 @@ func newInstanceID() string {
 	buf := make([]byte, 6)
 	_, _ = rand.Read(buf)
 	return "m" + hex.EncodeToString(buf)
+}
+
+const maxVirtualErrorBytes = 240
+
+// virtualToolError maps a built-in tool's error to what the agent sees.
+// Errors of a known class carry Meridian's own message, cleaned and bounded;
+// anything else, such as a transport failure inside meridiand, is reported
+// generically so internal detail never reaches the Capsule.
+func virtualToolError(err error) *rpcError {
+	switch {
+	case errors.Is(err, domain.ErrResourceExhausted):
+		return &rpcError{Code: -32000, Message: cleanVirtualError(err)}
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrConflict):
+		return &rpcError{Code: -32602, Message: cleanVirtualError(err)}
+	case errors.Is(err, domain.ErrUnsupported):
+		return &rpcError{Code: -32000, Message: "This tool is not available on this Station"}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return &rpcError{Code: -32000, Message: "Tool call timed out or was cancelled"}
+	default:
+		return &rpcError{Code: -32000, Message: "Tool call failed"}
+	}
+}
+
+func cleanVirtualError(err error) string {
+	message := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(err.Error(), ""))
+	return domain.TruncateUTF8(strings.TrimSpace(message), maxVirtualErrorBytes)
 }

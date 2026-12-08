@@ -5,6 +5,7 @@ import { api, normalizeAPIError } from "../api/client";
 import type { Capsule, Delivery } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { diffStats, parseUnifiedDiff } from "./diffParser";
+import { ProofOfWorkGallery } from "./ProofOfWorkGallery";
 import { checkBanner } from "../shell/checks";
 import { changeSummary, suggestedBranch } from "../shell/deliveryDraft";
 
@@ -124,6 +125,7 @@ export function ShipPanel({
         </p>
       )}
       <p className="pr-summary" role="status">{summary}</p>
+      <ProofOfWorkGallery capsuleId={capsule.id} compact collapsible />
       <label>
         Branch
         <input value={branch} required onChange={(event) => setBranch(event.target.value)} />

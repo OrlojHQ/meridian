@@ -2599,3 +2599,122 @@ Residual risks:
   and egress policy, so a custom companion image on Kubernetes has the same
   egress as the Capsule itself. Operators who want stricter image trust should
   use the built-in presets or review custom image digests before pinning them.
+
+### Ephemeral VM screen and proof-of-work artifacts (ADR 0078)
+
+An operator or agent may wake a throwaway `meridian-screen` browser workload
+bound 1:1 to one Capsule, watch or take over its framebuffer via noVNC, drive
+Chromium via the built-in `meridian-browser` MCP server, and capture bounded
+PNG/WebP/WebM proof-of-work artifacts. The screen, the pages it renders, and
+everything they send are hostile. Controls and boundaries:
+
+- **Scale-to-zero, hardened, non-root execution.** Zero screens run at rest.
+  `meridian-screen` is built from digest-pinned bases and runs as
+  `10002:10002` with `CapDrop: ALL`, `no-new-privileges`, `ReadonlyRootfs`,
+  RuntimeDefault seccomp, bounded tmpfs (`/tmp`, `/home/screen`, `/dev/shm`
+  256 MiB), memory (`1.5 GiB`), CPU (`2`), PIDs (`256`), and the Station-wide
+  `--max-warm-screens` cap (default 4), with no workspace mount, no service
+  account token, no Docker socket, and no Meridian credential in its
+  environment (`meridian-screend` also unsets every `MERIDIAN_*` variable and
+  gives its children a minimal environment). An init process reaps zombies.
+  On Kubernetes, screen sandboxes use the verified `RuntimeClass` (ADR 0050).
+- **Chromium runs with `--no-sandbox`.** Its namespace sandbox needs
+  privileges the workload refuses; the workload is the sandbox. A renderer
+  compromise therefore reaches the whole screen workload, which holds only
+  what the browser itself already sees (the Capsule's preview pages and any
+  public pages), its own per-screen TLS material on Kubernetes, and its
+  tunnel.
+- **One meridiand-initiated tunnel; no listener for the screen to reach.**
+  On Docker the container has network mode `none` and the tunnel runs over
+  its attached stdio. On Kubernetes `meridiand` dials the pod its Sandbox
+  controls (`IsControlledBy` plus labels) on TCP `7790` with mutual TLS pinned
+  to a per-screen certificate whose client key never leaves `meridiand`; the
+  `-screen` NetworkPolicy admits only the control plane on `7790` and denies
+  all screen egress, DNS included. The stream's origin authenticates it: no
+  bearer token, bridge URL, or preview token exists for the screen to steal or
+  replay. Streams are capped per screen, and closing the tunnel ends every
+  preview WebSocket and CONNECT tunnel that crossed it.
+- **One browser proxy for all traffic.** Chromium sends every request,
+  loopback included (`--proxy-bypass-list=<-loopback>`), to
+  `meridian-screend`'s proxy. A loopback target in any spelling, including
+  hexadecimal IPv4 (`0x7f000001`, `0x7f.0.0.1`), reaches only a
+  forwarded Capsule preview port; DevTools (`9222`), the proxy, `7777`/`7778`,
+  ports below `1024`, and unforwarded ports are refused, whichever tab, frame,
+  or script asked. Xvnc serves RFB on a Unix socket only, so no TCP listener
+  exposes the framebuffer. WebRTC is limited to proxied connections.
+- **Server-side RFB view-vs-control enforcement.** Live streaming
+  authenticates with 30-second, single-use, SHA-256-digest-backed WebSocket
+  tickets bound to `{Principal, CapsuleID, Mode}`, origin validation, owner
+  auth (ADR 0046), and an exclusive `control` lock (with up to 4 `view`
+  viewers). In `view` mode `meridian-screend` requires the RFB 3.8 handshake
+  with security type None, forces a shared session, strips pseudo-encodings
+  that would make the client send unframed messages, drops `KeyEvent`,
+  `PointerEvent`, `ClientCutText`, and `SetDesktopSize`, and closes the
+  session on anything else, so a tampered client cannot downgrade the
+  protocol or desynchronize the filter to inject input.
+- **Revocation.** Screens and their viewers stop immediately on Capsule
+  Pause, Seal, or Delete, Project deletion, subagent removal, Sleep, and member
+  disable (ADR 0046). A screen's egress, owner, and resource are fixed at
+  start, re-read before the screen becomes warm, and re-checked whenever it
+  is used; a Project settings change stops screens the new settings no longer
+  permit. A start that is stopped while it runs closes what it created
+  instead of becoming warm, and one caller leaving does not abort another
+  caller's start. A closed tunnel is dropped immediately, so a crashed or
+  expired screen cannot stay warm.
+- **Cookie and redirect confinement.** `capsuled`'s
+  `/v1/screen-preview/{port}/{path...}` is reachable only through `meridiand`,
+  only for the tunnel's own Capsule, on discovered loopback ports `>= 1024`
+  excluding `7777`, `7778`, and reserved companion ports. Paths are validated
+  on their escaped form (no dot segments, encoded or behind an encoded slash),
+  bodies and WebSocket messages are capped at 16 MiB, and redirects are never
+  followed. `capsuled` drops the supervisor's `Authorization` before calling
+  an app; a page's own `Authorization` crosses separately and is restored only
+  on the app request, so the supervisor token never reaches a dev server.
+  Cookies, redirects, and WebSockets stay inside the throwaway browser and
+  never touch the operator's host browser.
+- **SSRF-guarded egress (`public` vs `capsule_only`).** In `public` mode,
+  public requests cross the tunnel to `meridiand`'s egress proxy, which admits
+  ports 80 and 443 only, checks every resolved address with
+  `internal/dialpolicy.Blocked(...)` at dial time (loopback, RFC 1918,
+  link-local and metadata, CGNAT), never follows redirects, bounds bodies,
+  and limits CONNECT tunnels in time and to their stream's life. In
+  `capsule_only` mode the screen's proxy refuses public requests and
+  `meridiand` refuses its egress streams. An unknown egress setting fails
+  closed to `capsule_only`.
+- **Untrusted, reserved MCP boundary.** `meridian-browser` is registered with
+  `Trusted: false` (ADR 0045 / ADR 0075) and never bypasses harness permission
+  prompts unless general auto-approve (ADR 0068) is enabled. Its name is
+  reserved, so a member's own server cannot shadow it or be shadowed by it.
+  Tool errors reach the agent as bounded Meridian messages or generic
+  failures, never internal transport detail.
+- **Proof-of-work media validation and safe serving.** Captured media are
+  bounded (`4 MiB` PNG/WebP, `15 MiB` / `60s` WebM, `32` items and `64 MiB` per
+  Capsule, re-checked in the insert transaction), verified against strict
+  headers (PNG `IHDR`, WebP `VP8`, EBML `DocType` `webm`; SVG, HTML, Matroska,
+  and truncated headers fail), stored in `internal/artifacts` CAS with
+  unreferenced-blob GC ordered against publishers so a shared blob is never
+  collected under a new row, and served to the owner only, with `Range`
+  support, `Content-Security-Policy: default-src 'none'`,
+  `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store`.
+  The Web UI admits media only from its own origin (`media-src 'self'`) and
+  only from the Capsule's own media endpoint, and shows captions, URL paths,
+  current URLs, and errors as control-stripped inert text.
+
+Residual risks:
+
+- In `public` egress mode, a prompt-injected agent driving `meridian-browser`
+  can browse public websites or exfiltrate workspace text pasted into a public
+  web form, subject to harness permission prompts (or auto-approve). Projects
+  that require strict preview-only browsing should set `screenEgress` to
+  `capsule_only`. On Kubernetes, `networkPolicy.screenEgressCIDRs` scopes the
+  control plane's own egress for this traffic.
+- A hostile page can exploit the unsandboxed Chromium and take over the
+  screen workload. It then holds the screen's tunnel and can do what the
+  browser could already do there: request its Capsule's preview ports and,
+  in `public` mode, public HTTP(S) through the egress proxy. It cannot reach
+  another Capsule, another screen, `meridiand`'s listeners, the host, or any
+  Meridian credential, and the workload is discarded on idle timeout or
+  Capsule teardown.
+- A preview app reached through the screen sees the browser's cookies and
+  `Authorization` for that app. That is the point of the screen; it is why
+  those values never leave the throwaway browser.

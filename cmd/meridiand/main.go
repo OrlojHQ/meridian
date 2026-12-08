@@ -172,6 +172,18 @@ func newRootCommand() *cobra.Command {
 		domain.DefaultMaxCompanionContainers,
 		"maximum number of Station-wide companion service containers on Docker; Kubernetes relies on namespace quotas (ADR 0077)",
 	)
+	command.Flags().StringVar(
+		&config.ScreenImage,
+		"screen-image",
+		"",
+		"container image for ephemeral VM browser screens (empty disables Browser Screen; ADR 0078)",
+	)
+	command.Flags().IntVar(
+		&config.MaxWarmScreens,
+		"max-warm-screens",
+		domain.DefaultMaxWarmScreens,
+		"maximum number of warm ephemeral browser screens across Capsules (ADR 0078)",
+	)
 	command.Flags().IntVar(
 		&config.AgentSandbox.MCPWarmPool,
 		"mcp-warm-pool",

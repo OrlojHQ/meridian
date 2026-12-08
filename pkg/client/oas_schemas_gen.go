@@ -595,6 +595,7 @@ func (s *AttachTicket) SetWebSocketPath(val string) {
 }
 
 func (*AttachTicket) createRunAttachTicketRes()   {}
+func (*AttachTicket) createScreenTicketRes()      {}
 func (*AttachTicket) createShellAttachTicketRes() {}
 
 // Ref: #/components/schemas/AuditRecord
@@ -1446,6 +1447,8 @@ type Capabilities struct {
 	Clone bool `json:"clone"`
 	// False unless a provider exposes bounded port discovery and Capsule-scoped proxying.
 	Preview bool `json:"preview"`
+	// True when this Station has an ephemeral VM browser screen runtime configured (ADR 0078).
+	Screen OptBool `json:"screen"`
 	// False unless a provider exposes the authenticated bounded workspace browser.
 	Browse bool `json:"browse"`
 	// False unless a provider exposes authenticated exact-object commit and exact-ref push operations.
@@ -1523,6 +1526,11 @@ func (s *Capabilities) GetClone() bool {
 // GetPreview returns the value of Preview.
 func (s *Capabilities) GetPreview() bool {
 	return s.Preview
+}
+
+// GetScreen returns the value of Screen.
+func (s *Capabilities) GetScreen() OptBool {
+	return s.Screen
 }
 
 // GetBrowse returns the value of Browse.
@@ -1618,6 +1626,11 @@ func (s *Capabilities) SetClone(val bool) {
 // SetPreview sets the value of Preview.
 func (s *Capabilities) SetPreview(val bool) {
 	s.Preview = val
+}
+
+// SetScreen sets the value of Screen.
+func (s *Capabilities) SetScreen(val OptBool) {
+	s.Screen = val
 }
 
 // SetBrowse sets the value of Browse.
@@ -2265,6 +2278,314 @@ func (s *CapsuleIntent) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/CapsuleMediaArtifact
+type CapsuleMediaArtifact struct {
+	ID         string                        `json:"id"`
+	CapsuleId  string                        `json:"capsuleId"`
+	ThreadId   OptString                     `json:"threadId"`
+	Kind       CapsuleMediaArtifactKind      `json:"kind"`
+	MediaType  CapsuleMediaArtifactMediaType `json:"mediaType"`
+	Caption    OptString                     `json:"caption"`
+	UrlPath    OptString                     `json:"urlPath"`
+	SizeBytes  int64                         `json:"sizeBytes"`
+	DurationMs OptInt64                      `json:"durationMs"`
+	Width      OptInt                        `json:"width"`
+	Height     OptInt                        `json:"height"`
+	CreatedBy  CapsuleMediaArtifactCreatedBy `json:"createdBy"`
+	CreatedAt  time.Time                     `json:"createdAt"`
+	ContentUrl string                        `json:"contentUrl"`
+}
+
+// GetID returns the value of ID.
+func (s *CapsuleMediaArtifact) GetID() string {
+	return s.ID
+}
+
+// GetCapsuleId returns the value of CapsuleId.
+func (s *CapsuleMediaArtifact) GetCapsuleId() string {
+	return s.CapsuleId
+}
+
+// GetThreadId returns the value of ThreadId.
+func (s *CapsuleMediaArtifact) GetThreadId() OptString {
+	return s.ThreadId
+}
+
+// GetKind returns the value of Kind.
+func (s *CapsuleMediaArtifact) GetKind() CapsuleMediaArtifactKind {
+	return s.Kind
+}
+
+// GetMediaType returns the value of MediaType.
+func (s *CapsuleMediaArtifact) GetMediaType() CapsuleMediaArtifactMediaType {
+	return s.MediaType
+}
+
+// GetCaption returns the value of Caption.
+func (s *CapsuleMediaArtifact) GetCaption() OptString {
+	return s.Caption
+}
+
+// GetUrlPath returns the value of UrlPath.
+func (s *CapsuleMediaArtifact) GetUrlPath() OptString {
+	return s.UrlPath
+}
+
+// GetSizeBytes returns the value of SizeBytes.
+func (s *CapsuleMediaArtifact) GetSizeBytes() int64 {
+	return s.SizeBytes
+}
+
+// GetDurationMs returns the value of DurationMs.
+func (s *CapsuleMediaArtifact) GetDurationMs() OptInt64 {
+	return s.DurationMs
+}
+
+// GetWidth returns the value of Width.
+func (s *CapsuleMediaArtifact) GetWidth() OptInt {
+	return s.Width
+}
+
+// GetHeight returns the value of Height.
+func (s *CapsuleMediaArtifact) GetHeight() OptInt {
+	return s.Height
+}
+
+// GetCreatedBy returns the value of CreatedBy.
+func (s *CapsuleMediaArtifact) GetCreatedBy() CapsuleMediaArtifactCreatedBy {
+	return s.CreatedBy
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *CapsuleMediaArtifact) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetContentUrl returns the value of ContentUrl.
+func (s *CapsuleMediaArtifact) GetContentUrl() string {
+	return s.ContentUrl
+}
+
+// SetID sets the value of ID.
+func (s *CapsuleMediaArtifact) SetID(val string) {
+	s.ID = val
+}
+
+// SetCapsuleId sets the value of CapsuleId.
+func (s *CapsuleMediaArtifact) SetCapsuleId(val string) {
+	s.CapsuleId = val
+}
+
+// SetThreadId sets the value of ThreadId.
+func (s *CapsuleMediaArtifact) SetThreadId(val OptString) {
+	s.ThreadId = val
+}
+
+// SetKind sets the value of Kind.
+func (s *CapsuleMediaArtifact) SetKind(val CapsuleMediaArtifactKind) {
+	s.Kind = val
+}
+
+// SetMediaType sets the value of MediaType.
+func (s *CapsuleMediaArtifact) SetMediaType(val CapsuleMediaArtifactMediaType) {
+	s.MediaType = val
+}
+
+// SetCaption sets the value of Caption.
+func (s *CapsuleMediaArtifact) SetCaption(val OptString) {
+	s.Caption = val
+}
+
+// SetUrlPath sets the value of UrlPath.
+func (s *CapsuleMediaArtifact) SetUrlPath(val OptString) {
+	s.UrlPath = val
+}
+
+// SetSizeBytes sets the value of SizeBytes.
+func (s *CapsuleMediaArtifact) SetSizeBytes(val int64) {
+	s.SizeBytes = val
+}
+
+// SetDurationMs sets the value of DurationMs.
+func (s *CapsuleMediaArtifact) SetDurationMs(val OptInt64) {
+	s.DurationMs = val
+}
+
+// SetWidth sets the value of Width.
+func (s *CapsuleMediaArtifact) SetWidth(val OptInt) {
+	s.Width = val
+}
+
+// SetHeight sets the value of Height.
+func (s *CapsuleMediaArtifact) SetHeight(val OptInt) {
+	s.Height = val
+}
+
+// SetCreatedBy sets the value of CreatedBy.
+func (s *CapsuleMediaArtifact) SetCreatedBy(val CapsuleMediaArtifactCreatedBy) {
+	s.CreatedBy = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *CapsuleMediaArtifact) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetContentUrl sets the value of ContentUrl.
+func (s *CapsuleMediaArtifact) SetContentUrl(val string) {
+	s.ContentUrl = val
+}
+
+func (*CapsuleMediaArtifact) captureCapsuleScreenshotRes() {}
+func (*CapsuleMediaArtifact) stopCapsuleRecordingRes()     {}
+
+type CapsuleMediaArtifactCreatedBy string
+
+const (
+	CapsuleMediaArtifactCreatedByAgent    CapsuleMediaArtifactCreatedBy = "agent"
+	CapsuleMediaArtifactCreatedByOperator CapsuleMediaArtifactCreatedBy = "operator"
+)
+
+// AllValues returns all CapsuleMediaArtifactCreatedBy values.
+func (CapsuleMediaArtifactCreatedBy) AllValues() []CapsuleMediaArtifactCreatedBy {
+	return []CapsuleMediaArtifactCreatedBy{
+		CapsuleMediaArtifactCreatedByAgent,
+		CapsuleMediaArtifactCreatedByOperator,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsuleMediaArtifactCreatedBy) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsuleMediaArtifactCreatedByAgent:
+		return []byte(s), nil
+	case CapsuleMediaArtifactCreatedByOperator:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsuleMediaArtifactCreatedBy) UnmarshalText(data []byte) error {
+	switch CapsuleMediaArtifactCreatedBy(data) {
+	case CapsuleMediaArtifactCreatedByAgent:
+		*s = CapsuleMediaArtifactCreatedByAgent
+		return nil
+	case CapsuleMediaArtifactCreatedByOperator:
+		*s = CapsuleMediaArtifactCreatedByOperator
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type CapsuleMediaArtifactKind string
+
+const (
+	CapsuleMediaArtifactKindScreenshot CapsuleMediaArtifactKind = "screenshot"
+	CapsuleMediaArtifactKindRecording  CapsuleMediaArtifactKind = "recording"
+)
+
+// AllValues returns all CapsuleMediaArtifactKind values.
+func (CapsuleMediaArtifactKind) AllValues() []CapsuleMediaArtifactKind {
+	return []CapsuleMediaArtifactKind{
+		CapsuleMediaArtifactKindScreenshot,
+		CapsuleMediaArtifactKindRecording,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsuleMediaArtifactKind) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsuleMediaArtifactKindScreenshot:
+		return []byte(s), nil
+	case CapsuleMediaArtifactKindRecording:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsuleMediaArtifactKind) UnmarshalText(data []byte) error {
+	switch CapsuleMediaArtifactKind(data) {
+	case CapsuleMediaArtifactKindScreenshot:
+		*s = CapsuleMediaArtifactKindScreenshot
+		return nil
+	case CapsuleMediaArtifactKindRecording:
+		*s = CapsuleMediaArtifactKindRecording
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type CapsuleMediaArtifactMediaType string
+
+const (
+	CapsuleMediaArtifactMediaTypeImagePNG  CapsuleMediaArtifactMediaType = "image/png"
+	CapsuleMediaArtifactMediaTypeImageWEBP CapsuleMediaArtifactMediaType = "image/webp"
+	CapsuleMediaArtifactMediaTypeVideoWebm CapsuleMediaArtifactMediaType = "video/webm"
+)
+
+// AllValues returns all CapsuleMediaArtifactMediaType values.
+func (CapsuleMediaArtifactMediaType) AllValues() []CapsuleMediaArtifactMediaType {
+	return []CapsuleMediaArtifactMediaType{
+		CapsuleMediaArtifactMediaTypeImagePNG,
+		CapsuleMediaArtifactMediaTypeImageWEBP,
+		CapsuleMediaArtifactMediaTypeVideoWebm,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsuleMediaArtifactMediaType) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsuleMediaArtifactMediaTypeImagePNG:
+		return []byte(s), nil
+	case CapsuleMediaArtifactMediaTypeImageWEBP:
+		return []byte(s), nil
+	case CapsuleMediaArtifactMediaTypeVideoWebm:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsuleMediaArtifactMediaType) UnmarshalText(data []byte) error {
+	switch CapsuleMediaArtifactMediaType(data) {
+	case CapsuleMediaArtifactMediaTypeImagePNG:
+		*s = CapsuleMediaArtifactMediaTypeImagePNG
+		return nil
+	case CapsuleMediaArtifactMediaTypeImageWEBP:
+		*s = CapsuleMediaArtifactMediaTypeImageWEBP
+		return nil
+	case CapsuleMediaArtifactMediaTypeVideoWebm:
+		*s = CapsuleMediaArtifactMediaTypeVideoWebm
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/CapsuleMediaList
+type CapsuleMediaList struct {
+	Items []CapsuleMediaArtifact `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *CapsuleMediaList) GetItems() []CapsuleMediaArtifact {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *CapsuleMediaList) SetItems(val []CapsuleMediaArtifact) {
+	s.Items = val
+}
+
+func (*CapsuleMediaList) listCapsuleMediaRes() {}
+
 // Ref: #/components/schemas/CapsulePage
 type CapsulePage struct {
 	Items      []Capsule `json:"items"`
@@ -2873,6 +3194,14 @@ func (s *CapsuleState) UnmarshalText(data []byte) error {
 	}
 }
 
+type CaptureCapsuleScreenshotConflict ErrorEnvelope
+
+func (*CaptureCapsuleScreenshotConflict) captureCapsuleScreenshotRes() {}
+
+type CaptureCapsuleScreenshotNotFound ErrorEnvelope
+
+func (*CaptureCapsuleScreenshotNotFound) captureCapsuleScreenshotRes() {}
+
 type CaptureMomentBadRequest ErrorEnvelope
 
 func (*CaptureMomentBadRequest) captureMomentRes() {}
@@ -2914,6 +3243,32 @@ func (s *CaptureMomentRequest) SetExpectedResourceVersion(val int64) {
 type CaptureMomentUnprocessableEntity ErrorEnvelope
 
 func (*CaptureMomentUnprocessableEntity) captureMomentRes() {}
+
+// Ref: #/components/schemas/CaptureScreenshotRequest
+type CaptureScreenshotRequest struct {
+	Caption  OptString `json:"caption"`
+	FullPage OptBool   `json:"fullPage"`
+}
+
+// GetCaption returns the value of Caption.
+func (s *CaptureScreenshotRequest) GetCaption() OptString {
+	return s.Caption
+}
+
+// GetFullPage returns the value of FullPage.
+func (s *CaptureScreenshotRequest) GetFullPage() OptBool {
+	return s.FullPage
+}
+
+// SetCaption sets the value of Caption.
+func (s *CaptureScreenshotRequest) SetCaption(val OptString) {
+	s.Caption = val
+}
+
+// SetFullPage sets the value of FullPage.
+func (s *CaptureScreenshotRequest) SetFullPage(val OptBool) {
+	s.FullPage = val
+}
 
 // Ref: #/components/schemas/ChatGPTSignIn
 type ChatGPTSignIn struct {
@@ -6478,6 +6833,14 @@ func (s *CreateRoutineRequest) SetIncludeNotes(val OptBool) {
 	s.IncludeNotes = val
 }
 
+type CreateScreenTicketConflict ErrorEnvelope
+
+func (*CreateScreenTicketConflict) createScreenTicketRes() {}
+
+type CreateScreenTicketNotFound ErrorEnvelope
+
+func (*CreateScreenTicketNotFound) createScreenTicketRes() {}
+
 type CreateShardBadRequest ErrorEnvelope
 
 func (*CreateShardBadRequest) createShardRes() {}
@@ -6762,6 +7125,8 @@ func (s *DefaultErrorStatusCode) SetResponse(val ErrorEnvelope) {
 	s.Response = val
 }
 
+func (*DefaultErrorStatusCode) startCapsuleScreenRes() {}
+
 type DeleteCapsuleBadRequest ErrorEnvelope
 
 func (*DeleteCapsuleBadRequest) deleteCapsuleRes() {}
@@ -6769,6 +7134,11 @@ func (*DeleteCapsuleBadRequest) deleteCapsuleRes() {}
 type DeleteCapsuleConflict ErrorEnvelope
 
 func (*DeleteCapsuleConflict) deleteCapsuleRes() {}
+
+// DeleteCapsuleMediaNoContent is response for DeleteCapsuleMedia operation.
+type DeleteCapsuleMediaNoContent struct{}
+
+func (*DeleteCapsuleMediaNoContent) deleteCapsuleMediaRes() {}
 
 type DeleteCapsuleNotFound ErrorEnvelope
 
@@ -8308,9 +8678,12 @@ func (*ErrorEnvelope) beginDeviceLoginRes()            {}
 func (*ErrorEnvelope) beginGitHubDeviceRes()           {}
 func (*ErrorEnvelope) claimInstallationRes()           {}
 func (*ErrorEnvelope) createRunAttachTicketRes()       {}
+func (*ErrorEnvelope) deleteCapsuleMediaRes()          {}
+func (*ErrorEnvelope) getCapsuleMediaRes()             {}
 func (*ErrorEnvelope) getCapsuleProfileDiagnosticRes() {}
 func (*ErrorEnvelope) getCapsuleRemoteCIRes()          {}
 func (*ErrorEnvelope) getCapsuleRes()                  {}
+func (*ErrorEnvelope) getCapsuleScreenRes()            {}
 func (*ErrorEnvelope) getCoordinationGrantRes()        {}
 func (*ErrorEnvelope) getDeliveryRes()                 {}
 func (*ErrorEnvelope) getMCPServerRes()                {}
@@ -8318,6 +8691,7 @@ func (*ErrorEnvelope) getMomentRes()                   {}
 func (*ErrorEnvelope) getNoteProposalRes()             {}
 func (*ErrorEnvelope) getProjectNoteRes()              {}
 func (*ErrorEnvelope) getProjectRes()                  {}
+func (*ErrorEnvelope) getProjectScreenRes()            {}
 func (*ErrorEnvelope) getProjectThreadIntentRes()      {}
 func (*ErrorEnvelope) getReportedModelsRes()           {}
 func (*ErrorEnvelope) getRoutineRes()                  {}
@@ -8330,6 +8704,7 @@ func (*ErrorEnvelope) getTimelineRes()                 {}
 func (*ErrorEnvelope) getWorkingNoteRes()              {}
 func (*ErrorEnvelope) listAuditRecordsRes()            {}
 func (*ErrorEnvelope) listCapsuleDeliveriesRes()       {}
+func (*ErrorEnvelope) listCapsuleMediaRes()            {}
 func (*ErrorEnvelope) listCapsuleServicesRes()         {}
 func (*ErrorEnvelope) listCoordinationRequestsRes()    {}
 func (*ErrorEnvelope) listMembersRes()                 {}
@@ -8357,6 +8732,7 @@ func (*ErrorEnvelope) revokeSessionRes()               {}
 func (*ErrorEnvelope) searchGitHubReposRes()           {}
 func (*ErrorEnvelope) shredProjectNotesRes()           {}
 func (*ErrorEnvelope) shredWorkingNotesRes()           {}
+func (*ErrorEnvelope) stopCapsuleScreenRes()           {}
 func (*ErrorEnvelope) stopMCPServerRes()               {}
 
 type ExportCapsuleWorkspaceConflict ErrorEnvelope
@@ -8517,6 +8893,54 @@ func (*GetCapsuleGitStatusNotFound) getCapsuleGitStatusRes() {}
 type GetCapsuleGitStatusUnprocessableEntity ErrorEnvelope
 
 func (*GetCapsuleGitStatusUnprocessableEntity) getCapsuleGitStatusRes() {}
+
+type GetCapsuleMediaOKImagePNG struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s GetCapsuleMediaOKImagePNG) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*GetCapsuleMediaOKImagePNG) getCapsuleMediaRes() {}
+
+type GetCapsuleMediaOKImageWEBP struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s GetCapsuleMediaOKImageWEBP) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*GetCapsuleMediaOKImageWEBP) getCapsuleMediaRes() {}
+
+type GetCapsuleMediaOKVideoWebm struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s GetCapsuleMediaOKVideoWebm) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*GetCapsuleMediaOKVideoWebm) getCapsuleMediaRes() {}
 
 type GetReadinessOK ProbeResponse
 
@@ -14544,6 +14968,52 @@ func (o OptCapsuleStartup) Or(d CapsuleStartup) CapsuleStartup {
 	return d
 }
 
+// NewOptCaptureScreenshotRequest returns new OptCaptureScreenshotRequest with value set to v.
+func NewOptCaptureScreenshotRequest(v CaptureScreenshotRequest) OptCaptureScreenshotRequest {
+	return OptCaptureScreenshotRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCaptureScreenshotRequest is optional CaptureScreenshotRequest.
+type OptCaptureScreenshotRequest struct {
+	Value CaptureScreenshotRequest
+	Set   bool
+}
+
+// IsSet returns true if OptCaptureScreenshotRequest was set.
+func (o OptCaptureScreenshotRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCaptureScreenshotRequest) Reset() {
+	var v CaptureScreenshotRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCaptureScreenshotRequest) SetTo(v CaptureScreenshotRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCaptureScreenshotRequest) Get() (v CaptureScreenshotRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCaptureScreenshotRequest) Or(d CaptureScreenshotRequest) CaptureScreenshotRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptCheckRunPhase returns new OptCheckRunPhase with value set to v.
 func NewOptCheckRunPhase(v CheckRunPhase) OptCheckRunPhase {
 	return OptCheckRunPhase{
@@ -16798,6 +17268,98 @@ func (o OptRunState) Or(d RunState) RunState {
 	return d
 }
 
+// NewOptScreenTicketRequest returns new OptScreenTicketRequest with value set to v.
+func NewOptScreenTicketRequest(v ScreenTicketRequest) OptScreenTicketRequest {
+	return OptScreenTicketRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptScreenTicketRequest is optional ScreenTicketRequest.
+type OptScreenTicketRequest struct {
+	Value ScreenTicketRequest
+	Set   bool
+}
+
+// IsSet returns true if OptScreenTicketRequest was set.
+func (o OptScreenTicketRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptScreenTicketRequest) Reset() {
+	var v ScreenTicketRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptScreenTicketRequest) SetTo(v ScreenTicketRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptScreenTicketRequest) Get() (v ScreenTicketRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptScreenTicketRequest) Or(d ScreenTicketRequest) ScreenTicketRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptScreenTicketRequestMode returns new OptScreenTicketRequestMode with value set to v.
+func NewOptScreenTicketRequestMode(v ScreenTicketRequestMode) OptScreenTicketRequestMode {
+	return OptScreenTicketRequestMode{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptScreenTicketRequestMode is optional ScreenTicketRequestMode.
+type OptScreenTicketRequestMode struct {
+	Value ScreenTicketRequestMode
+	Set   bool
+}
+
+// IsSet returns true if OptScreenTicketRequestMode was set.
+func (o OptScreenTicketRequestMode) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptScreenTicketRequestMode) Reset() {
+	var v ScreenTicketRequestMode
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptScreenTicketRequestMode) SetTo(v ScreenTicketRequestMode) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptScreenTicketRequestMode) Get() (v ScreenTicketRequestMode, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptScreenTicketRequestMode) Or(d ScreenTicketRequestMode) ScreenTicketRequestMode {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSendThreadMessageRequestDelivery returns new OptSendThreadMessageRequestDelivery with value set to v.
 func NewOptSendThreadMessageRequestDelivery(v SendThreadMessageRequestDelivery) OptSendThreadMessageRequestDelivery {
 	return OptSendThreadMessageRequestDelivery{
@@ -16930,6 +17492,98 @@ func (o OptSetupRevisionRef) Get() (v SetupRevisionRef, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSetupRevisionRef) Or(d SetupRevisionRef) SetupRevisionRef {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptStartScreenRequest returns new OptStartScreenRequest with value set to v.
+func NewOptStartScreenRequest(v StartScreenRequest) OptStartScreenRequest {
+	return OptStartScreenRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptStartScreenRequest is optional StartScreenRequest.
+type OptStartScreenRequest struct {
+	Value StartScreenRequest
+	Set   bool
+}
+
+// IsSet returns true if OptStartScreenRequest was set.
+func (o OptStartScreenRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptStartScreenRequest) Reset() {
+	var v StartScreenRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptStartScreenRequest) SetTo(v StartScreenRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptStartScreenRequest) Get() (v StartScreenRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptStartScreenRequest) Or(d StartScreenRequest) StartScreenRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptStopRecordingRequest returns new OptStopRecordingRequest with value set to v.
+func NewOptStopRecordingRequest(v StopRecordingRequest) OptStopRecordingRequest {
+	return OptStopRecordingRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptStopRecordingRequest is optional StopRecordingRequest.
+type OptStopRecordingRequest struct {
+	Value StopRecordingRequest
+	Set   bool
+}
+
+// IsSet returns true if OptStopRecordingRequest was set.
+func (o OptStopRecordingRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptStopRecordingRequest) Reset() {
+	var v StopRecordingRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptStopRecordingRequest) SetTo(v StopRecordingRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptStopRecordingRequest) Get() (v StopRecordingRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptStopRecordingRequest) Or(d StopRecordingRequest) StopRecordingRequest {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -20031,6 +20685,87 @@ func (s *ProjectProviderConnection) SetConnectionId(val string) {
 	s.ConnectionId = val
 }
 
+// Ref: #/components/schemas/ProjectScreenSettings
+type ProjectScreenSettings struct {
+	Enabled         bool                        `json:"enabled"`
+	Egress          ProjectScreenSettingsEgress `json:"egress"`
+	ResourceVersion int64                       `json:"resourceVersion"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *ProjectScreenSettings) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetEgress returns the value of Egress.
+func (s *ProjectScreenSettings) GetEgress() ProjectScreenSettingsEgress {
+	return s.Egress
+}
+
+// GetResourceVersion returns the value of ResourceVersion.
+func (s *ProjectScreenSettings) GetResourceVersion() int64 {
+	return s.ResourceVersion
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *ProjectScreenSettings) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetEgress sets the value of Egress.
+func (s *ProjectScreenSettings) SetEgress(val ProjectScreenSettingsEgress) {
+	s.Egress = val
+}
+
+// SetResourceVersion sets the value of ResourceVersion.
+func (s *ProjectScreenSettings) SetResourceVersion(val int64) {
+	s.ResourceVersion = val
+}
+
+func (*ProjectScreenSettings) getProjectScreenRes() {}
+func (*ProjectScreenSettings) putProjectScreenRes() {}
+
+type ProjectScreenSettingsEgress string
+
+const (
+	ProjectScreenSettingsEgressPublic      ProjectScreenSettingsEgress = "public"
+	ProjectScreenSettingsEgressCapsuleOnly ProjectScreenSettingsEgress = "capsule_only"
+)
+
+// AllValues returns all ProjectScreenSettingsEgress values.
+func (ProjectScreenSettingsEgress) AllValues() []ProjectScreenSettingsEgress {
+	return []ProjectScreenSettingsEgress{
+		ProjectScreenSettingsEgressPublic,
+		ProjectScreenSettingsEgressCapsuleOnly,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProjectScreenSettingsEgress) MarshalText() ([]byte, error) {
+	switch s {
+	case ProjectScreenSettingsEgressPublic:
+		return []byte(s), nil
+	case ProjectScreenSettingsEgressCapsuleOnly:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProjectScreenSettingsEgress) UnmarshalText(data []byte) error {
+	switch ProjectScreenSettingsEgress(data) {
+	case ProjectScreenSettingsEgressPublic:
+		*s = ProjectScreenSettingsEgressPublic
+		return nil
+	case ProjectScreenSettingsEgressCapsuleOnly:
+		*s = ProjectScreenSettingsEgressCapsuleOnly
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/ProjectService
 type ProjectService struct {
 	ID              string                      `json:"id"`
@@ -21264,6 +21999,96 @@ func (*PutProjectNoteNotFound) putProjectNoteRes() {}
 type PutProjectNoteUnprocessableEntity ErrorEnvelope
 
 func (*PutProjectNoteUnprocessableEntity) putProjectNoteRes() {}
+
+type PutProjectScreenBadRequest ErrorEnvelope
+
+func (*PutProjectScreenBadRequest) putProjectScreenRes() {}
+
+type PutProjectScreenConflict ErrorEnvelope
+
+func (*PutProjectScreenConflict) putProjectScreenRes() {}
+
+type PutProjectScreenNotFound ErrorEnvelope
+
+func (*PutProjectScreenNotFound) putProjectScreenRes() {}
+
+// Ref: #/components/schemas/PutProjectScreenRequest
+type PutProjectScreenRequest struct {
+	Enabled                 bool                          `json:"enabled"`
+	Egress                  PutProjectScreenRequestEgress `json:"egress"`
+	ExpectedResourceVersion int64                         `json:"expectedResourceVersion"`
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *PutProjectScreenRequest) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetEgress returns the value of Egress.
+func (s *PutProjectScreenRequest) GetEgress() PutProjectScreenRequestEgress {
+	return s.Egress
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *PutProjectScreenRequest) GetExpectedResourceVersion() int64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *PutProjectScreenRequest) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetEgress sets the value of Egress.
+func (s *PutProjectScreenRequest) SetEgress(val PutProjectScreenRequestEgress) {
+	s.Egress = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *PutProjectScreenRequest) SetExpectedResourceVersion(val int64) {
+	s.ExpectedResourceVersion = val
+}
+
+type PutProjectScreenRequestEgress string
+
+const (
+	PutProjectScreenRequestEgressPublic      PutProjectScreenRequestEgress = "public"
+	PutProjectScreenRequestEgressCapsuleOnly PutProjectScreenRequestEgress = "capsule_only"
+)
+
+// AllValues returns all PutProjectScreenRequestEgress values.
+func (PutProjectScreenRequestEgress) AllValues() []PutProjectScreenRequestEgress {
+	return []PutProjectScreenRequestEgress{
+		PutProjectScreenRequestEgressPublic,
+		PutProjectScreenRequestEgressCapsuleOnly,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s PutProjectScreenRequestEgress) MarshalText() ([]byte, error) {
+	switch s {
+	case PutProjectScreenRequestEgressPublic:
+		return []byte(s), nil
+	case PutProjectScreenRequestEgressCapsuleOnly:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *PutProjectScreenRequestEgress) UnmarshalText(data []byte) error {
+	switch PutProjectScreenRequestEgress(data) {
+	case PutProjectScreenRequestEgressPublic:
+		*s = PutProjectScreenRequestEgressPublic
+		return nil
+	case PutProjectScreenRequestEgressCapsuleOnly:
+		*s = PutProjectScreenRequestEgressCapsuleOnly
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 type PutSecretBadRequest ErrorEnvelope
 
@@ -23706,6 +24531,225 @@ func (s *RunState) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/ScreenStatus
+type ScreenStatus struct {
+	CapsuleId     string            `json:"capsuleId"`
+	State         ScreenStatusState `json:"state"`
+	CurrentUrl    OptString         `json:"currentUrl"`
+	ActiveViewers int               `json:"activeViewers"`
+	HasController bool              `json:"hasController"`
+	AgentDriving  bool              `json:"agentDriving"`
+	Recording     bool              `json:"recording"`
+	LastError     OptString         `json:"lastError"`
+}
+
+// GetCapsuleId returns the value of CapsuleId.
+func (s *ScreenStatus) GetCapsuleId() string {
+	return s.CapsuleId
+}
+
+// GetState returns the value of State.
+func (s *ScreenStatus) GetState() ScreenStatusState {
+	return s.State
+}
+
+// GetCurrentUrl returns the value of CurrentUrl.
+func (s *ScreenStatus) GetCurrentUrl() OptString {
+	return s.CurrentUrl
+}
+
+// GetActiveViewers returns the value of ActiveViewers.
+func (s *ScreenStatus) GetActiveViewers() int {
+	return s.ActiveViewers
+}
+
+// GetHasController returns the value of HasController.
+func (s *ScreenStatus) GetHasController() bool {
+	return s.HasController
+}
+
+// GetAgentDriving returns the value of AgentDriving.
+func (s *ScreenStatus) GetAgentDriving() bool {
+	return s.AgentDriving
+}
+
+// GetRecording returns the value of Recording.
+func (s *ScreenStatus) GetRecording() bool {
+	return s.Recording
+}
+
+// GetLastError returns the value of LastError.
+func (s *ScreenStatus) GetLastError() OptString {
+	return s.LastError
+}
+
+// SetCapsuleId sets the value of CapsuleId.
+func (s *ScreenStatus) SetCapsuleId(val string) {
+	s.CapsuleId = val
+}
+
+// SetState sets the value of State.
+func (s *ScreenStatus) SetState(val ScreenStatusState) {
+	s.State = val
+}
+
+// SetCurrentUrl sets the value of CurrentUrl.
+func (s *ScreenStatus) SetCurrentUrl(val OptString) {
+	s.CurrentUrl = val
+}
+
+// SetActiveViewers sets the value of ActiveViewers.
+func (s *ScreenStatus) SetActiveViewers(val int) {
+	s.ActiveViewers = val
+}
+
+// SetHasController sets the value of HasController.
+func (s *ScreenStatus) SetHasController(val bool) {
+	s.HasController = val
+}
+
+// SetAgentDriving sets the value of AgentDriving.
+func (s *ScreenStatus) SetAgentDriving(val bool) {
+	s.AgentDriving = val
+}
+
+// SetRecording sets the value of Recording.
+func (s *ScreenStatus) SetRecording(val bool) {
+	s.Recording = val
+}
+
+// SetLastError sets the value of LastError.
+func (s *ScreenStatus) SetLastError(val OptString) {
+	s.LastError = val
+}
+
+func (*ScreenStatus) getCapsuleScreenRes()      {}
+func (*ScreenStatus) startCapsuleRecordingRes() {}
+func (*ScreenStatus) startCapsuleScreenRes()    {}
+func (*ScreenStatus) stopCapsuleScreenRes()     {}
+
+type ScreenStatusState string
+
+const (
+	ScreenStatusStateSleeping ScreenStatusState = "sleeping"
+	ScreenStatusStateStarting ScreenStatusState = "starting"
+	ScreenStatusStateActive   ScreenStatusState = "active"
+	ScreenStatusStateError    ScreenStatusState = "error"
+)
+
+// AllValues returns all ScreenStatusState values.
+func (ScreenStatusState) AllValues() []ScreenStatusState {
+	return []ScreenStatusState{
+		ScreenStatusStateSleeping,
+		ScreenStatusStateStarting,
+		ScreenStatusStateActive,
+		ScreenStatusStateError,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ScreenStatusState) MarshalText() ([]byte, error) {
+	switch s {
+	case ScreenStatusStateSleeping:
+		return []byte(s), nil
+	case ScreenStatusStateStarting:
+		return []byte(s), nil
+	case ScreenStatusStateActive:
+		return []byte(s), nil
+	case ScreenStatusStateError:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ScreenStatusState) UnmarshalText(data []byte) error {
+	switch ScreenStatusState(data) {
+	case ScreenStatusStateSleeping:
+		*s = ScreenStatusStateSleeping
+		return nil
+	case ScreenStatusStateStarting:
+		*s = ScreenStatusStateStarting
+		return nil
+	case ScreenStatusStateActive:
+		*s = ScreenStatusStateActive
+		return nil
+	case ScreenStatusStateError:
+		*s = ScreenStatusStateError
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/ScreenTicketRequest
+type ScreenTicketRequest struct {
+	Mode     OptScreenTicketRequestMode `json:"mode"`
+	Takeover OptBool                    `json:"takeover"`
+}
+
+// GetMode returns the value of Mode.
+func (s *ScreenTicketRequest) GetMode() OptScreenTicketRequestMode {
+	return s.Mode
+}
+
+// GetTakeover returns the value of Takeover.
+func (s *ScreenTicketRequest) GetTakeover() OptBool {
+	return s.Takeover
+}
+
+// SetMode sets the value of Mode.
+func (s *ScreenTicketRequest) SetMode(val OptScreenTicketRequestMode) {
+	s.Mode = val
+}
+
+// SetTakeover sets the value of Takeover.
+func (s *ScreenTicketRequest) SetTakeover(val OptBool) {
+	s.Takeover = val
+}
+
+type ScreenTicketRequestMode string
+
+const (
+	ScreenTicketRequestModeView    ScreenTicketRequestMode = "view"
+	ScreenTicketRequestModeControl ScreenTicketRequestMode = "control"
+)
+
+// AllValues returns all ScreenTicketRequestMode values.
+func (ScreenTicketRequestMode) AllValues() []ScreenTicketRequestMode {
+	return []ScreenTicketRequestMode{
+		ScreenTicketRequestModeView,
+		ScreenTicketRequestModeControl,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ScreenTicketRequestMode) MarshalText() ([]byte, error) {
+	switch s {
+	case ScreenTicketRequestModeView:
+		return []byte(s), nil
+	case ScreenTicketRequestModeControl:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ScreenTicketRequestMode) UnmarshalText(data []byte) error {
+	switch ScreenTicketRequestMode(data) {
+	case ScreenTicketRequestModeView:
+		*s = ScreenTicketRequestModeView
+		return nil
+	case ScreenTicketRequestModeControl:
+		*s = ScreenTicketRequestModeControl
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 type SealCapsuleBadRequest ErrorEnvelope
 
 func (*SealCapsuleBadRequest) sealCapsuleRes() {}
@@ -24389,6 +25433,22 @@ type SignOutNoContent struct{}
 
 func (*SignOutNoContent) signOutRes() {}
 
+type StartCapsuleRecordingConflict ErrorEnvelope
+
+func (*StartCapsuleRecordingConflict) startCapsuleRecordingRes() {}
+
+type StartCapsuleRecordingNotFound ErrorEnvelope
+
+func (*StartCapsuleRecordingNotFound) startCapsuleRecordingRes() {}
+
+type StartCapsuleScreenConflict ErrorEnvelope
+
+func (*StartCapsuleScreenConflict) startCapsuleScreenRes() {}
+
+type StartCapsuleScreenNotFound ErrorEnvelope
+
+func (*StartCapsuleScreenNotFound) startCapsuleScreenRes() {}
+
 // StartOidcSignInFound is response for StartOidcSignIn operation.
 type StartOidcSignInFound struct {
 	Location OptString
@@ -24469,6 +25529,21 @@ type StartRunUnprocessableEntity ErrorEnvelope
 
 func (*StartRunUnprocessableEntity) startRunRes() {}
 
+// Ref: #/components/schemas/StartScreenRequest
+type StartScreenRequest struct {
+	InitialUrl OptString `json:"initialUrl"`
+}
+
+// GetInitialUrl returns the value of InitialUrl.
+func (s *StartScreenRequest) GetInitialUrl() OptString {
+	return s.InitialUrl
+}
+
+// SetInitialUrl sets the value of InitialUrl.
+func (s *StartScreenRequest) SetInitialUrl(val OptString) {
+	s.InitialUrl = val
+}
+
 type StartThreadConflict ErrorEnvelope
 
 func (*StartThreadConflict) startThreadRes() {}
@@ -24480,10 +25555,33 @@ func (*StartThreadUnprocessableEntity) startThreadRes() {}
 // StopAllMCPServersNoContent is response for StopAllMCPServers operation.
 type StopAllMCPServersNoContent struct{}
 
+type StopCapsuleRecordingConflict ErrorEnvelope
+
+func (*StopCapsuleRecordingConflict) stopCapsuleRecordingRes() {}
+
+type StopCapsuleRecordingNotFound ErrorEnvelope
+
+func (*StopCapsuleRecordingNotFound) stopCapsuleRecordingRes() {}
+
 // StopMCPServerNoContent is response for StopMCPServer operation.
 type StopMCPServerNoContent struct{}
 
 func (*StopMCPServerNoContent) stopMCPServerRes() {}
+
+// Ref: #/components/schemas/StopRecordingRequest
+type StopRecordingRequest struct {
+	Caption OptString `json:"caption"`
+}
+
+// GetCaption returns the value of Caption.
+func (s *StopRecordingRequest) GetCaption() OptString {
+	return s.Caption
+}
+
+// SetCaption sets the value of Caption.
+func (s *StopRecordingRequest) SetCaption(val OptString) {
+	s.Caption = val
+}
 
 type StreamMCPServerEventsOK struct {
 	Data io.Reader

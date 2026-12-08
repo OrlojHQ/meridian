@@ -32,6 +32,7 @@ import (
 	agentsandboxprovider "github.com/OrlojHQ/meridian/internal/provider/agentsandbox"
 	dockerprovider "github.com/OrlojHQ/meridian/internal/provider/docker"
 	"github.com/OrlojHQ/meridian/internal/providergateway"
+	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/OrlojHQ/meridian/internal/secrets"
 	"github.com/OrlojHQ/meridian/internal/store/sqlite"
 	"github.com/OrlojHQ/meridian/internal/system"
@@ -57,6 +58,8 @@ type Config struct {
 	MaxWarmMCPs            int
 	MaxCapsuleServices     int
 	MaxCompanionContainers int
+	ScreenImage            string
+	MaxWarmScreens         int
 	OfficialPackTag        string
 	Logger                 *log.Logger
 	Docker                 dockerprovider.Config
@@ -446,6 +449,7 @@ func run(ctx context.Context, config Config) error {
 	// provider verified, which checkIsolationFloor already accepted.
 	reconciler.ConfigureIsolation(capabilities.Isolation)
 	var snapshotter ports.WorkspaceSnapshotter
+	reconciler.ConfigureArtifacts(artifactStore)
 	if capabilities.Snapshot {
 		snapshotter, _ = provider.(ports.WorkspaceSnapshotter)
 		if snapshotter == nil {
@@ -460,6 +464,7 @@ func run(ctx context.Context, config Config) error {
 		runtime, _ = provider.(ports.CapsuleRuntime)
 	}
 	service := app.NewService(store, clock, ids, reconciler, runtime)
+	service.ConfigureArtifacts(artifactStore)
 	service.ConfigureSecrets(secretKey)
 	if checks, ok := provider.(ports.CheckRuntime); ok {
 		service.ConfigureChecks(checks)
@@ -549,6 +554,45 @@ func run(ctx context.Context, config Config) error {
 	defer service.CloseGitGateway()
 	defer service.CloseMCPGateway()
 	reconciler.SetMCPRevoker(service.RevokeCapsuleMCP)
+	// ADR 0078: each screen reaches meridiand only over its own tunnel, so
+	// the screen wiring opens no listener. Leftover screens are removed even
+	// when --screen-image is now empty.
+	var screenRuntime ports.ScreenRuntime
+	if source, ok := provider.(interface{ ScreenRuntime() ports.ScreenRuntime }); ok {
+		screenRuntime = source.ScreenRuntime()
+	}
+	if screenRuntime != nil {
+		if err := screenRuntime.CleanupOrphans(ctx); err != nil {
+			config.Logger.Printf("WARNING: leftover screen workloads could not be removed: %v", err)
+		}
+	}
+	screenEgressProxy := screengateway.NewEgressProxy(nil)
+	if strings.TrimSpace(config.ScreenImage) != "" && screenRuntime != nil {
+		screenPreview, _ := provider.(ports.ScreenPreviewRuntime)
+		screenMgr := screengateway.NewManager(screengateway.ManagerConfig{
+			Runtime:        screenRuntime,
+			ImageRef:       config.ScreenImage,
+			MaxWarmScreens: config.MaxWarmScreens,
+			IdleTimeout:    domain.DefaultScreenIdleTimeout,
+			Preview:        screenPreview,
+			Egress:         screenEgressProxy,
+			Lookup: func(lookupCtx context.Context, id domain.CapsuleID) (screengateway.CapsuleContext, error) {
+				return service.ScreenCapsuleContext(principal.WithSystem(lookupCtx), id)
+			},
+		})
+		service.ConfigureScreen(screenMgr)
+		reconciler.SetScreenStopper(service.RevokeCapsuleScreen)
+		mcpBroker.RegisterVirtual(screengateway.NewMCPAdapter(screenMgr, func(saveCtx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
+			return service.SaveAgentMediaArtifact(principal.WithSystem(saveCtx), in)
+		}))
+		go screenMgr.RunReaper(ctx, time.Second)
+	} else if strings.TrimSpace(config.ScreenImage) != "" {
+		config.Logger.Printf("WARNING: --screen-image is set but provider %q has no screen runtime; Browser Screen is off", config.Provider)
+	}
+	defer func() {
+		service.CloseScreen()
+		_ = screenEgressProxy.Close()
+	}()
 	switch {
 	case pushInCapsule:
 		config.Logger.Printf("WARNING: --delivery-push=capsule sends each push credential into its Capsule; " +
@@ -694,6 +738,8 @@ func run(ctx context.Context, config Config) error {
 		if err := service.RevokeOwnerLeases(principal.WithSystem(ctx), user); err != nil {
 			config.Logger.Printf("revoke a disabled member's gateway leases: %v", err)
 		}
+		// A disabled member's screens and their live viewers end now (ADR 0046).
+		service.RevokeOwnerScreens(user)
 	})
 	api.ConfigureObservability(metrics)
 	handler.set(api)

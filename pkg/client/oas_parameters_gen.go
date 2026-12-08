@@ -86,6 +86,11 @@ type CancelThreadParams struct {
 	IdempotencyKey string
 }
 
+// CaptureCapsuleScreenshotParams is parameters of captureCapsuleScreenshot operation.
+type CaptureCapsuleScreenshotParams struct {
+	CapsuleId string
+}
+
 // CaptureMomentParams is parameters of captureMoment operation.
 type CaptureMomentParams struct {
 	CapsuleId      string
@@ -175,6 +180,11 @@ type CreateRunAttachTicketParams struct {
 	After OptInt64 `json:",omitempty,omitzero"`
 }
 
+// CreateScreenTicketParams is parameters of createScreenTicket operation.
+type CreateScreenTicketParams struct {
+	CapsuleId string
+}
+
 // CreateShardParams is parameters of createShard operation.
 type CreateShardParams struct {
 	MomentId       string
@@ -198,6 +208,12 @@ type CreateThreadParams struct {
 type DeleteCapsuleParams struct {
 	CapsuleId      string
 	IdempotencyKey string
+}
+
+// DeleteCapsuleMediaParams is parameters of deleteCapsuleMedia operation.
+type DeleteCapsuleMediaParams struct {
+	CapsuleId string
+	MediaId   string
 }
 
 // DeleteGitHubAppParams is parameters of deleteGitHubApp operation.
@@ -327,6 +343,12 @@ type GetCapsuleGitStatusParams struct {
 	CapsuleId string
 }
 
+// GetCapsuleMediaParams is parameters of getCapsuleMedia operation.
+type GetCapsuleMediaParams struct {
+	CapsuleId string
+	MediaId   string
+}
+
 // GetCapsuleProfileDiagnosticParams is parameters of getCapsuleProfileDiagnostic operation.
 type GetCapsuleProfileDiagnosticParams struct {
 	CapsuleId string
@@ -334,6 +356,11 @@ type GetCapsuleProfileDiagnosticParams struct {
 
 // GetCapsuleRemoteCIParams is parameters of getCapsuleRemoteCI operation.
 type GetCapsuleRemoteCIParams struct {
+	CapsuleId string
+}
+
+// GetCapsuleScreenParams is parameters of getCapsuleScreen operation.
+type GetCapsuleScreenParams struct {
 	CapsuleId string
 }
 
@@ -430,6 +457,11 @@ type GetProjectNoteParams struct {
 type GetProjectProviderConnectionParams struct {
 	ProjectId string
 	Harness   string
+}
+
+// GetProjectScreenParams is parameters of getProjectScreen operation.
+type GetProjectScreenParams struct {
+	ProjectId string
 }
 
 // GetProjectThreadIntentParams is parameters of getProjectThreadIntent operation.
@@ -533,6 +565,11 @@ type ListCapsuleFilesParams struct {
 	Path      OptString `json:",omitempty,omitzero"`
 	After     OptString `json:",omitempty,omitzero"`
 	Limit     OptInt    `json:",omitempty,omitzero"`
+}
+
+// ListCapsuleMediaParams is parameters of listCapsuleMedia operation.
+type ListCapsuleMediaParams struct {
+	CapsuleId string
 }
 
 // ListCapsulePreviewPortsParams is parameters of listCapsulePreviewPorts operation.
@@ -749,6 +786,11 @@ type PutProjectNoteParams struct {
 	IdempotencyKey string
 }
 
+// PutProjectScreenParams is parameters of putProjectScreen operation.
+type PutProjectScreenParams struct {
+	ProjectId string
+}
+
 // PutSecretParams is parameters of putSecret operation.
 type PutSecretParams struct {
 	IdempotencyKey string
@@ -951,6 +993,16 @@ type ShredWorkingNotesParams struct {
 	IdempotencyKey string
 }
 
+// StartCapsuleRecordingParams is parameters of startCapsuleRecording operation.
+type StartCapsuleRecordingParams struct {
+	CapsuleId string
+}
+
+// StartCapsuleScreenParams is parameters of startCapsuleScreen operation.
+type StartCapsuleScreenParams struct {
+	CapsuleId string
+}
+
 // StartOidcSignInParams is parameters of startOidcSignIn operation.
 type StartOidcSignInParams struct {
 	// The desktop shell's loopback listener port on 127.0.0.1.
@@ -971,6 +1023,16 @@ type StartRunParams struct {
 type StartThreadParams struct {
 	ThreadId       string
 	IdempotencyKey string
+}
+
+// StopCapsuleRecordingParams is parameters of stopCapsuleRecording operation.
+type StopCapsuleRecordingParams struct {
+	CapsuleId string
+}
+
+// StopCapsuleScreenParams is parameters of stopCapsuleScreen operation.
+type StopCapsuleScreenParams struct {
+	CapsuleId string
 }
 
 // StopMCPServerParams is parameters of stopMCPServer operation.

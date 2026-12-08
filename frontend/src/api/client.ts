@@ -115,6 +115,9 @@ import {
   beginMcpoAuth, completeMcpoAuth, disconnectMcpoAuth, setProjectLazyNpx,
   listProjectServices, createProjectService, updateProjectService, deleteProjectService,
   listCapsuleServices, resetCapsuleService,
+  getProjectScreen, putProjectScreen, getCapsuleScreen, startCapsuleScreen, stopCapsuleScreen,
+  createScreenTicket, captureCapsuleScreenshot, startCapsuleRecording, stopCapsuleRecording,
+  listCapsuleMedia, deleteCapsuleMedia,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -125,6 +128,7 @@ import type {
 import type { Profile, UpdateProfileRequest, ProfileDiagnostic, EndpointModelList, ListEndpointModelsRequestWritable } from "./generated/types.gen";
 import type { McpServer, McpServerPage, McpServerWrite, McpoAuthConnect, McpoAuthStart, ProjectMcpServer, ProjectMcpServerPage } from "./generated/types.gen";
 import type { ProjectService, ProjectServicePage, CreateProjectServiceRequest, UpdateProjectServiceRequest, CapsuleService, CapsuleServicePage } from "./generated/types.gen";
+import type { ProjectScreenSettings, PutProjectScreenRequest, ScreenStatus, CapsuleMediaArtifact, CapsuleMediaList } from "./generated/types.gen";
 import type {
   CheckAutoReworkRequest, CheckRun, CheckRunPage, CheckRunRequest, CheckSuggestion,
   ProjectChecks, ProjectChecksUpdate, RemoteCi,
@@ -1221,5 +1225,70 @@ export const api = {
         ...generatedOptions(signal),
         path: { capsuleId, port },
       }),
+    ),
+  projectScreen: (projectId: string, signal?: AbortSignal) =>
+    call<ProjectScreenSettings>(
+      getProjectScreen({ ...generatedOptions(signal), path: { projectId } }),
+    ),
+  updateProjectScreen: (projectId: string, body: PutProjectScreenRequest) =>
+    call<ProjectScreenSettings>(
+      putProjectScreen({ ...generatedOptions(), path: { projectId }, body }),
+    ),
+  capsuleScreen: (capsuleId: string, signal?: AbortSignal) =>
+    call<ScreenStatus>(
+      getCapsuleScreen({ ...generatedOptions(signal), path: { capsuleId } }),
+    ),
+  startCapsuleScreen: (capsuleId: string, initialUrl?: string) =>
+    call<ScreenStatus>(
+      startCapsuleScreen({
+        ...generatedOptions(),
+        path: { capsuleId },
+        ...(initialUrl ? { body: { initialUrl } } : {}),
+      }),
+    ),
+  stopCapsuleScreen: (capsuleId: string) =>
+    call<ScreenStatus>(
+      stopCapsuleScreen({ ...generatedOptions(), path: { capsuleId } }),
+    ),
+  screenTicket: (
+    capsuleId: string,
+    mode: "view" | "control" = "view",
+    takeover = false,
+    signal?: AbortSignal,
+  ) =>
+    call<AttachTicket>(
+      createScreenTicket({
+        ...generatedOptions(signal),
+        path: { capsuleId },
+        body: { mode, takeover },
+      }),
+    ),
+  captureCapsuleScreenshot: (capsuleId: string, caption?: string, fullPage = false) =>
+    call<CapsuleMediaArtifact>(
+      captureCapsuleScreenshot({
+        ...generatedOptions(),
+        path: { capsuleId },
+        body: { ...(caption ? { caption } : {}), ...(fullPage ? { fullPage } : {}) },
+      }),
+    ),
+  startCapsuleRecording: (capsuleId: string) =>
+    call<ScreenStatus>(
+      startCapsuleRecording({ ...generatedOptions(), path: { capsuleId } }),
+    ),
+  stopCapsuleRecording: (capsuleId: string, caption?: string) =>
+    call<CapsuleMediaArtifact>(
+      stopCapsuleRecording({
+        ...generatedOptions(),
+        path: { capsuleId },
+        ...(caption ? { body: { caption } } : {}),
+      }),
+    ),
+  capsuleMedia: (capsuleId: string, signal?: AbortSignal) =>
+    call<CapsuleMediaList>(
+      listCapsuleMedia({ ...generatedOptions(signal), path: { capsuleId } }),
+    ),
+  deleteCapsuleMedia: (capsuleId: string, mediaId: string) =>
+    call<void>(
+      deleteCapsuleMedia({ ...generatedOptions(), path: { capsuleId, mediaId } }),
     ),
 };

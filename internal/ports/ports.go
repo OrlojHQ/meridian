@@ -217,6 +217,10 @@ type Reader interface {
 	ListProjectServices(context.Context, domain.ProjectID) ([]domain.ProjectService, error)
 	GetCapsuleService(context.Context, domain.CapsuleID, string) (domain.CapsuleService, error)
 	ListCapsuleServices(context.Context, domain.CapsuleID) ([]domain.CapsuleService, error)
+	// Ephemeral VM screen and proof-of-work media (ADR 0078).
+	GetProjectScreenSettings(context.Context, domain.ProjectID) (domain.ProjectScreenSettings, error)
+	GetCapsuleMediaArtifact(context.Context, domain.MediaArtifactID) (domain.CapsuleMediaArtifact, error)
+	ListCapsuleMediaArtifacts(context.Context, domain.CapsuleID) ([]domain.CapsuleMediaArtifact, error)
 }
 
 type Transaction interface {
@@ -384,6 +388,11 @@ type Transaction interface {
 	DeleteProjectService(context.Context, domain.ProjectServiceID, domain.ResourceVersion) error
 	InsertCapsuleServices(context.Context, []domain.CapsuleService) error
 	UpdateCapsuleServiceState(context.Context, domain.CapsuleID, string, domain.CapsuleServiceState, string, time.Time) error
+	// Ephemeral VM screen and proof-of-work media (ADR 0078).
+	UpdateProjectScreenSettings(context.Context, domain.ProjectID, domain.ProjectScreenSettings, domain.ResourceVersion, time.Time) error
+	InsertCapsuleMediaArtifact(context.Context, domain.CapsuleMediaArtifact) error
+	DeleteCapsuleMediaArtifact(context.Context, domain.MediaArtifactID) (string, error)
+	DeleteCapsuleMediaArtifactsByCapsule(context.Context, domain.CapsuleID) ([]string, error)
 }
 
 type Store interface {
@@ -483,6 +492,49 @@ type ServiceRuntime interface {
 	ResetCapsuleService(ctx context.Context, capsuleID domain.CapsuleID, resourceID string, service CapsuleServiceLaunch, capsuleEnv map[string]string, excludedPorts []uint16) (CapsuleServiceResult, error)
 	// CleanupOrphanServices removes leaked companion containers, networks, or init files.
 	CleanupOrphanServices(ctx context.Context) error
+}
+
+// ScreenLaunch describes one ephemeral meridian-screen browser container or
+// Kubernetes Sandbox bound 1:1 to a Capsule (ADR 0078). It carries no token:
+// the runtime returns a meridiand-initiated tunnel connection whose origin
+// authenticates the screen.
+type ScreenLaunch struct {
+	InstanceID  string
+	CapsuleID   domain.CapsuleID
+	OwnerUserID domain.UserID
+	Image       string
+	EgressMode  domain.ScreenEgress
+	MemoryBytes int64
+	NanoCPUs    int64
+	PIDs        int64
+	IdleTimeout time.Duration
+}
+
+// ScreenInstance is a running meridian-screen workload. Conn is the one
+// meridiand-initiated connection the screen tunnel runs over (attached stdio
+// on Docker, pinned mutual TLS on Kubernetes); Close removes the workload.
+type ScreenInstance struct {
+	InstanceID string
+	Conn       io.ReadWriteCloser
+	Close      func() error
+}
+
+// ScreenRuntime manages scale-to-zero meridian-screen workloads on Docker or
+// Kubernetes Agent Sandbox (ADR 0078).
+type ScreenRuntime interface {
+	ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error)
+	Start(ctx context.Context, launch ScreenLaunch) (ScreenInstance, error)
+	Stop(ctx context.Context, instanceID string) error
+	CleanupOrphans(ctx context.Context) error
+}
+
+// ScreenPreviewRuntime is an optional internal-only preview tunnel used strictly
+// by a Capsule's own throwaway meridian-screen container (ADR 0078). Unlike host
+// browser previews (ADR 0009), it preserves Cookie, Set-Cookie, Authorization,
+// Location redirects, and WebSocket upgrades inside that isolated browser.
+type ScreenPreviewRuntime interface {
+	ForwardScreenPreviewHTTP(ctx context.Context, resourceID string, port uint16, req *http.Request) (PreviewResponse, error)
+	AttachScreenPreview(ctx context.Context, resourceID string, port uint16, path string, header http.Header) (RuntimeAttachment, string, error)
 }
 
 // IdempotencyRecord is one caller's outcome. Owner is the caller's user, or

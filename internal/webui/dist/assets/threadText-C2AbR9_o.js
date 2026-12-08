@@ -1,0 +1,1 @@
+var e=65536,t=/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,n=(e=``)=>e.replace(t,``),r=(t=``)=>{let r=n(t);return r.length>e?`${r.slice(0,e)}\n… content truncated …`:r},i=(e=``)=>n(e).replace(/[\n\t]+/g,` `);export{i as n,n as r,r as t};

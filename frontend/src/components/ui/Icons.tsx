@@ -54,6 +54,15 @@ export function ActivityIcon(props: IconProps) {
   );
 }
 
+export function ScreenIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="2.5" y="3.5" width="15" height="10.5" rx="1.5" />
+      <path d="M7 16.5h6M10 14v2.5" />
+    </Icon>
+  );
+}
+
 export function QueueIcon(props: IconProps) {
   return (
     <Icon {...props}>

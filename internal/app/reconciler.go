@@ -42,6 +42,7 @@ type Reconciler struct {
 	sessionReady        func(context.Context, domain.Capsule) error
 	launcherReady       func(context.Context, domain.Capsule) error
 	revokeMCP           func(domain.CapsuleID)
+	stopScreen          func(domain.CapsuleID)
 	serviceRuntime      ports.ServiceRuntime
 	onSettled           func(context.Context, domain.Capsule)
 	// runtimeStopped fails the Runs a stopped runtime lost, before the
@@ -143,8 +144,15 @@ func (r *Reconciler) ConfigureTemporal(
 	r.artifacts = artifacts
 }
 
+// ConfigureArtifacts gives the reconciler the CAS store without snapshots, so
+// deleting a Capsule also collects its proof-of-work media (ADR 0078).
+func (r *Reconciler) ConfigureArtifacts(artifacts ports.ArtifactStore) { r.artifacts = artifacts }
+
 // SetMCPRevoker drops Station MCP leases when a Capsule pauses or is deleted.
 func (r *Reconciler) SetMCPRevoker(fn func(domain.CapsuleID)) { r.revokeMCP = fn }
+
+// SetScreenStopper stops any active ephemeral screen when a Capsule pauses, seals, or is deleted (ADR 0078).
+func (r *Reconciler) SetScreenStopper(fn func(domain.CapsuleID)) { r.stopScreen = fn }
 
 // ConfigureServices attaches the companion service runtime to the reconciler (ADR 0077).
 func (r *Reconciler) ConfigureServices(rt ports.ServiceRuntime) { r.serviceRuntime = rt }
@@ -870,6 +878,9 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, capsule domain.Capsule
 	}
 	// The provider removed the companion containers with the runtime.
 	r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceStopped, "")
+	if r.stopScreen != nil {
+		r.stopScreen(capsule.ID)
+	}
 	previous := capsule.ResourceVersion
 	if err := capsule.Transition(domain.CapsuleDeleted, r.clock.Now()); err != nil {
 		return err
@@ -877,9 +888,22 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, capsule domain.Capsule
 	if err := r.saveCapsule(ctx, capsule, previous, "capsule.deleted"); err != nil {
 		return err
 	}
+	r.deleteCapsuleMedia(ctx, capsule.ID)
 	r.forgetRestarts(capsule.ID)
 	r.settle(ctx, capsule)
 	return nil
+}
+
+func (r *Reconciler) deleteCapsuleMedia(ctx context.Context, capsuleID domain.CapsuleID) {
+	var digests []string
+	if err := r.store.Transact(ctx, func(tx ports.Transaction) error {
+		var err error
+		digests, err = tx.DeleteCapsuleMediaArtifactsByCapsule(ctx, capsuleID)
+		return err
+	}); err != nil || len(digests) == 0 {
+		return
+	}
+	_ = releaseUnreferencedArtifacts(ctx, r.store, r.artifacts, digests)
 }
 
 func (r *Reconciler) getCapsule(ctx context.Context, id domain.CapsuleID) (domain.Capsule, error) {
@@ -923,6 +947,11 @@ func (r *Reconciler) saveCapsule(
 	}
 	if r.revokeMCP != nil && (capsule.State == domain.CapsulePaused || capsule.State == domain.CapsuleDeleted || capsule.DesiredState == domain.IntentDeleted) {
 		r.revokeMCP(capsule.ID)
+	}
+	if r.stopScreen != nil && (capsule.State == domain.CapsulePaused || capsule.State == domain.CapsuleSealed ||
+		capsule.State == domain.CapsuleDeleted || capsule.State == domain.CapsuleFailed ||
+		capsule.State == domain.CapsuleDeleting || capsule.DesiredState == domain.IntentDeleted) {
+		r.stopScreen(capsule.ID)
 	}
 	if r.stopGitHubRefresh != nil && capsule.ProviderResourceID != "" &&
 		(capsule.State == domain.CapsulePaused || capsule.State == domain.CapsuleSealed ||

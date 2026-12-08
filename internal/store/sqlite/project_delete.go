@@ -51,8 +51,11 @@ func (r *repository) ListProjectsInDeletion(ctx context.Context) ([]domain.Proje
 func (r *repository) ArtifactReferenced(ctx context.Context, digest string) (bool, error) {
 	var count int
 	err := r.q.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM moments
-		WHERE archive_sha256 = ? OR manifest_sha256 = ?`, digest, digest).Scan(&count)
+		SELECT (
+			SELECT COUNT(*) FROM moments WHERE archive_sha256 = ? OR manifest_sha256 = ?
+		) + (
+			SELECT COUNT(*) FROM capsule_media_artifacts WHERE artifact_digest = ?
+		)`, digest, digest, digest).Scan(&count)
 	return count > 0, err
 }
 
@@ -137,6 +140,7 @@ func (r *repository) PurgeProjectContents(
 		`DELETE FROM project_harness_setups WHERE project_id = ?`,
 		`DELETE FROM project_mcp_servers WHERE project_id = ?`,
 		`DELETE FROM capsule_services WHERE capsule_id IN (` + capsuleIDs + `)`,
+		`DELETE FROM capsule_media_artifacts WHERE capsule_id IN (` + capsuleIDs + `)`,
 		`DELETE FROM project_services WHERE project_id = ?`,
 	} {
 		if _, err := r.q.ExecContext(ctx, statement, project.ID); err != nil {
@@ -200,7 +204,31 @@ func (r *repository) projectArtifactDigests(ctx context.Context, id domain.Proje
 			digests = append(digests, digest)
 		}
 	}
-	return digests, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	mediaRows, err := r.q.QueryContext(ctx, `
+		SELECT artifact_digest FROM capsule_media_artifacts
+		WHERE capsule_id IN (SELECT id FROM capsules WHERE project_id = ?)`, id)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defer mediaRows.Close()
+	for mediaRows.Next() {
+		var digest string
+		if err := mediaRows.Scan(&digest); err != nil {
+			return nil, mapError(err)
+		}
+		if digest == "" {
+			continue
+		}
+		if _, ok := seen[digest]; ok {
+			continue
+		}
+		seen[digest] = struct{}{}
+		digests = append(digests, digest)
+	}
+	return digests, mediaRows.Err()
 }
 
 func (r *repository) destroyExclusiveSecrets(ctx context.Context, project domain.Project) error {
