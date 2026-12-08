@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
+	"github.com/OrlojHQ/meridian/internal/principal"
 	"github.com/OrlojHQ/meridian/internal/secrets"
 )
 
@@ -106,13 +108,19 @@ func (s *Service) pinCapsuleServices(
 			UpdatedAt:     now,
 		}
 
-		// Re-seal custom secret env vars under the Capsule's own AAD.
-		if len(svc.EnvCiphertext) > 0 && s.secretKey != nil {
+		// Re-seal custom secret env vars under the Capsule's own AAD. Without
+		// the installation key they cannot be opened, so the pin fails closed
+		// instead of booting the service without its secrets.
+		if len(svc.EnvCiphertext) > 0 {
+			if s.secretKey == nil {
+				return fmt.Errorf("%w: installation credential key is unavailable to open service %q secrets", domain.ErrKeyMismatch, svc.Name)
+			}
 			opened, err := s.secretKey.OpenProjectServiceEnv(svc)
 			if err != nil {
 				return fmt.Errorf("open project service secrets: %w", err)
 			}
 			nonce, cipher, ver, err := s.secretKey.SealCapsuleServiceEnv(capsule.ID, svc.Name, "custom-env", opened)
+			clear(opened)
 			if err != nil {
 				return err
 			}
@@ -129,25 +137,95 @@ func (s *Service) pinCapsuleServices(
 			return err
 		}
 		if len(creds) > 0 {
-			if s.secretKey != nil {
-				nonce, cipher, ver, err := s.secretKey.SealCapsuleServiceEnv(capsule.ID, svc.Name, "ephemeral-creds", creds)
-				if err != nil {
-					return err
-				}
-				pin.CredEnvelopeVersion = ver
-				pin.CredKEKID = s.secretKey.ID
-				pin.CredKEKVersion = s.secretKey.Version
-				pin.CredNonce = nonce
-				pin.CredCiphertext = cipher
-			} else {
-				// Tests without a credential key keep ephemeral creds in memory only.
-				s.cacheMemoryServiceCreds(capsule.ID, svc.Name, creds)
+			// Ephemeral credentials are only ever stored sealed. A Station
+			// without an installation key cannot run credentialed presets.
+			if s.secretKey == nil {
+				return fmt.Errorf("%w: installation credential key is unavailable to seal service %q credentials", domain.ErrUnsupported, svc.Name)
 			}
+			nonce, cipher, ver, err := s.secretKey.SealCapsuleServiceEnv(capsule.ID, svc.Name, "ephemeral-creds", creds)
+			clear(creds)
+			if err != nil {
+				return err
+			}
+			pin.CredEnvelopeVersion = ver
+			pin.CredKEKID = s.secretKey.ID
+			pin.CredKEKVersion = s.secretKey.Version
+			pin.CredNonce = nonce
+			pin.CredCiphertext = cipher
 		}
 
 		pins = append(pins, pin)
 	}
 	return tx.InsertCapsuleServices(ctx, pins)
+}
+
+// matchServiceSelectionReplay refuses an idempotent replay whose explicit
+// companion service selection differs from what the first request pinned.
+// A request without a selection took the Project defaults, which may have
+// changed since, so it matches any pin.
+func matchServiceSelectionReplay(
+	ctx context.Context,
+	reader ports.Reader,
+	capsuleID domain.CapsuleID,
+	requested *[]string,
+) error {
+	if requested == nil {
+		return nil
+	}
+	pins, err := reader.ListCapsuleServices(ctx, capsuleID)
+	if err != nil {
+		return err
+	}
+	pinned := make([]string, 0, len(pins))
+	for _, pin := range pins {
+		pinned = append(pinned, pin.Name)
+	}
+	wanted := append([]string(nil), (*requested)...)
+	sort.Strings(pinned)
+	sort.Strings(wanted)
+	if len(pinned) != len(wanted) {
+		return fmt.Errorf("%w: Idempotency-Key was used with a different request", domain.ErrConflict)
+	}
+	for i := range pinned {
+		if pinned[i] != wanted[i] {
+			return fmt.Errorf("%w: Idempotency-Key was used with a different request", domain.ErrConflict)
+		}
+	}
+	return nil
+}
+
+// pinDescendantServices pins companion services onto a Fork or Rewind
+// descendant. A descendant of a Capsule keeps that Capsule's selection, less
+// any service the Project no longer declares; one with no source Capsule
+// takes the Project's enabled services. Credentials are always fresh.
+func (s *Service) pinDescendantServices(
+	ctx context.Context,
+	tx ports.Transaction,
+	capsule domain.Capsule,
+	source domain.CapsuleID,
+) error {
+	if source == "" {
+		return s.pinCapsuleServices(ctx, tx, capsule, nil)
+	}
+	sourcePins, err := tx.ListCapsuleServices(ctx, source)
+	if err != nil {
+		return err
+	}
+	declared, err := tx.ListProjectServices(ctx, capsule.ProjectID)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(declared))
+	for _, svc := range declared {
+		present[svc.Name] = true
+	}
+	names := make([]string, 0, len(sourcePins))
+	for _, pin := range sourcePins {
+		if present[pin.Name] {
+			names = append(names, pin.Name)
+		}
+	}
+	return s.pinCapsuleServices(ctx, tx, capsule, &names)
 }
 
 func generatePresetCredentials(preset domain.ServicePreset) (map[string]string, error) {
@@ -176,33 +254,11 @@ func generatePresetCredentials(preset domain.ServicePreset) (map[string]string, 
 	}
 }
 
-func (s *Service) cacheMemoryServiceCreds(capsuleID domain.CapsuleID, name string, creds map[string]string) {
-	s.serviceCredsMu.Lock()
-	defer s.serviceCredsMu.Unlock()
-	if s.serviceCreds == nil {
-		s.serviceCreds = make(map[domain.CapsuleID]map[string]map[string]string)
-	}
-	if s.serviceCreds[capsuleID] == nil {
-		s.serviceCreds[capsuleID] = make(map[string]map[string]string)
-	}
-	s.serviceCreds[capsuleID][name] = copyStringMap(creds)
-}
-
-func (s *Service) memoryServiceCreds(capsuleID domain.CapsuleID, name string) map[string]string {
-	s.serviceCredsMu.Lock()
-	defer s.serviceCredsMu.Unlock()
-	if s.serviceCreds == nil || s.serviceCreds[capsuleID] == nil {
-		return nil
-	}
-	return copyStringMap(s.serviceCreds[capsuleID][name])
-}
-
 // buildCapsuleServiceLaunches converts pinned CapsuleService rows into provider
 // launch specs, the merged Capsule environment map, and excluded preview ports.
 func buildCapsuleServiceLaunches(
 	pins []domain.CapsuleService,
 	secretKey *secrets.InstallationKey,
-	fallbackCreds func(domain.CapsuleID, string) map[string]string,
 ) ([]ports.CapsuleServiceLaunch, map[string]string, []uint16, error) {
 	if len(pins) == 0 {
 		return nil, nil, nil, nil
@@ -216,8 +272,13 @@ func buildCapsuleServiceLaunches(
 	seenPreset := make(map[domain.ServicePreset]bool)
 
 	for _, pin := range sorted {
+		// A sealed envelope that cannot be opened fails the launch: a service
+		// must never boot with an empty password or without its secrets.
+		if (len(pin.EnvCiphertext) > 0 || len(pin.CredCiphertext) > 0) && secretKey == nil {
+			return nil, nil, nil, fmt.Errorf("%w: installation credential key is unavailable to open service %q secrets", domain.ErrKeyMismatch, pin.Name)
+		}
 		containerEnv := copyStringMap(pin.Env)
-		if len(pin.EnvCiphertext) > 0 && secretKey != nil {
+		if len(pin.EnvCiphertext) > 0 {
 			opened, err := secretKey.OpenCapsuleServiceEnv(
 				pin.CapsuleID, pin.Name, "custom-env",
 				pin.EnvelopeVersion, pin.KEKID, pin.KEKVersion,
@@ -232,7 +293,7 @@ func buildCapsuleServiceLaunches(
 		}
 
 		var creds map[string]string
-		if len(pin.CredCiphertext) > 0 && secretKey != nil {
+		if len(pin.CredCiphertext) > 0 {
 			var err error
 			creds, err = secretKey.OpenCapsuleServiceEnv(
 				pin.CapsuleID, pin.Name, "ephemeral-creds",
@@ -242,8 +303,10 @@ func buildCapsuleServiceLaunches(
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("open capsule service credentials: %w", err)
 			}
-		} else if fallbackCreds != nil {
-			creds = fallbackCreds(pin.CapsuleID, pin.Name)
+		}
+		if (pin.Preset == domain.ServicePresetPostgres && creds["PGPASSWORD"] == "") ||
+			(pin.Preset == domain.ServicePresetMinIO && (creds["AWS_ACCESS_KEY_ID"] == "" || creds["AWS_SECRET_ACCESS_KEY"] == "")) {
+			return nil, nil, nil, fmt.Errorf("%w: service %q has no sealed credentials", domain.ErrInvalid, pin.Name)
 		}
 
 		switch pin.Preset {
@@ -302,15 +365,32 @@ func (s *Service) ListCapsuleServices(ctx context.Context, capsuleID domain.Caps
 	if err != nil {
 		return nil, err
 	}
+	first := capsuleServicesFirstOfPreset(pins)
 	views := make([]CapsuleServiceView, 0, len(pins))
 	for _, pin := range pins {
-		views = append(views, CapsuleServiceView{
-			Service:         pin,
-			InjectedEnvVars: domain.ServiceInjectedEnvNames(pin.Preset, pin.Name, pin.CapsuleEnv),
-		})
+		views = append(views, capsuleServiceView(pin, first[pin.Name]))
 	}
 	return views, nil
 }
+
+func capsuleServiceView(pin domain.CapsuleService, firstOfPreset bool) CapsuleServiceView {
+	return CapsuleServiceView{
+		Service:         pin,
+		InjectedEnvVars: domain.ServiceInjectedEnvNames(pin.Preset, pin.Name, pin.CapsuleEnv, firstOfPreset),
+	}
+}
+
+func capsuleServicesFirstOfPreset(pins []domain.CapsuleService) map[string]bool {
+	presets := make(map[string]domain.ServicePreset, len(pins))
+	for _, pin := range pins {
+		presets[pin.Name] = pin.Preset
+	}
+	return domain.FirstOfPreset(presets)
+}
+
+// maintenanceServiceReset holds a Capsule while one companion service is
+// recreated, so Pause, Delete, Seal, and other maintenance wait for it.
+const maintenanceServiceReset = "service_reset"
 
 // ResetCapsuleService recreates one companion service container fresh on a Ready Capsule.
 func (s *Service) ResetCapsuleService(ctx context.Context, capsuleID domain.CapsuleID, name string) (CapsuleServiceView, error) {
@@ -326,115 +406,118 @@ func (s *Service) ResetCapsuleService(ctx context.Context, capsuleID domain.Caps
 
 	var capsule domain.Capsule
 	var pins []domain.CapsuleService
-	if err := s.store.View(ctx, func(reader ports.Reader) error {
+	if err := s.store.Transact(ctx, func(tx ports.Transaction) error {
 		var err error
-		capsule, err = reader.GetCapsule(ctx, capsuleID)
+		capsule, err = tx.GetCapsule(ctx, capsuleID)
 		if err != nil {
 			return err
 		}
-		pins, err = reader.ListCapsuleServices(ctx, capsuleID)
-		return err
+		if capsule.State != domain.CapsuleReady || capsule.DesiredState != domain.IntentReady ||
+			capsule.ProviderResourceID == "" {
+			return fmt.Errorf("%w: Capsule must be Ready to reset a companion service", domain.ErrConflict)
+		}
+		if capsule.Maintenance != "" {
+			return fmt.Errorf("%w: Capsule maintenance is active", domain.ErrConflict)
+		}
+		pins, err = tx.ListCapsuleServices(ctx, capsuleID)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, pin := range pins {
+			if pin.Name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return domain.ErrNotFound
+		}
+		version := capsule.ResourceVersion
+		capsule.Maintenance = maintenanceServiceReset
+		capsule.UpdatedAt = s.clock.Now().UTC()
+		capsule.ResourceVersion++
+		return tx.UpdateCapsule(ctx, capsule, version)
 	}); err != nil {
 		return CapsuleServiceView{}, err
 	}
-	if capsule.State != domain.CapsuleReady || capsule.ProviderResourceID == "" {
-		return CapsuleServiceView{}, fmt.Errorf("%w: Capsule must be Ready to reset a companion service", domain.ErrConflict)
-	}
+	defer func() {
+		_ = s.clearMaintenance(context.WithoutCancel(ctx), capsuleID, maintenanceServiceReset)
+	}()
 
-	launches, capsuleEnv, excludedPorts, err := buildCapsuleServiceLaunches(pins, s.secretKey, s.memoryServiceCreds)
+	launches, capsuleEnv, excludedPorts, err := buildCapsuleServiceLaunches(pins, s.secretKey)
 	if err != nil {
 		return CapsuleServiceView{}, err
 	}
 	var target ports.CapsuleServiceLaunch
-	found := false
 	for _, item := range launches {
 		if item.Name == name {
 			target = item
-			found = true
 			break
 		}
 	}
-	if !found {
-		return CapsuleServiceView{}, domain.ErrNotFound
-	}
-
-	_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
-		return tx.UpdateCapsuleServiceState(ctx, capsuleID, name, domain.CapsuleServiceStarting, "", s.clock.Now().UTC())
-	})
 
 	result, resetErr := s.serviceRuntime.ResetCapsuleService(ctx, capsuleID, capsule.ProviderResourceID, target, capsuleEnv, excludedPorts)
+	if resetErr != nil && errors.Is(resetErr, domain.ErrUnsupported) {
+		// The provider did not touch the service (Kubernetes sidecars), so
+		// its recorded state, ready or failed, stands as it was.
+		return CapsuleServiceView{}, resetErr
+	}
 	state := result.State
 	failureMsg := result.FailureMessage
 	if resetErr != nil {
-		if !state.Valid() {
+		if !state.Valid() || state == domain.CapsuleServiceReady {
 			state = domain.CapsuleServiceFailed
 		}
 		if failureMsg == "" {
 			failureMsg = domain.BoundServiceFailure(resetErr.Error())
-		}
-		// Keep previous Ready state if provider cleanly reports unsupported (e.g. Kubernetes guidance).
-		if state == domain.CapsuleServiceFailed && isUnsupportedErr(resetErr) {
-			_ = s.store.Transact(ctx, func(tx ports.Transaction) error {
-				return tx.UpdateCapsuleServiceState(ctx, capsuleID, name, domain.CapsuleServiceReady, "", s.clock.Now().UTC())
-			})
-			return CapsuleServiceView{}, resetErr
 		}
 	} else if !state.Valid() {
 		state = domain.CapsuleServiceReady
 	}
 
 	var updated domain.CapsuleService
-	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
+	var all []domain.CapsuleService
+	err = s.store.Transact(context.WithoutCancel(ctx), func(tx ports.Transaction) error {
 		if err := tx.UpdateCapsuleServiceState(ctx, capsuleID, name, state, failureMsg, s.clock.Now().UTC()); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, domain.AuditCapsuleServiceReset, "capsule_service", string(capsuleID)+"/"+name); err != nil {
+		result := domain.AuditAllowed
+		if resetErr != nil {
+			result = domain.AuditFailed
+		}
+		record, ok := auditRecordFor(ctx, s.clock.Now(), domain.AuditCapsuleServiceReset, "capsule_service", string(capsuleID)+"/"+name, result)
+		if !ok {
+			return principal.ErrMissing
+		}
+		if err := tx.AppendAuditRecord(ctx, record); err != nil {
 			return err
 		}
 		var err error
-		updated, err = tx.GetCapsuleService(ctx, capsuleID, name)
+		if updated, err = tx.GetCapsuleService(ctx, capsuleID, name); err != nil {
+			return err
+		}
+		all, err = tx.ListCapsuleServices(ctx, capsuleID)
 		return err
 	})
 	if err != nil {
 		return CapsuleServiceView{}, err
 	}
+	view := capsuleServiceView(updated, capsuleServicesFirstOfPreset(all)[name])
 	if resetErr != nil {
-		return CapsuleServiceView{
-			Service:         updated,
-			InjectedEnvVars: domain.ServiceInjectedEnvNames(updated.Preset, updated.Name, updated.CapsuleEnv),
-		}, resetErr
+		return view, fmt.Errorf("%w: companion service %s failed to reset: %s", domain.ErrConflict, name, failureMsg)
 	}
-	return CapsuleServiceView{
-		Service:         updated,
-		InjectedEnvVars: domain.ServiceInjectedEnvNames(updated.Preset, updated.Name, updated.CapsuleEnv),
-	}, nil
+	return view, nil
 }
 
-func isUnsupportedErr(err error) bool {
-	return err != nil && fmt.Sprintf("%v", err) != "" && (err == domain.ErrUnsupported || containsErr(err, domain.ErrUnsupported))
-}
-
-func containsErr(err, target error) bool {
-	for err != nil {
-		if err == target {
-			return true
-		}
-		type unwrapper interface{ Unwrap() error }
-		u, ok := err.(unwrapper)
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
-}
-
-func (r *Reconciler) loadCapsuleServiceLaunches(
+func loadCapsuleServiceLaunches(
 	ctx context.Context,
+	store ports.Store,
+	secretKey *secrets.InstallationKey,
 	capsuleID domain.CapsuleID,
 ) ([]ports.CapsuleServiceLaunch, map[string]string, []uint16, error) {
 	var pins []domain.CapsuleService
-	if err := r.store.View(ctx, func(reader ports.Reader) error {
+	if err := store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		pins, err = reader.ListCapsuleServices(ctx, capsuleID)
 		return err
@@ -444,35 +527,123 @@ func (r *Reconciler) loadCapsuleServiceLaunches(
 	if len(pins) == 0 {
 		return nil, nil, nil, nil
 	}
-	return buildCapsuleServiceLaunches(pins, r.secretKey, nil)
+	return buildCapsuleServiceLaunches(pins, secretKey)
+}
+
+func (r *Reconciler) loadCapsuleServiceLaunches(
+	ctx context.Context,
+	capsuleID domain.CapsuleID,
+) ([]ports.CapsuleServiceLaunch, map[string]string, []uint16, error) {
+	return loadCapsuleServiceLaunches(ctx, r.store, r.secretKey, capsuleID)
+}
+
+// capsuleServicesNeedStart reports whether any pinned companion service of
+// capsuleID is not Ready. A Resume that brought the runtime back but failed
+// to start its services leaves them so, and the retry must start them again
+// even though the provider no longer reports the runtime paused.
+func (r *Reconciler) capsuleServicesNeedStart(ctx context.Context, capsuleID domain.CapsuleID) (bool, error) {
+	if r.serviceRuntime == nil {
+		return false, nil
+	}
+	var pins []domain.CapsuleService
+	if err := r.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		pins, err = reader.ListCapsuleServices(ctx, capsuleID)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	for _, pin := range pins {
+		if pin.State != domain.CapsuleServiceReady {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *Reconciler) startCapsuleServicesOnResume(ctx context.Context, capsuleID domain.CapsuleID, resourceID string) error {
-	if r.serviceRuntime == nil {
+	return startCapsuleServices(ctx, r.serviceRuntime, r.store, r.clock, r.secretKey, capsuleID, resourceID)
+}
+
+// restoreCapsuleServicesAfterUpgrade hands a replaced capsuled its companion
+// service environment again: the new process starts with none, and the
+// services network must reach it (ADR 0064, ADR 0077). Running companion
+// containers are reused. A failure marks the services failed; the upgrade
+// itself stands.
+func (s *Service) restoreCapsuleServicesAfterUpgrade(ctx context.Context, capsuleID domain.CapsuleID, resourceID string) {
+	_ = startCapsuleServices(ctx, s.serviceRuntime, s.store, s.clock, s.secretKey, capsuleID, resourceID)
+}
+
+// startCapsuleServices starts or re-attaches a Capsule's pinned companion
+// services, pushes their environment to capsuled, and records the outcome.
+func startCapsuleServices(
+	ctx context.Context,
+	runtime ports.ServiceRuntime,
+	store ports.Store,
+	clock ports.Clock,
+	secretKey *secrets.InstallationKey,
+	capsuleID domain.CapsuleID,
+	resourceID string,
+) error {
+	if runtime == nil {
 		return nil
 	}
-	launches, svcEnv, _, err := r.loadCapsuleServiceLaunches(ctx, capsuleID)
-	if err != nil || len(launches) == 0 {
+	launches, svcEnv, _, err := loadCapsuleServiceLaunches(ctx, store, secretKey, capsuleID)
+	if err != nil {
+		markCapsuleServices(ctx, store, clock, capsuleID, domain.CapsuleServiceFailed, err.Error())
 		return err
 	}
-	r.markAllCapsuleServices(ctx, capsuleID, domain.CapsuleServiceStarting, "")
-	results, startErr := r.serviceRuntime.StartCapsuleServices(ctx, capsuleID, resourceID, launches, svcEnv)
+	if len(launches) == 0 {
+		return nil
+	}
+	markCapsuleServices(ctx, store, clock, capsuleID, domain.CapsuleServiceStarting, "")
+	results, startErr := runtime.StartCapsuleServices(ctx, capsuleID, resourceID, launches, svcEnv)
 	if len(results) > 0 {
-		now := r.clock.Now().UTC()
-		_ = r.store.Transact(ctx, func(tx ports.Transaction) error {
+		now := clock.Now().UTC()
+		_ = store.Transact(ctx, func(tx ports.Transaction) error {
 			for _, res := range results {
-				if res.State.Valid() {
-					_ = tx.UpdateCapsuleServiceState(ctx, capsuleID, res.Name, res.State, res.FailureMessage, now)
+				state := res.State
+				if startErr != nil && state != domain.CapsuleServiceReady {
+					state = domain.CapsuleServiceFailed
+				}
+				if state.Valid() {
+					_ = tx.UpdateCapsuleServiceState(ctx, capsuleID, res.Name, state, domain.BoundServiceFailure(res.FailureMessage), now)
 				}
 			}
 			return nil
 		})
 	} else if startErr != nil {
-		r.markAllCapsuleServices(ctx, capsuleID, domain.CapsuleServiceFailed, startErr.Error())
+		markCapsuleServices(ctx, store, clock, capsuleID, domain.CapsuleServiceFailed, startErr.Error())
 	} else {
-		r.markAllCapsuleServices(ctx, capsuleID, domain.CapsuleServiceReady, "")
+		markCapsuleServices(ctx, store, clock, capsuleID, domain.CapsuleServiceReady, "")
+	}
+	if startErr == nil {
+		for _, res := range results {
+			if res.State != domain.CapsuleServiceReady {
+				return fmt.Errorf("companion service %s is %s", res.Name, res.State)
+			}
+		}
 	}
 	return startErr
+}
+
+// stopCapsuleServices removes a Capsule's companion services and records them
+// stopped. It returns the runtime's error so the caller can retry.
+func stopCapsuleServices(
+	ctx context.Context,
+	runtime ports.ServiceRuntime,
+	store ports.Store,
+	clock ports.Clock,
+	capsuleID domain.CapsuleID,
+	resourceID string,
+) error {
+	if runtime != nil && resourceID != "" {
+		if err := runtime.StopCapsuleServices(ctx, capsuleID, resourceID); err != nil {
+			return err
+		}
+	}
+	markCapsuleServices(ctx, store, clock, capsuleID, domain.CapsuleServiceStopped, "")
+	return nil
 }
 
 func (r *Reconciler) markAllCapsuleServices(
@@ -481,16 +652,28 @@ func (r *Reconciler) markAllCapsuleServices(
 	state domain.CapsuleServiceState,
 	failure string,
 ) {
+	markCapsuleServices(ctx, r.store, r.clock, capsuleID, state, failure)
+}
+
+func markCapsuleServices(
+	ctx context.Context,
+	store ports.Store,
+	clock ports.Clock,
+	capsuleID domain.CapsuleID,
+	state domain.CapsuleServiceState,
+	failure string,
+) {
 	var pins []domain.CapsuleService
-	if err := r.store.View(ctx, func(reader ports.Reader) error {
+	if err := store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		pins, err = reader.ListCapsuleServices(ctx, capsuleID)
 		return err
 	}); err != nil || len(pins) == 0 {
 		return
 	}
-	now := r.clock.Now().UTC()
-	_ = r.store.Transact(ctx, func(tx ports.Transaction) error {
+	failure = domain.BoundServiceFailure(failure)
+	now := clock.Now().UTC()
+	_ = store.Transact(ctx, func(tx ports.Transaction) error {
 		for _, pin := range pins {
 			_ = tx.UpdateCapsuleServiceState(ctx, capsuleID, pin.Name, state, failure, now)
 		}

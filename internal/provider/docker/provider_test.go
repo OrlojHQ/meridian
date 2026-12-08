@@ -174,7 +174,7 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, options client.Container
 	defer e.mu.Unlock()
 	e.created = &options
 	e.containers[options.Name] = container.InspectResponse{
-		ID: options.Name, Config: options.Config, HostConfig: options.HostConfig,
+		ID: options.Name, Name: "/" + options.Name, Config: options.Config, HostConfig: options.HostConfig,
 		State: &container.State{}, NetworkSettings: e.createNetwork,
 	}
 	return client.ContainerCreateResult{ID: options.Name}, nil

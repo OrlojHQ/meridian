@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -113,7 +114,7 @@ func (s *Server) createProjectService(w http.ResponseWriter, r *http.Request) {
 		SecretEnv  map[string]string `json:"secretEnv"`
 		MemoryMB   int               `json:"memoryMb"`
 		TmpfsPaths []string          `json:"tmpfsPaths"`
-		InitSQL    string            `json:"initSql"`
+		InitSQL    *string           `json:"initSql"`
 		Enabled    *bool             `json:"enabled"`
 	}
 	if !decode(w, r, &input) {
@@ -150,7 +151,7 @@ func (s *Server) updateProjectService(w http.ResponseWriter, r *http.Request) {
 		ReplaceSecrets          bool              `json:"replaceSecrets"`
 		MemoryMB                int               `json:"memoryMb"`
 		TmpfsPaths              []string          `json:"tmpfsPaths"`
-		InitSQL                 string            `json:"initSql"`
+		InitSQL                 *string           `json:"initSql"`
 		Enabled                 *bool             `json:"enabled"`
 		RefreshDigest           bool              `json:"refreshDigest"`
 		ExpectedResourceVersion int64             `json:"expectedResourceVersion"`
@@ -250,5 +251,11 @@ func decodeOptional(r *http.Request, dest any) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	return dec.Decode(dest)
+	if err := dec.Decode(dest); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("request body has trailing data")
+	}
+	return nil
 }

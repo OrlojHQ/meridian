@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "../api/client";
+import { api, normalizeAPIError } from "../api/client";
 import type { CapsuleService, ProjectService } from "../api/generated/types.gen";
 import { CapsuleServicesList, ProjectServices } from "./ProjectServices";
 
@@ -70,6 +70,43 @@ describe("ProjectServices", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/7777/);
     expect(createSpy).not.toHaveBeenCalled();
   });
+
+  it("refuses a malformed Capsule env template instead of dropping it", async () => {
+    vi.spyOn(api, "projectServices").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api, "createProjectService");
+
+    renderWithQuery(<ProjectServices projectId="proj-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Custom image" }));
+    await userEvent.type(screen.getByLabelText("Service name"), "mailpit");
+    await userEvent.type(screen.getByLabelText("Image reference (auto-pinned to digest)"), "axllent/mailpit:v1.20");
+    await userEvent.type(screen.getByLabelText("Optional Capsule env template"), "MAIL_URL");
+    await userEvent.click(screen.getByRole("button", { name: "Add custom service" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/KEY=VALUE/);
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed service list instead of an empty one", async () => {
+    vi.spyOn(api, "projectServices").mockRejectedValue(
+      normalizeAPIError({ error: { code: "unavailable", message: "Station unavailable" } }),
+    );
+
+    renderWithQuery(<ProjectServices projectId="proj-1" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Station unavailable");
+    expect(screen.queryByText(/No companion services configured/)).not.toBeInTheDocument();
+  });
+
+  it("clears init SQL with an empty string", async () => {
+    vi.spyOn(api, "projectServices").mockResolvedValue({ items: [{ ...pgService, initSql: "SELECT 1;" }] });
+    const updateSpy = vi.spyOn(api, "updateProjectService").mockResolvedValue(pgService);
+
+    renderWithQuery(<ProjectServices projectId="proj-1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Init SQL" }));
+    await userEvent.clear(screen.getByLabelText(/Postgres init SQL/));
+    await userEvent.click(screen.getByRole("button", { name: "Save SQL" }));
+
+    expect(updateSpy).toHaveBeenCalledWith("proj-1", "psvc-1", { initSql: "", expectedResourceVersion: 1 });
+  });
 });
 
 describe("CapsuleServicesList", () => {
@@ -102,5 +139,24 @@ describe("CapsuleServicesList", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(resetSpy).toHaveBeenCalledWith("cap-1", "postgres");
+  });
+
+  it("disables Reset while the Capsule is not Ready", async () => {
+    const capSvc: CapsuleService = {
+      capsuleId: "cap-1",
+      name: "redis",
+      preset: "redis",
+      resolvedImage: pgService.resolvedImage,
+      port: 6379,
+      memoryMb: 256,
+      state: "stopped",
+      createdAt: "2026-12-07T12:00:00Z",
+      updatedAt: "2026-12-07T12:00:00Z",
+    };
+    vi.spyOn(api, "capsuleServices").mockResolvedValue({ items: [capSvc] });
+
+    renderWithQuery(<CapsuleServicesList capsuleId="cap-1" />);
+    expect(await screen.findByText("redis")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
   });
 });

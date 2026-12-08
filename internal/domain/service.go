@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OrlojHQ/meridian/internal/serviceenv"
 )
 
 // ProjectServiceID identifies one ephemeral companion service declared on a Project (ADR 0077).
@@ -172,7 +174,12 @@ type CapsuleService struct {
 	UpdatedAt           time.Time
 }
 
-// ValidServiceName accepts DNS-1123 labels of 1..32 chars, excluding reserved hostnames.
+// ValidServiceName accepts DNS-1123 labels of 1..32 chars that start with a
+// letter, excluding reserved hostnames. The name also derives Capsule variable
+// prefixes (my-db → MY_DB_HOST), so a name whose prefix lands in a reserved
+// or sensitive variable family (meridian-db → MERIDIAN_DB_*, docker →
+// DOCKER_HOST) is rejected, and a leading digit would make the variable
+// name invalid.
 func ValidServiceName(name string) bool {
 	if len(name) == 0 || len(name) > 32 {
 		return false
@@ -183,13 +190,19 @@ func ValidServiceName(name string) bool {
 	}
 	for i, r := range name {
 		isAlnum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if i == 0 || i == len(name)-1 {
-			if !isAlnum {
-				return false
-			}
-			continue
+		if i == 0 && !(r >= 'a' && r <= 'z') {
+			return false
+		}
+		if i == len(name)-1 && !isAlnum {
+			return false
 		}
 		if !isAlnum && r != '-' {
+			return false
+		}
+	}
+	prefix := ServiceEnvPrefix(name)
+	for _, suffix := range []string{"_HOST", "_PORT", "_URL", "_ENDPOINT"} {
+		if serviceenv.Blocked(prefix + suffix) {
 			return false
 		}
 	}
@@ -227,13 +240,14 @@ func ValidServiceTmpfsPath(p string) bool {
 	return true
 }
 
-// ValidateServiceEnvMap validates non-secret environment variables for a service.
+// ValidateServiceEnvMap validates environment variables for a companion
+// service container.
 func ValidateServiceEnvMap(env map[string]string) error {
 	if len(env) > MaxServiceEnvEntries {
 		return fmt.Errorf("%w: too many service environment variables", ErrInvalid)
 	}
 	for key, val := range env {
-		if !ValidMCPEnvKey(key) {
+		if !serviceenv.ValidName(key) {
 			return fmt.Errorf("%w: invalid service environment variable name %q", ErrInvalid, key)
 		}
 		if strings.HasPrefix(strings.ToUpper(key), "MERIDIAN_") {
@@ -246,15 +260,59 @@ func ValidateServiceEnvMap(env map[string]string) error {
 	return nil
 }
 
+// ValidateServiceCapsuleEnvMap validates the variable templates a service
+// injects into Capsule processes. Beyond the container rules it refuses
+// loader, shell, path, proxy, Docker, and Git variables (serviceenv.Blocked).
+func ValidateServiceCapsuleEnvMap(env map[string]string) error {
+	if err := ValidateServiceEnvMap(env); err != nil {
+		return err
+	}
+	for key := range env {
+		if serviceenv.Blocked(key) {
+			return fmt.Errorf("%w: service Capsule variable %q is reserved", ErrInvalid, key)
+		}
+	}
+	return nil
+}
+
+// ValidServiceEnvelope reports whether nonce, ciphertext, and their metadata
+// form a complete sealed envelope or are all empty.
+func ValidServiceEnvelope(version uint16, kekID string, kekVersion uint32, nonce, ciphertext []byte) bool {
+	if len(nonce) == 0 && len(ciphertext) == 0 {
+		return true
+	}
+	return len(nonce) > 0 && len(ciphertext) > 0 && version != 0 && kekID != "" && kekVersion != 0
+}
+
 func (s ProjectService) Validate() error {
-	if s.ID == "" || s.ProjectID == "" || !ValidServiceName(s.Name) || !s.Preset.Valid() {
+	if s.ID == "" || s.ProjectID == "" {
+		return fmt.Errorf("%w: invalid project service identity", ErrInvalid)
+	}
+	if err := s.ValidateSpec(); err != nil {
+		return err
+	}
+	if !ValidPinnedImage(s.ResolvedImage) {
+		return fmt.Errorf("%w: service resolved image must be digest-pinned", ErrInvalid)
+	}
+	if !ValidServiceEnvelope(s.EnvelopeVersion, s.KEKID, s.KEKVersion, s.EnvNonce, s.EnvCiphertext) {
+		return fmt.Errorf("%w: invalid service secret envelope", ErrInvalid)
+	}
+	if s.ResourceVersion < 1 || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() {
+		return fmt.Errorf("%w: invalid project service metadata", ErrInvalid)
+	}
+	return nil
+}
+
+// ValidateSpec checks the user-supplied fields of a service: everything but
+// identity, the resolved digest, the sealed envelope, and metadata. Callers
+// run it before resolving an image so a bad request fails without a registry
+// round trip.
+func (s ProjectService) ValidateSpec() error {
+	if !ValidServiceName(s.Name) || !s.Preset.Valid() {
 		return fmt.Errorf("%w: invalid project service identity", ErrInvalid)
 	}
 	if !ValidMCPImageReference(s.Image) {
 		return fmt.Errorf("%w: service image reference is invalid", ErrInvalid)
-	}
-	if !ValidPinnedImage(s.ResolvedImage) {
-		return fmt.Errorf("%w: service resolved image must be digest-pinned", ErrInvalid)
 	}
 	if !ValidServicePort(s.Port) {
 		return fmt.Errorf("%w: service port %d must be between 1024 and 65535 and not 7777 or 7778", ErrInvalid, s.Port)
@@ -265,11 +323,14 @@ func (s ProjectService) Validate() error {
 	if err := ValidateServiceEnvMap(s.Env); err != nil {
 		return err
 	}
-	if err := ValidateServiceEnvMap(s.CapsuleEnv); err != nil {
+	if err := ValidateServiceCapsuleEnvMap(s.CapsuleEnv); err != nil {
 		return err
 	}
 	if len(s.TmpfsPaths) > MaxServiceTmpfsPaths {
 		return fmt.Errorf("%w: at most %d tmpfs paths are allowed", ErrInvalid, MaxServiceTmpfsPaths)
+	}
+	if len(s.TmpfsPaths) > 0 && s.Preset != ServicePresetCustom {
+		return fmt.Errorf("%w: tmpfs paths are only supported for custom services", ErrInvalid)
 	}
 	seenPaths := make(map[string]bool, len(s.TmpfsPaths))
 	for _, p := range s.TmpfsPaths {
@@ -285,15 +346,6 @@ func (s ProjectService) Validate() error {
 		if len(s.InitSQL) > MaxServiceInitSQLBytes || strings.ContainsRune(s.InitSQL, '\x00') {
 			return fmt.Errorf("%w: init_sql exceeds size limit or contains NUL bytes", ErrInvalid)
 		}
-	}
-	if (len(s.EnvNonce) == 0) != (len(s.EnvCiphertext) == 0) {
-		return fmt.Errorf("%w: invalid service secret envelope", ErrInvalid)
-	}
-	if len(s.EnvCiphertext) > 0 && (s.EnvelopeVersion == 0 || s.KEKID == "" || s.KEKVersion == 0) {
-		return fmt.Errorf("%w: incomplete service secret envelope metadata", ErrInvalid)
-	}
-	if s.ResourceVersion < 1 || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() {
-		return fmt.Errorf("%w: invalid project service metadata", ErrInvalid)
 	}
 	return nil
 }
@@ -311,11 +363,18 @@ func (s CapsuleService) Validate() error {
 	if err := ValidateServiceEnvMap(s.Env); err != nil {
 		return err
 	}
-	if err := ValidateServiceEnvMap(s.CapsuleEnv); err != nil {
+	if err := ValidateServiceCapsuleEnvMap(s.CapsuleEnv); err != nil {
 		return err
 	}
 	if len(s.TmpfsPaths) > MaxServiceTmpfsPaths {
 		return fmt.Errorf("%w: too many capsule service tmpfs paths", ErrInvalid)
+	}
+	if len(s.TmpfsPaths) > 0 && s.Preset != ServicePresetCustom {
+		return fmt.Errorf("%w: tmpfs paths are only supported for custom services", ErrInvalid)
+	}
+	if !ValidServiceEnvelope(s.EnvelopeVersion, s.KEKID, s.KEKVersion, s.EnvNonce, s.EnvCiphertext) ||
+		!ValidServiceEnvelope(s.CredEnvelopeVersion, s.CredKEKID, s.CredKEKVersion, s.CredNonce, s.CredCiphertext) {
+		return fmt.Errorf("%w: invalid capsule service secret envelope", ErrInvalid)
 	}
 	for _, p := range s.TmpfsPaths {
 		if !ValidServiceTmpfsPath(p) {
@@ -399,6 +458,8 @@ func ComputeServiceCapsuleEnv(
 			out[prefix+"_ENDPOINT"] = endpoint
 			out[prefix+"_HOST"] = name
 			out[prefix+"_PORT"] = portStr
+			out[prefix+"_ACCESS_KEY_ID"] = accessKey
+			out[prefix+"_SECRET_ACCESS_KEY"] = secretKey
 		}
 	case ServicePresetCustom:
 		out[prefix+"_HOST"] = name
@@ -415,13 +476,15 @@ func ComputeServiceCapsuleEnv(
 	return out
 }
 
-// ServiceInjectedEnvNames returns the sorted list of Capsule env var names a service will inject.
-func ServiceInjectedEnvNames(preset ServicePreset, name string, templates map[string]string) []string {
+// ServiceInjectedEnvNames returns the sorted list of Capsule env var names a
+// service will inject. isFirstOfPreset says whether the service is the first
+// of its preset by name (FirstOfPreset), which alone sets the unprefixed names.
+func ServiceInjectedEnvNames(preset ServicePreset, name string, templates map[string]string, isFirstOfPreset bool) []string {
 	computed := ComputeServiceCapsuleEnv(preset, name, 5432, map[string]string{
 		"PGPASSWORD":            "x",
 		"AWS_ACCESS_KEY_ID":     "x",
 		"AWS_SECRET_ACCESS_KEY": "x",
-	}, templates, true)
+	}, templates, isFirstOfPreset)
 	keys := make([]string, 0, len(computed))
 	for k := range computed {
 		keys = append(keys, k)
@@ -437,4 +500,23 @@ func BoundServiceFailure(raw string) string {
 		redacted = redacted[:MaxServiceFailureBytes]
 	}
 	return redacted
+}
+
+// FirstOfPreset reports, for each service name, whether it is the first of
+// its preset in name order. That service alone sets the preset's unprefixed
+// Capsule variables (DATABASE_URL, REDIS_URL, S3_ENDPOINT, ...).
+func FirstOfPreset(services map[string]ServicePreset) map[string]bool {
+	names := make([]string, 0, len(services))
+	for name := range services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	seen := make(map[ServicePreset]bool, len(names))
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		preset := services[name]
+		out[name] = !seen[preset]
+		seen[preset] = true
+	}
+	return out
 }

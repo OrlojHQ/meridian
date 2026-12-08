@@ -231,7 +231,7 @@ func workspaceIdentity(ctx context.Context, workspace string) (head, tree string
 
 func runCheckCommand(ctx context.Context, name string, arguments []string, directory string, outputLimit int64, serviceEnv map[string]string) ([]byte, int, bool, bool, error) {
 	command := exec.Command(name, arguments...)
-	command.Env = setupEnvironment(checkEnvironment(), serviceEnv)
+	command.Env = setupEnvironment(checkEnvironment(), layerServiceEnv(serviceEnv))
 	command.Dir = directory
 	command.WaitDelay = 2 * time.Second
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

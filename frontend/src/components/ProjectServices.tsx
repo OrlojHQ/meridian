@@ -111,10 +111,13 @@ export function ProjectServices({ projectId }: { projectId: string }) {
     }
     const capsuleEnv: Record<string, string> = {};
     if (customEnvUrl.trim()) {
-      const [k, ...rest] = customEnvUrl.split("=");
-      if (k && rest.length > 0) {
-        capsuleEnv[k.trim()] = rest.join("=").trim();
+      const separator = customEnvUrl.indexOf("=");
+      const key = separator < 0 ? "" : customEnvUrl.slice(0, separator).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        setError("Capsule env template must be KEY=VALUE, for example MY_SVC_URL=http://<host>:<port>.");
+        return;
       }
+      capsuleEnv[key] = customEnvUrl.slice(separator + 1).trim();
     }
     create.mutate({
       preset: "custom",
@@ -229,6 +232,10 @@ export function ProjectServices({ projectId }: { projectId: string }) {
 
       {services.isPending ? (
         <p role="status">Loading services…</p>
+      ) : services.isError ? (
+        <p className="inline-error" role="alert">
+          {normalizeAPIError(services.error).message}
+        </p>
       ) : items.length === 0 ? (
         <p className="muted-copy">No companion services configured for this Project yet.</p>
       ) : (
@@ -321,7 +328,7 @@ export function ProjectServices({ projectId }: { projectId: string }) {
 
 export function CapsuleServicesList({
   capsuleId,
-  ready = true,
+  ready = false,
 }: {
   capsuleId: string;
   ready?: boolean;
@@ -331,17 +338,27 @@ export function CapsuleServicesList({
   const [error, setError] = useState("");
   const reset = useMutation({
     mutationFn: (name: string) => api.resetCapsuleService(capsuleId, name),
-    onSuccess: () => {
-      setError("");
-      void cache.invalidateQueries({ queryKey: ["capsule-services", capsuleId] });
-    },
+    onSuccess: () => setError(""),
     onError: (cause) => setError(normalizeAPIError(cause).message),
+    // A failed reset records the service as failed; show that state too.
+    onSettled: () => cache.invalidateQueries({ queryKey: ["capsule-services", capsuleId] }),
   });
   const items = services.data?.items ?? [];
+  if (services.isError) {
+    return (
+      <section className="capsule-services" aria-label="Companion services">
+        <h3>Companion services</h3>
+        <p className="inline-error" role="alert">
+          {normalizeAPIError(services.error).message}
+        </p>
+      </section>
+    );
+  }
   if (items.length === 0) return null;
   return (
     <section className="capsule-services" aria-label="Companion services">
       <h3>Companion services</h3>
+      {!ready && <p className="muted-copy">Services can be reset while the Capsule is Ready.</p>}
       {error && (
         <p className="inline-error" role="alert">
           {error}

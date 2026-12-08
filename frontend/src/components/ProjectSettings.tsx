@@ -99,7 +99,7 @@ export function ProjectSettings() {
           <GitHubAppNotice projectId={project.id} />
           <ProjectHarnesses key={project.id} project={project} />
           <ProjectMCPServers projectId={project.id} />
-          <ProjectServices projectId={project.id} />
+          <ProjectServices key={project.id} projectId={project.id} />
           <ProjectChecks projectId={project.id} />
           <ProjectRoutines project={project} />
           <ProjectEnvironment projectId={project.id} />

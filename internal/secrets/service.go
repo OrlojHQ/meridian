@@ -102,11 +102,11 @@ func (k *InstallationKey) OpenCapsuleServiceEnv(
 }
 
 func validateServiceSecretEnv(env map[string]string) error {
-	if len(env) > domain.MaxServiceEnvEntries {
-		return fmt.Errorf("%w: too many service secret env entries", domain.ErrInvalid)
+	if err := domain.ValidateServiceEnvMap(env); err != nil {
+		return fmt.Errorf("%w: invalid service secret env entry", domain.ErrInvalid)
 	}
-	for key, val := range env {
-		if !domain.ValidMCPEnvKey(key) || val == "" || len(val) > domain.MaxServiceEnvValueBytes {
+	for _, val := range env {
+		if val == "" {
 			return fmt.Errorf("%w: invalid service secret env entry", domain.ErrInvalid)
 		}
 	}
@@ -145,6 +145,10 @@ func (k *InstallationKey) openServiceMap(aad, nonce, ciphertext []byte, dest *se
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
 		return err
+	}
+	// A corrupt row must fail closed, not panic inside aead.Open.
+	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
+		return domain.ErrCorrupt
 	}
 	plain, err := aead.Open(nil, nonce, ciphertext, aad)
 	if err != nil {

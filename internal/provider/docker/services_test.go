@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -11,9 +12,12 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/containerd/errdefs"
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 type fakeServiceEngine struct {
@@ -62,7 +66,7 @@ func TestDockerServiceContainerHardeningPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinnedPG := "postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	pgOpts, err := provider.ServiceContainerCreateOptions("cap-1", ports.CapsuleServiceLaunch{
+	pgOpts, err := provider.ServiceContainerCreateOptions(context.Background(), "cap-1", ports.CapsuleServiceLaunch{
 		Name:     "postgres",
 		Preset:   domain.ServicePresetPostgres,
 		Image:    pinnedPG,
@@ -98,7 +102,7 @@ func TestDockerServiceContainerHardeningPresets(t *testing.T) {
 	}
 
 	pinnedRedis := "redis@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	redisOpts, err := provider.ServiceContainerCreateOptions("cap-1", ports.CapsuleServiceLaunch{
+	redisOpts, err := provider.ServiceContainerCreateOptions(context.Background(), "cap-1", ports.CapsuleServiceLaunch{
 		Name:   "redis",
 		Preset: domain.ServicePresetRedis,
 		Image:  pinnedRedis,
@@ -156,5 +160,138 @@ func TestDockerServicesNetworkIsInternalAndCleanedOnStopAndOrphanReap(t *testing
 	}
 	if _, err := eng.ContainerInspect(ctx, svcName, client.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Fatalf("expected orphan companion container to be removed, got %v", err)
+	}
+}
+
+func TestCompanionUserRefusesRoot(t *testing.T) {
+	for configured, want := range map[string]string{
+		"":           nobodyUser,
+		"root":       nobodyUser,
+		"0":          nobodyUser,
+		"0:0":        nobodyUser,
+		"root:root":  nobodyUser,
+		"0:1000":     nobodyUser,
+		"1000:0":     nobodyUser,
+		" 0 ":        nobodyUser,
+		"admin":      nobodyUser,
+		"1000:admin": nobodyUser,
+		"00":         nobodyUser,
+		"-1":         nobodyUser,
+		"1000":       "1000",
+		" 1000:1000": "1000:1000",
+		"101:101":    "101:101",
+	} {
+		if got := companionUser(configured); got != want {
+			t.Errorf("companionUser(%q) = %q, want %q", configured, got, want)
+		}
+	}
+}
+
+func TestDockerServicePresetsListenOnConfiguredPort(t *testing.T) {
+	eng := newFakeServiceEngine()
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := "img@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for preset, want := range map[domain.ServicePreset][]string{
+		domain.ServicePresetPostgres: {"-c", "port=15432"},
+		domain.ServicePresetRedis:    {"--port", "15432"},
+		domain.ServicePresetMinIO:    {"--address", ":15432"},
+	} {
+		opts, err := provider.ServiceContainerCreateOptions(context.Background(), "cap-1", ports.CapsuleServiceLaunch{
+			Name: "svc", Preset: preset, Image: pinned, Port: 15432,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.Index(opts.Config.Cmd, want[1])
+		if at < 1 || opts.Config.Cmd[at-1] != want[0] {
+			t.Fatalf("%s command %v does not set port %v", preset, opts.Config.Cmd, want)
+		}
+		for path, options := range opts.HostConfig.Tmpfs {
+			if !strings.Contains(options, "noexec") {
+				t.Fatalf("%s tmpfs %s is executable: %s", preset, path, options)
+			}
+		}
+	}
+	if opts, _ := provider.ServiceContainerCreateOptions(context.Background(), "cap-1", ports.CapsuleServiceLaunch{
+		Name: "svc", Preset: domain.ServicePresetMinIO, Image: pinned, Port: 9000,
+	}); opts.Config.Cmd[len(opts.Config.Cmd)-1] != "/data" {
+		t.Fatalf("minio flags must precede the data directory: %v", opts.Config.Cmd)
+	}
+}
+
+func TestDockerCustomServiceRunsImageUserOnlyWhenNonRoot(t *testing.T) {
+	eng := newFakeServiceEngine()
+	pinned := "custom@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	eng.images = map[string]image.InspectResponse{pinned: {Config: &dockerspec.DockerOCIImageConfig{
+		ImageConfig: ocispec.ImageConfig{User: "root:root"},
+	}}}
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := provider.ServiceContainerCreateOptions(context.Background(), "cap-1", ports.CapsuleServiceLaunch{
+		Name: "api", Preset: domain.ServicePresetCustom, Image: pinned, Port: 8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Config.User != nobodyUser {
+		t.Fatalf("custom user = %q, want %q", opts.Config.User, nobodyUser)
+	}
+}
+
+func TestDockerInitSQLRestagesOverReadOnlyCopy(t *testing.T) {
+	eng := newFakeServiceEngine()
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := provider.stageInitSQL("meridian-x", "postgres", "SELECT 1;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := provider.stageInitSQL("meridian-x", "postgres", "SELECT 2;")
+	if err != nil {
+		t.Fatalf("restage over read-only init sql: %v", err)
+	}
+	data, err := os.ReadFile(second)
+	if err != nil || first != second || string(data) != "SELECT 2;" {
+		t.Fatalf("restaged init sql = %q, %v", data, err)
+	}
+	info, err := os.Stat(second)
+	if err != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("init sql mode = %v, %v", info.Mode(), err)
+	}
+}
+
+func TestDockerCompanionCapacityIsStationWide(t *testing.T) {
+	eng := newFakeServiceEngine()
+	provider, err := NewWithEngine(Config{StateDir: t.TempDir()}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewServiceRuntime(provider, eng, provider.config, 2); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pinned := "redis@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	launch := func(name string) []ports.CapsuleServiceLaunch {
+		return []ports.CapsuleServiceLaunch{{Name: name, Preset: domain.ServicePresetRedis, Image: pinned, Port: 6379}}
+	}
+	if err := provider.startCompanionsWithinCapacity(ctx, provider.resourceNames("cap-a"), "cap-a", launch("redis")); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.startCompanionsWithinCapacity(ctx, provider.resourceNames("cap-b"), "cap-b", launch("redis")); err != nil {
+		t.Fatal(err)
+	}
+	// Restarting a Capsule's own service does not count against the limit.
+	if err := provider.startCompanionsWithinCapacity(ctx, provider.resourceNames("cap-a"), "cap-a", launch("redis")); err != nil {
+		t.Fatalf("restart of an existing companion: %v", err)
+	}
+	if err := provider.startCompanionsWithinCapacity(ctx, provider.resourceNames("cap-c"), "cap-c", launch("redis")); !errors.Is(err, domain.ErrResourceExhausted) {
+		t.Fatalf("third Capsule companion: got %v, want ErrResourceExhausted", err)
 	}
 }

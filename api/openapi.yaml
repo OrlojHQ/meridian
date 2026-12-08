@@ -5245,6 +5245,8 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
         default: {$ref: "#/components/responses/DefaultError"}
   /projects/{projectId}/services/{serviceId}:
     patch:
@@ -5273,6 +5275,8 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "423": {$ref: "#/components/responses/Locked"}
         default: {$ref: "#/components/responses/DefaultError"}
     delete:
       operationId: deleteProjectService
@@ -5294,6 +5298,7 @@ paths:
       responses:
         "204":
           description: Companion service deleted
+        "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
         default: {$ref: "#/components/responses/DefaultError"}
@@ -5332,8 +5337,18 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/CapsuleService"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
-        "409": {$ref: "#/components/responses/Conflict"}
+        "409":
+          description: >-
+            The Capsule is not Ready, maintenance is active, or the service
+            failed to come back; the message carries the bounded diagnostic.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "423": {$ref: "#/components/responses/Locked"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
         default: {$ref: "#/components/responses/DefaultError"}
 components:
   securitySchemes:
@@ -9630,13 +9645,21 @@ components:
         secretEnv:
           type: object
           additionalProperties: {type: string}
-        replaceSecrets: {type: boolean}
+          description: >-
+            Sealed container secrets. Without replaceSecrets the values merge
+            over the stored ones; with it they replace them.
+        replaceSecrets:
+          type: boolean
+          description: Replace every stored secret; with an empty secretEnv, clear them.
         memoryMb: {type: integer, minimum: 64, maximum: 2048}
         tmpfsPaths:
           type: array
           maxItems: 2
           items: {type: string}
-        initSql: {type: string, maxLength: 65536}
+        initSql:
+          type: string
+          maxLength: 65536
+          description: Replaces the stored init SQL when present; an empty string clears it.
         enabled: {type: boolean}
         refreshDigest: {type: boolean}
         expectedResourceVersion: {type: integer, format: int64, minimum: 1}

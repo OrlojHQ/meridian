@@ -97,7 +97,7 @@ func newProjectServicesCommand(config *cliConfig) *cobra.Command {
 			}
 			res, ok := raw.(*client.ProjectService)
 			if !ok {
-				return fmt.Errorf("unexpected project service response")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, res)
@@ -136,7 +136,7 @@ func newProjectServicesCommand(config *cliConfig) *cobra.Command {
 			}
 			page, ok := raw.(*client.ProjectServicePage)
 			if !ok {
-				return fmt.Errorf("unexpected project service list response")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, page)
@@ -166,11 +166,15 @@ func newProjectServicesCommand(config *cliConfig) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := api.DeleteProjectService(command.Context(), client.OptDeleteProjectServiceRequest{}, client.DeleteProjectServiceParams{
+			raw, err := api.DeleteProjectService(command.Context(), client.OptDeleteProjectServiceRequest{}, client.DeleteProjectServiceParams{
 				ProjectId: args[0],
 				ServiceId: args[1],
-			}); err != nil {
+			})
+			if err != nil {
 				return apiCallError(err)
+			}
+			if _, ok := raw.(*client.DeleteProjectServiceNoContent); !ok {
+				return responseError(raw)
 			}
 			if config.json {
 				out := struct {
@@ -210,7 +214,7 @@ func newCapsuleServicesCommand(config *cliConfig) *cobra.Command {
 			}
 			page, ok := raw.(*client.CapsuleServicePage)
 			if !ok {
-				return fmt.Errorf("unexpected capsule service list response")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, page)
@@ -245,7 +249,7 @@ func newCapsuleServicesCommand(config *cliConfig) *cobra.Command {
 			}
 			res, ok := raw.(*client.CapsuleService)
 			if !ok {
-				return fmt.Errorf("unexpected capsule service reset response")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, res)

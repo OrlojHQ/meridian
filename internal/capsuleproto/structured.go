@@ -166,6 +166,7 @@ type frameWrite struct {
 
 type structuredSession struct {
 	setupEnv       map[string]string
+	serviceEnv     map[string]string
 	mu             sync.Mutex
 	run            *supervisedRun
 	profile        harness.Profile
@@ -275,9 +276,9 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 		pty: false, profile: profile, eventLimit: s.config.EventLimit,
 		outputLimit: s.config.OutputLimit,
 	}
-	setupEnv = s.mergeServiceEnv(setupEnv)
 	session := &structuredSession{
 		run: run, profile: profile, directory: directory, initial: input.Frame, setupEnv: setupEnv,
+		serviceEnv: s.serviceEnvSnapshot(),
 		writes:     make(chan frameWrite, structuredWriteQueue),
 		eventLimit: s.config.EventLimit, outputLimit: s.config.OutputLimit,
 		controllerIDs: make(map[string]bool),
@@ -505,7 +506,12 @@ func (s *structuredSession) execute() {
 	command := exec.Command(adapter.Executable, arguments...)
 	command.Dir = s.directory
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	command.Env = setupEnvironment(childEnvironment(s.secrets), s.setupEnv)
+	// Companion service variables sit under the harness secrets and setup
+	// variables: a service can never replace a key, token, or gateway URL.
+	command.Env = setupEnvironment(
+		setupEnvironment(childEnvironment(s.secrets), layerServiceEnv(s.serviceEnv, s.secrets, s.setupEnv)),
+		s.setupEnv,
+	)
 	clearGitHubEnv(s.setupEnv)
 	clearSecretValues(s.secrets)
 	s.secrets = nil

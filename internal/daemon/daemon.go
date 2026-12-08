@@ -315,6 +315,13 @@ func run(ctx context.Context, config Config) error {
 	}); err != nil {
 		return fmt.Errorf("inspect stored credentials: %w", err)
 	}
+	// Sealed companion service secrets and credentials also mean the key
+	// already exists (ADR 0077).
+	if sealed, err := store.HasSealedServiceEnvelopes(ctx); err != nil {
+		return fmt.Errorf("inspect stored credentials: %w", err)
+	} else if sealed {
+		allowSecretKeyCreate = false
+	}
 	secretKey, err := secrets.OpenOrCreateKey(secretKeyPath, allowSecretKeyCreate)
 	if err != nil {
 		return fmt.Errorf("initialize credential encryption: %w", err)

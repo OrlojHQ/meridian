@@ -150,11 +150,17 @@ func TestCheckServicesProbes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	previous := probeHost
+	probeHost = func(string) string { return "127.0.0.1" }
+	defer func() { probeHost = previous }()
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("http_proxy", "http://127.0.0.1:1")
+
 	resp, err := client.CheckServices(context.Background(), ServiceProbeRequest{
 		Targets: []ServiceProbeTarget{
-			{Name: "127.0.0.1", Preset: "redis", Port: redisPort},
-			{Name: "127.0.0.1", Preset: "postgres", Port: pgPort},
-			{Name: "127.0.0.1", Preset: "minio", Port: minioPort},
+			{Name: "redis", Preset: "redis", Port: redisPort},
+			{Name: "postgres", Preset: "postgres", Port: pgPort},
+			{Name: "minio", Preset: "minio", Port: minioPort},
 		},
 	})
 	if err != nil {
@@ -167,5 +173,70 @@ func TestCheckServicesProbes(t *testing.T) {
 		if !r.Ready {
 			t.Fatalf("expected service probe ready, got %+v", r)
 		}
+	}
+}
+
+func TestCheckServicesRejectsHostileTargets(t *testing.T) {
+	token := strings.Repeat("c", 32)
+	server, err := NewServer(ServerConfig{Token: token, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	ts := httptest.NewServer(server.Handler())
+	defer ts.Close()
+	client, err := NewClient(ts.URL, token, ts.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []ServiceProbeTarget{
+		{Name: "169.254.169.254#", Preset: "minio", Port: 9000},
+		{Name: "169.254.169.254", Preset: "custom", Port: 9000},
+		{Name: "example.com", Preset: "custom", Port: 9000},
+		{Name: "minio?x=", Preset: "minio", Port: 9000},
+		{Name: "user@minio", Preset: "minio", Port: 9000},
+		{Name: "1db", Preset: "postgres", Port: 5432},
+		{Name: "localhost", Preset: "custom", Port: 9000},
+		{Name: "capsule", Preset: "custom", Port: 7777},
+		{Name: "capsule", Preset: "custom", Port: 7778},
+		{Name: "capsule", Preset: "custom", Port: 80},
+		{Name: "capsule", Preset: "unknown", Port: 9000},
+	} {
+		if _, err := client.CheckServices(context.Background(), ServiceProbeRequest{
+			Targets: []ServiceProbeTarget{target},
+		}); err == nil {
+			t.Fatalf("target %+v was probed", target)
+		}
+	}
+}
+
+func TestServiceEnvPolicyAndLayering(t *testing.T) {
+	for _, key := range []string{
+		"PATH", "HOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "DOCKER_HOST",
+		"GIT_SSH_COMMAND", "HTTP_PROXY", "https_proxy", "SSL_CERT_FILE", "meridian_token",
+		"MERIDIAN_CAPSULE_TOKEN", "GH_TOKEN",
+	} {
+		if err := validateServiceEnvConfig(map[string]string{key: "x"}, nil); err == nil {
+			t.Fatalf("service variable %s was accepted", key)
+		}
+	}
+	if err := validateServiceEnvConfig(map[string]string{"DATABASE_URL": "postgres://db"}, nil); err != nil {
+		t.Fatalf("DATABASE_URL rejected: %v", err)
+	}
+	layered := layerServiceEnv(
+		map[string]string{"ANTHROPIC_API_KEY": "service", "DATABASE_URL": "db", "GIT_DIR": "x"},
+		map[string]string{"ANTHROPIC_API_KEY": "harness"},
+	)
+	if _, ok := layered["ANTHROPIC_API_KEY"]; ok || layered["DATABASE_URL"] != "db" || layered["GIT_DIR"] != "" {
+		t.Fatalf("layered = %#v", layered)
+	}
+	env := setupEnvironment(
+		setupEnvironment([]string{"ANTHROPIC_API_KEY=harness", "TERM=xterm"}, layered),
+		map[string]string{"OPENAI_BASE_URL": "gateway"},
+	)
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "ANTHROPIC_API_KEY=harness") || strings.Contains(joined, "ANTHROPIC_API_KEY=service") ||
+		!strings.Contains(joined, "DATABASE_URL=db") {
+		t.Fatalf("env = %q", env)
 	}
 }

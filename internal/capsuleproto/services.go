@@ -1,18 +1,23 @@
 package capsuleproto
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"github.com/OrlojHQ/meridian/internal/serviceenv"
 )
 
 const (
@@ -83,28 +88,14 @@ func validateServiceEnvConfig(env map[string]string, excluded []uint16) error {
 	if len(env) > maxServiceEnvEntries || len(excluded) > maxExcludedPorts {
 		return errors.New("service configuration exceeds bounds")
 	}
-	blocked := map[string]bool{
-		"MERIDIAN_CAPSULE_TOKEN":  true,
-		"MERIDIAN_PROVIDER_TOKEN": true,
-		"MERIDIAN_GIT_USERNAME":   true,
-		"MERIDIAN_GIT_PASSWORD":   true,
-		"GIT_ASKPASS":             true,
-		"SSH_ASKPASS":             true,
-		"GH_TOKEN":                true,
-		"GITHUB_TOKEN":            true,
-	}
 	for k, v := range env {
-		if k == "" || len(k) > 128 || blocked[k] || strings.HasPrefix(k, "MERIDIAN_") ||
-			strings.ContainsAny(k+v, "\x00\r\n") || len(v) > maxServiceEnvBytes {
-			return errors.New("invalid service environment variable")
+		if !serviceenv.ValidName(k) {
+			return errors.New("invalid service environment variable name")
 		}
-		for i, r := range k {
-			if i == 0 && !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || r == '_') {
-				return errors.New("invalid service environment variable name")
-			}
-			if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
-				return errors.New("invalid service environment variable name")
-			}
+		// Loader, shell, path, proxy, Docker, Git, and Meridian variables
+		// never come from a companion service.
+		if serviceenv.Blocked(k) || strings.ContainsAny(v, "\x00\r\n") || len(v) > maxServiceEnvBytes {
+			return errors.New("invalid service environment variable")
 		}
 	}
 	for _, port := range excluded {
@@ -148,19 +139,30 @@ func (s *Server) serviceEnvSnapshot() map[string]string {
 	return out
 }
 
-// mergeServiceEnv overlays service environment variables underneath base so
-// harness/git/gateway variables in base always take precedence.
-func (s *Server) mergeServiceEnv(base map[string]string) map[string]string {
-	svc := s.serviceEnvSnapshot()
-	if len(svc) == 0 {
-		return base
+// layerServiceEnv returns the service variables a child process may take:
+// those that pass the service variable policy and that none of the protected
+// maps (harness secrets, setup, Git, and gateway variables) set. Callers apply
+// it to the base environment before the protected maps, so the protected
+// values always win.
+func layerServiceEnv(service map[string]string, protected ...map[string]string) map[string]string {
+	if len(service) == 0 {
+		return nil
 	}
-	out := make(map[string]string, len(svc)+len(base))
-	for k, v := range svc {
-		out[k] = v
-	}
-	for k, v := range base {
-		out[k] = v
+	out := make(map[string]string, len(service))
+	for k, v := range service {
+		if serviceenv.Blocked(k) {
+			continue
+		}
+		shadowed := false
+		for _, layer := range protected {
+			if _, ok := layer[k]; ok {
+				shadowed = true
+				break
+			}
+		}
+		if !shadowed {
+			out[k] = v
+		}
 	}
 	return out
 }
@@ -193,34 +195,87 @@ func (s *Server) checkServices(writer http.ResponseWriter, request *http.Request
 		writeProtocolError(writer, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	results := make([]ServiceProbeResult, len(input.Targets))
-	for i, target := range input.Targets {
-		if target.Name == "" || len(target.Name) > 64 || strings.ContainsAny(target.Name, "/\\\x00\r\n :") || target.Port < 1024 {
+	for _, target := range input.Targets {
+		if !validProbeTarget(target) {
 			writeProtocolError(writer, http.StatusBadRequest, "invalid_request")
 			return
 		}
-		err := probeServiceTarget(request.Context(), target)
-		results[i] = ServiceProbeResult{Name: target.Name, Ready: err == nil}
-		if err != nil {
-			results[i].Error = err.Error()
-		}
 	}
+	results := make([]ServiceProbeResult, len(input.Targets))
+	var wg sync.WaitGroup
+	for i, target := range input.Targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := probeServiceTarget(request.Context(), target)
+			results[i] = ServiceProbeResult{Name: target.Name, Ready: err == nil}
+			if err != nil {
+				results[i].Error = err.Error()
+			}
+		}()
+	}
+	wg.Wait()
 	writeJSON(writer, http.StatusOK, ServiceProbeResponse{Results: results})
 }
 
+// validProbeTarget accepts only a companion service name (a DNS-1123 label
+// that starts with a letter, so never an IP address, FQDN, or URL fragment)
+// on a non-privileged port other than capsuled's own.
+func validProbeTarget(target ServiceProbeTarget) bool {
+	if target.Port < 1024 || target.Port == 7777 || target.Port == 7778 {
+		return false
+	}
+	name := target.Name
+	if name == "" || len(name) > 32 || name == "localhost" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		lower := c >= 'a' && c <= 'z'
+		digit := c >= '0' && c <= '9'
+		switch {
+		case i == 0 && !lower:
+			return false
+		case i == len(name)-1 && !lower && !digit:
+			return false
+		case !lower && !digit && c != '-':
+			return false
+		}
+	}
+	switch target.Preset {
+	case "postgres", "redis", "minio", "custom":
+		return true
+	default:
+		return false
+	}
+}
+
+// probeHost maps a validated service name to the host the probe dials. The
+// name resolves through the Capsule's services network (Docker) or its Pod
+// host aliases (Kubernetes); tests point it at a loopback listener.
+var probeHost = func(name string) string { return name }
+
 func probeServiceTarget(ctx context.Context, target ServiceProbeTarget) error {
-	addr := net.JoinHostPort(target.Name, strconv.Itoa(int(target.Port)))
+	addr := net.JoinHostPort(probeHost(target.Name), strconv.Itoa(int(target.Port)))
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	switch target.Preset {
 	case "minio":
-		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://"+addr+"/minio/health/live", nil)
+		target := url.URL{Scheme: "http", Host: addr, Path: "/minio/health/live"}
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target.String(), nil)
 		if err != nil {
 			return err
 		}
 		client := &http.Client{
 			Timeout: 2 * time.Second,
+			// Never through an ambient proxy: the probe must reach the
+			// companion service on the Capsule's own network.
+			Transport: &http.Transport{
+				Proxy:             nil,
+				DialContext:       (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+				DisableKeepAlives: true,
+			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -246,12 +301,11 @@ func probeServiceTarget(ctx context.Context, target ServiceProbeTarget) error {
 		if _, err := conn.Write([]byte("PING\r\n")); err != nil {
 			return err
 		}
-		buf := make([]byte, 32)
-		n, err := conn.Read(buf)
+		reply, err := bufio.NewReaderSize(io.LimitReader(conn, 64), 64).ReadString('\n')
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(string(buf[:n]), "+PONG") {
+		if !strings.HasPrefix(reply, "+PONG") {
 			return errors.New("unexpected redis PING reply")
 		}
 		return nil
@@ -297,7 +351,7 @@ func runCommandWithEnv(
 	extraEnv map[string]string,
 ) error {
 	command := exec.Command(name, arguments...)
-	command.Env = setupEnvironment(childEnvironment(nil), extraEnv)
+	command.Env = setupEnvironment(childEnvironment(nil), layerServiceEnv(extraEnv))
 	command.WaitDelay = 2 * time.Second
 	command.Dir = directory
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

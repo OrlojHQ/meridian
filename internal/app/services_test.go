@@ -94,9 +94,10 @@ func TestProjectServicesCRUDPinningOwnerIsolationAndReset(t *testing.T) {
 	}
 
 	// Create Postgres preset service.
+	initSQL := "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
 	pg, err := svc.CreateProjectService(ownerA, project.ID, app.ProjectServiceInput{
 		Preset:  domain.ServicePresetPostgres,
-		InitSQL: "CREATE EXTENSION IF NOT EXISTS pgcrypto;",
+		InitSQL: &initSQL,
 	})
 	if err != nil {
 		t.Fatalf("CreateProjectService postgres: %v", err)

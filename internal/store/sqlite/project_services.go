@@ -283,3 +283,19 @@ func decodeServiceMaps(envJSON, capsuleEnvJSON, tmpfsJSON string) (map[string]st
 	}
 	return env, capsuleEnv, tmpfs, nil
 }
+
+// HasSealedServiceEnvelopes reports whether any Project or Capsule companion
+// service row holds a sealed envelope. The daemon must not create a fresh
+// installation key while one exists: the envelopes would become unreadable.
+func (s *Store) HasSealedServiceEnvelopes(ctx context.Context) (bool, error) {
+	var found int
+	err := s.readDB.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM project_services WHERE length(env_ciphertext) > 0)
+		    OR EXISTS (SELECT 1 FROM capsule_services
+		               WHERE length(env_ciphertext) > 0 OR length(cred_ciphertext) > 0)`,
+	).Scan(&found)
+	if err != nil {
+		return false, mapError(err)
+	}
+	return found != 0, nil
+}

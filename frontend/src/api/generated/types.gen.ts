@@ -3039,12 +3039,21 @@ export type UpdateProjectServiceRequest = {
     capsuleEnv?: {
         [key: string]: string;
     };
+    /**
+     * Sealed container secrets. Without replaceSecrets the values merge over the stored ones; with it they replace them.
+     */
     secretEnv?: {
         [key: string]: string;
     };
+    /**
+     * Replace every stored secret; with an empty secretEnv, clear them.
+     */
     replaceSecrets?: boolean;
     memoryMb?: number;
     tmpfsPaths?: Array<string>;
+    /**
+     * Replaces the stored init SQL when present; an empty string clears it.
+     */
     initSql?: string;
     enabled?: boolean;
     refreshDigest?: boolean;
@@ -11315,6 +11324,14 @@ export type CreateProjectServiceErrors = {
      */
     409: ErrorEnvelope;
     /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Request rate limit exceeded
+     */
+    429: ErrorEnvelope;
+    /**
      * Unexpected error
      */
     default: ErrorEnvelope;
@@ -11342,6 +11359,10 @@ export type DeleteProjectServiceData = {
 };
 
 export type DeleteProjectServiceErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
     /**
      * Resource not found
      */
@@ -11390,6 +11411,14 @@ export type UpdateProjectServiceErrors = {
      * Resource version or idempotency conflict
      */
     409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Transcript installation key is missing or does not match the encrypted Thread
+     */
+    423: ErrorEnvelope;
     /**
      * Unexpected error
      */
@@ -11450,13 +11479,29 @@ export type ResetCapsuleServiceData = {
 
 export type ResetCapsuleServiceErrors = {
     /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
      * Resource not found
      */
     404: ErrorEnvelope;
     /**
-     * Resource version or idempotency conflict
+     * The Capsule is not Ready, maintenance is active, or the service failed to come back; the message carries the bounded diagnostic.
      */
     409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Transcript installation key is missing or does not match the encrypted Thread
+     */
+    423: ErrorEnvelope;
+    /**
+     * Request rate limit exceeded
+     */
+    429: ErrorEnvelope;
     /**
      * Unexpected error
      */

@@ -127,6 +127,10 @@ type Provider struct {
 	runtimeTransport *http.Transport
 	runtimeMu        sync.RWMutex
 	runtimeClients   map[string]*capsuleproto.Client
+	// companionMu serialises the companion container limit check with the
+	// starts it admits; maxCompanions is the Station-wide limit (ADR 0077).
+	companionMu   sync.Mutex
+	maxCompanions int
 }
 
 func New(config Config) (*Provider, error) {
@@ -244,7 +248,7 @@ func (p *Provider) Capabilities(context.Context) (ports.ProviderCapabilities, er
 func (p *Provider) Create(
 	ctx context.Context,
 	request ports.CreateCapsuleRequest,
-) (ports.ProviderResource, error) {
+) (_ ports.ProviderResource, createErr error) {
 	if request.CapsuleID == "" {
 		return ports.ProviderResource{}, fmt.Errorf("%w: Capsule ID is required", domain.ErrInvalid)
 	}
@@ -307,7 +311,17 @@ func (p *Provider) Create(
 		if err := p.connectServicesNetwork(operationContext, names.container, names.servicesNetwork); err != nil {
 			return ports.ProviderResource{}, err
 		}
-		if err := p.startCompanionContainers(operationContext, names, request.CapsuleID, request.Services); err != nil {
+		// A Create that fails after this point must not leave companion
+		// containers running; a retry starts them again.
+		servicesStarted := true
+		defer func() {
+			if servicesStarted && createErr != nil {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), p.config.OperationTimeout)
+				defer cleanupCancel()
+				_ = p.stopCapsuleServiceContainers(cleanupCtx, names, request.CapsuleID)
+			}
+		}()
+		if err := p.startCompanionsWithinCapacity(operationContext, names, request.CapsuleID, request.Services); err != nil {
 			return ports.ProviderResource{}, err
 		}
 	}
@@ -708,8 +722,21 @@ func (p *Provider) UpgradeImage(
 	if _, err := p.engine.ContainerCreate(opCtx, options); err != nil {
 		return ports.ProviderResource{}, fmt.Errorf("create upgraded Capsule container: %w", err)
 	}
-	if _, svcNetErr := p.engine.NetworkInspect(opCtx, names.container+"-services", client.NetworkInspectOptions{}); svcNetErr == nil {
-		_ = p.connectServicesNetwork(opCtx, upgradeName, names.container+"-services")
+	// A Capsule with companion services keeps reaching them: the replacement
+	// joins the services network, which must be the Capsule's own.
+	servicesNetwork := names.container + "-services"
+	if inspection, svcNetErr := p.engine.NetworkInspect(opCtx, servicesNetwork, client.NetworkInspectOptions{}); svcNetErr == nil {
+		if _, err := p.verifyLabels(inspection.Network.Labels, capsuleID, servicesNetworkRole); err != nil {
+			_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+			return ports.ProviderResource{}, err
+		}
+		if err := p.connectServicesNetwork(opCtx, upgradeName, servicesNetwork); err != nil {
+			_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+			return ports.ProviderResource{}, err
+		}
+	} else if !errdefs.IsNotFound(svcNetErr) {
+		_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+		return ports.ProviderResource{}, fmt.Errorf("inspect Capsule services network: %w", svcNetErr)
 	}
 
 	// Stop the old container before starting the replacement so two capsuled

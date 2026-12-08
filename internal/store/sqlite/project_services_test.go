@@ -117,6 +117,33 @@ func TestProjectAndCapsuleServicesStore(t *testing.T) {
 	if len(got) != 1 || got[0].State != domain.CapsuleServiceReady || got[0].MemoryMB != 1024 {
 		t.Fatalf("unexpected capsule services: %#v", got)
 	}
+	if sealed, err := store.HasSealedServiceEnvelopes(ctx); err != nil || sealed {
+		t.Fatalf("sealed envelopes before any secret = %v, %v", sealed, err)
+	}
+
+	// Two pins on one Capsule may not share a port.
+	clash := pin
+	clash.Name = "postgres-two"
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		return tx.InsertCapsuleServices(ctx, []domain.CapsuleService{clash})
+	}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected conflict on duplicate Capsule service port, got %v", err)
+	}
+
+	sealedPin := pin
+	sealedPin.Name = "redis"
+	sealedPin.Preset = domain.ServicePresetRedis
+	sealedPin.Port = 6379
+	sealedPin.CredEnvelopeVersion, sealedPin.CredKEKID, sealedPin.CredKEKVersion = 1, "kek", 1
+	sealedPin.CredNonce, sealedPin.CredCiphertext = []byte("123456789012"), []byte("ciphertext-and-tag")
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		return tx.InsertCapsuleServices(ctx, []domain.CapsuleService{sealedPin})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sealed, err := store.HasSealedServiceEnvelopes(ctx); err != nil || !sealed {
+		t.Fatalf("sealed envelopes after a sealed pin = %v, %v", sealed, err)
+	}
 
 	// Delete ProjectService with wrong expected version fails, right succeeds.
 	if err := store.Transact(ctx, func(tx ports.Transaction) error {

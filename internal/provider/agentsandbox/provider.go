@@ -449,6 +449,9 @@ func (p *Provider) Create(
 	if err := p.recheckIsolation(opctx); err != nil {
 		return ports.ProviderResource{}, err
 	}
+	if err := validateCompanionLaunches(request.Services); err != nil {
+		return ports.ProviderResource{}, err
+	}
 	sandbox, err := p.sandboxes.Get(opctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		sandbox, err = p.sandboxes.Create(opctx, p.sandboxWithServices(request.CapsuleID, name, image, request.Services, request.ExcludedPreviewPorts), metav1.CreateOptions{})

@@ -316,6 +316,9 @@ func (s *Service) matchProjectThreadReplay(
 	if err := s.matchCoordinationReplay(ctx, reader, intent, input.Coordination); err != nil {
 		return err
 	}
+	if err := matchServiceSelectionReplay(ctx, reader, intent.CapsuleID, input.ServiceNames); err != nil {
+		return err
+	}
 	prompt, err := s.pendingPrompt(ctx, reader, intent)
 	if err != nil {
 		return err

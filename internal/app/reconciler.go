@@ -414,7 +414,8 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		return nil
 	}
 	if capsule.State == domain.CapsuleReady &&
-		(capsule.Maintenance == "capture" || capsule.Maintenance == "seal") {
+		(capsule.Maintenance == "capture" || capsule.Maintenance == "seal" ||
+			capsule.Maintenance == maintenanceServiceReset) {
 		previous := capsule.ResourceVersion
 		capsule.Maintenance = ""
 		capsule.UpdatedAt = r.clock.Now().UTC()
@@ -601,8 +602,19 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			if err != nil {
 				return err
 			}
-			if err := r.startCapsuleServicesOnResume(ctx, capsule.ID, resource.ID); err != nil {
+		}
+		// Companion services stop with a pause. Start them again while the
+		// Capsule is coming back: on the Resume itself, and on a retry after
+		// a Resume whose runtime came back but whose services did not.
+		if resource.State == ports.ProviderReady && capsule.State != domain.CapsuleReady {
+			needStart, err := r.capsuleServicesNeedStart(ctx, capsule.ID)
+			if err != nil {
 				return err
+			}
+			if needStart {
+				if err := r.startCapsuleServicesOnResume(ctx, capsule.ID, resource.ID); err != nil {
+					return err
+				}
 			}
 		}
 		if resource.State == ports.ProviderPreparing && capsule.State == domain.CapsuleReady {
@@ -655,10 +667,9 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		if resource.State != ports.ProviderPaused && resource.State != ports.ProviderStopped {
 			return fmt.Errorf("provider resource %s did not pause", resource.ID)
 		}
-		if r.serviceRuntime != nil {
-			_ = r.serviceRuntime.StopCapsuleServices(ctx, capsule.ID, resource.ID)
+		if err := stopCapsuleServices(ctx, r.serviceRuntime, r.store, r.clock, capsule.ID, resource.ID); err != nil {
+			return fmt.Errorf("stop companion services: %w", err)
 		}
-		r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceStopped, "")
 		if capsule.State != domain.CapsulePaused {
 			previous := capsule.ResourceVersion
 			if err := capsule.Transition(domain.CapsulePaused, r.clock.Now()); err != nil {
@@ -857,6 +868,8 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, capsule domain.Capsule
 	if r.observer != nil {
 		r.observer.Cleanup(r.providerName, "ok")
 	}
+	// The provider removed the companion containers with the runtime.
+	r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceStopped, "")
 	previous := capsule.ResourceVersion
 	if err := capsule.Transition(domain.CapsuleDeleted, r.clock.Now()); err != nil {
 		return err

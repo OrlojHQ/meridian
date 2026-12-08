@@ -2,11 +2,13 @@ package agentsandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/dialpolicy"
@@ -21,7 +23,40 @@ import (
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 )
 
-const servicesSecretRole = "services"
+const (
+	servicesSecretRole = "services"
+	// serviceReadyTimeout bounds how long StartCapsuleServices polls for
+	// sidecars that restart with a resumed Pod.
+	serviceReadyTimeout = 45 * time.Second
+	servicePollInterval = 500 * time.Millisecond
+)
+
+// validateCompanionLaunches refuses a service the PodSpec must not carry:
+// an unpinned image, a bad name or port, or two services on one port, which
+// would collide on the Pod's shared loopback.
+func validateCompanionLaunches(services []ports.CapsuleServiceLaunch) error {
+	seenNames := make(map[string]bool, len(services))
+	seenPorts := make(map[uint16]bool, len(services))
+	for _, svc := range services {
+		if !domain.ValidPinnedImage(svc.Image) || !domain.ValidServiceName(svc.Name) ||
+			!domain.ValidServicePort(svc.Port) || !svc.Preset.Valid() {
+			return fmt.Errorf("%w: invalid companion service specification", domain.ErrInvalid)
+		}
+		if seenNames[svc.Name] || seenPorts[svc.Port] {
+			return fmt.Errorf("%w: companion services must have distinct names and ports", domain.ErrInvalid)
+		}
+		seenNames[svc.Name], seenPorts[svc.Port] = true, true
+		if len(svc.TmpfsPaths) > 0 && svc.Preset != domain.ServicePresetCustom {
+			return fmt.Errorf("%w: tmpfs paths are only supported for custom services", domain.ErrInvalid)
+		}
+		for _, path := range svc.TmpfsPaths {
+			if !domain.ValidServiceTmpfsPath(path) {
+				return fmt.Errorf("%w: invalid companion service tmpfs path", domain.ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
 
 func servicesSecretName(sandboxName string) string {
 	return sandboxName + "-services"
@@ -59,7 +94,8 @@ func (r *ServiceRuntime) ResolveImage(ctx context.Context, ref string, _ bool) (
 
 // StartCapsuleServices pushes the service environment and excluded preview ports
 // into capsuled on Resume/recovery (sidecars start automatically with the Pod)
-// and verifies readiness from inside the Capsule Pod.
+// and polls readiness from inside the Capsule Pod until every service is
+// ready or serviceReadyTimeout passes.
 func (r *ServiceRuntime) StartCapsuleServices(
 	ctx context.Context,
 	_ domain.CapsuleID,
@@ -92,23 +128,53 @@ func (r *ServiceRuntime) StartCapsuleServices(
 	}); err != nil {
 		return nil, fmt.Errorf("configure Capsule service environment: %w", err)
 	}
-	probe, err := client.CheckServices(ctx, capsuleproto.ServiceProbeRequest{Targets: targets})
-	if err != nil {
-		return nil, err
+	waitCtx, cancel := context.WithTimeout(ctx, serviceReadyTimeout)
+	defer cancel()
+	ticker := time.NewTicker(servicePollInterval)
+	defer ticker.Stop()
+	results := make([]ports.CapsuleServiceResult, len(services))
+	for i, svc := range services {
+		results[i] = ports.CapsuleServiceResult{Name: svc.Name, State: domain.CapsuleServiceStarting}
 	}
-	results := make([]ports.CapsuleServiceResult, len(probe.Results))
-	for i, item := range probe.Results {
-		state := domain.CapsuleServiceReady
-		if !item.Ready {
-			state = domain.CapsuleServiceStarting
+	var lastErr error
+	for {
+		probe, err := client.CheckServices(waitCtx, capsuleproto.ServiceProbeRequest{Targets: targets})
+		lastErr = err
+		if err == nil && len(probe.Results) == len(services) {
+			allReady := true
+			for i, item := range probe.Results {
+				state := domain.CapsuleServiceReady
+				if !item.Ready {
+					state = domain.CapsuleServiceStarting
+					allReady = false
+				}
+				results[i] = ports.CapsuleServiceResult{
+					Name:           item.Name,
+					State:          state,
+					FailureMessage: domain.BoundServiceFailure(item.Error),
+				}
+			}
+			if allReady {
+				return results, nil
+			}
 		}
-		results[i] = ports.CapsuleServiceResult{
-			Name:           item.Name,
-			State:          state,
-			FailureMessage: domain.BoundServiceFailure(item.Error),
+		select {
+		case <-waitCtx.Done():
+			for i := range results {
+				if results[i].State != domain.CapsuleServiceReady {
+					results[i].State = domain.CapsuleServiceFailed
+					if results[i].FailureMessage == "" {
+						results[i].FailureMessage = "readiness timed out"
+					}
+				}
+			}
+			if lastErr != nil {
+				return results, fmt.Errorf("companion services did not become ready: %w", lastErr)
+			}
+			return results, errors.New("companion services did not become ready within " + serviceReadyTimeout.String())
+		case <-ticker.C:
 		}
 	}
-	return results, nil
 }
 
 // StopCapsuleServices is a no-op on Kubernetes because suspending the Sandbox
@@ -148,6 +214,10 @@ func applyCompanionServicesToPodSpec(
 	if len(services) == 0 && len(excludedPreviewPorts) == 0 {
 		return
 	}
+	// Create validates launches first; never render an invalid one.
+	if validateCompanionLaunches(services) != nil {
+		services = nil
+	}
 	portSet := make(map[uint16]struct{}, len(services)+len(excludedPreviewPorts))
 	for _, p := range excludedPreviewPorts {
 		if p >= 1024 {
@@ -170,6 +240,7 @@ func applyCompanionServicesToPodSpec(
 			memMB = domain.DefaultServiceMemoryMB
 		}
 		uid, gid := int64(65534), int64(65534)
+		port := strconv.Itoa(int(svc.Port))
 		var cmd []string
 		tmpVolumeName := fmt.Sprintf("svc-%d-tmp", idx)
 		tmpSize := "64Mi"
@@ -182,8 +253,11 @@ func applyCompanionServicesToPodSpec(
 		switch svc.Preset {
 		case domain.ServicePresetPostgres:
 			uid, gid = 70, 70
-			cmd = []string{"postgres", "-c", "unix_socket_directories=/tmp"}
-			envVars = append(envVars, corev1.EnvVar{Name: "PGDATA", Value: "/var/lib/postgresql/data/pgdata"})
+			cmd = []string{"postgres", "-c", "unix_socket_directories=/tmp", "-c", "port=" + port}
+			envVars = append(envVars,
+				corev1.EnvVar{Name: "PGDATA", Value: "/var/lib/postgresql/data/pgdata"},
+				corev1.EnvVar{Name: "PGPORT", Value: port},
+			)
 			dataVol := fmt.Sprintf("svc-%d-pgdata", idx)
 			extraVolumes = append(extraVolumes, memoryEmptyDirVolume(dataVol, "512Mi"))
 			mounts = append(mounts, corev1.VolumeMount{Name: dataVol, MountPath: "/var/lib/postgresql/data"})
@@ -212,10 +286,10 @@ func applyCompanionServicesToPodSpec(
 		case domain.ServicePresetRedis:
 			uid, gid = 999, 999
 			tmpSize = "128Mi"
-			cmd = []string{"redis-server", "--save", "", "--appendonly", "no", "--dir", "/tmp"}
+			cmd = []string{"redis-server", "--port", port, "--save", "", "--appendonly", "no", "--dir", "/tmp"}
 		case domain.ServicePresetMinIO:
 			uid, gid = 65534, 65534
-			cmd = []string{"server", "/data"}
+			cmd = []string{"server", "--address", ":" + port, "/data"}
 			dataVol := fmt.Sprintf("svc-%d-data", idx)
 			extraVolumes = append(extraVolumes, memoryEmptyDirVolume(dataVol, "512Mi"))
 			mounts = append(mounts, corev1.VolumeMount{Name: dataVol, MountPath: "/data"})
@@ -235,6 +309,11 @@ func applyCompanionServicesToPodSpec(
 		}
 		sort.Strings(envKeys)
 		for _, k := range envKeys {
+			// The preset owns its data directory and port; a user variable
+			// must not move them off the memory-backed volume or the port.
+			if svc.Preset == domain.ServicePresetPostgres && (k == "PGDATA" || k == "PGPORT") {
+				continue
+			}
 			envVars = append(envVars, corev1.EnvVar{
 				Name: k,
 				ValueFrom: &corev1.EnvVarSource{
@@ -403,8 +482,21 @@ func (p *Provider) ensureServicesSecret(
 		Type:      corev1.SecretTypeOpaque,
 		Data:      data,
 	}
-	if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return mapKubernetesError("create services Secret", err)
+	if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return mapKubernetesError("create services Secret", err)
+		}
+		// Another writer created it first: it must still be this Sandbox's.
+		existing, getErr := secrets.Get(ctx, name, metav1.GetOptions{})
+		if getErr != nil {
+			return mapKubernetesError("get services Secret", getErr)
+		}
+		if err := p.verifyOwnedMeta(existing.ObjectMeta, capsuleID, servicesSecretRole); err != nil {
+			return err
+		}
+		if !metav1.IsControlledBy(existing, sandbox) {
+			return fmt.Errorf("%w: services Secret owner does not match Sandbox", domain.ErrConflict)
+		}
 	}
 	return nil
 }

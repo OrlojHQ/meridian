@@ -321,8 +321,10 @@ export function NewSessionDialog({
   const [message, setMessage] = useState("");
 
   const chosenProject = projectItems.find((project) => project.id === projectId);
-  const [disabledMcp, setDisabledMcp] = useState<string[]>([]);
-  const [disabledServices, setDisabledServices] = useState<string[]>([]);
+  // Opt-outs belong to the Project they were made in: switching Projects
+  // starts from that Project's defaults instead of carrying names across.
+  const [disabledMcp, setDisabledMcp] = useProjectOptOuts(chosenProject?.id ?? "");
+  const [disabledServices, setDisabledServices] = useProjectOptOuts(chosenProject?.id ?? "");
   const projectMcp = useQuery({
     ...queries.projectMcpServers(chosenProject?.id ?? ""),
     enabled: Boolean(chosenProject),
@@ -779,4 +781,21 @@ export function NewSessionDialog({
       )}
     </Dialog>
   );
+}
+
+const NO_OPT_OUTS: string[] = [];
+
+// useProjectOptOuts keeps a list of opted-out names for one Project. A list
+// made for another Project reads as empty.
+function useProjectOptOuts(
+  projectId: string,
+): [string[], (update: (current: string[]) => string[]) => void] {
+  const [state, setState] = useState<{ projectId: string; names: string[] }>({ projectId: "", names: NO_OPT_OUTS });
+  const current = state.projectId === projectId ? state.names : NO_OPT_OUTS;
+  const update = (next: (current: string[]) => string[]) =>
+    setState((previous) => ({
+      projectId,
+      names: next(previous.projectId === projectId ? previous.names : NO_OPT_OUTS),
+    }));
+  return [current, update];
 }

@@ -6226,6 +6226,10 @@ func (s *CreateProjectServiceRequestSecretEnv) init() CreateProjectServiceReques
 	return m
 }
 
+type CreateProjectServiceUnprocessableEntity ErrorEnvelope
+
+func (*CreateProjectServiceUnprocessableEntity) createProjectServiceRes() {}
+
 type CreateProjectThreadBadRequest ErrorEnvelope
 
 func (*CreateProjectThreadBadRequest) createProjectThreadRes() {}
@@ -6925,6 +6929,10 @@ func (*DeleteProjectNoteNotFound) deleteProjectNoteRes() {}
 type DeleteProjectNoteUnprocessableEntity ErrorEnvelope
 
 func (*DeleteProjectNoteUnprocessableEntity) deleteProjectNoteRes() {}
+
+type DeleteProjectServiceBadRequest ErrorEnvelope
+
+func (*DeleteProjectServiceBadRequest) deleteProjectServiceRes() {}
 
 type DeleteProjectServiceConflict ErrorEnvelope
 
@@ -22423,13 +22431,25 @@ func (s *ReportedModels) SetThreadId(val OptString) {
 
 func (*ReportedModels) getReportedModelsRes() {}
 
+type ResetCapsuleServiceBadRequest ErrorEnvelope
+
+func (*ResetCapsuleServiceBadRequest) resetCapsuleServiceRes() {}
+
 type ResetCapsuleServiceConflict ErrorEnvelope
 
 func (*ResetCapsuleServiceConflict) resetCapsuleServiceRes() {}
 
+type ResetCapsuleServiceLocked ErrorEnvelope
+
+func (*ResetCapsuleServiceLocked) resetCapsuleServiceRes() {}
+
 type ResetCapsuleServiceNotFound ErrorEnvelope
 
 func (*ResetCapsuleServiceNotFound) resetCapsuleServiceRes() {}
+
+type ResetCapsuleServiceUnprocessableEntity ErrorEnvelope
+
+func (*ResetCapsuleServiceUnprocessableEntity) resetCapsuleServiceRes() {}
 
 type RespondThreadBadRequest ErrorEnvelope
 
@@ -28072,6 +28092,7 @@ func (*TooManyRequestsHeaders) beginMemberIdentityRebindRes()  {}
 func (*TooManyRequestsHeaders) createCapsulePreviewTicketRes() {}
 func (*TooManyRequestsHeaders) createCapsuleRes()              {}
 func (*TooManyRequestsHeaders) createProjectRes()              {}
+func (*TooManyRequestsHeaders) createProjectServiceRes()       {}
 func (*TooManyRequestsHeaders) createProjectThreadRes()        {}
 func (*TooManyRequestsHeaders) createRunAttachTicketRes()      {}
 func (*TooManyRequestsHeaders) createShellAttachTicketRes()    {}
@@ -28102,6 +28123,7 @@ func (*TooManyRequestsHeaders) putProjectNoteRes()             {}
 func (*TooManyRequestsHeaders) putSecretRes()                  {}
 func (*TooManyRequestsHeaders) putWorkingNoteRes()             {}
 func (*TooManyRequestsHeaders) removeSubagentRes()             {}
+func (*TooManyRequestsHeaders) resetCapsuleServiceRes()        {}
 func (*TooManyRequestsHeaders) resumeCapsuleRes()              {}
 func (*TooManyRequestsHeaders) retryCapsuleRes()               {}
 func (*TooManyRequestsHeaders) revokeCoordinationGrantRes()    {}
@@ -28542,24 +28564,32 @@ type UpdateProjectServiceConflict ErrorEnvelope
 
 func (*UpdateProjectServiceConflict) updateProjectServiceRes() {}
 
+type UpdateProjectServiceLocked ErrorEnvelope
+
+func (*UpdateProjectServiceLocked) updateProjectServiceRes() {}
+
 type UpdateProjectServiceNotFound ErrorEnvelope
 
 func (*UpdateProjectServiceNotFound) updateProjectServiceRes() {}
 
 // Ref: #/components/schemas/UpdateProjectServiceRequest
 type UpdateProjectServiceRequest struct {
-	Image                   OptString                                `json:"image"`
-	Port                    OptInt                                   `json:"port"`
-	Env                     OptUpdateProjectServiceRequestEnv        `json:"env"`
-	CapsuleEnv              OptUpdateProjectServiceRequestCapsuleEnv `json:"capsuleEnv"`
-	SecretEnv               OptUpdateProjectServiceRequestSecretEnv  `json:"secretEnv"`
-	ReplaceSecrets          OptBool                                  `json:"replaceSecrets"`
-	MemoryMb                OptInt                                   `json:"memoryMb"`
-	TmpfsPaths              []string                                 `json:"tmpfsPaths"`
-	InitSql                 OptString                                `json:"initSql"`
-	Enabled                 OptBool                                  `json:"enabled"`
-	RefreshDigest           OptBool                                  `json:"refreshDigest"`
-	ExpectedResourceVersion OptInt64                                 `json:"expectedResourceVersion"`
+	Image      OptString                                `json:"image"`
+	Port       OptInt                                   `json:"port"`
+	Env        OptUpdateProjectServiceRequestEnv        `json:"env"`
+	CapsuleEnv OptUpdateProjectServiceRequestCapsuleEnv `json:"capsuleEnv"`
+	// Sealed container secrets. Without replaceSecrets the values merge over the stored ones; with it they
+	// replace them.
+	SecretEnv OptUpdateProjectServiceRequestSecretEnv `json:"secretEnv"`
+	// Replace every stored secret; with an empty secretEnv, clear them.
+	ReplaceSecrets OptBool  `json:"replaceSecrets"`
+	MemoryMb       OptInt   `json:"memoryMb"`
+	TmpfsPaths     []string `json:"tmpfsPaths"`
+	// Replaces the stored init SQL when present; an empty string clears it.
+	InitSql                 OptString `json:"initSql"`
+	Enabled                 OptBool   `json:"enabled"`
+	RefreshDigest           OptBool   `json:"refreshDigest"`
+	ExpectedResourceVersion OptInt64  `json:"expectedResourceVersion"`
 }
 
 // GetImage returns the value of Image.
@@ -28704,6 +28734,8 @@ func (s *UpdateProjectServiceRequestEnv) init() UpdateProjectServiceRequestEnv {
 	return m
 }
 
+// Sealed container secrets. Without replaceSecrets the values merge over the stored ones; with it they
+// replace them.
 type UpdateProjectServiceRequestSecretEnv map[string]string
 
 func (s *UpdateProjectServiceRequestSecretEnv) init() UpdateProjectServiceRequestSecretEnv {
@@ -28714,6 +28746,10 @@ func (s *UpdateProjectServiceRequestSecretEnv) init() UpdateProjectServiceReques
 	}
 	return m
 }
+
+type UpdateProjectServiceUnprocessableEntity ErrorEnvelope
+
+func (*UpdateProjectServiceUnprocessableEntity) updateProjectServiceRes() {}
 
 type UpdateRoutineBadRequest ErrorEnvelope
 

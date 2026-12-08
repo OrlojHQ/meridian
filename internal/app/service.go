@@ -99,8 +99,6 @@ type Service struct {
 	mcpTrust              func() (string, error)
 	serviceRuntime        ports.ServiceRuntime
 	maxCapsuleServices    int
-	serviceCredsMu        sync.Mutex
-	serviceCreds          map[domain.CapsuleID]map[string]map[string]string
 	deliveryPushInCapsule bool
 	store                 ports.Store
 	clock                 ports.Clock
@@ -767,6 +765,9 @@ func (s *Service) CreateCapsuleForHarness(
 					"%w: Idempotency-Key was used with a different request",
 					domain.ErrConflict,
 				)
+			}
+			if err := matchServiceSelectionReplay(ctx, tx, replay.ID, serviceSelectionFrom(ctx)); err != nil {
+				return err
 			}
 			result = replay
 			return nil

@@ -145,7 +145,16 @@ export function SetupChangedNote({ capsuleId }: { capsuleId: string }) {
   );
 }
 
-export function CapsuleProfilePanel({ capsuleId, heading = true }: { capsuleId: string; heading?: boolean }) {
+export function CapsuleProfilePanel({
+  capsuleId,
+  heading = true,
+  servicesResettable = false,
+}: {
+  capsuleId: string;
+  heading?: boolean;
+  // A companion service can be reset only on a Ready Capsule.
+  servicesResettable?: boolean;
+}) {
   const { diagnostic, update } = useCapsuleProfile(capsuleId);
   return (
     <div className="panel capsule-profile">
@@ -153,7 +162,7 @@ export function CapsuleProfilePanel({ capsuleId, heading = true }: { capsuleId: 
       {diagnostic.isPending && <p role="status">Comparing…</p>}
       {diagnostic.isError && <p role="alert">{normalizeAPIError(diagnostic.error).message}</p>}
       {diagnostic.data && <ProfileDiagnosticView diagnostic={diagnostic.data} />}
-      <CapsuleServicesList capsuleId={capsuleId} />
+      <CapsuleServicesList capsuleId={capsuleId} ready={servicesResettable} />
       {diagnostic.data && !diagnostic.data.matchesProfile && (
         <div className="setup-import-actions">
           <button type="button" className="primary-button" disabled={update.isPending} onClick={() => update.mutate()}>

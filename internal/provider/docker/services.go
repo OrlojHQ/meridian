@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,9 @@ func (p *Provider) ServiceRuntime(maxCompanions int) ports.ServiceRuntime {
 	if maxCompanions <= 0 {
 		maxCompanions = domain.DefaultMaxCompanionContainers
 	}
+	p.companionMu.Lock()
+	p.maxCompanions = maxCompanions
+	p.companionMu.Unlock()
 	var resolver *MCPRuntime
 	if p.owned != nil {
 		resolver, _ = NewMCPRuntime(p.owned, p.config)
@@ -91,6 +95,11 @@ func NewServiceRuntime(provider *Provider, engine serviceEngine, config Config, 
 	}
 	if maxCompanions <= 0 {
 		maxCompanions = domain.DefaultMaxCompanionContainers
+	}
+	if provider != nil {
+		provider.companionMu.Lock()
+		provider.maxCompanions = maxCompanions
+		provider.companionMu.Unlock()
 	}
 	return &ServiceRuntime{
 		provider:      provider,
@@ -122,8 +131,12 @@ func resolveDockerImageDigest(ctx context.Context, engine Engine, pullTimeout ti
 			return fmt.Errorf("%w: pull service image", domain.ErrInvalid)
 		}
 		defer response.Close()
-		_, err = io.Copy(io.Discard, io.LimitReader(response, 8<<20))
-		return err
+		// Read the whole bounded progress stream: an error object in it
+		// fails the pull, and stopping early would truncate the pull.
+		if err := readPullProgress(pullCtx, response, nil); err != nil {
+			return fmt.Errorf("%w: pull service image", domain.ErrInvalid)
+		}
+		return nil
 	}
 	if forcePull && !domain.ValidPinnedImage(ref) {
 		if err := pull(); err != nil {
@@ -161,12 +174,16 @@ func (r *ServiceRuntime) StartCapsuleServices(
 	if len(services) == 0 {
 		return nil, nil
 	}
-	if err := r.checkCompanionCapacity(ctx, len(services)); err != nil {
-		return nil, err
+	if r.provider == nil {
+		return nil, fmt.Errorf("%w: Docker provider is unavailable", domain.ErrUnsupported)
 	}
 	names := r.provider.resourceNames(capsuleID)
 	if resourceID != "" && resourceID != names.container {
 		names = resourceNamesForID(resourceID)
+	}
+	sup, err := r.provider.supervisorForResource(ctx, names.container, capsuleID)
+	if err != nil {
+		return nil, fmt.Errorf("reach Capsule supervisor: %w", err)
 	}
 	if err := r.provider.ensureServicesNetwork(ctx, names.servicesNetwork, capsuleID); err != nil {
 		return nil, err
@@ -174,30 +191,16 @@ func (r *ServiceRuntime) StartCapsuleServices(
 	if err := r.provider.connectServicesNetwork(ctx, names.container, names.servicesNetwork); err != nil {
 		return nil, err
 	}
-	excluded := excludedPortsFromServices(services)
-	if r.provider != nil {
-		if sup, err := r.provider.supervisorForResource(ctx, names.container, capsuleID); err == nil && sup != nil {
-			if err := sup.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
-				Env:                  capsuleEnv,
-				ExcludedPreviewPorts: excluded,
-			}); err != nil {
-				return nil, fmt.Errorf("configure Capsule service environment: %w", err)
-			}
-		}
+	if err := sup.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
+		Env:                  capsuleEnv,
+		ExcludedPreviewPorts: excludedPortsFromServices(services),
+	}); err != nil {
+		return nil, fmt.Errorf("configure Capsule service environment: %w", err)
 	}
-	if err := r.provider.startCompanionContainers(ctx, names, capsuleID, services); err != nil {
+	if err := r.provider.startCompanionsWithinCapacity(ctx, names, capsuleID, services); err != nil {
 		return nil, err
 	}
-	if r.provider != nil {
-		if sup, err := r.provider.supervisorForResource(ctx, names.container, capsuleID); err == nil && sup != nil {
-			return r.provider.waitForCompanionServices(ctx, sup, names, capsuleID, services)
-		}
-	}
-	results := make([]ports.CapsuleServiceResult, len(services))
-	for i, svc := range services {
-		results[i] = ports.CapsuleServiceResult{Name: svc.Name, State: domain.CapsuleServiceReady}
-	}
-	return results, nil
+	return r.provider.waitForCompanionServices(ctx, sup, names, capsuleID, services)
 }
 
 func (r *ServiceRuntime) StopCapsuleServices(ctx context.Context, capsuleID domain.CapsuleID, resourceID string) error {
@@ -219,43 +222,51 @@ func (r *ServiceRuntime) ResetCapsuleService(
 	capsuleEnv map[string]string,
 	excludedPorts []uint16,
 ) (ports.CapsuleServiceResult, error) {
-	names := r.provider.resourceNames(capsuleID)
-	if resourceID != "" {
-		names = resourceNamesForID(resourceID)
+	if r.provider == nil {
+		return ports.CapsuleServiceResult{}, fmt.Errorf("%w: Docker provider is unavailable", domain.ErrUnsupported)
 	}
-	if err := r.provider.ensureServicesNetwork(ctx, names.servicesNetwork, capsuleID); err != nil {
-		return ports.CapsuleServiceResult{}, err
-	}
-	if err := r.provider.connectServicesNetwork(ctx, names.container, names.servicesNetwork); err != nil {
-		return ports.CapsuleServiceResult{}, err
-	}
-	containerName := serviceContainerName(names.container, service.Name)
-	_ = r.provider.removeServiceContainer(ctx, containerName, capsuleID)
-	if err := r.provider.startSingleCompanion(ctx, names, capsuleID, service); err != nil {
+	failed := func(err error) (ports.CapsuleServiceResult, error) {
 		return ports.CapsuleServiceResult{
 			Name:           service.Name,
 			State:          domain.CapsuleServiceFailed,
 			FailureMessage: domain.BoundServiceFailure(err.Error()),
 		}, err
 	}
-	if r.provider != nil {
-		if sup, err := r.provider.supervisorForResource(ctx, names.container, capsuleID); err == nil && sup != nil {
-			_ = sup.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
-				Env:                  capsuleEnv,
-				ExcludedPreviewPorts: excludedPorts,
-			})
-			results, err := r.provider.waitForCompanionServices(ctx, sup, names, capsuleID, []ports.CapsuleServiceLaunch{service})
-			if len(results) > 0 {
-				return results[0], err
-			}
-			return ports.CapsuleServiceResult{
-				Name:           service.Name,
-				State:          domain.CapsuleServiceFailed,
-				FailureMessage: domain.BoundServiceFailure(fmt.Sprint(err)),
-			}, err
-		}
+	names := r.provider.resourceNames(capsuleID)
+	if resourceID != "" {
+		names = resourceNamesForID(resourceID)
 	}
-	return ports.CapsuleServiceResult{Name: service.Name, State: domain.CapsuleServiceReady}, nil
+	sup, err := r.provider.supervisorForResource(ctx, names.container, capsuleID)
+	if err != nil {
+		return failed(fmt.Errorf("reach Capsule supervisor: %w", err))
+	}
+	if err := r.provider.ensureServicesNetwork(ctx, names.servicesNetwork, capsuleID); err != nil {
+		return failed(err)
+	}
+	if err := r.provider.connectServicesNetwork(ctx, names.container, names.servicesNetwork); err != nil {
+		return failed(err)
+	}
+	containerName := serviceContainerName(names.container, service.Name)
+	if err := r.provider.removeServiceContainer(ctx, containerName, capsuleID); err != nil {
+		return failed(err)
+	}
+	if err := r.provider.startCompanionsWithinCapacity(ctx, names, capsuleID, []ports.CapsuleServiceLaunch{service}); err != nil {
+		return failed(err)
+	}
+	if err := sup.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
+		Env:                  capsuleEnv,
+		ExcludedPreviewPorts: excludedPorts,
+	}); err != nil {
+		return failed(fmt.Errorf("configure Capsule service environment: %w", err))
+	}
+	results, err := r.provider.waitForCompanionServices(ctx, sup, names, capsuleID, []ports.CapsuleServiceLaunch{service})
+	if len(results) > 0 {
+		return results[0], err
+	}
+	if err == nil {
+		err = errors.New("companion service reported no readiness result")
+	}
+	return failed(err)
 }
 
 func (r *ServiceRuntime) CleanupOrphanServices(ctx context.Context) error {
@@ -304,22 +315,87 @@ func (r *ServiceRuntime) CleanupOrphanServices(ctx context.Context) error {
 			}
 		}
 	}
+	// Init SQL staged for a Capsule whose container is gone is an orphan too.
+	initRoot := filepath.Join(r.config.StateDir, "service-init")
+	if entries, err := os.ReadDir(initRoot); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || !r.provider.validResourceID(entry.Name()) {
+				continue
+			}
+			if _, inspectErr := r.engine.ContainerInspect(ctx, entry.Name(), client.ContainerInspectOptions{}); !errdefs.IsNotFound(inspectErr) {
+				continue
+			}
+			if rmErr := os.RemoveAll(filepath.Join(initRoot, entry.Name())); rmErr != nil {
+				errs = append(errs, rmErr)
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
-func (r *ServiceRuntime) checkCompanionCapacity(ctx context.Context, adding int) error {
-	if r.maxCompanions <= 0 {
+// startCompanionsWithinCapacity starts services for capsuleID unless that
+// would take the Station past its companion container limit. The count and
+// the starts happen under one lock, so concurrent Creates, Resumes, and
+// Resets cannot each pass the check and together exceed the limit.
+func (p *Provider) startCompanionsWithinCapacity(
+	ctx context.Context,
+	names resourceNames,
+	capsuleID domain.CapsuleID,
+	services []ports.CapsuleServiceLaunch,
+) error {
+	if len(services) == 0 {
+		return nil
+	}
+	p.companionMu.Lock()
+	defer p.companionMu.Unlock()
+	if err := p.checkCompanionCapacity(ctx, capsuleID, services); err != nil {
+		return err
+	}
+	return p.startCompanionContainers(ctx, names, capsuleID, services)
+}
+
+// checkCompanionCapacity counts every Station companion container except
+// the ones this start would reuse or replace. Callers hold companionMu.
+func (p *Provider) checkCompanionCapacity(
+	ctx context.Context,
+	capsuleID domain.CapsuleID,
+	services []ports.CapsuleServiceLaunch,
+) error {
+	if p.maxCompanions <= 0 {
+		return nil
+	}
+	se, ok := p.engine.(serviceEngine)
+	if !ok {
 		return nil
 	}
 	filters := make(client.Filters).
-		Add("label", r.config.LabelPrefix+"."+mcpLabelManaged+"=true").
-		Add("label", r.config.LabelPrefix+"."+mcpLabelKind+"="+serviceKind)
-	listed, err := r.engine.ContainerList(ctx, client.ContainerListOptions{All: false, Filters: filters})
+		Add("label", p.label(mcpLabelManaged)+"=true").
+		Add("label", p.label(mcpLabelKind)+"="+serviceKind)
+	listed, err := se.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
 	if err != nil {
 		return fmt.Errorf("count companion containers: %w", err)
 	}
-	if len(listed.Items)+adding > r.maxCompanions {
-		return fmt.Errorf("%w: Station companion container limit (%d) reached", domain.ErrResourceExhausted, r.maxCompanions)
+	starting := make(map[string]bool, len(services))
+	for _, svc := range services {
+		starting[svc.Name] = true
+	}
+	count := len(services)
+	for _, item := range listed.Items {
+		if item.Labels[p.label(mcpLabelKind)] != serviceKind {
+			continue
+		}
+		if item.Labels[p.label(labelCapsule)] == string(capsuleID) && starting[item.Labels[p.label("service.name")]] {
+			continue
+		}
+		if item.State == container.StateExited || item.State == container.StateDead {
+			continue
+		}
+		count++
+	}
+	if count > p.maxCompanions {
+		return fmt.Errorf("%w: Station companion container limit (%d) reached", domain.ErrResourceExhausted, p.maxCompanions)
 	}
 	return nil
 }
@@ -435,7 +511,7 @@ func (p *Provider) startSingleCompanion(
 		return fmt.Errorf("inspect companion container: %w", err)
 	}
 
-	opts, initDir, err := p.serviceContainerCreateOptions(names, capsuleID, svc)
+	opts, initDir, err := p.serviceContainerCreateOptions(ctx, names, capsuleID, svc)
 	if err != nil {
 		return err
 	}
@@ -460,14 +536,40 @@ func (p *Provider) startSingleCompanion(
 // ServiceContainerCreateOptions builds the hardened Docker container options for
 // one companion service (exported for tests and audits).
 func (p *Provider) ServiceContainerCreateOptions(
+	ctx context.Context,
 	capsuleID domain.CapsuleID,
 	svc ports.CapsuleServiceLaunch,
 ) (client.ContainerCreateOptions, error) {
-	opts, _, err := p.serviceContainerCreateOptions(p.resourceNames(capsuleID), capsuleID, svc)
+	opts, _, err := p.serviceContainerCreateOptions(ctx, p.resourceNames(capsuleID), capsuleID, svc)
 	return opts, err
 }
 
+// nobodyUser is the companion user when an image names no usable non-root one.
+const nobodyUser = "65534:65534"
+
+// companionUser returns the user a custom companion image runs as. Only a
+// numeric, non-root UID (and, when given, a non-root GID) from the image is
+// kept: a user name could map to UID 0 in the image's /etc/passwd, and any
+// "0" UID or GID is root. Everything else runs as nobody.
+func companionUser(configured string) string {
+	configured = strings.TrimSpace(configured)
+	uidText, gidText, hasGID := strings.Cut(configured, ":")
+	uid, err := strconv.ParseUint(uidText, 10, 32)
+	if err != nil || uid == 0 || uidText != strconv.FormatUint(uid, 10) {
+		return nobodyUser
+	}
+	if !hasGID {
+		return uidText
+	}
+	gid, err := strconv.ParseUint(gidText, 10, 32)
+	if err != nil || gid == 0 || gidText != strconv.FormatUint(gid, 10) {
+		return nobodyUser
+	}
+	return uidText + ":" + gidText
+}
+
 func (p *Provider) serviceContainerCreateOptions(
+	ctx context.Context,
 	names resourceNames,
 	capsuleID domain.CapsuleID,
 	svc ports.CapsuleServiceLaunch,
@@ -480,7 +582,8 @@ func (p *Provider) serviceContainerCreateOptions(
 	pids := serviceDefaultPIDs
 	init := true
 
-	user := "65534:65534"
+	user := nobodyUser
+	port := strconv.Itoa(int(svc.Port))
 	var cmd []string
 	tmpfs := map[string]string{
 		"/tmp": "rw,noexec,nosuid,nodev,size=64m,mode=1777",
@@ -497,8 +600,9 @@ func (p *Provider) serviceContainerCreateOptions(
 	case domain.ServicePresetPostgres:
 		user = "70:70"
 		envMap["PGDATA"] = "/var/lib/postgresql/data/pgdata"
-		cmd = []string{"postgres", "-c", "unix_socket_directories=/tmp"}
-		tmpfs["/var/lib/postgresql/data"] = "rw,nosuid,nodev,size=512m,uid=70,gid=70,mode=0700"
+		envMap["PGPORT"] = port
+		cmd = []string{"postgres", "-c", "unix_socket_directories=/tmp", "-c", "port=" + port}
+		tmpfs["/var/lib/postgresql/data"] = "rw,noexec,nosuid,nodev,size=512m,uid=70,gid=70,mode=0700"
 		if svc.InitSQL != "" {
 			dir, hostFile, err := p.stageInitSQL(names.container, svc.Name, svc.InitSQL)
 			if err != nil {
@@ -514,22 +618,24 @@ func (p *Provider) serviceContainerCreateOptions(
 		}
 	case domain.ServicePresetRedis:
 		user = "999:999"
-		cmd = []string{"redis-server", "--save", "", "--appendonly", "no", "--dir", "/tmp"}
+		cmd = []string{"redis-server", "--port", port, "--save", "", "--appendonly", "no", "--dir", "/tmp"}
 		tmpfs["/tmp"] = "rw,noexec,nosuid,nodev,size=128m,mode=1777"
 	case domain.ServicePresetMinIO:
 		user = "65534:65534"
-		cmd = []string{"server", "/data"}
-		tmpfs["/data"] = "rw,nosuid,nodev,size=512m,uid=65534,gid=65534,mode=0700"
+		cmd = []string{"server", "--address", ":" + port, "/data"}
+		tmpfs["/data"] = "rw,noexec,nosuid,nodev,size=512m,uid=65534,gid=65534,mode=0700"
 	default:
-		if inspection, err := p.engine.ImageInspect(context.Background(), svc.Image); err == nil && inspection.Config != nil {
-			switch inspection.Config.User {
-			case "", "root", "0", "0:0":
-			default:
-				user = inspection.Config.User
-			}
+		inspectCtx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
+		inspection, err := p.engine.ImageInspect(inspectCtx, svc.Image)
+		cancel()
+		if err != nil {
+			return client.ContainerCreateOptions{}, "", fmt.Errorf("inspect companion image: %w", err)
+		}
+		if inspection.Config != nil {
+			user = companionUser(inspection.Config.User)
 		}
 		for _, path := range svc.TmpfsPaths {
-			tmpfs[path] = "rw,nosuid,nodev,size=256m,mode=1777"
+			tmpfs[path] = "rw,noexec,nosuid,nodev,size=256m,mode=1777"
 		}
 	}
 
@@ -588,24 +694,46 @@ func (p *Provider) serviceContainerCreateOptions(
 	}, initDir, nil
 }
 
+func (p *Provider) serviceInitDir(capsuleResourceID, serviceName string) string {
+	return filepath.Join(p.config.StateDir, "service-init", capsuleResourceID, serviceName)
+}
+
+// stageInitSQL writes a service's init SQL for a read-only bind mount. A
+// Reset or retry stages it again over an earlier copy, so the file is written
+// to a temporary name and renamed into place: replacing a read-only file
+// needs only write access to its 0700 directory, which meridiand owns.
 func (p *Provider) stageInitSQL(capsuleResourceID, serviceName, sqlText string) (string, string, error) {
-	dir := filepath.Join(p.config.StateDir, "service-init", capsuleResourceID, serviceName)
+	dir := p.serviceInitDir(capsuleResourceID, serviceName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", fmt.Errorf("create init sql directory: %w", err)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		_ = os.RemoveAll(dir)
+		return "", "", err
+	}
+	temp, err := os.CreateTemp(dir, ".01-init-*.sql")
+	if err != nil {
+		return "", "", fmt.Errorf("write init sql file: %w", err)
+	}
+	tempPath := temp.Name()
+	cleanup := func() { _ = os.Remove(tempPath) }
+	if _, err := temp.WriteString(sqlText); err != nil {
+		_ = temp.Close()
+		cleanup()
+		return "", "", fmt.Errorf("write init sql file: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		cleanup()
+		return "", "", fmt.Errorf("write init sql file: %w", err)
+	}
+	// 0444 inside a 0700 host dir lets container uid 70 read the mounted SQL file read-only.
+	if err := os.Chmod(tempPath, 0o444); err != nil {
+		cleanup()
 		return "", "", err
 	}
 	filePath := filepath.Join(dir, "01-init.sql")
-	// 0444 inside a 0700 host dir lets container uid 70 read the mounted SQL file read-only.
-	if err := os.WriteFile(filePath, []byte(sqlText), 0o444); err != nil {
-		_ = os.RemoveAll(dir)
+	if err := os.Rename(tempPath, filePath); err != nil {
+		cleanup()
 		return "", "", fmt.Errorf("write init sql file: %w", err)
-	}
-	if err := os.Chmod(filePath, 0o444); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", "", err
 	}
 	return dir, filePath, nil
 }
@@ -753,6 +881,12 @@ func (p *Provider) removeServiceContainer(ctx context.Context, idOrName string, 
 	if _, err := p.engine.ContainerRemove(ctx, idOrName, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove companion container: %w", err)
 	}
+	// The container's init SQL goes with it; the next start stages it again.
+	name := strings.TrimPrefix(insp.Container.Name, "/")
+	service := insp.Container.Config.Labels[p.label("service.name")]
+	if domain.ValidServiceName(service) && strings.HasSuffix(name, "-svc-"+service) {
+		_ = os.RemoveAll(p.serviceInitDir(strings.TrimSuffix(name, "-svc-"+service), service))
+	}
 	return nil
 }
 
@@ -782,6 +916,12 @@ func (p *Provider) supervisorForResource(ctx context.Context, resourceID string,
 	}
 	insp, err := p.engine.ContainerInspect(ctx, resourceID, client.ContainerInspectOptions{})
 	if err != nil {
+		return nil, err
+	}
+	if insp.Container.Config == nil {
+		return nil, fmt.Errorf("%w: Docker returned no container configuration", domain.ErrConflict)
+	}
+	if _, err := p.verifyLabels(insp.Container.Config.Labels, capsuleID, "capsule"); err != nil {
 		return nil, err
 	}
 	token, err := p.tokens.load(capsuleID)

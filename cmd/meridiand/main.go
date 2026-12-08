@@ -170,7 +170,7 @@ func newRootCommand() *cobra.Command {
 		&config.MaxCompanionContainers,
 		"max-companion-containers",
 		domain.DefaultMaxCompanionContainers,
-		"maximum number of Station-wide companion service containers (ADR 0077)",
+		"maximum number of Station-wide companion service containers on Docker; Kubernetes relies on namespace quotas (ADR 0077)",
 	)
 	command.Flags().IntVar(
 		&config.AgentSandbox.MCPWarmPool,
