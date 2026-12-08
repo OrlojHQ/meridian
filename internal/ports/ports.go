@@ -458,7 +458,6 @@ type CapsuleServiceLaunch struct {
 	Port       uint16
 	MemoryMB   int
 	Env        map[string]string
-	CapsuleEnv map[string]string
 	TmpfsPaths []string
 	InitSQL    string
 }

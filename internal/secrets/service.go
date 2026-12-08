@@ -1,12 +1,7 @@
 package secrets
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 )
@@ -34,7 +29,7 @@ func (k *InstallationKey) SealProjectServiceEnv(
 	if len(env) == 0 {
 		return nil, nil, 0, nil
 	}
-	nonce, ciphertext, err = k.sealServiceMap(projectServiceAAD(projectID, serviceID, name), serviceEnvPayload{Env: env})
+	nonce, ciphertext, err = k.sealJSON(projectServiceAAD(projectID, serviceID, name), serviceEnvPayload{Env: env})
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -50,7 +45,7 @@ func (k *InstallationKey) OpenProjectServiceEnv(svc domain.ProjectService) (map[
 		return nil, domain.ErrKeyMismatch
 	}
 	var payload serviceEnvPayload
-	if err := k.openServiceMap(projectServiceAAD(svc.ProjectID, svc.ID, svc.Name), svc.EnvNonce, svc.EnvCiphertext, &payload); err != nil {
+	if err := k.openJSON(projectServiceAAD(svc.ProjectID, svc.ID, svc.Name), svc.EnvNonce, svc.EnvCiphertext, &payload); err != nil {
 		return nil, err
 	}
 	return payload.Env, nil
@@ -72,7 +67,7 @@ func (k *InstallationKey) SealCapsuleServiceEnv(
 	if err := validateServiceSecretEnv(env); err != nil {
 		return nil, nil, 0, err
 	}
-	nonce, ciphertext, err = k.sealServiceMap(capsuleServiceAAD(capsuleID, name, kind), serviceEnvPayload{Env: env})
+	nonce, ciphertext, err = k.sealJSON(capsuleServiceAAD(capsuleID, name, kind), serviceEnvPayload{Env: env})
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -95,7 +90,7 @@ func (k *InstallationKey) OpenCapsuleServiceEnv(
 		return nil, domain.ErrKeyMismatch
 	}
 	var payload serviceEnvPayload
-	if err := k.openServiceMap(capsuleServiceAAD(capsuleID, name, kind), nonce, ciphertext, &payload); err != nil {
+	if err := k.openJSON(capsuleServiceAAD(capsuleID, name, kind), nonce, ciphertext, &payload); err != nil {
 		return nil, err
 	}
 	return payload.Env, nil
@@ -109,54 +104,6 @@ func validateServiceSecretEnv(env map[string]string) error {
 		if val == "" {
 			return fmt.Errorf("%w: invalid service secret env entry", domain.ErrInvalid)
 		}
-	}
-	return nil
-}
-
-func (k *InstallationKey) sealServiceMap(aad []byte, payload serviceEnvPayload) ([]byte, []byte, error) {
-	plain, err := json.Marshal(payload)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer zero(plain)
-	if len(plain) > MaxValueBytes {
-		return nil, nil, fmt.Errorf("%w: service secret exceeds limit", domain.ErrInvalid)
-	}
-	block, err := aes.NewCipher(k.key[:])
-	if err != nil {
-		return nil, nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, nil, err
-	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, nil, err
-	}
-	return nonce, aead.Seal(nil, nonce, plain, aad), nil
-}
-
-func (k *InstallationKey) openServiceMap(aad, nonce, ciphertext []byte, dest *serviceEnvPayload) error {
-	block, err := aes.NewCipher(k.key[:])
-	if err != nil {
-		return err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	// A corrupt row must fail closed, not panic inside aead.Open.
-	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
-		return domain.ErrCorrupt
-	}
-	plain, err := aead.Open(nil, nonce, ciphertext, aad)
-	if err != nil {
-		return domain.ErrKeyMismatch
-	}
-	defer zero(plain)
-	if json.Unmarshal(plain, dest) != nil {
-		return domain.ErrCorrupt
 	}
 	return nil
 }
