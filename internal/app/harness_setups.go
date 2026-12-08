@@ -10,6 +10,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 	"github.com/OrlojHQ/meridian/internal/ports"
+	"log"
 	"strings"
 	"time"
 )
@@ -392,10 +393,11 @@ func (s *Service) runtimeHarnessSetup(ctx context.Context, id domain.CapsuleID, 
 }
 
 // overlayCurrentOpenCodeCatalog replaces provider entries in the pinned
-// OpenCode config with the entries a new Capsule would pin. The revision id
+// OpenCode config with the current revision of the setup this Capsule pinned,
+// or the Project's OpenCode setup when that one is gone. The revision id
 // stays the pin, so the Capsule home and its session files do not move. MCP
-// servers, agents, and other pinned keys stay. The provider catalog is not
-// part of that snapshot: a wake renders the current one.
+// servers, agents, and other pinned keys stay. A catalog that the pinned
+// bundle cannot accept is left off and the pinned files are kept.
 func (s *Service) overlayCurrentOpenCodeCatalog(ctx context.Context, r ports.Reader, capsule domain.Capsule, setup *harnesssetup.RuntimeSetup) error {
 	if s.secretKey == nil || setup == nil {
 		return nil
@@ -414,11 +416,13 @@ func (s *Service) overlayCurrentOpenCodeCatalog(ctx context.Context, r ports.Rea
 	if err != nil {
 		return err
 	}
-	selected, err := resolveHarnessSetups(owned, overrides)
-	if err != nil {
+	pinnedSetupID := ""
+	if rev, err := r.GetHarnessSetupRevision(ctx, setup.Revision); err == nil {
+		pinnedSetupID = rev.SetupID
+	} else if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	current, ok := selected["opencode"]
+	current, ok := selectOpenCodeCatalogSetup(owned, overrides, pinnedSetupID)
 	if !ok || current.Revision == "" || current.Revision == setup.Revision {
 		return nil
 	}
@@ -429,8 +433,43 @@ func (s *Service) overlayCurrentOpenCodeCatalog(ctx context.Context, r ports.Rea
 	if err != nil {
 		return err
 	}
-	setup.Bundle.Files = harnesssetup.OverlayOpenCodeProviderCatalog(setup.Bundle.Files, bundle.Files)
+	pinned := setup.Bundle.Files
+	setup.Bundle.Files = harnesssetup.OverlayOpenCodeProviderCatalog(pinned, bundle.Files)
+	if err := setup.Bundle.Validate(); err != nil {
+		setup.Bundle.Files = pinned
+		log.Printf("WARNING: OpenCode provider catalog for Capsule %s was not applied (%v); keeping the pinned setup", capsule.ID, err)
+		return nil
+	}
 	return nil
+}
+
+// selectOpenCodeCatalogSetup chooses whose provider entries to render.
+// The setup that owns the pinned revision wins while it still exists.
+// Otherwise only the Project's OpenCode override, or the owner's default
+// OpenCode setup, is used. A deleted or missing OpenCode setup, and every
+// other harness, is ignored so the pinned catalog stays.
+func selectOpenCodeCatalogSetup(items []domain.HarnessSetup, overrides map[string]string, pinnedSetupID string) (domain.HarnessSetup, bool) {
+	if pinnedSetupID != "" {
+		if item, err := findSetup(items, pinnedSetupID); err == nil && !item.Deleted && item.Harness == "opencode" {
+			return item, true
+		}
+	}
+	if override, ok := overrides["opencode"]; ok {
+		if override == "" || override == "clean" {
+			return domain.HarnessSetup{}, false
+		}
+		item, err := findSetup(items, override)
+		if err != nil || item.Deleted || item.Harness != "opencode" {
+			return domain.HarnessSetup{}, false
+		}
+		return item, true
+	}
+	for _, item := range items {
+		if item.Harness == "opencode" && item.Default && !item.Deleted {
+			return item, true
+		}
+	}
+	return domain.HarnessSetup{}, false
 }
 
 func (s *Service) openHarnessBundle(ctx context.Context, r ports.Reader, revision string) (harnesssetup.Bundle, error) {

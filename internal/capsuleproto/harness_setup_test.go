@@ -998,3 +998,66 @@ func TestConnectionRerendersOnHarnessRestart(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeOfficialConnectionClearsStaleGatewayProvider(t *testing.T) {
+	token := strings.Repeat("d", 64)
+	custom := `{
+  "providers": {
+    "proxy": {
+      "name": "Work proxy",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {"baseURL": "https://proxy.example.test/v1"},
+      "models": {"default-model": {"name": "Default"}}
+    }
+  }
+}`
+	official := `{"provider":{"openai":{"npm":"@ai-sdk/openai","options":{"baseURL":"https://old.example/v1"}}}}`
+	server := &Server{config: ServerConfig{HarnessHome: t.TempDir()}}
+	setup := &harnesssetup.RuntimeSetup{Revision: "rev-shape"}
+	render := func(t *testing.T, bundle, provider, model string, fold []string) string {
+		t.Helper()
+		setup.Bundle = harnesssetup.Bundle{Harness: "opencode", Files: []harnesssetup.File{{
+			Path: ".config/opencode/opencode.json", Content: bundle,
+		}}}
+		env, err := server.prepareHarnessSetup(context.Background(), setup, "opencode")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err = server.prepareProviderConnection(context.Background(), &harnesssetup.Connection{
+			Provider: provider, URL: "https://meridian.example/provider-gateway/" + provider,
+			Token: token, Model: model, Fold: fold,
+		}, setup, "opencode", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env["HOME"]
+	}
+	read := func(t *testing.T, home string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(home, ".config/opencode/opencode.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]any
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		return config
+	}
+	home := render(t, custom, "openai-compatible", "default-model", []string{"proxy"})
+	if _, ok := read(t, home)["providers"].(map[string]any)["meridian"]; !ok {
+		t.Fatal("custom connection did not write the gateway provider")
+	}
+	home = render(t, official, "openai", "", nil)
+	config := read(t, home)
+	if providers, ok := config["providers"].(map[string]any); ok {
+		if _, stale := providers["meridian"]; stale {
+			t.Fatalf("stale gateway provider kept: %v", providers)
+		}
+	}
+	legacy := config["provider"].(map[string]any)["openai"].(map[string]any)
+	options := legacy["options"].(map[string]any)
+	if options["baseURL"] != "https://meridian.example/provider-gateway/openai/v1" {
+		t.Fatalf("official provider = %v", legacy)
+	}
+}

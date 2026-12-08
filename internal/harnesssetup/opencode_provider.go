@@ -303,9 +303,10 @@ func connectAction(provider OpenCodeProvider, model string) (ConnectAction, bool
 	return action, true
 }
 
-// OpenCodeConfig reports whether path is an OpenCode config document.
+// OpenCodeConfig reports the harness config document. Nested files such as
+// a plugin's opencode.json are not that document.
 func OpenCodeConfig(path string) bool {
-	return strings.HasSuffix(path, "opencode.json") || strings.HasSuffix(path, "opencode.jsonc")
+	return path == ".config/opencode/opencode.json" || path == ".config/opencode/opencode.jsonc"
 }
 
 // OverlayOpenCodeProviderCatalog copies provider entries from current onto
@@ -329,11 +330,12 @@ func OverlayOpenCodeProviderCatalog(pinned, current []File) []File {
 		return pinned
 	}
 	out := append([]File(nil), pinned...)
-	replaced := false
+	hasConfig := false
 	for i, file := range out {
 		if !OpenCodeConfig(file.Path) {
 			continue
 		}
+		hasConfig = true
 		catalog := catalogs[file.Path]
 		if catalog == "" {
 			catalog = fallback
@@ -343,9 +345,8 @@ func OverlayOpenCodeProviderCatalog(pinned, current []File) []File {
 			continue
 		}
 		out[i].Content = merged
-		replaced = true
 	}
-	if replaced {
+	if hasConfig {
 		return out
 	}
 	// The pin has no OpenCode config. Add the current provider entries so the
@@ -357,9 +358,11 @@ func OverlayOpenCodeProviderCatalog(pinned, current []File) []File {
 	return append(out, File{Path: ".config/opencode/opencode.json", Content: merged})
 }
 
-// MergeOpenCodeProviderCatalog replaces provider and providers in base with
-// the same keys from catalog. Other keys in base are kept. An empty base
-// becomes a document that holds only those keys. The result is JSON.
+// MergeOpenCodeProviderCatalog replaces provider entries in base with the
+// catalog's. When the catalog has either "provider" or "providers", both keys
+// are removed from base first, so a stale shape cannot shadow the current
+// one. Other keys in base are kept. An empty base becomes a document that
+// holds only those keys. The result is JSON.
 func MergeOpenCodeProviderCatalog(baseContent, catalogContent, path string) (string, error) {
 	if strings.TrimSpace(catalogContent) == "" {
 		return baseContent, nil
@@ -386,16 +389,7 @@ func MergeOpenCodeProviderCatalog(baseContent, catalogContent, path string) (str
 			base = parsed
 		}
 	}
-	changed := false
-	for _, key := range []string{"provider", "providers"} {
-		value, ok := catalog[key]
-		if !ok {
-			continue
-		}
-		base[key] = cloneJSON(value)
-		changed = true
-	}
-	if !changed {
+	if !ApplyOpenCodeProviderCatalog(base, catalog) {
 		return baseContent, nil
 	}
 	raw, err := json.MarshalIndent(base, "", "  ")
@@ -403,6 +397,48 @@ func MergeOpenCodeProviderCatalog(baseContent, catalogContent, path string) (str
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// ReplaceOpenCodeProviderCatalog parses catalogContent and applies it to
+// base. An empty catalog leaves base unchanged. Invalid catalog content is
+// an error so the caller does not write a partial file.
+func ReplaceOpenCodeProviderCatalog(base map[string]any, catalogContent, path string) error {
+	if base == nil || strings.TrimSpace(catalogContent) == "" {
+		return nil
+	}
+	if path == "" {
+		path = ".config/opencode/opencode.json"
+	}
+	catalogValue, err := parseConfig(path, catalogContent)
+	if err != nil {
+		return err
+	}
+	catalog, _ := catalogValue.(map[string]any)
+	ApplyOpenCodeProviderCatalog(base, catalog)
+	return nil
+}
+
+// ApplyOpenCodeProviderCatalog copies provider entries from catalog onto
+// base. If catalog has either shape, both "provider" and "providers" are
+// deleted from base first. It reports whether base changed.
+func ApplyOpenCodeProviderCatalog(base, catalog map[string]any) bool {
+	if base == nil || catalog == nil {
+		return false
+	}
+	_, singular := catalog["provider"]
+	_, plural := catalog["providers"]
+	if !singular && !plural {
+		return false
+	}
+	delete(base, "provider")
+	delete(base, "providers")
+	if singular {
+		base["provider"] = cloneJSON(catalog["provider"])
+	}
+	if plural {
+		base["providers"] = cloneJSON(catalog["providers"])
+	}
+	return true
 }
 
 func cloneJSON(value any) any {
@@ -424,7 +460,7 @@ func OpenCodeFoldIDs(files []File, baseURL string) []string {
 	var ids []string
 	seen := map[string]bool{}
 	for _, file := range files {
-		if !strings.HasSuffix(file.Path, "opencode.json") && !strings.HasSuffix(file.Path, "opencode.jsonc") {
+		if !OpenCodeConfig(file.Path) {
 			continue
 		}
 		value, err := parseConfig(file.Path, file.Content)
@@ -449,7 +485,7 @@ func OpenCodeFoldIDs(files []File, baseURL string) []string {
 func OpenCodeModelCatalog(files []File, baseURL string) (suggested string, models map[string]OpenCodeModel) {
 	models = map[string]OpenCodeModel{}
 	for _, file := range files {
-		if !strings.HasSuffix(file.Path, "opencode.json") && !strings.HasSuffix(file.Path, "opencode.jsonc") {
+		if !OpenCodeConfig(file.Path) {
 			continue
 		}
 		value, err := parseConfig(file.Path, file.Content)

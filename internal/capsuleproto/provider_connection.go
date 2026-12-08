@@ -146,15 +146,14 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 		// deletes them. A later session in this process does not rewrite the
 		// setup home, so editing that file again would see only the gateway
 		// provider and rebuild OPENCODE_CONFIG_CONTENT with the default model.
-		// Put the request's provider entries back first. meridiand sends the
-		// catalog a new Capsule would pin, so a wake renders the current one.
-		if err = s.restoreOpenCodeCatalog(root, setup); err != nil {
-			break
-		}
+		// The request's provider entries are merged in memory before that
+		// fold, in the same write. meridiand sends the catalog the pinned
+		// setup currently saves, so a second session renders the current one.
 		p := ".config/opencode/opencode.json"
 		if _, e := root.Stat(".config/opencode/opencode.jsonc"); e == nil {
 			p = ".config/opencode/opencode.jsonc"
 		}
+		catalog := openCodeBundleCatalog(setup, p)
 		// OpenCode 2.2.6 reads providers (package + settings). A legacy
 		// provider entry (npm + options) is migrated, and a native entry for
 		// the same id replaces it entirely. Model variants are an array of
@@ -169,11 +168,15 @@ func (s *Server) prepareProviderConnection(ctx context.Context, connection *harn
 			id = "meridian"
 		}
 		var owned map[string]any
-		err = editNativeConfig(root, p, func(config map[string]any) {
+		err = editNativeConfigErr(root, p, func(config map[string]any) error {
+			if err := harnesssetup.ReplaceOpenCodeProviderCatalog(config, catalog, p); err != nil {
+				return err
+			}
 			owned = rewriteOpenCodeProviders(config, &openCodeRewrite{
 				GatewayID: id, GatewayURL: gateway, Model: model, Name: connection.Name,
 				Efforts: efforts, Fold: connection.Fold, Custom: custom,
 			})
+			return nil
 		})
 		if err == nil {
 			var raw []byte
@@ -883,53 +886,23 @@ func (s *Server) editSetupConfig(revision string, pick func(*os.Root) (string, e
 	return editNativeConfig(root, path, edit)
 }
 
-// restoreOpenCodeCatalog writes the request bundle's provider entries onto
-// the setup home's OpenCode config before the gateway rewrite. The rest of
-// the on-disk file, including MCP servers and instructions edited in the
-// Capsule, stays. A home this process already reset is not rewritten from
-// the bundle, so without this step the next rewrite folds nothing.
-func (s *Server) restoreOpenCodeCatalog(root *os.Root, setup *harnesssetup.RuntimeSetup) error {
+// openCodeBundleCatalog is the request's OpenCode config. The on-disk path
+// wins when the bundle has both shapes; otherwise the other config file is
+// used. Nested opencode.json files are not the harness config.
+func openCodeBundleCatalog(setup *harnesssetup.RuntimeSetup, diskPath string) string {
 	if setup == nil {
-		return nil
-	}
-	diskPath := ".config/opencode/opencode.json"
-	if _, err := root.Stat(".config/opencode/opencode.jsonc"); err == nil {
-		diskPath = ".config/opencode/opencode.jsonc"
+		return ""
 	}
 	catalog := ""
 	for _, file := range setup.Bundle.Files {
 		if !harnesssetup.OpenCodeConfig(file.Path) {
 			continue
 		}
-		if catalog == "" || strings.HasSuffix(diskPath, filepath.Base(file.Path)) {
+		if catalog == "" || file.Path == diskPath {
 			catalog = file.Content
 		}
 	}
-	if strings.TrimSpace(catalog) == "" {
-		return nil
-	}
-	base := ""
-	if f, err := root.Open(diskPath); err == nil {
-		raw, readErr := io.ReadAll(io.LimitReader(f, (128<<10)+1))
-		closeErr := f.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if len(raw) > 128<<10 {
-			return errors.New("configuration exceeds limit")
-		}
-		base = string(raw)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	merged, err := harnesssetup.MergeOpenCodeProviderCatalog(base, catalog, diskPath)
-	if err != nil || merged == base {
-		return err
-	}
-	return writeSetupFile(root, diskPath, []byte(merged))
+	return catalog
 }
 
 func opencodeConfigPath(root *os.Root) (string, error) {
@@ -951,6 +924,13 @@ func object(parent map[string]any, key string) map[string]any {
 	return value
 }
 func editNativeConfig(root *os.Root, p string, edit func(map[string]any)) error {
+	return editNativeConfigErr(root, p, func(config map[string]any) error {
+		edit(config)
+		return nil
+	})
+}
+
+func editNativeConfigErr(root *os.Root, p string, edit func(map[string]any) error) error {
 	value := map[string]any{}
 	f, err := root.Open(p)
 	if err == nil {
@@ -976,7 +956,9 @@ func editNativeConfig(root *os.Root, p string, edit func(map[string]any)) error 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	edit(value)
+	if err := edit(value); err != nil {
+		return err
+	}
 	var raw []byte
 	if strings.HasSuffix(p, ".toml") {
 		raw, err = toml.Marshal(value)
@@ -986,7 +968,7 @@ func editNativeConfig(root *os.Root, p string, edit func(map[string]any)) error 
 	if err != nil {
 		return err
 	}
-	return writeSetupFile(root, p, raw)
+	return replaceSetupFile(root, p, raw)
 }
 func writeSetupFile(root *os.Root, p string, raw []byte) error {
 	if err := root.MkdirAll(filepath.Dir(p), 0o700); err != nil {

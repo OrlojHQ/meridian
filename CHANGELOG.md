@@ -28,10 +28,12 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Waking a Capsule re-renders the OpenCode provider catalog from the current
-  saved setup. A harness restart in a Capsule that stayed up no longer
+- A second OpenCode session in the same Capsule process re-renders the
+  provider catalog from the current saved setup. Restarting a Thread, or
+  starting another Thread or Run while the Capsule is awake, no longer
   replaces that catalog with the connection's default model. Other harnesses
-  already re-apply the connection passed with the new session.
+  already re-apply the connection passed with the new session. Upgrading the
+  Capsule image picks this up for a Capsule that is already running.
 - Station MCP status events are limited to the caller's servers. Changing an
   image, command, or secret stops the warm container. Idle containers are
   reaped. Pi threads are not given a flag they do not accept. Refreshing
