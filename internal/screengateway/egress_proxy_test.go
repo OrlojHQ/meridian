@@ -83,6 +83,8 @@ func TestEgressProxyForwardsAllowedTargetWithoutFollowingRedirects(t *testing.T)
 		}
 		return dialpolicy.Blocked(addr)
 	})
+	// The synthetic upstream listens on an ephemeral port.
+	proxy.allowPort = func(int) bool { return true }
 	proxySrv := httptest.NewServer(proxy)
 	defer proxySrv.Close()
 

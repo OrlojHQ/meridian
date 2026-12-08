@@ -757,13 +757,7 @@ func (b *Broker) handleVirtual(ctx context.Context, lease Lease, h VirtualHandle
 			if errors.As(err, &rpc) {
 				return nil, rpc
 			}
-			if errors.Is(err, domain.ErrResourceExhausted) {
-				return nil, &rpcError{Code: -32000, Message: err.Error()}
-			}
-			if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrConflict) {
-				return nil, &rpcError{Code: -32602, Message: err.Error()}
-			}
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, virtualToolError(err)
 		}
 		return res, nil
 	default:
@@ -980,4 +974,35 @@ func newInstanceID() string {
 	buf := make([]byte, 6)
 	_, _ = rand.Read(buf)
 	return "m" + hex.EncodeToString(buf)
+}
+
+const maxVirtualErrorBytes = 240
+
+// virtualToolError maps a built-in tool's error to what the agent sees.
+// Errors of a known class carry Meridian's own message, cleaned and bounded;
+// anything else, such as a transport failure inside meridiand, is reported
+// generically so internal detail never reaches the Capsule.
+func virtualToolError(err error) *rpcError {
+	switch {
+	case errors.Is(err, domain.ErrResourceExhausted):
+		return &rpcError{Code: -32000, Message: cleanVirtualError(err)}
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrConflict):
+		return &rpcError{Code: -32602, Message: cleanVirtualError(err)}
+	case errors.Is(err, domain.ErrUnsupported):
+		return &rpcError{Code: -32000, Message: "This tool is not available on this Station"}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return &rpcError{Code: -32000, Message: "Tool call timed out or was cancelled"}
+	default:
+		return &rpcError{Code: -32000, Message: "Tool call failed"}
+	}
+}
+
+func cleanVirtualError(err error) string {
+	message := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(err.Error(), ""))
+	return domain.TruncateUTF8(strings.TrimSpace(message), maxVirtualErrorBytes)
 }

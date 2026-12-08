@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,11 +11,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
@@ -64,20 +62,29 @@ type RecordingCapture struct {
 
 // ManagerConfig configures the Station-side ephemeral screen manager.
 type ManagerConfig struct {
-	Runtime          ports.ScreenRuntime
-	ImageRef         string
-	MaxWarmScreens   int
-	IdleTimeout      time.Duration
-	PreviewBridgeURL string
-	EgressProxyURL   string
-	Lookup           CapsuleLookup
+	Runtime        ports.ScreenRuntime
+	ImageRef       string
+	MaxWarmScreens int
+	IdleTimeout    time.Duration
+	Lookup         CapsuleLookup
+	// Preview reaches a Capsule's preview ports for its screen's browser.
+	// Nil leaves the screen without Capsule previews.
+	Preview ports.ScreenPreviewRuntime
+	// Egress serves public-egress screens' browser traffic. Nil gives every
+	// screen Capsule-only egress.
+	Egress *EgressProxy
 }
 
-type bridgeBinding struct {
-	capsuleID  domain.CapsuleID
-	resourceID string
-	token      []byte
-}
+const (
+	// recordingGrace is how long past the recording cap a recording may keep
+	// a screen awake before the manager stops treating it as busy.
+	recordingGrace   = 30 * time.Second
+	screenAPITimeout = 30 * time.Second
+	coldStartTimeout = 90 * time.Second
+	maxLastErrorLen  = 240
+)
+
+var errScreenStopped = fmt.Errorf("%w: screen was stopped", domain.ErrConflict)
 
 type viewerSession struct {
 	id     string
@@ -86,46 +93,55 @@ type viewerSession struct {
 }
 
 type screenEntry struct {
-	capsuleID    domain.CapsuleID
-	ownerUserID  domain.UserID
-	resourceID   string
-	instance     ports.ScreenInstance
-	bridgeToken  string
-	bridgeHash   [sha256.Size]byte
-	currentURL   string
-	recording    bool
-	agentDriving int
-	inFlight     int
-	lastUsed     time.Time
-	viewers      map[string]*viewerSession
-	controllerID string
+	capsuleID         domain.CapsuleID
+	ownerUserID       domain.UserID
+	resourceID        string
+	egress            domain.ScreenEgress
+	instance          ports.ScreenInstance
+	tunnel            *screenTunnel
+	currentURL        string
+	recording         bool
+	recordingDeadline time.Time
+	agentDriving      int
+	inFlight          int
+	lastUsed          time.Time
+	viewers           map[string]*viewerSession
+	controllerID      string
 }
 
 type startSlot struct {
-	done chan struct{}
-	ent  *screenEntry
-	err  error
+	done        chan struct{}
+	ownerUserID domain.UserID
+	cancel      context.CancelFunc
+	aborted     bool
+	ent         *screenEntry
+	err         error
 }
 
 // Manager owns scale-to-zero ephemeral meridian-screen containers/Sandboxes across
 // Capsules (ADR 0078).
 type Manager struct {
-	runtime          ports.ScreenRuntime
-	imageRef         string
-	maxWarm          int
-	idleTimeout      time.Duration
-	previewBridgeURL string
-	egressProxyURL   string
-	lookup           CapsuleLookup
+	runtime     ports.ScreenRuntime
+	imageRef    string
+	maxWarm     int
+	idleTimeout time.Duration
+	lookup      CapsuleLookup
+	bridge      *PreviewBridge
+	egress      *EgressProxy
 
 	clock atomic.Value // func() time.Time
 
+	// baseCtx bounds cold starts: a start belongs to the manager, not to its
+	// first caller, so one caller leaving does not abort another's wait.
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+
 	mu            sync.Mutex
+	closed        bool
 	resolvedImage string
 	warm          map[domain.CapsuleID]*screenEntry
 	starting      map[domain.CapsuleID]*startSlot
 	lastErrors    map[domain.CapsuleID]string
-	bridgeTokens  map[[sha256.Size]byte]bridgeBinding
 	subs          map[chan ScreenStatus]struct{}
 }
 
@@ -136,19 +152,23 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = domain.DefaultScreenIdleTimeout
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		runtime:          cfg.Runtime,
-		imageRef:         strings.TrimSpace(cfg.ImageRef),
-		maxWarm:          cfg.MaxWarmScreens,
-		idleTimeout:      cfg.IdleTimeout,
-		previewBridgeURL: strings.TrimRight(strings.TrimSpace(cfg.PreviewBridgeURL), "/"),
-		egressProxyURL:   strings.TrimSpace(cfg.EgressProxyURL),
-		lookup:           cfg.Lookup,
-		warm:             make(map[domain.CapsuleID]*screenEntry),
-		starting:         make(map[domain.CapsuleID]*startSlot),
-		lastErrors:       make(map[domain.CapsuleID]string),
-		bridgeTokens:     make(map[[sha256.Size]byte]bridgeBinding),
-		subs:             make(map[chan ScreenStatus]struct{}),
+		runtime:     cfg.Runtime,
+		imageRef:    strings.TrimSpace(cfg.ImageRef),
+		maxWarm:     cfg.MaxWarmScreens,
+		idleTimeout: cfg.IdleTimeout,
+		lookup:      cfg.Lookup,
+		egress:      cfg.Egress,
+		baseCtx:     baseCtx,
+		baseCancel:  baseCancel,
+		warm:        make(map[domain.CapsuleID]*screenEntry),
+		starting:    make(map[domain.CapsuleID]*startSlot),
+		lastErrors:  make(map[domain.CapsuleID]string),
+		subs:        make(map[chan ScreenStatus]struct{}),
+	}
+	if cfg.Preview != nil {
+		m.bridge = NewPreviewBridge(cfg.Preview)
 	}
 	m.clock.Store(time.Now)
 	return m
@@ -217,22 +237,12 @@ func (m *Manager) statusLocked(capsuleID domain.CapsuleID) ScreenStatus {
 		}
 	}
 	if _, ok := m.starting[capsuleID]; ok {
-		return ScreenStatus{
-			CapsuleID: capsuleID,
-			State:     domain.ScreenStarting,
-		}
+		return ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenStarting}
 	}
 	if errMsg := m.lastErrors[capsuleID]; errMsg != "" {
-		return ScreenStatus{
-			CapsuleID: capsuleID,
-			State:     domain.ScreenError,
-			LastError: errMsg,
-		}
+		return ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenError, LastError: errMsg}
 	}
-	return ScreenStatus{
-		CapsuleID: capsuleID,
-		State:     domain.ScreenSleeping,
-	}
+	return ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenSleeping}
 }
 
 // Start wakes (or coalesces onto an in-progress wake for) a Capsule's ephemeral
@@ -243,40 +253,131 @@ func (m *Manager) Start(ctx context.Context, capsuleID domain.CapsuleID, initial
 		return m.Status(capsuleID), err
 	}
 	if strings.TrimSpace(initialURL) != "" {
-		_, _ = m.executeAction(ctx, ent, screend.ActionRequest{
+		if _, err := m.executeAction(ctx, ent, screend.ActionRequest{
 			Action: "navigate",
 			URL:    strings.TrimSpace(initialURL),
-		}, false)
+		}, false); err != nil {
+			return m.Status(capsuleID), fmt.Errorf("%w: open initial URL: %v", domain.ErrInvalid, err)
+		}
 	}
 	return m.Status(capsuleID), nil
 }
 
-// Stop terminates a Capsule's warm screen, disconnects all viewers immediately,
-// and revokes its preview bridge token.
+// Stop terminates a Capsule's warm screen, aborts a start in progress,
+// disconnects all viewers immediately, and closes its tunnel.
 func (m *Manager) Stop(capsuleID domain.CapsuleID) {
 	m.mu.Lock()
 	ent, ok := m.warm[capsuleID]
 	if ok {
 		delete(m.warm, capsuleID)
-		delete(m.bridgeTokens, ent.bridgeHash)
 	}
+	aborted := m.abortStartLocked(capsuleID)
 	delete(m.lastErrors, capsuleID)
 	m.mu.Unlock()
 
-	if !ok {
-		return
+	if ok {
+		closeEntry(ent)
 	}
-	closeEntry(ent)
-	m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenSleeping})
+	if ok || aborted {
+		m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenSleeping})
+	}
 }
 
-// StopAll terminates every warm screen and cleans up orphans on shutdown.
+// abortStartLocked marks a start in progress as aborted and cancels it; the
+// starter closes whatever it created instead of making it warm.
+func (m *Manager) abortStartLocked(capsuleID domain.CapsuleID) bool {
+	slot, ok := m.starting[capsuleID]
+	if !ok {
+		return false
+	}
+	slot.aborted = true
+	if slot.cancel != nil {
+		slot.cancel()
+	}
+	return true
+}
+
+// StopByOwner stops every screen, warm or starting, that belongs to owner.
+// It runs when a member is disabled (ADR 0046).
+func (m *Manager) StopByOwner(owner domain.UserID) {
+	if m == nil || owner == "" {
+		return
+	}
+	m.mu.Lock()
+	var ids []domain.CapsuleID
+	for id, ent := range m.warm {
+		if ent.ownerUserID == owner {
+			ids = append(ids, id)
+		}
+	}
+	for id, slot := range m.starting {
+		if slot.ownerUserID == owner {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Stop(id)
+	}
+}
+
+// Revalidate stops every screen whose Capsule no longer permits it: the
+// Capsule left Ready, its Project disabled Browser Screen, or the Project's
+// egress policy no longer matches the one the screen started with.
+func (m *Manager) Revalidate(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	entries := make([]*screenEntry, 0, len(m.warm))
+	for _, ent := range m.warm {
+		entries = append(entries, ent)
+	}
+	starting := make([]domain.CapsuleID, 0, len(m.starting))
+	for id := range m.starting {
+		starting = append(starting, id)
+	}
+	m.mu.Unlock()
+	for _, ent := range entries {
+		if err := m.checkPolicy(ctx, ent); err != nil {
+			m.stopEntry(ent)
+		}
+	}
+	for _, id := range starting {
+		// A start in progress re-reads policy when it finishes; stopping it
+		// here covers a Project that disabled Browser Screen meanwhile.
+		if _, err := m.allowedContext(ctx, id); err != nil {
+			m.Stop(id)
+		}
+	}
+}
+
+// stopEntry stops ent only if it is still the Capsule's warm screen.
+func (m *Manager) stopEntry(ent *screenEntry) {
+	m.mu.Lock()
+	cur, ok := m.warm[ent.capsuleID]
+	if !ok || cur != ent {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.warm, ent.capsuleID)
+	m.mu.Unlock()
+	closeEntry(ent)
+	m.publish(ScreenStatus{CapsuleID: ent.capsuleID, State: domain.ScreenSleeping})
+}
+
+// StopAll terminates every warm screen and start in progress, refuses new
+// starts, and cleans up orphans on shutdown.
 func (m *Manager) StopAll() {
 	m.mu.Lock()
+	m.closed = true
 	entries := m.warm
 	m.warm = make(map[domain.CapsuleID]*screenEntry)
-	m.bridgeTokens = make(map[[sha256.Size]byte]bridgeBinding)
+	for id := range m.starting {
+		m.abortStartLocked(id)
+	}
 	m.mu.Unlock()
+	m.baseCancel()
 
 	for _, ent := range entries {
 		closeEntry(ent)
@@ -305,19 +406,23 @@ func (m *Manager) RunReaper(ctx context.Context, every time.Duration) {
 	}
 }
 
-// Reap stops idle screens that have zero active viewers and zero in-flight tool calls.
+// Reap stops idle screens that have zero active viewers and zero in-flight
+// tool calls. A recording keeps a screen awake only until its cap plus a
+// grace period, so an abandoned recording cannot pin a warm slot forever.
 func (m *Manager) Reap() {
 	now := m.now()
 	var drop []*screenEntry
 	m.mu.Lock()
 	for id, ent := range m.warm {
+		if ent.recording && !now.Before(ent.recordingDeadline) {
+			ent.recording = false
+		}
 		if len(ent.viewers) > 0 || ent.inFlight > 0 || ent.recording {
 			continue
 		}
 		if now.Sub(ent.lastUsed) >= m.idleTimeout {
 			drop = append(drop, ent)
 			delete(m.warm, id)
-			delete(m.bridgeTokens, ent.bridgeHash)
 		}
 	}
 	m.mu.Unlock()
@@ -359,14 +464,14 @@ func (m *Manager) StartRecording(ctx context.Context, capsuleID domain.CapsuleID
 	defer m.endCall(ent, false)
 
 	var out struct {
-		Recording bool   `json:"recording"`
-		Error     string `json:"error"`
+		Recording bool `json:"recording"`
 	}
 	if err := m.postJSON(ctx, ent, "/v1/recording/start", map[string]any{}, &out); err != nil {
 		return m.Status(capsuleID), err
 	}
 	m.mu.Lock()
 	ent.recording = true
+	ent.recordingDeadline = m.now().Add(time.Duration(domain.MaxRecordingDurationMs)*time.Millisecond + recordingGrace)
 	status := m.statusLocked(capsuleID)
 	m.mu.Unlock()
 	m.publish(status)
@@ -374,6 +479,7 @@ func (m *Manager) StartRecording(ctx context.Context, capsuleID domain.CapsuleID
 }
 
 // StopRecording finishes the active WebM recording and returns the video bytes.
+// The screen stops counting as recording whether or not this succeeds.
 func (m *Manager) StopRecording(ctx context.Context, capsuleID domain.CapsuleID) (RecordingCapture, error) {
 	m.mu.Lock()
 	ent, ok := m.warm[capsuleID]
@@ -391,24 +497,23 @@ func (m *Manager) StopRecording(ctx context.Context, capsuleID domain.CapsuleID)
 		Height      int    `json:"height"`
 		URL         string `json:"url"`
 		VideoBase64 string `json:"videoBase64"`
-		Error       string `json:"error"`
 	}
-	if err := m.postJSON(ctx, ent, "/v1/recording/stop", map[string]any{}, &out); err != nil {
-		return RecordingCapture{}, err
-	}
-	raw, err := base64.StdEncoding.DecodeString(out.VideoBase64)
-	if err != nil {
-		return RecordingCapture{}, fmt.Errorf("decode recording video: %w", err)
-	}
+	postErr := m.postJSON(ctx, ent, "/v1/recording/stop", map[string]any{}, &out)
 	m.mu.Lock()
 	ent.recording = false
-	if out.URL != "" {
+	if postErr == nil && out.URL != "" {
 		ent.currentURL = out.URL
 	}
 	status := m.statusLocked(capsuleID)
 	m.mu.Unlock()
 	m.publish(status)
-
+	if postErr != nil {
+		return RecordingCapture{}, postErr
+	}
+	raw, err := base64.StdEncoding.DecodeString(out.VideoBase64)
+	if err != nil {
+		return RecordingCapture{}, fmt.Errorf("decode recording video: %w", err)
+	}
 	return RecordingCapture{
 		Data:       raw,
 		MediaType:  out.MediaType,
@@ -421,6 +526,7 @@ func (m *Manager) StopRecording(ctx context.Context, capsuleID domain.CapsuleID)
 
 // AttachRFB connects an operator WebSocket to the Capsule's screen RFB stream,
 // enforcing viewer limits and exclusive control ownership (with optional takeover).
+// A screen admits MaxScreenViewersPerCapsule view-mode viewers plus one controller.
 func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mode domain.ScreenMode, takeover bool, clientConn *websocket.Conn) error {
 	if !mode.Valid() {
 		return domain.ErrInvalid
@@ -439,7 +545,7 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 	m.mu.Lock()
 	if cur, ok := m.warm[capsuleID]; !ok || cur != ent {
 		m.mu.Unlock()
-		return fmt.Errorf("%w: screen stopped", domain.ErrConflict)
+		return errScreenStopped
 	}
 	if mode == domain.ScreenModeControl && ent.controllerID != "" {
 		if !takeover {
@@ -452,9 +558,17 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 		}
 		ent.controllerID = ""
 	}
-	if len(ent.viewers) >= domain.MaxScreenViewersPerCapsule {
-		m.mu.Unlock()
-		return fmt.Errorf("%w: maximum concurrent viewers (%d) reached", domain.ErrResourceExhausted, domain.MaxScreenViewersPerCapsule)
+	if mode == domain.ScreenModeView {
+		viewing := 0
+		for id := range ent.viewers {
+			if id != ent.controllerID {
+				viewing++
+			}
+		}
+		if viewing >= domain.MaxScreenViewersPerCapsule {
+			m.mu.Unlock()
+			return fmt.Errorf("%w: maximum concurrent viewers (%d) reached", domain.ErrResourceExhausted, domain.MaxScreenViewersPerCapsule)
+		}
 	}
 	ent.viewers[viewerID] = &viewerSession{id: viewerID, mode: mode, cancel: cancel}
 	if mode == domain.ScreenModeControl {
@@ -485,22 +599,13 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 		m.mu.Unlock()
 	}()
 
-	upstreamURL, err := rfbWebsocketURL(ent.instance.BaseURL, mode)
-	if err != nil {
-		return err
-	}
-	hdr := http.Header{}
-	hdr.Set("Authorization", "Bearer "+ent.instance.Token)
-
-	dialOpts := &websocket.DialOptions{
-		HTTPClient: ent.instance.HTTPClient,
-		HTTPHeader: hdr,
-	}
-	upstream, _, err := websocket.Dial(sessionCtx, upstreamURL, dialOpts)
+	upstream, _, err := websocket.Dial(sessionCtx, "ws://screend/v1/screen/rfb?mode="+string(mode), &websocket.DialOptions{
+		HTTPClient: ent.tunnel.client,
+	})
 	if err != nil {
 		return fmt.Errorf("dial screen rfb: %w", err)
 	}
-	defer upstream.Close(websocket.StatusNormalClosure, "")
+	defer upstream.CloseNow()
 	upstream.SetReadLimit(16 << 20)
 	clientConn.SetReadLimit(4 << 20)
 
@@ -541,86 +646,150 @@ func (m *Manager) AttachRFB(ctx context.Context, capsuleID domain.CapsuleID, mod
 	}
 }
 
+// ensureWarm returns the Capsule's warm screen, starting it if needed. A warm
+// screen is re-checked against the Capsule's current policy first.
 func (m *Manager) ensureWarm(ctx context.Context, capsuleID domain.CapsuleID, progress func(string)) (*screenEntry, bool, error) {
 	if !m.Enabled() {
 		return nil, false, domain.ErrUnsupported
 	}
 	m.mu.Lock()
 	if ent, ok := m.warm[capsuleID]; ok {
+		m.mu.Unlock()
+		if err := m.checkPolicy(ctx, ent); err != nil {
+			m.stopEntry(ent)
+			return nil, false, err
+		}
+		m.mu.Lock()
 		ent.lastUsed = m.now()
 		m.mu.Unlock()
 		return ent, false, nil
 	}
-	if slot, ok := m.starting[capsuleID]; ok {
+	if m.closed {
 		m.mu.Unlock()
-		if progress != nil {
-			progress("Starting browser screen…")
-		}
-		select {
-		case <-slot.done:
-			return slot.ent, true, slot.err
-		case <-ctx.Done():
-			return nil, true, ctx.Err()
-		}
+		return nil, false, errScreenStopped
 	}
-	if len(m.warm)+len(m.starting) >= m.maxWarm {
-		m.mu.Unlock()
-		return nil, false, fmt.Errorf("%w: maximum concurrent warm screens (%d) reached", domain.ErrResourceExhausted, m.maxWarm)
+	slot, coalesced := m.starting[capsuleID]
+	if !coalesced {
+		if len(m.warm)+len(m.starting) >= m.maxWarm {
+			m.mu.Unlock()
+			return nil, false, fmt.Errorf("%w: maximum concurrent warm screens (%d) reached", domain.ErrResourceExhausted, m.maxWarm)
+		}
+		startCtx, cancel := context.WithTimeout(m.baseCtx, coldStartTimeout)
+		slot = &startSlot{done: make(chan struct{}), cancel: cancel}
+		m.starting[capsuleID] = slot
+		delete(m.lastErrors, capsuleID)
+		go m.runStart(startCtx, cancel, capsuleID, slot)
 	}
-	slot := &startSlot{done: make(chan struct{})}
-	m.starting[capsuleID] = slot
-	delete(m.lastErrors, capsuleID)
 	m.mu.Unlock()
 
-	m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenStarting})
+	if !coalesced {
+		m.publish(ScreenStatus{CapsuleID: capsuleID, State: domain.ScreenStarting})
+	}
 	if progress != nil {
 		progress("Starting browser screen…")
 	}
+	select {
+	case <-slot.done:
+		return slot.ent, true, slot.err
+	case <-ctx.Done():
+		return nil, true, ctx.Err()
+	}
+}
 
-	ent, err := m.coldStart(ctx, capsuleID)
+// runStart performs one cold start under the manager's context and either
+// makes it warm or, if the screen was stopped meanwhile, closes it.
+func (m *Manager) runStart(ctx context.Context, cancel context.CancelFunc, capsuleID domain.CapsuleID, slot *startSlot) {
+	defer cancel()
+	ent, err := m.coldStart(ctx, capsuleID, slot)
 
 	m.mu.Lock()
 	delete(m.starting, capsuleID)
+	if err == nil && (slot.aborted || m.closed) {
+		err = errScreenStopped
+		m.mu.Unlock()
+		closeEntry(ent)
+		m.mu.Lock()
+	}
 	if err != nil {
-		m.lastErrors[capsuleID] = err.Error()
+		if !slot.aborted && !m.closed {
+			m.lastErrors[capsuleID] = boundError(err)
+		}
 		slot.err = err
 		close(slot.done)
 		st := m.statusLocked(capsuleID)
 		m.mu.Unlock()
 		m.publish(st)
-		return nil, true, err
+		return
 	}
 	m.warm[capsuleID] = ent
-	m.bridgeTokens[ent.bridgeHash] = bridgeBinding{
-		capsuleID:  capsuleID,
-		resourceID: ent.resourceID,
-		token:      []byte(ent.bridgeToken),
-	}
 	slot.ent = ent
 	close(slot.done)
 	st := m.statusLocked(capsuleID)
 	m.mu.Unlock()
 	m.publish(st)
-	return ent, true, nil
 }
 
-func (m *Manager) coldStart(ctx context.Context, capsuleID domain.CapsuleID) (*screenEntry, error) {
-	if m.lookup == nil {
-		return nil, fmt.Errorf("%w: screen capsule lookup unavailable", domain.ErrUnsupported)
+func boundError(err error) string {
+	msg := strings.ToValidUTF8(err.Error(), "")
+	if len(msg) > maxLastErrorLen {
+		msg = msg[:maxLastErrorLen]
+		for len(msg) > 0 && !utf8.ValidString(msg) {
+			msg = msg[:len(msg)-1]
+		}
 	}
-	cctx, err := m.lookup(ctx, capsuleID)
+	return msg
+}
+
+func (m *Manager) lookupCapsule(ctx context.Context, capsuleID domain.CapsuleID) (CapsuleContext, error) {
+	if m.lookup == nil {
+		return CapsuleContext{}, fmt.Errorf("%w: screen capsule lookup unavailable", domain.ErrUnsupported)
+	}
+	return m.lookup(ctx, capsuleID)
+}
+
+// allowedContext returns the Capsule's context if it may run a screen now.
+func (m *Manager) allowedContext(ctx context.Context, capsuleID domain.CapsuleID) (CapsuleContext, error) {
+	cctx, err := m.lookupCapsule(ctx, capsuleID)
+	if err != nil {
+		return CapsuleContext{}, err
+	}
+	if !cctx.CapsuleIsReady {
+		return CapsuleContext{}, fmt.Errorf("%w: capsule must be ready to start a browser screen", domain.ErrConflict)
+	}
+	if !cctx.ScreenEnabled {
+		return CapsuleContext{}, fmt.Errorf("%w: browser screen is disabled for this project", domain.ErrConflict)
+	}
+	if !cctx.EgressMode.Valid() {
+		cctx.EgressMode = domain.ScreenEgressPublic
+	}
+	return cctx, nil
+}
+
+// checkPolicy reports whether a warm screen still matches its Capsule.
+func (m *Manager) checkPolicy(ctx context.Context, ent *screenEntry) error {
+	cctx, err := m.allowedContext(ctx, ent.capsuleID)
+	if err != nil {
+		return err
+	}
+	if cctx.EgressMode != ent.egress || cctx.OwnerUserID != ent.ownerUserID || cctx.ResourceID != ent.resourceID {
+		return fmt.Errorf("%w: browser screen settings changed; start the screen again", domain.ErrConflict)
+	}
+	return nil
+}
+
+func (m *Manager) coldStart(ctx context.Context, capsuleID domain.CapsuleID, slot *startSlot) (*screenEntry, error) {
+	cctx, err := m.allowedContext(ctx, capsuleID)
 	if err != nil {
 		return nil, err
 	}
-	if !cctx.CapsuleIsReady {
-		return nil, fmt.Errorf("%w: capsule must be ready to start a browser screen", domain.ErrConflict)
-	}
-	if !cctx.ScreenEnabled {
-		return nil, fmt.Errorf("%w: browser screen is disabled for this project", domain.ErrConflict)
-	}
+	m.mu.Lock()
+	slot.ownerUserID = cctx.OwnerUserID
+	m.mu.Unlock()
 	egress := cctx.EgressMode
-	if !egress.Valid() {
-		egress = domain.ScreenEgressPublic
+	if m.egress == nil {
+		// Without a Station egress proxy there is nowhere for public
+		// traffic to go; the screen reaches its Capsule's previews only.
+		egress = domain.ScreenEgressCapsuleOnly
 	}
 
 	resolvedImage, err := m.resolveScreenImage(ctx)
@@ -628,54 +797,53 @@ func (m *Manager) coldStart(ctx context.Context, capsuleID domain.CapsuleID) (*s
 		return nil, err
 	}
 
-	bearerToken := randomHex(32)
-	bridgeToken := randomHex(32)
-	instanceID := "s" + randomHex(6)
-
-	egressProxyURL := ""
-	if egress == domain.ScreenEgressPublic {
-		egressProxyURL = m.egressProxyURL
-	}
-
-	startCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-
-	inst, err := m.runtime.Start(startCtx, ports.ScreenLaunch{
-		InstanceID:       instanceID,
-		CapsuleID:        capsuleID,
-		OwnerUserID:      cctx.OwnerUserID,
-		Image:            resolvedImage,
-		BearerToken:      bearerToken,
-		PreviewBridgeURL: m.previewBridgeURL,
-		PreviewToken:     bridgeToken,
-		EgressMode:       egress,
-		EgressProxyURL:   egressProxyURL,
-		IdleTimeout:      m.idleTimeout,
+	inst, err := m.runtime.Start(ctx, ports.ScreenLaunch{
+		InstanceID:  "s" + randomHex(6),
+		CapsuleID:   capsuleID,
+		OwnerUserID: cctx.OwnerUserID,
+		Image:       resolvedImage,
+		EgressMode:  egress,
+		IdleTimeout: m.idleTimeout,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if inst.HTTPClient == nil {
-		inst.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+	if inst.Conn == nil {
+		if inst.Close != nil {
+			_ = inst.Close()
+		}
+		return nil, fmt.Errorf("%w: screen runtime returned no tunnel", domain.ErrUnsupported)
 	}
 
 	ent := &screenEntry{
 		capsuleID:   capsuleID,
 		ownerUserID: cctx.OwnerUserID,
 		resourceID:  cctx.ResourceID,
+		egress:      cctx.EgressMode,
 		instance:    inst,
-		bridgeToken: bridgeToken,
-		bridgeHash:  sha256.Sum256([]byte(bridgeToken)),
 		lastUsed:    m.now(),
 		viewers:     make(map[string]*viewerSession),
 	}
+	var egressProxy *EgressProxy
+	if egress == domain.ScreenEgressPublic {
+		egressProxy = m.egress
+	}
+	tunnel, err := newScreenTunnel(inst.Conn, ent.resourceID, m.bridge, egressProxy)
+	if err != nil {
+		closeEntry(ent)
+		return nil, err
+	}
+	ent.tunnel = tunnel
 
-	if err := m.waitForHealth(startCtx, ent); err != nil {
+	if err := m.waitForHealth(ctx, ent); err != nil {
 		closeEntry(ent)
 		return nil, err
 	}
 	if len(cctx.PreviewPorts) > 0 {
-		_ = m.pushPreviewPorts(startCtx, ent, cctx.PreviewPorts)
+		if err := m.pushPreviewPorts(ctx, ent, cctx.PreviewPorts); err != nil {
+			closeEntry(ent)
+			return nil, err
+		}
 	}
 	return ent, nil
 }
@@ -698,25 +866,29 @@ func (m *Manager) resolveScreenImage(ctx context.Context) (string, error) {
 }
 
 func (m *Manager) waitForHealth(ctx context.Context, ent *screenEntry) error {
-	target := strings.TrimRight(ent.instance.BaseURL, "/") + "/healthz"
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://screend/healthz", nil)
 		if err != nil {
+			cancel()
 			return err
 		}
-		resp, err := ent.instance.HTTPClient.Do(req)
+		resp, err := ent.tunnel.client.Do(req)
 		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
-			}
+		}
+		cancel()
+		if err == nil && resp.StatusCode == http.StatusOK {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("screen container did not become healthy: %w", ctx.Err())
+			return fmt.Errorf("screen did not become healthy: %w", ctx.Err())
+		case <-ent.tunnel.closed():
+			return errors.New("screen tunnel closed before the screen became healthy")
 		case <-ticker.C:
 		}
 	}
@@ -725,7 +897,7 @@ func (m *Manager) waitForHealth(ctx context.Context, ent *screenEntry) error {
 func (m *Manager) executeAction(ctx context.Context, ent *screenEntry, req screend.ActionRequest, agentDriven bool) (screend.ActionResponse, error) {
 	// Refresh discovered preview ports before navigating so newly started servers are reachable immediately.
 	if req.Action == "navigate" && m.lookup != nil {
-		if cctx, err := m.lookup(ctx, ent.capsuleID); err == nil && len(cctx.PreviewPorts) > 0 {
+		if cctx, err := m.lookup(ctx, ent.capsuleID); err == nil {
 			_ = m.pushPreviewPorts(ctx, ent, cctx.PreviewPorts)
 		}
 	}
@@ -747,6 +919,9 @@ func (m *Manager) executeAction(ctx context.Context, ent *screenEntry, req scree
 }
 
 func (m *Manager) pushPreviewPorts(ctx context.Context, ent *screenEntry, ports []uint16) error {
+	if ports == nil {
+		ports = []uint16{}
+	}
 	var out map[string]any
 	return m.postJSON(ctx, ent, "/v1/preview-ports", map[string]any{"ports": ports}, &out)
 }
@@ -756,15 +931,15 @@ func (m *Manager) postJSON(ctx context.Context, ent *screenEntry, path string, p
 	if err != nil {
 		return err
 	}
-	target := strings.TrimRight(ent.instance.BaseURL, "/") + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
+	ctx, cancel := context.WithTimeout(ctx, screenAPITimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://screend"+path, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+ent.instance.Token)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := ent.instance.HTTPClient.Do(req)
+	resp, err := ent.tunnel.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("screen daemon request failed: %w", err)
 	}
@@ -779,7 +954,7 @@ func (m *Manager) postJSON(ctx context.Context, ent *screenEntry, path string, p
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(body, &errBody) == nil && errBody.Error != "" {
-			return errors.New(errBody.Error)
+			return fmt.Errorf("%w: %s", domain.ErrInvalid, boundError(errors.New(errBody.Error)))
 		}
 		return fmt.Errorf("screen daemon returned status %d", resp.StatusCode)
 	}
@@ -821,25 +996,6 @@ func (m *Manager) endCall(ent *screenEntry, agentDriven bool) {
 	}
 }
 
-func (m *Manager) lookupBridgeToken(token string) (bridgeBinding, bool) {
-	sum := sha256.Sum256([]byte(token))
-	m.mu.Lock()
-	binding, ok := m.bridgeTokens[sum]
-	m.mu.Unlock()
-	if !ok || subtle.ConstantTimeCompare(binding.token, []byte(token)) != 1 {
-		return bridgeBinding{}, false
-	}
-	return binding, true
-}
-
-func (m *Manager) touchBridgeActivity(capsuleID domain.CapsuleID) {
-	m.mu.Lock()
-	if ent, ok := m.warm[capsuleID]; ok {
-		ent.lastUsed = m.now()
-	}
-	m.mu.Unlock()
-}
-
 func closeEntry(ent *screenEntry) {
 	if ent == nil {
 		return
@@ -849,25 +1005,15 @@ func closeEntry(ent *screenEntry) {
 			viewer.cancel()
 		}
 	}
+	if ent.tunnel != nil {
+		ent.tunnel.close()
+	}
+	if ent.instance.Conn != nil {
+		_ = ent.instance.Conn.Close()
+	}
 	if ent.instance.Close != nil {
 		_ = ent.instance.Close()
 	}
-}
-
-func rfbWebsocketURL(baseURL string, mode domain.ScreenMode) (string, error) {
-	parsed, err := url.Parse(strings.TrimRight(baseURL, "/") + "/v1/screen/rfb")
-	if err != nil {
-		return "", err
-	}
-	if parsed.Scheme == "https" {
-		parsed.Scheme = "wss"
-	} else {
-		parsed.Scheme = "ws"
-	}
-	q := parsed.Query()
-	q.Set("mode", string(mode))
-	parsed.RawQuery = q.Encode()
-	return parsed.String(), nil
 }
 
 func randomHex(nBytes int) string {

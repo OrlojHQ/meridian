@@ -75,6 +75,11 @@ agentSandbox:
   # Standby MCP sandboxes per digest so the RuntimeClass has already pulled
   # the image. Zero disables the pool (ADR 0076).
   mcpWarmPool: 0
+  # Browser Screen image (ADR 0078). Empty disables Browser Screen. Use a
+  # digest-pinned reference, for example ghcr.io/orlojhq/meridian-screen@sha256:...
+  screenImage: ""
+  # Station-wide cap on warm screen Sandboxes.
+  maxWarmScreens: 4
 
 persistence:
   storageClassName: ""
@@ -133,7 +138,10 @@ networkPolicy:
   # HTTPS destinations for ephemeral MCP sandboxes. Empty leaves those
   # sandboxes with DNS only. They are not granted Capsule or API CIDRs.
   mcpEgressCIDRs: []
-  # HTTP/HTTPS destinations for ephemeral VM screen sandboxes (ADR 0078).
+  # Control-plane HTTP/HTTPS destinations for public-egress Browser Screens
+  # (ADR 0078). Screen pods themselves have no egress; their browser traffic
+  # leaves through meridiand's egress proxy. Empty limits screens to their
+  # Capsule's previews.
   screenEgressCIDRs: []
 
 resourceQuota:

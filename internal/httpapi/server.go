@@ -26,7 +26,6 @@ import (
 	"github.com/OrlojHQ/meridian/internal/observability"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/principal"
-	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/OrlojHQ/meridian/internal/webui"
 	"github.com/coder/websocket"
 	"github.com/felixge/httpsnoop"
@@ -120,14 +119,6 @@ func (s *Server) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	if strings.HasPrefix(request.URL.Path, mcpgateway.Prefix) && s.service.MCPGatewayOnAPIListener() {
 		if handler := s.service.MCPGateway(); handler != nil {
-			handler.ServeHTTP(writer, request)
-			return
-		}
-	}
-	// The internal screen preview bridge authenticates each screen's ephemeral
-	// bridge token itself and routes strictly to that Capsule's preview runtime (ADR 0078).
-	if strings.HasPrefix(request.URL.Path, screengateway.PreviewBridgePrefix) {
-		if handler := s.service.ScreenPreviewBridge(); handler != nil {
 			handler.ServeHTTP(writer, request)
 			return
 		}

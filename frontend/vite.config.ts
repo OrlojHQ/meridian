@@ -9,7 +9,11 @@ export default defineConfig({
       "/capabilities": "http://127.0.0.1:8080",
       "/auth": "http://127.0.0.1:8080",
       "/projects": "http://127.0.0.1:8080",
-      "/capsules": "http://127.0.0.1:8080",
+      // Shell, screen, and preview attach sockets live under /capsules.
+      "/capsules": {
+        target: "http://127.0.0.1:8080",
+        ws: true,
+      },
       "/threads": "http://127.0.0.1:8080",
       "/deliveries": "http://127.0.0.1:8080",
       "/runs": {

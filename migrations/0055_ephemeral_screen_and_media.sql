@@ -4,7 +4,7 @@ ALTER TABLE projects ADD COLUMN screen_egress TEXT NOT NULL DEFAULT 'public' CHE
 CREATE TABLE IF NOT EXISTS capsule_media_artifacts (
     id TEXT PRIMARY KEY,
     capsule_id TEXT NOT NULL REFERENCES capsules(id) ON DELETE CASCADE,
-    owner_user_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
     thread_id TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL CHECK (kind IN ('screenshot', 'recording')),
     media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/webp', 'video/webm')),
@@ -32,11 +32,11 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS capsule_media_artifacts_owner_immutable
 BEFORE UPDATE OF owner_user_id ON capsule_media_artifacts
-WHEN NEW.owner_user_id != OLD.owner_user_id
+WHEN NEW.owner_user_id IS NOT OLD.owner_user_id
   AND NOT EXISTS (
       SELECT 1 FROM owner_transfers
       WHERE id = 1 AND from_user = OLD.owner_user_id AND to_user = NEW.owner_user_id
   )
 BEGIN
-    SELECT RAISE(ABORT, 'capsule_media_artifacts owner_user_id is immutable');
+    SELECT RAISE(ABORT, 'owner immutable');
 END;

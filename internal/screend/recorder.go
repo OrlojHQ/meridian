@@ -21,8 +21,23 @@ type activeRecording struct {
 	cmd       *exec.Cmd
 	path      string
 	startedAt time.Time
-	done      chan error
+	done      chan struct{}
 	cancel    context.CancelFunc
+
+	// mu guards exited: once cmd.Wait has returned the PID may be reused,
+	// so no signal is sent after that.
+	mu     sync.Mutex
+	exited bool
+}
+
+// signal sends sig to ffmpeg's process group unless ffmpeg has exited.
+func (rec *activeRecording) signal(sig syscall.Signal) {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if rec.exited || rec.cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-rec.cmd.Process.Pid, sig)
 }
 
 type Recorder struct {
@@ -51,6 +66,8 @@ func NewRecorder(display, tempDir string, width, height int) *Recorder {
 	return &Recorder{display: display, tempDir: tempDir, width: width, height: height}
 }
 
+// IsRecording reports whether a recording is open. A recording that reached
+// its cap stays open, holding its finished file, until Stop collects it.
 func (r *Recorder) IsRecording() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -66,6 +83,7 @@ func (r *Recorder) Start() error {
 	tmpPath := filepath.Join(r.tempDir, fmt.Sprintf("meridian-rec-%d.webm", time.Now().UnixNano()))
 	ctx, cancel := context.WithTimeout(context.Background(), (maxRecordingSeconds+2)*time.Second)
 	cmd := exec.CommandContext(ctx, "ffmpeg",
+		"-nostdin",
 		"-y",
 		"-f", "x11grab",
 		"-video_size", fmt.Sprintf("%dx%d", r.width, r.height),
@@ -80,6 +98,7 @@ func (r *Recorder) Start() error {
 		"-f", "webm",
 		tmpPath,
 	)
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/screen", "DISPLAY=" + r.display}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -89,18 +108,23 @@ func (r *Recorder) Start() error {
 		cmd:       cmd,
 		path:      tmpPath,
 		startedAt: time.Now().UTC(),
-		done:      make(chan error, 1),
+		done:      make(chan struct{}),
 		cancel:    cancel,
 	}
 	r.active = rec
 	go func() {
-		rec.done <- cmd.Wait()
+		_ = cmd.Wait()
+		rec.mu.Lock()
+		rec.exited = true
+		rec.mu.Unlock()
+		close(rec.done)
 	}()
 	return nil
 }
 
 // Stop terminates ffmpeg cleanly so the WebM container trailer is flushed, reads
-// the bounded WebM bytes, and deletes the temporary file immediately.
+// the bounded WebM bytes, and deletes the temporary file immediately. A
+// recording that already reached its cap is returned as recorded.
 func (r *Recorder) Stop() (data []byte, durationMs int64, err error) {
 	r.mu.Lock()
 	rec := r.active
@@ -114,16 +138,12 @@ func (r *Recorder) Stop() (data []byte, durationMs int64, err error) {
 		_ = os.Remove(rec.path)
 	}()
 
-	// Send SIGINT so ffmpeg finalizes WebM cues cleanly.
-	if rec.cmd.Process != nil {
-		_ = syscall.Kill(-rec.cmd.Process.Pid, syscall.SIGINT)
-	}
+	// SIGINT lets ffmpeg finalize WebM cues cleanly.
+	rec.signal(syscall.SIGINT)
 	select {
 	case <-rec.done:
 	case <-time.After(5 * time.Second):
-		if rec.cmd.Process != nil {
-			_ = syscall.Kill(-rec.cmd.Process.Pid, syscall.SIGKILL)
-		}
+		rec.signal(syscall.SIGKILL)
 		<-rec.done
 	}
 	durationMs = time.Since(rec.startedAt).Milliseconds()
@@ -144,6 +164,7 @@ func (r *Recorder) Stop() (data []byte, durationMs int64, err error) {
 	return raw, durationMs, nil
 }
 
+// Close kills an open recording, waits for ffmpeg to exit, and removes its file.
 func (r *Recorder) Close() {
 	r.mu.Lock()
 	rec := r.active
@@ -152,9 +173,11 @@ func (r *Recorder) Close() {
 	if rec == nil {
 		return
 	}
+	rec.signal(syscall.SIGKILL)
 	rec.cancel()
-	if rec.cmd.Process != nil {
-		_ = syscall.Kill(-rec.cmd.Process.Pid, syscall.SIGKILL)
+	select {
+	case <-rec.done:
+	case <-time.After(5 * time.Second):
 	}
 	_ = os.Remove(rec.path)
 }

@@ -95,6 +95,7 @@ func (s *Service) RemoveSubagent(
 	if err != nil {
 		return domain.ThreadLink{}, err
 	}
+	s.RevokeCapsuleScreen(link.ChildCapsuleID)
 	s.invalidateCoordinationPush(link.ParentThreadID)
 	s.coordMu.Lock()
 	if s.coordRemoving == nil {

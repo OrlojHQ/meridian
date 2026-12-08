@@ -39,7 +39,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			}
 			status, ok := raw.(*client.ScreenStatus)
 			if !ok {
-				return fmt.Errorf("unexpected response starting screen")
+				return responseError(raw)
 			}
 			return writeScreenStatus(config, status)
 		},
@@ -63,7 +63,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			}
 			status, ok := raw.(*client.ScreenStatus)
 			if !ok {
-				return fmt.Errorf("unexpected response stopping screen")
+				return responseError(raw)
 			}
 			return writeScreenStatus(config, status)
 		},
@@ -86,7 +86,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			}
 			status, ok := raw.(*client.ScreenStatus)
 			if !ok {
-				return fmt.Errorf("unexpected response reading screen status")
+				return responseError(raw)
 			}
 			return writeScreenStatus(config, status)
 		},
@@ -120,7 +120,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			}
 			art, ok := raw.(*client.CapsuleMediaArtifact)
 			if !ok {
-				return fmt.Errorf("unexpected response capturing screenshot")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, art)
@@ -154,7 +154,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			}
 			list, ok := raw.(*client.CapsuleMediaList)
 			if !ok {
-				return fmt.Errorf("unexpected response listing media")
+				return responseError(raw)
 			}
 			if config.json {
 				return writeJSON(config.stdout, list)
@@ -193,7 +193,7 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			case *client.GetCapsuleMediaOKVideoWebm:
 				reader = v.Data
 			default:
-				return fmt.Errorf("unexpected response downloading media")
+				return responseError(raw)
 			}
 			if outFile == "" || outFile == "-" {
 				_, err = io.Copy(config.stdout, reader)
@@ -203,9 +203,13 @@ func newScreenCommand(config *cliConfig) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer f.Close()
-			if _, err := io.Copy(f, reader); err != nil {
-				return err
+			_, copyErr := io.Copy(f, reader)
+			if closeErr := f.Close(); copyErr == nil {
+				copyErr = closeErr
+			}
+			if copyErr != nil {
+				_ = os.Remove(outFile)
+				return fmt.Errorf("save %s: %w", outFile, copyErr)
 			}
 			_, err = fmt.Fprintf(config.stdout, "saved %s\n", outFile)
 			return err

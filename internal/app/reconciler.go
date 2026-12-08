@@ -144,6 +144,10 @@ func (r *Reconciler) ConfigureTemporal(
 	r.artifacts = artifacts
 }
 
+// ConfigureArtifacts gives the reconciler the CAS store without snapshots, so
+// deleting a Capsule also collects its proof-of-work media (ADR 0078).
+func (r *Reconciler) ConfigureArtifacts(artifacts ports.ArtifactStore) { r.artifacts = artifacts }
+
 // SetMCPRevoker drops Station MCP leases when a Capsule pauses or is deleted.
 func (r *Reconciler) SetMCPRevoker(fn func(domain.CapsuleID)) { r.revokeMCP = fn }
 
@@ -903,6 +907,8 @@ func (r *Reconciler) deleteCapsuleMedia(ctx context.Context, capsuleID domain.Ca
 	if !ok {
 		return
 	}
+	artifactGC.Lock()
+	defer artifactGC.Unlock()
 	seen := map[string]struct{}{}
 	for _, digest := range digests {
 		if _, dup := seen[digest]; dup {

@@ -3,7 +3,6 @@ package screengateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,17 +17,28 @@ import (
 
 var errEgressBlocked = errors.New("destination address is blocked by screen egress policy")
 
-// EgressProxy is an SSRF-guarded HTTP/HTTPS forward proxy for ephemeral
-// meridian-screen containers (ADR 0078). Every outbound TCP connect validates
-// the resolved IP via dialpolicy.Blocked inside net.Dialer.Control so loopback,
-// RFC 1918 private networks, link-local / cloud metadata (169.254.169.254),
-// CGNAT (100.64.0.0/10), and DNS rebinding targets are refused at dial time.
+const (
+	maxEgressRequestBody  = 32 << 20
+	maxEgressResponseBody = 256 << 20
+	// maxEgressTunnelLife bounds one CONNECT tunnel; stopping the screen
+	// closes its tunnels sooner.
+	maxEgressTunnelLife = time.Hour
+)
+
+// EgressProxy is the SSRF-guarded HTTP/HTTPS forward proxy for public-egress
+// meridian-screen browsers (ADR 0078). It has no listener: meridiand serves it
+// only over the tunnel of a screen that started with public egress, so the
+// tunnel stream is the credential and a Capsule-only screen cannot reach it.
+// Every outbound TCP connect validates the resolved IP via dialpolicy.Blocked
+// inside net.Dialer.Control so loopback, RFC 1918 private networks,
+// link-local / cloud metadata (169.254.169.254), CGNAT (100.64.0.0/10), and
+// DNS rebinding targets are refused at dial time. Only ports 80 and 443 are
+// reachable.
 type EgressProxy struct {
 	blocked   func(netip.Addr) bool
+	allowPort func(int) bool
 	dialer    *net.Dialer
 	transport *http.Transport
-	server    *http.Server
-	listener  net.Listener
 }
 
 // NewEgressProxy creates an SSRF-guarded proxy handler. When blocked is nil it
@@ -59,49 +69,16 @@ func NewEgressProxy(blocked func(netip.Addr) bool) *EgressProxy {
 	}
 	return &EgressProxy{
 		blocked:   blocked,
+		allowPort: allowedEgressPort,
 		dialer:    dialer,
 		transport: transport,
 	}
 }
 
-// Start binds an HTTP listener on listenAddr (e.g. "127.0.0.1:0" or ":0") and
-// begins serving proxy requests in the background.
-func (p *EgressProxy) Start(listenAddr string) (string, error) {
-	if listenAddr == "" {
-		listenAddr = "127.0.0.1:0"
-	}
-	ln, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		return "", fmt.Errorf("listen screen egress proxy: %w", err)
-	}
-	p.listener = ln
-	p.server = &http.Server{
-		Handler:           p,
-		ReadHeaderTimeout: 15 * time.Second,
-	}
-	go func() {
-		_ = p.server.Serve(ln)
-	}()
-	return ln.Addr().String(), nil
-}
-
-// Close shuts down the listener and idle upstream connections.
+// Close drops idle upstream connections.
 func (p *EgressProxy) Close() error {
 	p.transport.CloseIdleConnections()
-	if p.server != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		return p.server.Shutdown(ctx)
-	}
 	return nil
-}
-
-// Addr returns the listening address if Start was called.
-func (p *EgressProxy) Addr() string {
-	if p.listener == nil {
-		return ""
-	}
-	return p.listener.Addr().String()
 }
 
 // ServeHTTP handles both HTTP CONNECT tunnels and plain HTTP forward proxy
@@ -122,7 +99,7 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	port, err := strconv.Atoi(portStr)
-	if err != nil || !allowedEgressPort(port) {
+	if err != nil || !p.allowPort(port) {
 		http.Error(w, "port blocked by egress policy", http.StatusForbidden)
 		return
 	}
@@ -146,11 +123,21 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.Close()
 		return
 	}
+	deadline := time.Now().Add(maxEgressTunnelLife)
+	_ = clientConn.SetDeadline(deadline)
+	_ = upstream.SetDeadline(deadline)
 	if _, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		_ = upstream.Close()
 		_ = clientConn.Close()
 		return
 	}
+	// The screen's tunnel closing ends the request context; close both
+	// sides so no tunnel outlives the screen.
+	stop := context.AfterFunc(r.Context(), func() {
+		_ = upstream.Close()
+		_ = clientConn.Close()
+	})
+	defer stop()
 
 	done := make(chan struct{}, 2)
 	go func() {
@@ -169,41 +156,48 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	<-done
 	_ = upstream.Close()
 	_ = clientConn.Close()
+	<-done
 }
 
 func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL == nil || (r.URL.Scheme != "http" && r.URL.Scheme != "https") || r.URL.Host == "" {
-		http.Error(w, "proxy request requires absolute http/https URL", http.StatusBadRequest)
+	if r.URL == nil || r.URL.Scheme != "http" || r.URL.Host == "" {
+		http.Error(w, "proxy request requires an absolute http URL", http.StatusBadRequest)
 		return
 	}
 	port := 80
-	if r.URL.Scheme == "https" {
-		port = 443
-	}
 	if portStr := r.URL.Port(); portStr != "" {
 		parsed, err := strconv.Atoi(portStr)
-		if err != nil || !allowedEgressPort(parsed) {
+		if err != nil {
 			http.Error(w, "port blocked by egress policy", http.StatusForbidden)
 			return
 		}
 		port = parsed
 	}
-	if !allowedEgressPort(port) {
+	if !p.allowPort(port) {
 		http.Error(w, "port blocked by egress policy", http.StatusForbidden)
+		return
+	}
+	if r.ContentLength > maxEgressRequestBody {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
 	outReq := r.Clone(r.Context())
 	outReq.RequestURI = ""
+	outReq.Body = http.MaxBytesReader(w, r.Body, maxEgressRequestBody)
 	stripHopByHop(outReq.Header)
 
 	resp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
-		if errors.Is(err, errEgressBlocked) {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.Is(err, errEgressBlocked):
 			http.Error(w, "destination blocked by egress policy", http.StatusForbidden)
-			return
+		case errors.As(err, &tooLarge):
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		default:
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
 		}
-		http.Error(w, "upstream request failed", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -214,14 +208,13 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, maxEgressResponseBody))
 }
 
+// allowedEgressPort admits the HTTP and HTTPS ports only: a screen browser
+// gets the web, not raw TCP to arbitrary services.
 func allowedEgressPort(port int) bool {
-	if port == 80 || port == 443 {
-		return true
-	}
-	return port >= 1024 && port <= 65535
+	return port == 80 || port == 443
 }
 
 func stripHopByHop(h http.Header) {
@@ -244,6 +237,11 @@ func stripHopByHop(h http.Header) {
 		"Upgrade",
 	} {
 		h.Del(key)
+	}
+	for key := range h {
+		if strings.HasPrefix(strings.ToLower(key), "x-meridian-") {
+			delete(h, key)
+		}
 	}
 }
 

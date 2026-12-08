@@ -6,7 +6,7 @@ import { api } from "../api/client";
 import type { Capsule } from "../api/generated/types.gen";
 import { ProjectScreenSettings } from "./ProjectScreenSettings";
 import { ProofOfWorkGallery } from "./ProofOfWorkGallery";
-import { ScreenView } from "./ScreenView";
+import { ScreenView, screenSocketURL } from "./ScreenView";
 
 vi.mock("@novnc/novnc", () => {
   class FakeRFB extends EventTarget {
@@ -137,7 +137,103 @@ describe("ScreenView", () => {
   });
 });
 
+describe("screenSocketURL", () => {
+  it("accepts only this Capsule's same-origin attach path", () => {
+    const ticket = { ticket: "tok", expiresAt: "2026-06-01T12:01:00Z" };
+    const url = new URL(
+      screenSocketURL({ ...ticket, webSocketPath: "/capsules/cap_screen_1/screen/attach" }, "cap_screen_1"),
+    );
+    expect(url.protocol).toMatch(/^wss?:$/);
+    expect(url.pathname).toBe("/capsules/cap_screen_1/screen/attach");
+    expect(url.searchParams.get("ticket")).toBe("tok");
+
+    for (const webSocketPath of [
+      "//evil.example/capsules/cap_screen_1/screen/attach",
+      "https://evil.example/capsules/cap_screen_1/screen/attach",
+      "/capsules/cap_other/screen/attach",
+      "/capsules/cap_screen_1/shell/attach",
+      "/capsules/cap_screen_1/screen/attach?ticket=fixed",
+    ]) {
+      expect(() => screenSocketURL({ ...ticket, webSocketPath }, "cap_screen_1")).toThrow();
+    }
+  });
+});
+
+describe("ScreenView takeover", () => {
+  it("keeps a forced takeover connected instead of reconnecting after connect", async () => {
+    vi.spyOn(api, "capsuleScreen").mockResolvedValue({
+      capsuleId: readyCapsule.id,
+      state: "active",
+      activeViewers: 0,
+      hasController: true,
+      agentDriving: false,
+      recording: false,
+    });
+    vi.spyOn(api, "previewPorts").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "capsuleMedia").mockResolvedValue({ items: [] });
+    const okTicket = {
+      ticket: "tok789",
+      expiresAt: "2026-06-01T12:01:00Z",
+      webSocketPath: "/capsules/cap_screen_1/screen/attach",
+    };
+    const ticketSpy = vi
+      .spyOn(api, "screenTicket")
+      .mockResolvedValueOnce(okTicket) // initial Watch
+      .mockRejectedValueOnce({ error: { code: "conflict", message: "another viewer controls this screen" } })
+      .mockResolvedValue(okTicket);
+
+    withQueryClient(<ScreenView capsule={readyCapsule} supported />);
+    fireEvent.click(await screen.findByRole("button", { name: "Take Over" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Force Take Over" }));
+
+    await waitFor(() => {
+      expect(ticketSpy).toHaveBeenCalledWith(readyCapsule.id, "control", true, expect.any(AbortSignal));
+    });
+    await screen.findByText("In control");
+    const calls = ticketSpy.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ticketSpy.mock.calls.length).toBe(calls);
+  });
+});
+
 describe("ProofOfWorkGallery", () => {
+  it("drops items whose content URL is not this Station's media endpoint and strips hostile text", async () => {
+    vi.spyOn(api, "capsuleMedia").mockResolvedValue({
+      items: [
+        {
+          id: "med_ok",
+          capsuleId: readyCapsule.id,
+          kind: "screenshot",
+          mediaType: "image/png",
+          caption: "Safe‮ caption",
+          sizeBytes: 10,
+          createdBy: "agent",
+          createdAt: "2026-06-01T12:00:00Z",
+          contentUrl: "/capsules/cap_screen_1/media/med_ok",
+        },
+        {
+          id: "med_evil",
+          capsuleId: readyCapsule.id,
+          kind: "screenshot",
+          mediaType: "image/png",
+          caption: "Evil",
+          sizeBytes: 10,
+          createdBy: "agent",
+          createdAt: "2026-06-01T12:00:00Z",
+          contentUrl: "https://evil.example/track.png",
+        },
+      ],
+    });
+
+    withQueryClient(<ProofOfWorkGallery capsuleId={readyCapsule.id} />);
+
+    await screen.findByText("Safe caption");
+    expect(screen.queryByText("Evil")).toBeNull();
+    for (const img of screen.getAllByRole("img")) {
+      expect(img.getAttribute("src")).not.toContain("evil.example");
+    }
+  });
+
   it("renders screenshots and WebM recordings with badges and delete action", async () => {
     vi.spyOn(api, "capsuleMedia").mockResolvedValue({
       items: [

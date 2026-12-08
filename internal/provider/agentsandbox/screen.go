@@ -2,9 +2,13 @@ package agentsandbox
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,12 +27,11 @@ import (
 )
 
 const (
-	screenRole         = "screen"
-	screenPortNumber   = 7790
-	screenTokenMount   = "/var/run/meridian/screen-token"
-	screenTokenPath    = screenTokenMount + "/token"
-	screenPreviewMount = "/var/run/meridian/preview-token"
-	screenPreviewPath  = screenPreviewMount + "/token"
+	screenRole       = "screen"
+	screenPortNumber = 7790
+	screenTLSMount   = "/var/run/meridian/screen-tls"
+	screenIDLabel    = "meridian.orloj.io/screen-id"
+	screenDialWait   = 60 * time.Second
 )
 
 // ForwardScreenPreviewHTTP implements ports.ScreenPreviewRuntime on Agent Sandbox.
@@ -62,9 +65,6 @@ func (p *Provider) AttachScreenPreview(
 	path string,
 	header http.Header,
 ) (ports.RuntimeAttachment, string, error) {
-	if header == nil {
-		header = make(http.Header)
-	}
 	connection, session, err := p.attachRuntime(ctx, resourceID, func(client *capsuleproto.Client) (*websocket.Conn, error) {
 		return client.AttachScreenPreview(ctx, port, path, header)
 	})
@@ -75,6 +75,9 @@ func (p *Provider) AttachScreenPreview(
 }
 
 // ScreenRuntime implements ports.ScreenRuntime using Agent Sandbox (ADR 0078).
+// meridiand dials each screen pod over mutual TLS pinned to that screen's own
+// certificate, and the screen tunnel runs over the connection. The pod needs
+// no egress: the Helm NetworkPolicy denies all of it.
 type ScreenRuntime struct {
 	provider   *Provider
 	httpClient *http.Client
@@ -101,12 +104,15 @@ func (r *ScreenRuntime) ResolveImage(ctx context.Context, ref string, _ bool) (s
 	return resolveRegistryDigest(ctx, r.httpClient, ref)
 }
 
+func screenTLSSecretName(sandboxName string) string { return sandboxName + "-tls" }
+
 // ScreenSandbox builds the hardened Kubernetes Sandbox spec for one ephemeral screen (exported for tests).
 func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1.Sandbox {
 	name := r.sandboxName(launch.InstanceID)
 	runAsNonRoot := true
 	allowPrivilegeEscalation := false
 	readOnlyRootFilesystem := true
+	shareProcessNamespace := true
 	uid, gid := int64(10002), int64(10002)
 	mode := int32(0o400)
 	ttl := r.provider.config.TTL
@@ -115,28 +121,24 @@ func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1
 	}
 	shutdown := metav1.NewTime(time.Now().UTC().Add(ttl))
 	policy := sandboxv1beta1.ShutdownPolicyDelete
+	egress := launch.EgressMode
+	if !egress.Valid() {
+		egress = domain.ScreenEgressCapsuleOnly
+	}
 
 	labels := map[string]string{
-		labelOwned:                    "meridian",
-		labelRole:                     screenRole,
-		"meridian.orloj.io/screen-id": launch.InstanceID,
+		labelOwned:    "meridian",
+		labelRole:     screenRole,
+		screenIDLabel: launch.InstanceID,
 	}
-	env := []corev1.EnvVar{
-		{Name: "HOME", Value: "/home/screen"},
-		{Name: "MERIDIAN_SCREEN_EGRESS", Value: string(launch.EgressMode)},
-	}
-	if launch.PreviewBridgeURL != "" {
-		env = append(env, corev1.EnvVar{Name: "MERIDIAN_PREVIEW_BRIDGE_URL", Value: launch.PreviewBridgeURL})
-	}
-	if launch.EgressMode != domain.ScreenEgressCapsuleOnly && launch.EgressProxyURL != "" {
-		env = append(env, corev1.EnvVar{Name: "MERIDIAN_SCREEN_EGRESS_PROXY", Value: launch.EgressProxyURL})
-	}
-
 	args := []string{
 		"serve",
-		fmt.Sprintf("--listen=:%d", screenPortNumber),
-		"--token-file=" + screenTokenPath,
-		"--preview-token-file=" + screenPreviewPath,
+		"--tunnel=tls",
+		"--tls-listen=:" + strconv.Itoa(screenPortNumber),
+		"--tls-cert-file=" + screenTLSMount + "/" + capsuleproto.PodTLSServerCert,
+		"--tls-key-file=" + screenTLSMount + "/" + capsuleproto.PodTLSServerKey,
+		"--tls-client-cert-file=" + screenTLSMount + "/" + capsuleproto.PodTLSClientCert,
+		"--egress=" + string(egress),
 	}
 
 	return &sandboxv1beta1.Sandbox{
@@ -156,7 +158,10 @@ func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1
 					ObjectMeta: sandboxv1beta1.PodMetadata{Labels: labels},
 					Spec: corev1.PodSpec{
 						AutomountServiceAccountToken: pointer(false),
-						RuntimeClassName:             optionalPointer(r.provider.config.RuntimeClass),
+						EnableServiceLinks:           pointer(false),
+						// The pause container is PID 1 and reaps zombies.
+						ShareProcessNamespace: &shareProcessNamespace,
+						RuntimeClassName:      optionalPointer(r.provider.config.RuntimeClass),
 						SecurityContext: &corev1.PodSecurityContext{
 							RunAsNonRoot:   &runAsNonRoot,
 							RunAsUser:      &uid,
@@ -169,9 +174,9 @@ func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1
 							Image:           launch.Image,
 							ImagePullPolicy: corev1.PullIfNotPresent,
 							Args:            args,
-							Env:             env,
+							Env:             []corev1.EnvVar{{Name: "HOME", Value: "/home/screen"}},
 							Ports: []corev1.ContainerPort{{
-								Name:          "screend",
+								Name:          "screen-tunnel",
 								ContainerPort: screenPortNumber,
 								Protocol:      corev1.ProtocolTCP,
 							}},
@@ -190,19 +195,20 @@ func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1
 								},
 							},
 							VolumeMounts: []corev1.VolumeMount{
-								{Name: "token", MountPath: screenTokenMount, ReadOnly: true},
-								{Name: "preview-token", MountPath: screenPreviewMount, ReadOnly: true},
+								{Name: "tls", MountPath: screenTLSMount, ReadOnly: true},
 								{Name: "tmp", MountPath: "/tmp"},
 								{Name: "home", MountPath: "/home/screen"},
 								{Name: "dshm", MountPath: "/dev/shm"},
 							},
 						}},
 						Volumes: []corev1.Volume{
-							{Name: "token", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-								SecretName: name + "-token", DefaultMode: &mode,
-							}}},
-							{Name: "preview-token", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-								SecretName: name + "-preview", DefaultMode: &mode,
+							{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+								SecretName: screenTLSSecretName(name), DefaultMode: &mode,
+								Items: []corev1.KeyToPath{
+									{Key: capsuleproto.PodTLSServerCert, Path: capsuleproto.PodTLSServerCert},
+									{Key: capsuleproto.PodTLSServerKey, Path: capsuleproto.PodTLSServerKey},
+									{Key: capsuleproto.PodTLSClientCert, Path: capsuleproto.PodTLSClientCert},
+								},
 							}}},
 							memoryEmptyDirVolume("tmp", "128Mi"),
 							memoryEmptyDirVolume("home", "64Mi"),
@@ -218,84 +224,141 @@ func (r *ScreenRuntime) ScreenSandbox(launch ports.ScreenLaunch) *sandboxv1beta1
 }
 
 func (r *ScreenRuntime) Start(ctx context.Context, launch ports.ScreenLaunch) (ports.ScreenInstance, error) {
-	if strings.TrimSpace(launch.InstanceID) == "" || strings.TrimSpace(launch.Image) == "" || len(launch.BearerToken) < 32 {
+	if strings.TrimSpace(launch.InstanceID) == "" || !domain.ValidPinnedImage(launch.Image) {
 		return ports.ScreenInstance{}, fmt.Errorf("%w: screen launch config is invalid", domain.ErrInvalid)
+	}
+	if !r.provider.config.InCluster && r.provider.forwarder == nil {
+		return ports.ScreenInstance{}, fmt.Errorf("%w: no transport reaches screen pods", domain.ErrUnsupported)
 	}
 	if err := r.provider.recheckIsolation(ctx); err != nil {
 		return ports.ScreenInstance{}, err
 	}
 	sbSpec := r.ScreenSandbox(launch)
+	material, err := capsuleproto.GeneratePodTLS(
+		capsuleproto.PodTLSServerName(sbSpec.Name), sbSpec.Spec.Lifecycle.ShutdownTime.Add(time.Hour),
+	)
+	if err != nil {
+		return ports.ScreenInstance{}, err
+	}
+	tlsConfig, err := capsuleproto.ClientTLSConfig(material, capsuleproto.PodTLSServerName(sbSpec.Name))
+	if err != nil {
+		return ports.ScreenInstance{}, err
+	}
 	sb, err := r.provider.sandboxes.Create(ctx, sbSpec, metav1.CreateOptions{})
 	if err != nil {
 		return ports.ScreenInstance{}, mapKubernetesError("create screen Sandbox", err)
 	}
 	cleanup := true
+	var forward ForwardSession
 	defer func() {
 		if cleanup {
+			if forward != nil {
+				_ = forward.Close()
+			}
 			_ = r.Stop(context.Background(), launch.InstanceID)
 		}
 	}()
 
-	ownerRef := *metav1.NewControllerRef(sb, schema.GroupVersionKind{
-		Group: sandboxv1beta1.GroupVersion.Group, Version: sandboxv1beta1.GroupVersion.Version, Kind: "Sandbox",
-	})
-	secretsAPI := r.provider.core.CoreV1().Secrets(r.provider.config.Namespace)
-	for _, s := range []struct {
-		name string
-		val  string
-	}{
-		{sb.Name + "-token", launch.BearerToken},
-		{sb.Name + "-preview", launch.PreviewToken},
-	} {
-		sec := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            s.name,
-				Namespace:       r.provider.config.Namespace,
-				Labels:          sbSpec.Labels,
-				OwnerReferences: []metav1.OwnerReference{ownerRef},
-			},
-			Immutable: pointer(true),
-			Type:      corev1.SecretTypeOpaque,
-			Data:      map[string][]byte{"token": []byte(s.val)},
-		}
-		if _, err := secretsAPI.Create(ctx, sec, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-			return ports.ScreenInstance{}, mapKubernetesError("create screen Secret", err)
-		}
+	// The Secret holds the server's key and the client's certificate; the
+	// client key stays in meridiand's memory.
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      screenTLSSecretName(sb.Name),
+			Namespace: r.provider.config.Namespace,
+			Labels:    sbSpec.Labels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sb, schema.GroupVersionKind{
+				Group: sandboxv1beta1.GroupVersion.Group, Version: sandboxv1beta1.GroupVersion.Version, Kind: "Sandbox",
+			})},
+		},
+		Immutable: pointer(true),
+		Type:      corev1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			capsuleproto.PodTLSServerCert: material[capsuleproto.PodTLSServerCert],
+			capsuleproto.PodTLSServerKey:  material[capsuleproto.PodTLSServerKey],
+			capsuleproto.PodTLSClientCert: material[capsuleproto.PodTLSClientCert],
+		},
+	}
+	if _, err := r.provider.core.CoreV1().Secrets(r.provider.config.Namespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+		return ports.ScreenInstance{}, mapKubernetesError("create screen TLS Secret", err)
 	}
 
-	// Wait for pod IP readiness.
-	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, screenDialWait)
 	defer cancel()
-	var podIP string
-	err = wait.PollUntilContextCancel(waitCtx, 250*time.Millisecond, true, func(ctx context.Context) (bool, error) {
-		pod, err := r.provider.core.CoreV1().Pods(r.provider.config.Namespace).Get(ctx, sb.Name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
+	pod, err := r.waitForPod(waitCtx, sb, launch.InstanceID)
+	if err != nil {
+		return ports.ScreenInstance{}, err
+	}
+	var address string
+	if r.provider.config.InCluster {
+		ip := net.ParseIP(pod.Status.PodIP)
+		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+			return ports.ScreenInstance{}, fmt.Errorf("%w: screen pod has no usable IP", domain.ErrIllegalTransition)
+		}
+		address = net.JoinHostPort(ip.String(), strconv.Itoa(screenPortNumber))
+	} else {
+		forward, err = r.provider.forwarder.Forward(waitCtx, r.provider.config.Namespace, pod.Name, screenPortNumber)
+		if err != nil {
+			return ports.ScreenInstance{}, fmt.Errorf("forward screen pod: %w", err)
+		}
+		parsed, err := url.Parse(forward.URL())
+		if err != nil || parsed.Host == "" {
+			return ports.ScreenInstance{}, errors.New("screen port-forward returned an invalid address")
+		}
+		address = parsed.Host
+	}
+
+	// meridian-screend listens only after its browser is ready; the pinned
+	// handshake, not the address, identifies this screen.
+	var conn *tls.Conn
+	err = wait.PollUntilContextCancel(waitCtx, 500*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: tlsConfig}
+		raw, dialErr := dialer.DialContext(ctx, "tcp", address)
+		if dialErr != nil {
 			return false, nil
 		}
+		conn = raw.(*tls.Conn)
+		return true, nil
+	})
+	if err != nil {
+		return ports.ScreenInstance{}, fmt.Errorf("screen pod did not accept the tunnel: %w", err)
+	}
+
+	cleanup = false
+	session := forward
+	return ports.ScreenInstance{
+		InstanceID: launch.InstanceID,
+		Conn:       conn,
+		Close: func() error {
+			_ = conn.Close()
+			if session != nil {
+				_ = session.Close()
+			}
+			return r.Stop(context.Background(), launch.InstanceID)
+		},
+	}, nil
+}
+
+// waitForPod waits for the running pod the screen Sandbox controls.
+func (r *ScreenRuntime) waitForPod(ctx context.Context, sb *sandboxv1beta1.Sandbox, instanceID string) (*corev1.Pod, error) {
+	var found *corev1.Pod
+	err := wait.PollUntilContextCancel(ctx, 250*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		pod, err := r.provider.core.CoreV1().Pods(r.provider.config.Namespace).Get(ctx, sb.Name, metav1.GetOptions{})
 		if err != nil {
 			return false, nil
 		}
+		if !metav1.IsControlledBy(pod, sb) || pod.Labels[labelRole] != screenRole || pod.Labels[screenIDLabel] != instanceID {
+			return false, fmt.Errorf("%w: screen pod is not controlled by its Sandbox", domain.ErrConflict)
+		}
 		if pod.Status.Phase == corev1.PodRunning && pod.Status.PodIP != "" {
-			podIP = pod.Status.PodIP
+			found = pod
 			return true, nil
 		}
 		return false, nil
 	})
 	if err != nil {
-		return ports.ScreenInstance{}, fmt.Errorf("screen sandbox pod did not become ready: %w", err)
+		return nil, fmt.Errorf("screen sandbox pod did not become ready: %w", err)
 	}
-
-	baseURL := fmt.Sprintf("http://%s:%d", podIP, screenPortNumber)
-	cleanup = false
-	return ports.ScreenInstance{
-		InstanceID: launch.InstanceID,
-		BaseURL:    baseURL,
-		Token:      launch.BearerToken,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
-		Close: func() error {
-			return r.Stop(context.Background(), launch.InstanceID)
-		},
-	}, nil
+	return found, nil
 }
 
 func (r *ScreenRuntime) Stop(ctx context.Context, instanceID string) error {

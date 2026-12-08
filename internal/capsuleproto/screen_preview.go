@@ -16,7 +16,47 @@ import (
 const (
 	ScreenPreviewsPath        = "/v1/screen-preview"
 	maxScreenPreviewBodyBytes = 16 << 20 // 16 MiB
+
+	// ScreenPreviewAuthorizationHeader carries the screen browser's own
+	// Authorization header from meridiand to capsuled. The Authorization
+	// header on that hop is capsuled's supervisor token, which capsuled
+	// never forwards to an app; it restores this value in its place.
+	ScreenPreviewAuthorizationHeader = "X-Meridian-Preview-Authorization"
 )
+
+// ValidateScreenPreviewPath checks an escaped preview path and query: an
+// absolute path with no dot segments (encoded or not), no backslash, and no
+// control characters. A dot segment would let ServeMux redirect the request
+// to another capsuled route.
+func ValidateScreenPreviewPath(escapedPath, rawQuery string) error {
+	if !strings.HasPrefix(escapedPath, "/") || strings.HasPrefix(escapedPath, "//") {
+		return errors.New("invalid preview path")
+	}
+	if len(escapedPath)+len(rawQuery) > maxPreviewPathBytes {
+		return errors.New("invalid preview path")
+	}
+	for _, r := range escapedPath + rawQuery {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return errors.New("invalid preview path")
+		}
+	}
+	for _, segment := range strings.Split(escapedPath, "/") {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil {
+			return errors.New("invalid preview path")
+		}
+		if strings.ContainsAny(decoded, "\\\x00\r\n") {
+			return errors.New("invalid preview path segment")
+		}
+		// An encoded slash must not hide a dot segment either.
+		for _, piece := range strings.Split(decoded, "/") {
+			if piece == "." || piece == ".." {
+				return errors.New("invalid preview path segment")
+			}
+		}
+	}
+	return nil
+}
 
 func (s *Server) previewPortAllowed(port uint16) (bool, error) {
 	if port < 1024 || port == 7777 || port == 7778 || s.isExcludedPreviewPort(port) {
@@ -58,13 +98,30 @@ func (s *Server) forwardScreenPreview(writer http.ResponseWriter, request *http.
 	s.forwardScreenPreviewWebSocket(writer, request, port, pathValue)
 }
 
+// screenPreviewUpstreamHeader builds the header an app receives: the
+// sanitized request header with the browser's own Authorization restored.
+func screenPreviewUpstreamHeader(input http.Header) (http.Header, error) {
+	header, err := sanitizeScreenPreviewHeader(input)
+	if err != nil {
+		return nil, err
+	}
+	if values := input.Values(ScreenPreviewAuthorizationHeader); len(values) > 0 {
+		if len(values) != 1 || len(values[0]) > maxPreviewHeaderBytes ||
+			strings.ContainsAny(values[0], "\x00\r\n") {
+			return nil, errors.New("preview authorization is invalid")
+		}
+		header.Set("Authorization", values[0])
+	}
+	return header, nil
+}
+
 func (s *Server) forwardScreenPreviewHTTP(
 	writer http.ResponseWriter,
 	request *http.Request,
 	port uint16,
 	pathValue string,
 ) {
-	header, err := sanitizeScreenPreviewHeader(request.Header)
+	header, err := screenPreviewUpstreamHeader(request.Header)
 	if err != nil {
 		writeProtocolError(writer, http.StatusRequestHeaderFieldsTooLarge, "preview_headers_too_large")
 		return
@@ -123,6 +180,7 @@ func (s *Server) forwardScreenPreviewHTTP(
 		writeProtocolError(writer, http.StatusBadGateway, "preview_body_too_large")
 		return
 	}
+	responseHeader.Del("Content-Length")
 	for name, values := range responseHeader {
 		for _, value := range values {
 			writer.Header().Add(name, value)
@@ -144,7 +202,7 @@ func (s *Server) forwardScreenPreviewWebSocket(
 		writeProtocolError(writer, http.StatusNotFound, "preview_port_not_found")
 		return
 	}
-	header, err := sanitizeScreenPreviewHeader(request.Header)
+	header, err := screenPreviewUpstreamHeader(request.Header)
 	if err != nil {
 		writeProtocolError(writer, http.StatusRequestHeaderFieldsTooLarge, "preview_headers_too_large")
 		return
@@ -156,8 +214,18 @@ func (s *Server) forwardScreenPreviewWebSocket(
 		Path:     pathValue,
 		RawQuery: request.URL.RawQuery,
 	}
+	// The dial uses this port's transport and follows no redirect: an app
+	// answering the upgrade with 3xx cannot steer it to another port,
+	// capsuled itself, or a metadata address.
 	upstream, resp, err := websocket.Dial(request.Context(), targetURL.String(), &websocket.DialOptions{
+		HTTPClient: &http.Client{
+			Transport: s.previewTransportForPort(port),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		HTTPHeader:   header,
+		Host:         "localhost:" + strconv.Itoa(int(port)),
 		Subprotocols: subprotocols,
 	})
 	if resp != nil && resp.Body != nil {
@@ -167,20 +235,23 @@ func (s *Server) forwardScreenPreviewWebSocket(
 		writeProtocolError(writer, http.StatusBadGateway, "preview_upstream_unavailable")
 		return
 	}
-	defer upstream.Close(websocket.StatusNormalClosure, "")
+	defer upstream.CloseNow()
+	upstream.SetReadLimit(maxScreenPreviewBodyBytes)
 
 	var acceptProtos []string
 	if proto := upstream.Subprotocol(); proto != "" {
 		acceptProtos = []string{proto}
 	}
 	downstream, err := websocket.Accept(writer, request, &websocket.AcceptOptions{
-		Subprotocols:       acceptProtos,
+		Subprotocols: acceptProtos,
+		// meridiand, authenticated by the supervisor token, is the only peer.
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		return
 	}
-	defer downstream.Close(websocket.StatusNormalClosure, "")
+	defer downstream.CloseNow()
+	downstream.SetReadLimit(maxScreenPreviewBodyBytes)
 
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
@@ -203,9 +274,11 @@ func (s *Server) forwardScreenPreviewWebSocket(
 	cancel()
 }
 
-// sanitizeScreenPreviewHeader strips hop-by-hop and Meridian control headers
-// while preserving Cookie, Set-Cookie, Authorization, and Location strictly for
-// the Capsule's own throwaway meridian-screen container (ADR 0078).
+// sanitizeScreenPreviewHeader strips hop-by-hop headers, Meridian control
+// headers, and Authorization, while preserving Cookie, Set-Cookie, and
+// Location for the Capsule's own throwaway meridian-screen browser (ADR 0078).
+// Authorization on a capsuled request is the supervisor token; an app's own
+// Authorization travels as ScreenPreviewAuthorizationHeader.
 func sanitizeScreenPreviewHeader(input http.Header) (http.Header, error) {
 	connectionTokens := make(map[string]struct{})
 	for _, value := range input.Values("Connection") {
@@ -241,14 +314,45 @@ func screenPreviewHeaderBlocked(name string) bool {
 		return true
 	}
 	switch name {
-	case "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
-		"Trailer", "Transfer-Encoding", "Upgrade", "Te",
+	case "Authorization", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+		"Proxy-Connection", "Trailer", "Transfer-Encoding", "Upgrade", "Te", "Host",
 		"Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions",
 		"Sec-Websocket-Accept", "Sec-Websocket-Protocol",
 		VersionHeader:
 		return true
 	default:
 		return false
+	}
+}
+
+// screenPreviewClientHeader prepares a browser request header for the
+// capsuled hop: Meridian headers are dropped and the browser's Authorization
+// moves to ScreenPreviewAuthorizationHeader before the supervisor token is set.
+func screenPreviewClientHeader(input http.Header) http.Header {
+	headers := make(http.Header, len(input))
+	for name, values := range input {
+		canonical := textproto.CanonicalMIMEHeaderKey(name)
+		if strings.HasPrefix(strings.ToLower(canonical), "x-meridian-") || canonical == "Authorization" {
+			continue
+		}
+		headers[canonical] = append([]string(nil), values...)
+	}
+	if auth := input.Values("Authorization"); len(auth) > 0 {
+		headers.Set(ScreenPreviewAuthorizationHeader, auth[0])
+	}
+	return headers
+}
+
+func (c *Client) noRedirectClient() *http.Client {
+	transport := c.http.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -262,7 +366,11 @@ func (c *Client) ForwardScreenPreviewHTTP(
 	if input == nil || input.URL == nil {
 		return 0, nil, nil, errors.New("preview request is required")
 	}
-	path := ScreenPreviewsPath + "/" + strconv.Itoa(int(port)) + input.URL.EscapedPath()
+	escapedPath := input.URL.EscapedPath()
+	if err := ValidateScreenPreviewPath(escapedPath, input.URL.RawQuery); err != nil {
+		return 0, nil, nil, err
+	}
+	path := ScreenPreviewsPath + "/" + strconv.Itoa(int(port)) + escapedPath
 	if input.URL.RawQuery != "" {
 		path += "?" + input.URL.RawQuery
 	}
@@ -270,18 +378,9 @@ func (c *Client) ForwardScreenPreviewHTTP(
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	request.Header = input.Header.Clone()
+	request.Header = screenPreviewClientHeader(input.Header)
 	c.authenticateRequest(request)
-	transport := c.http.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	response, err := (&http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}).Do(request)
+	response, err := c.noRedirectClient().Do(request)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -297,25 +396,35 @@ func (c *Client) ForwardScreenPreviewHTTP(
 }
 
 // AttachScreenPreview dials a WebSocket through capsuled's /v1/screen-preview route.
+// path is the escaped path and optional query; the dial follows no redirect,
+// so the supervisor token is never sent anywhere but this route.
 func (c *Client) AttachScreenPreview(
 	ctx context.Context,
 	port uint16,
 	path string,
 	header http.Header,
 ) (*websocket.Conn, error) {
+	escapedPath, rawQuery, _ := strings.Cut(path, "?")
+	if err := ValidateScreenPreviewPath(escapedPath, rawQuery); err != nil {
+		return nil, err
+	}
 	endpoint := c.websocketURL(ScreenPreviewsPath + "/" + strconv.Itoa(int(port)) + path)
-	headers := header.Clone()
 	subprotocols := websocketSubprotocols(header)
+	headers := screenPreviewClientHeader(header)
 	headers.Del("Sec-WebSocket-Protocol")
 	headers.Set(VersionHeader, Version)
 	headers.Set("Authorization", "Bearer "+c.token)
 	connection, response, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{
-		HTTPClient:   c.http,
+		HTTPClient:   c.noRedirectClient(),
 		HTTPHeader:   headers,
 		Subprotocols: subprotocols,
 	})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()
 	}
-	return connection, err
+	if err != nil {
+		return nil, err
+	}
+	connection.SetReadLimit(maxScreenPreviewBodyBytes)
+	return connection, nil
 }

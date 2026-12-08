@@ -1,209 +1,126 @@
 package screend
 
 import (
-	"context"
-	"fmt"
-	"io"
+	"errors"
 	"net"
-	"net/http"
-	"net/url"
+	"sort"
 	"strconv"
-	"strings"
 	"sync"
-	"time"
 
-	"github.com/coder/websocket"
+	"github.com/OrlojHQ/meridian/internal/screentunnel"
 )
 
-// PreviewForwarder listens on requested 127.0.0.1:<port> sockets inside the
-// screen container and forwards HTTP + WebSocket requests through meridiand's
-// authenticated Capsule screen-preview bridge.
+// StreamOpener opens a stream toward meridiand over the screen tunnel.
+type StreamOpener func() (net.Conn, error)
+
+// PreviewForwarder listens on 127.0.0.1:<port> inside the screen workload for
+// each Capsule preview port and carries every accepted connection, byte for
+// byte, over a tunnel stream to meridiand's preview bridge. HTTP semantics,
+// WebSocket subprotocols, and bodies pass through untouched; meridiand
+// applies the bridge policy.
 type PreviewForwarder struct {
-	bridgeURL  string
-	token      string
-	httpClient *http.Client
+	open StreamOpener
 
 	mu        sync.Mutex
-	listeners map[uint16]*http.Server
+	closed    bool
+	listeners map[uint16]net.Listener
 }
 
-func NewPreviewForwarder(bridgeURL, token string, client *http.Client) *PreviewForwarder {
-	if client == nil {
-		client = &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
-	return &PreviewForwarder{
-		bridgeURL:  strings.TrimRight(bridgeURL, "/"),
-		token:      token,
-		httpClient: client,
-		listeners:  make(map[uint16]*http.Server),
-	}
+func NewPreviewForwarder(open StreamOpener) *PreviewForwarder {
+	return &PreviewForwarder{open: open, listeners: make(map[uint16]net.Listener)}
+}
+
+// reservedLoopbackPort reports ports inside the screen workload that belong
+// to the screen itself and so are never Capsule previews or browser targets.
+func reservedLoopbackPort(port uint16) bool {
+	return port < 1024 || port == cdpPort || port == egressProxyPort || port == 7777 || port == 7778
 }
 
 // SyncPorts ensures a loopback forwarder is listening for every port in ports
 // and stops forwarders for ports no longer active.
 func (f *PreviewForwarder) SyncPorts(ports []uint16) error {
-	if f.bridgeURL == "" {
-		return nil
-	}
 	want := make(map[uint16]bool, len(ports))
 	for _, p := range ports {
-		if p < 1024 || p == 5900 || p == 7790 || p == 9222 {
-			continue
+		if !reservedLoopbackPort(p) {
+			want[p] = true
 		}
-		want[p] = true
 	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-
-	for p, srv := range f.listeners {
+	if f.closed || f.open == nil {
+		return nil
+	}
+	for p, ln := range f.listeners {
 		if !want[p] {
-			_ = srv.Close()
+			_ = ln.Close()
 			delete(f.listeners, p)
 		}
 	}
+	var errs []error
 	for p := range want {
 		if _, exists := f.listeners[p]; exists {
 			continue
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(p))))
 		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		port := p
-		srv := &http.Server{
-			Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.handlePort(port, w, r) }),
-			ReadHeaderTimeout: 10 * time.Second,
+		f.listeners[p] = ln
+		go f.serve(ln, p)
+	}
+	return errors.Join(errs...)
+}
+
+// Ports returns the ports currently forwarded, in ascending order.
+func (f *PreviewForwarder) Ports() []uint16 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]uint16, 0, len(f.listeners))
+	for p := range f.listeners {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// Forwarding reports whether port is a forwarded Capsule preview port.
+func (f *PreviewForwarder) Forwarding(port uint16) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.listeners[port]
+	return ok
+}
+
+func (f *PreviewForwarder) serve(ln net.Listener, port uint16) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
 		}
-		f.listeners[port] = srv
 		go func() {
-			_ = srv.Serve(ln)
+			stream, err := f.open()
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			if err := screentunnel.WriteHeader(stream, screentunnel.KindPreview, port); err != nil {
+				_ = conn.Close()
+				_ = stream.Close()
+				return
+			}
+			screentunnel.Join(conn, stream)
 		}()
 	}
-	return nil
 }
 
 func (f *PreviewForwarder) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for p, srv := range f.listeners {
-		_ = srv.Close()
+	f.closed = true
+	for p, ln := range f.listeners {
+		_ = ln.Close()
 		delete(f.listeners, p)
 	}
-}
-
-func (f *PreviewForwarder) handlePort(port uint16, w http.ResponseWriter, r *http.Request) {
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		f.forwardWS(port, w, r)
-		return
-	}
-	target := f.targetURL(port, r.URL.RequestURI())
-	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
-	if err != nil {
-		http.Error(w, "bad preview request", http.StatusBadGateway)
-		return
-	}
-	for k, vals := range r.Header {
-		if strings.EqualFold(k, "Host") {
-			continue
-		}
-		for _, v := range vals {
-			outReq.Header.Add(k, v)
-		}
-	}
-	outReq.Header.Set("X-Meridian-Screen-Bridge", f.token)
-
-	resp, err := f.httpClient.Do(outReq)
-	if err != nil {
-		http.Error(w, "preview bridge unreachable", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	for k, vals := range resp.Header {
-		for _, v := range vals {
-			w.Header().Add(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
-}
-
-func (f *PreviewForwarder) forwardWS(port uint16, w http.ResponseWriter, r *http.Request) {
-	targetHTTP := f.targetURL(port, r.URL.RequestURI())
-	parsed, err := url.Parse(targetHTTP)
-	if err != nil {
-		http.Error(w, "invalid preview target", http.StatusBadGateway)
-		return
-	}
-	if parsed.Scheme == "https" {
-		parsed.Scheme = "wss"
-	} else {
-		parsed.Scheme = "ws"
-	}
-	hdr := http.Header{}
-	hdr.Set("X-Meridian-Screen-Bridge", f.token)
-	if cookie := r.Header.Get("Cookie"); cookie != "" {
-		hdr.Set("Cookie", cookie)
-	}
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		hdr.Set("Authorization", auth)
-	}
-	upstream, resp, err := websocket.Dial(r.Context(), parsed.String(), &websocket.DialOptions{
-		HTTPClient: f.httpClient,
-		HTTPHeader: hdr,
-	})
-	if err != nil {
-		http.Error(w, "preview websocket bridge failed", http.StatusBadGateway)
-		return
-	}
-	defer upstream.Close(websocket.StatusNormalClosure, "")
-
-	var subprotos []string
-	if resp != nil {
-		if proto := resp.Header.Get("Sec-WebSocket-Protocol"); proto != "" {
-			subprotos = []string{proto}
-		}
-	}
-	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       subprotos,
-		InsecureSkipVerify: true,
-	})
-	if err != nil {
-		return
-	}
-	defer downstream.Close(websocket.StatusNormalClosure, "")
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	errCh := make(chan error, 2)
-	pump := func(dst, src *websocket.Conn) {
-		for {
-			mt, data, err := src.Read(ctx)
-			if err != nil {
-				errCh <- err
-				return
-			}
-			if err := dst.Write(ctx, mt, data); err != nil {
-				errCh <- err
-				return
-			}
-		}
-	}
-	go pump(upstream, downstream)
-	go pump(downstream, upstream)
-	<-errCh
-	cancel()
-}
-
-func (f *PreviewForwarder) targetURL(port uint16, requestURI string) string {
-	path := requestURI
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return fmt.Sprintf("%s/%d%s", f.bridgeURL, port, path)
 }

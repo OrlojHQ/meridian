@@ -133,6 +133,9 @@ func (s *Service) CreateMCPServer(ctx context.Context, input MCPServerInput) (MC
 	if s.mcpRuntime == nil || s.secretKey == nil {
 		return MCPServerView{}, fmt.Errorf("%w: ephemeral MCP servers need the Docker runtime", domain.ErrUnsupported)
 	}
+	if domain.ReservedMCPServerName(input.Name) {
+		return MCPServerView{}, fmt.Errorf("%w: MCP server name %q is reserved for a built-in server", domain.ErrConflict, input.Name)
+	}
 	defer secrets.ZeroMCPSecrets(secrets.MCPSecrets{Files: input.Files})
 	server := domain.MCPServer{
 		ID: domain.MCPServerID(s.ids.NewID()), OwnerUserID: owner, Name: input.Name, Image: input.Image,

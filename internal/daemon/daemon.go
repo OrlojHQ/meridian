@@ -449,6 +449,7 @@ func run(ctx context.Context, config Config) error {
 	// provider verified, which checkIsolationFloor already accepted.
 	reconciler.ConfigureIsolation(capabilities.Isolation)
 	var snapshotter ports.WorkspaceSnapshotter
+	reconciler.ConfigureArtifacts(artifactStore)
 	if capabilities.Snapshot {
 		snapshotter, _ = provider.(ports.WorkspaceSnapshotter)
 		if snapshotter == nil {
@@ -463,6 +464,7 @@ func run(ctx context.Context, config Config) error {
 		runtime, _ = provider.(ports.CapsuleRuntime)
 	}
 	service := app.NewService(store, clock, ids, reconciler, runtime)
+	service.ConfigureArtifacts(artifactStore)
 	service.ConfigureSecrets(secretKey)
 	if checks, ok := provider.(ports.CheckRuntime); ok {
 		service.ConfigureChecks(checks)
@@ -552,88 +554,44 @@ func run(ctx context.Context, config Config) error {
 	defer service.CloseGitGateway()
 	defer service.CloseMCPGateway()
 	reconciler.SetMCPRevoker(service.RevokeCapsuleMCP)
-	var screenBridgeServer *http.Server
-	var screenEgressProxy *screengateway.EgressProxy
-	if strings.TrimSpace(config.ScreenImage) != "" {
-		var screenRuntime ports.ScreenRuntime
-		if source, ok := provider.(interface{ ScreenRuntime() ports.ScreenRuntime }); ok {
-			screenRuntime = source.ScreenRuntime()
+	// ADR 0078: each screen reaches meridiand only over its own tunnel, so
+	// the screen wiring opens no listener. Leftover screens are removed even
+	// when --screen-image is now empty.
+	var screenRuntime ports.ScreenRuntime
+	if source, ok := provider.(interface{ ScreenRuntime() ports.ScreenRuntime }); ok {
+		screenRuntime = source.ScreenRuntime()
+	}
+	if screenRuntime != nil {
+		if err := screenRuntime.CleanupOrphans(ctx); err != nil {
+			config.Logger.Printf("WARNING: leftover screen workloads could not be removed: %v", err)
 		}
+	}
+	screenEgressProxy := screengateway.NewEgressProxy(nil)
+	if strings.TrimSpace(config.ScreenImage) != "" && screenRuntime != nil {
 		screenPreview, _ := provider.(ports.ScreenPreviewRuntime)
-		if screenRuntime != nil {
-			if err := screenRuntime.CleanupOrphans(ctx); err != nil {
-				config.Logger.Printf("WARNING: leftover screen workloads could not be removed: %v", err)
-			}
-			egressBindHost := "127.0.0.1"
-			bridgeHost := "host.docker.internal"
-			if gatewayListener != nil {
-				if h, _, err := net.SplitHostPort(gatewayListener.Addr().String()); err == nil && h != "" {
-					egressBindHost = h
-				}
-				if uHost := strings.TrimPrefix(strings.TrimPrefix(gatewayOrigin, "https://"), "http://"); uHost != "" {
-					if h, _, err := net.SplitHostPort(uHost); err == nil && h != "" {
-						bridgeHost = h
-					}
-				}
-			}
-			var egressProxyURL string
-			if config.Provider == "docker" {
-				screenEgressProxy = screengateway.NewEgressProxy(nil)
-				if addr, err := screenEgressProxy.Start(net.JoinHostPort(egressBindHost, "0")); err != nil {
-					config.Logger.Printf("WARNING: screen egress proxy failed to start: %v", err)
-				} else if _, port, err := net.SplitHostPort(addr); err == nil {
-					egressProxyURL = "http://" + net.JoinHostPort(bridgeHost, port)
-				}
-			}
-			previewBridgeURL := ""
-			if config.ProviderGatewayURL != "" {
-				previewBridgeURL = strings.TrimRight(config.ProviderGatewayURL, "/") + "/screen-preview-bridge"
-			}
-			var screenBridgeLn net.Listener
-			if previewBridgeURL == "" && screenPreview != nil {
-				if ln, err := net.Listen("tcp", net.JoinHostPort(egressBindHost, "0")); err == nil {
-					screenBridgeLn = ln
-					if _, port, err := net.SplitHostPort(ln.Addr().String()); err == nil {
-						previewBridgeURL = "http://" + net.JoinHostPort(bridgeHost, port) + "/screen-preview-bridge"
-					}
-				}
-			}
-			screenMgr := screengateway.NewManager(screengateway.ManagerConfig{
-				Runtime:          screenRuntime,
-				ImageRef:         config.ScreenImage,
-				MaxWarmScreens:   config.MaxWarmScreens,
-				IdleTimeout:      domain.DefaultScreenIdleTimeout,
-				PreviewBridgeURL: previewBridgeURL,
-				EgressProxyURL:   egressProxyURL,
-				Lookup: func(lookupCtx context.Context, id domain.CapsuleID) (screengateway.CapsuleContext, error) {
-					return service.ScreenCapsuleContext(principal.WithSystem(lookupCtx), id)
-				},
-			})
-			service.ConfigureScreen(screenMgr, screenPreview)
-			reconciler.SetScreenStopper(service.RevokeCapsuleScreen)
-			mcpBroker.RegisterVirtual(screengateway.NewMCPAdapter(screenMgr, func(saveCtx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
-				return service.SaveAgentMediaArtifact(principal.WithSystem(saveCtx), in)
-			}))
-			go screenMgr.RunReaper(ctx, time.Second)
-			if screenBridgeLn != nil {
-				screenBridgeServer = &http.Server{
-					Handler:           service.ScreenPreviewBridge(),
-					ReadHeaderTimeout: 10 * time.Second,
-				}
-				go func() {
-					_ = screenBridgeServer.Serve(screenBridgeLn)
-				}()
-			}
-		}
+		screenMgr := screengateway.NewManager(screengateway.ManagerConfig{
+			Runtime:        screenRuntime,
+			ImageRef:       config.ScreenImage,
+			MaxWarmScreens: config.MaxWarmScreens,
+			IdleTimeout:    domain.DefaultScreenIdleTimeout,
+			Preview:        screenPreview,
+			Egress:         screenEgressProxy,
+			Lookup: func(lookupCtx context.Context, id domain.CapsuleID) (screengateway.CapsuleContext, error) {
+				return service.ScreenCapsuleContext(principal.WithSystem(lookupCtx), id)
+			},
+		})
+		service.ConfigureScreen(screenMgr)
+		reconciler.SetScreenStopper(service.RevokeCapsuleScreen)
+		mcpBroker.RegisterVirtual(screengateway.NewMCPAdapter(screenMgr, func(saveCtx context.Context, in screengateway.MediaSaveInput) (domain.CapsuleMediaArtifact, error) {
+			return service.SaveAgentMediaArtifact(principal.WithSystem(saveCtx), in)
+		}))
+		go screenMgr.RunReaper(ctx, time.Second)
+	} else if strings.TrimSpace(config.ScreenImage) != "" {
+		config.Logger.Printf("WARNING: --screen-image is set but provider %q has no screen runtime; Browser Screen is off", config.Provider)
 	}
 	defer func() {
 		service.CloseScreen()
-		if screenBridgeServer != nil {
-			_ = screenBridgeServer.Close()
-		}
-		if screenEgressProxy != nil {
-			_ = screenEgressProxy.Close()
-		}
+		_ = screenEgressProxy.Close()
 	}()
 	switch {
 	case pushInCapsule:
@@ -780,6 +738,8 @@ func run(ctx context.Context, config Config) error {
 		if err := service.RevokeOwnerLeases(principal.WithSystem(ctx), user); err != nil {
 			config.Logger.Printf("revoke a disabled member's gateway leases: %v", err)
 		}
+		// A disabled member's screens and their live viewers end now (ADR 0046).
+		service.RevokeOwnerScreens(user)
 	})
 	api.ConfigureObservability(metrics)
 	handler.set(api)

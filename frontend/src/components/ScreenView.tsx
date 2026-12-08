@@ -3,19 +3,32 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
-import type { Capsule } from "../api/generated/types.gen";
+import type { AttachTicket, Capsule } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { ProofOfWorkGallery } from "./ProofOfWorkGallery";
+import { safeInline } from "./threadText";
 import { Badge } from "./ui/Badge";
 
 type ScreenMode = "view" | "control";
 type ConnectionState = "idle" | "connecting" | "connected" | "disconnected" | "conflict";
 
-function buildScreenWSURL(webSocketPath: string, ticket: string): string {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = new URL(webSocketPath, `${protocol}//${window.location.host}`);
-  url.searchParams.set("ticket", ticket);
-  return url.toString();
+// screenSocketURL builds the RFB WebSocket URL from an attach ticket. The
+// ticket's path must stay on the Station's own origin and name this Capsule's
+// screen attach endpoint, so a tampered response cannot redirect the socket.
+export function screenSocketURL(ticket: AttachTicket, capsuleId: string): string {
+  const base = new URL(api.baseUrl);
+  const target = new URL(ticket.webSocketPath, base);
+  if (
+    target.origin !== base.origin ||
+    target.pathname !== `/capsules/${encodeURIComponent(capsuleId)}/screen/attach` ||
+    target.search !== "" ||
+    target.hash !== ""
+  ) {
+    throw new Error("Screen ticket returned an invalid WebSocket path");
+  }
+  target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
+  target.searchParams.set("ticket", ticket.ticket);
+  return target.toString();
 }
 
 export function ScreenView({
@@ -37,7 +50,10 @@ export function ScreenView({
 
   const [mode, setMode] = useState<ScreenMode>("view");
   const [takeoverNonce, setTakeoverNonce] = useState(0);
-  const [takeoverRequested, setTakeoverRequested] = useState(false);
+  // A forced takeover applies to the next connection only. It is a ref, not
+  // state, so clearing it after connecting does not reconnect (and so drop)
+  // the session it just took over.
+  const takeoverRef = useRef(false);
   const [connState, setConnState] = useState<ConnectionState>("idle");
   const [connError, setConnError] = useState<string | null>(null);
   const [recordElapsed, setRecordElapsed] = useState(0);
@@ -143,12 +159,14 @@ export function ScreenView({
 
     setConnState("connecting");
     setConnError(null);
+    const takeover = mode === "control" && takeoverRef.current;
+    takeoverRef.current = false;
 
     api
-      .screenTicket(capsule.id, mode, takeoverRequested, controller.signal)
+      .screenTicket(capsule.id, mode, takeover, controller.signal)
       .then((ticket) => {
         if (disposed || !canvasHostRef.current) return;
-        const wsURL = buildScreenWSURL(ticket.webSocketPath, ticket.ticket);
+        const wsURL = screenSocketURL(ticket, capsule.id);
         const rfb = new RFB(canvasHostRef.current, wsURL, {
           shared: true,
           wsProtocols: ["binary"],
@@ -163,7 +181,6 @@ export function ScreenView({
           if (disposed) return;
           setConnState("connected");
           setConnError(null);
-          setTakeoverRequested(false);
           invalidateScreen();
         });
         rfb.addEventListener("disconnect", (event) => {
@@ -202,7 +219,7 @@ export function ScreenView({
         rfbRef.current = null;
       }
     };
-  }, [capsule.id, capsule.state, isActive, mode, supported, takeoverNonce, takeoverRequested, invalidateScreen]);
+  }, [capsule.id, capsule.state, isActive, mode, supported, takeoverNonce, invalidateScreen]);
 
   if (!supported) {
     return (
@@ -227,13 +244,18 @@ export function ScreenView({
   if (screenQuery.isPending) {
     return <p className="tool-loading" role="status">Checking screen status…</p>;
   }
-  if (screenQuery.isError) {
+  // Only a failed first load replaces the pane. A failed background poll
+  // keeps the live canvas and shows a notice instead.
+  if (screenQuery.isError && !screenQuery.data) {
     return (
       <p className="inline-error" role="alert">
         {normalizeAPIError(screenQuery.error).message}
       </p>
     );
   }
+  const pollError = screenQuery.isError ? normalizeAPIError(screenQuery.error).message : null;
+  const currentUrl = safeInline(status?.currentUrl ?? "");
+  const lastError = safeInline(status?.lastError ?? "");
 
   const ports = portsQuery.data?.items ?? [];
   const mutError =
@@ -263,9 +285,9 @@ export function ScreenView({
             An isolated throwaway browser screen for inspecting web apps running inside this
             Capsule. Scales to zero automatically after 10 minutes idle.
           </p>
-          {status?.state === "error" && status.lastError && (
+          {status?.state === "error" && lastError && (
             <p className="inline-error" role="alert">
-              Last screen error: {status.lastError}
+              Last screen error: {lastError}
             </p>
           )}
           <div className="screen-launch-actions">
@@ -295,9 +317,9 @@ export function ScreenView({
           <div className="screen-toolbar" role="toolbar" aria-label="Browser screen controls">
             <div className="screen-toolbar-left">
               <Badge>{statusBadge}</Badge>
-              {status?.currentUrl && (
-                <span className="screen-url mono" title={status.currentUrl}>
-                  {status.currentUrl}
+              {currentUrl && (
+                <span className="screen-url mono" title={currentUrl}>
+                  {currentUrl}
                 </span>
               )}
               {ports.length > 0 && (
@@ -324,7 +346,7 @@ export function ScreenView({
                   className={mode === "view" ? "primary-button" : "text-button"}
                   aria-pressed={mode === "view"}
                   onClick={() => {
-                    setTakeoverRequested(false);
+                    takeoverRef.current = false;
                     setMode("view");
                   }}
                 >
@@ -335,7 +357,7 @@ export function ScreenView({
                   className={mode === "control" ? "primary-button" : "text-button"}
                   aria-pressed={mode === "control"}
                   onClick={() => {
-                    setTakeoverRequested(false);
+                    takeoverRef.current = false;
                     setMode("control");
                   }}
                 >
@@ -417,7 +439,7 @@ export function ScreenView({
                         type="button"
                         className="text-button"
                         onClick={() => {
-                          setTakeoverRequested(true);
+                          takeoverRef.current = true;
                           setTakeoverNonce((n) => n + 1);
                         }}
                       >
@@ -432,13 +454,19 @@ export function ScreenView({
         </>
       )}
 
+      {pollError && (
+        <p className="inline-error" role="status">
+          Screen status is out of date: {pollError}
+        </p>
+      )}
+
       {mutError && (
         <p className="inline-error" role="alert">
           {normalizeAPIError(mutError).message}
         </p>
       )}
 
-      <ProofOfWorkGallery capsuleId={capsule.id} compact />
+      <ProofOfWorkGallery capsuleId={capsule.id} compact live />
     </div>
   );
 }

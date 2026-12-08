@@ -630,7 +630,11 @@ export function WorkspaceContext({
         )}
         {!isStarting(capsule.data) && tab === "screen" && (
           <Suspense fallback={<p className="tool-loading" role="status">Loading screen…</p>}>
-            <ScreenView capsule={capsule.data} supported={capabilities?.screen === true} />
+            <ScreenView
+              key={capsule.data.id}
+              capsule={capsule.data}
+              supported={capabilities?.screen === true}
+            />
           </Suspense>
         )}
         {!isStarting(capsule.data) && tab === "files" && (

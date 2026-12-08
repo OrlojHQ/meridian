@@ -4,21 +4,21 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
+	"github.com/OrlojHQ/meridian/internal/principal"
 	"github.com/OrlojHQ/meridian/internal/screend"
 	"github.com/OrlojHQ/meridian/internal/screengateway"
 	"github.com/coder/websocket"
 )
 
-// ConfigureScreen attaches the ephemeral VM screen manager and internal preview
-// tunnel at daemon startup (ADR 0078).
-func (s *Service) ConfigureScreen(manager *screengateway.Manager, preview ports.ScreenPreviewRuntime) {
+// ConfigureScreen attaches the ephemeral VM screen manager at daemon startup
+// (ADR 0078). The manager serves each screen's preview bridge over that
+// screen's own tunnel.
+func (s *Service) ConfigureScreen(manager *screengateway.Manager) {
 	s.screenManager = manager
-	s.screenPreview = preview
 }
 
 // ScreenAvailable reports whether this Station has an ephemeral screen runtime configured.
@@ -26,19 +26,24 @@ func (s *Service) ScreenAvailable() bool {
 	return s.screenManager != nil && s.screenManager.Enabled()
 }
 
-// ScreenPreviewBridge returns the token-authenticated preview bridge handler
-// reached only by ephemeral meridian-screen containers.
-func (s *Service) ScreenPreviewBridge() http.Handler {
-	if s.screenManager == nil || s.screenPreview == nil {
-		return nil
-	}
-	return screengateway.NewPreviewBridge(s.screenManager, s.screenPreview)
-}
-
-// RevokeCapsuleScreen stops any warm screen and disconnects live viewers for capsuleID.
+// RevokeCapsuleScreen stops any warm or starting screen and disconnects live viewers for capsuleID.
 func (s *Service) RevokeCapsuleScreen(capsuleID domain.CapsuleID) {
 	if s.screenManager != nil {
 		s.screenManager.Stop(capsuleID)
+	}
+}
+
+// RevokeOwnerScreens stops every screen of a disabled member (ADR 0046).
+func (s *Service) RevokeOwnerScreens(owner domain.UserID) {
+	if s.screenManager != nil {
+		s.screenManager.StopByOwner(owner)
+	}
+}
+
+// revokeProjectScreens stops screens a Project's new settings no longer permit.
+func (s *Service) revokeProjectScreens(ctx context.Context) {
+	if s.screenManager != nil {
+		s.screenManager.Revalidate(principal.WithSystem(context.WithoutCancel(ctx)))
 	}
 }
 
@@ -148,6 +153,9 @@ func (s *Service) UpdateProjectScreenSettings(
 	if err != nil {
 		return domain.ProjectScreenSettings{}, 0, err
 	}
+	// Disabling Browser Screen or changing its egress ends screens that
+	// started under the old policy.
+	s.revokeProjectScreens(ctx)
 	return settings, updatedVersion, nil
 }
 

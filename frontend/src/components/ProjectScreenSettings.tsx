@@ -22,6 +22,11 @@ export function ProjectScreenSettings({ projectId }: { projectId: string }) {
       queryClient.setQueryData(["project-screen", projectId], updated);
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
+    // A conflict or failure leaves the cached version stale; refetch either way.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["project-screen", projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["capsule-screen"] });
+    },
   });
 
   if (screen.isPending) {

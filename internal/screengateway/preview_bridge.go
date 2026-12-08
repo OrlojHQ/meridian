@@ -3,124 +3,166 @@ package screengateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
-	"strconv"
+	"net/textproto"
 	"strings"
 	"time"
 
+	"github.com/OrlojHQ/meridian/internal/capsuleproto"
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/coder/websocket"
 )
 
 const (
-	// PreviewBridgePrefix is the Station-internal endpoint reached only by a
-	// Capsule's own ephemeral meridian-screen container to access that Capsule's
-	// discovered preview ports with full browser semantics (cookies, redirects, WS).
-	PreviewBridgePrefix = "/screen-preview-bridge/"
-
-	maxScreenPreviewBody = 16 << 20
+	maxScreenPreviewBody      = 16 << 20
+	maxScreenPreviewWSMessage = 16 << 20
+	screenPreviewTimeout      = 30 * time.Second
 )
 
-// PreviewBridge authenticates X-Meridian-Screen-Bridge tokens and forwards
-// HTTP + WebSocket requests strictly to the bound Capsule's ScreenPreviewRuntime.
+// PreviewBridge forwards a screen browser's HTTP and WebSocket requests to
+// its own Capsule's preview ports (ADR 0078). It is reached only through the
+// screen's tunnel, so the stream, not a token, identifies the Capsule. Bridge
+// traffic does not count as screen activity: a page's background polling
+// cannot keep an unattended screen awake.
 type PreviewBridge struct {
-	manager *Manager
 	preview ports.ScreenPreviewRuntime
 }
 
-func NewPreviewBridge(manager *Manager, preview ports.ScreenPreviewRuntime) *PreviewBridge {
-	return &PreviewBridge{manager: manager, preview: preview}
+func NewPreviewBridge(preview ports.ScreenPreviewRuntime) *PreviewBridge {
+	return &PreviewBridge{preview: preview}
 }
 
-func (b *PreviewBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if b == nil || b.manager == nil || b.preview == nil {
+func previewPortAllowed(port uint16) bool {
+	return port >= 1024 && port != 7777 && port != 7778
+}
+
+func (b *PreviewBridge) serve(w http.ResponseWriter, r *http.Request, resourceID string, port uint16) {
+	if b == nil || b.preview == nil || resourceID == "" {
 		http.Error(w, "screen preview bridge unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	token := strings.TrimSpace(r.Header.Get("X-Meridian-Screen-Bridge"))
-	if token == "" {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	binding, ok := b.manager.lookupBridgeToken(token)
-	if !ok || binding.resourceID == "" {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	port, forwardPath, ok := parseBridgePath(r.URL.Path, r.URL.RawQuery)
-	if !ok || port < 1024 || port == 7777 || port == 7778 {
+	if !previewPortAllowed(port) {
 		http.Error(w, "invalid preview port", http.StatusBadRequest)
 		return
 	}
-
-	b.manager.touchBridgeActivity(binding.capsuleID)
-
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		b.handleWS(w, r, binding.resourceID, port, forwardPath)
+	if r.URL == nil || r.URL.IsAbs() || r.URL.Host != "" {
+		http.Error(w, "invalid preview request target", http.StatusBadRequest)
 		return
 	}
-	b.handleHTTP(w, r, binding.resourceID, port, forwardPath)
+	escapedPath := r.URL.EscapedPath()
+	if escapedPath == "" {
+		escapedPath = "/"
+	}
+	if err := capsuleproto.ValidateScreenPreviewPath(escapedPath, r.URL.RawQuery); err != nil {
+		http.Error(w, "invalid preview path", http.StatusBadRequest)
+		return
+	}
+	if isWebSocketRequest(r) {
+		b.handleWS(w, r, resourceID, port, escapedPath)
+		return
+	}
+	b.handleHTTP(w, r, resourceID, port, escapedPath)
 }
 
-func (b *PreviewBridge) handleHTTP(w http.ResponseWriter, r *http.Request, resourceID string, port uint16, forwardPath string) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxScreenPreviewBody+1))
+func isWebSocketRequest(r *http.Request) bool {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+	for _, value := range r.Header.Values("Connection") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bridgeHeader copies end-to-end request or response headers. It drops
+// hop-by-hop headers, headers named by Connection, every X-Meridian-* header,
+// and Host; WebSocket handshake headers are rebuilt by each hop.
+func bridgeHeader(input http.Header) http.Header {
+	listed := make(map[string]struct{})
+	for _, value := range input.Values("Connection") {
+		for _, token := range strings.Split(value, ",") {
+			if token = strings.TrimSpace(token); token != "" {
+				listed[textproto.CanonicalMIMEHeaderKey(token)] = struct{}{}
+			}
+		}
+	}
+	output := make(http.Header, len(input))
+	for name, values := range input {
+		canonical := textproto.CanonicalMIMEHeaderKey(name)
+		if _, drop := listed[canonical]; drop || bridgeHeaderBlocked(canonical) {
+			continue
+		}
+		output[canonical] = append([]string(nil), values...)
+	}
+	return output
+}
+
+func bridgeHeaderBlocked(name string) bool {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "x-meridian-") || strings.HasPrefix(lower, "sec-websocket-") {
+		return true
+	}
+	switch name {
+	case "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+		"Proxy-Connection", "Te", "Trailer", "Transfer-Encoding", "Upgrade", "Host",
+		"Content-Length":
+		return true
+	}
+	return false
+}
+
+func (b *PreviewBridge) handleHTTP(w http.ResponseWriter, r *http.Request, resourceID string, port uint16, escapedPath string) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScreenPreviewBody))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "read request body failed", http.StatusBadRequest)
 		return
 	}
-	if len(body) > maxScreenPreviewBody {
-		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), screenPreviewTimeout)
 	defer cancel()
 
-	outReq, err := http.NewRequestWithContext(ctx, r.Method, "http://127.0.0.1"+forwardPath, bytes.NewReader(body))
+	target := "http://127.0.0.1" + escapedPath
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	outReq, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	for k, vals := range r.Header {
-		if strings.EqualFold(k, "X-Meridian-Screen-Bridge") || strings.EqualFold(k, "Host") {
-			continue
-		}
-		for _, v := range vals {
-			outReq.Header.Add(k, v)
-		}
-	}
+	outReq.Header = bridgeHeader(r.Header)
 
 	resp, err := b.preview.ForwardScreenPreviewHTTP(ctx, resourceID, port, outReq)
 	if err != nil {
 		http.Error(w, "capsule preview unreachable", http.StatusBadGateway)
 		return
 	}
-	for k, vals := range resp.Header {
-		for _, v := range vals {
-			w.Header().Add(k, v)
-		}
+	for name, values := range bridgeHeader(resp.Header) {
+		w.Header()[name] = values
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(resp.Body)
 }
 
-func (b *PreviewBridge) handleWS(w http.ResponseWriter, r *http.Request, resourceID string, port uint16, forwardPath string) {
-	hdr := http.Header{}
-	for k, vals := range r.Header {
-		if strings.EqualFold(k, "X-Meridian-Screen-Bridge") ||
-			strings.EqualFold(k, "Host") ||
-			strings.EqualFold(k, "Upgrade") ||
-			strings.EqualFold(k, "Connection") ||
-			strings.HasPrefix(strings.ToLower(k), "sec-websocket-") {
-			continue
-		}
-		for _, v := range vals {
-			hdr.Add(k, v)
-		}
+func (b *PreviewBridge) handleWS(w http.ResponseWriter, r *http.Request, resourceID string, port uint16, escapedPath string) {
+	hdr := bridgeHeader(r.Header)
+	// The provider dials with these subprotocols and returns the one chosen.
+	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
+		hdr.Add("Sec-WebSocket-Protocol", value)
 	}
-	if proto := r.Header.Get("Sec-WebSocket-Protocol"); proto != "" {
-		hdr.Set("Sec-WebSocket-Protocol", proto)
+	forwardPath := escapedPath
+	if r.URL.RawQuery != "" {
+		forwardPath += "?" + r.URL.RawQuery
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
@@ -137,14 +179,16 @@ func (b *PreviewBridge) handleWS(w http.ResponseWriter, r *http.Request, resourc
 		accepted = []string{subproto}
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       accepted,
+		Subprotocols: accepted,
+		// The browser's Origin is its own page on a loopback port inside the
+		// screen workload; the tunnel stream already scopes the connection.
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(maxScreenPreviewBody)
+	conn.SetReadLimit(maxScreenPreviewWSMessage)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -178,24 +222,4 @@ func (b *PreviewBridge) handleWS(w http.ResponseWriter, r *http.Request, resourc
 		}
 	}()
 	<-errCh
-}
-
-func parseBridgePath(path, rawQuery string) (uint16, string, bool) {
-	trimmed := strings.TrimPrefix(path, PreviewBridgePrefix)
-	if trimmed == path || trimmed == "" {
-		return 0, "", false
-	}
-	parts := strings.SplitN(trimmed, "/", 2)
-	portNum, err := strconv.ParseUint(parts[0], 10, 16)
-	if err != nil || portNum == 0 {
-		return 0, "", false
-	}
-	rest := "/"
-	if len(parts) == 2 && parts[1] != "" {
-		rest = "/" + parts[1]
-	}
-	if rawQuery != "" {
-		rest += "?" + rawQuery
-	}
-	return uint16(portNum), rest, true
 }

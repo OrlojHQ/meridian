@@ -124,6 +124,10 @@ spec:
             - --agentsandbox-memory-limit={{ .Values.agentSandbox.limits.memory }}
             - --agentsandbox-ephemeral-limit={{ .Values.agentSandbox.limits.ephemeralStorage }}
             - --mcp-warm-pool={{ .Values.agentSandbox.mcpWarmPool }}
+            {{- if .Values.agentSandbox.screenImage }}
+            - {{ printf "--screen-image=%s" .Values.agentSandbox.screenImage | quote }}
+            - --max-warm-screens={{ .Values.agentSandbox.maxWarmScreens }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

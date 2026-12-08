@@ -496,29 +496,27 @@ type ServiceRuntime interface {
 }
 
 // ScreenLaunch describes one ephemeral meridian-screen browser container or
-// Kubernetes Sandbox bound 1:1 to a Capsule (ADR 0078).
+// Kubernetes Sandbox bound 1:1 to a Capsule (ADR 0078). It carries no token:
+// the runtime returns a meridiand-initiated tunnel connection whose origin
+// authenticates the screen.
 type ScreenLaunch struct {
-	InstanceID       string
-	CapsuleID        domain.CapsuleID
-	OwnerUserID      domain.UserID
-	Image            string
-	BearerToken      string
-	PreviewBridgeURL string
-	PreviewToken     string
-	EgressMode       domain.ScreenEgress
-	EgressProxyURL   string
-	MemoryBytes      int64
-	NanoCPUs         int64
-	PIDs             int64
-	IdleTimeout      time.Duration
+	InstanceID  string
+	CapsuleID   domain.CapsuleID
+	OwnerUserID domain.UserID
+	Image       string
+	EgressMode  domain.ScreenEgress
+	MemoryBytes int64
+	NanoCPUs    int64
+	PIDs        int64
+	IdleTimeout time.Duration
 }
 
-// ScreenInstance is a running meridian-screen workload reachable by meridiand.
+// ScreenInstance is a running meridian-screen workload. Conn is the one
+// meridiand-initiated connection the screen tunnel runs over (attached stdio
+// on Docker, pinned mutual TLS on Kubernetes); Close removes the workload.
 type ScreenInstance struct {
 	InstanceID string
-	BaseURL    string
-	Token      string
-	HTTPClient *http.Client
+	Conn       io.ReadWriteCloser
 	Close      func() error
 }
 

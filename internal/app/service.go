@@ -101,7 +101,6 @@ type Service struct {
 	serviceRuntime        ports.ServiceRuntime
 	maxCapsuleServices    int
 	screenManager         *screengateway.Manager
-	screenPreview         ports.ScreenPreviewRuntime
 	deliveryPushInCapsule bool
 	store                 ports.Store
 	clock                 ports.Clock
@@ -322,6 +321,10 @@ func (s *Service) ConfigureTemporal(
 	s.snapshotter = snapshotter
 	s.artifacts = artifacts
 }
+
+// ConfigureArtifacts gives the service the CAS store without snapshots, so
+// Browser Screen proof-of-work media works on every provider (ADR 0078).
+func (s *Service) ConfigureArtifacts(artifacts ports.ArtifactStore) { s.artifacts = artifacts }
 
 func NewService(
 	store ports.Store,
@@ -936,6 +939,7 @@ func (s *Service) PauseCapsule(
 	}
 	capsule, err := s.mutateCapsule(ctx, id, expected, key, "pause", domain.IntentPaused, domain.CapsuleReady)
 	if err == nil {
+		s.RevokeCapsuleScreen(id)
 		_ = s.InterruptChecks(ctx, id)
 	}
 	return capsule, err
@@ -969,7 +973,11 @@ func (s *Service) DeleteCapsule(
 	if err := requirePrincipal(ctx); err != nil {
 		return domain.Capsule{}, err
 	}
-	return s.mutateCapsule(ctx, id, expected, key, "delete", domain.IntentDeleted)
+	capsule, err := s.mutateCapsule(ctx, id, expected, key, "delete", domain.IntentDeleted)
+	if err == nil {
+		s.RevokeCapsuleScreen(id)
+	}
+	return capsule, err
 }
 
 func (s *Service) mutateCapsule(

@@ -116,8 +116,57 @@ if ! grep -Eq '10\.96\.0\.1/32' <<<"$control"; then
   exit 1
 fi
 
+# ADR 0078: screen pods accept only the control plane's tunnel on TCP 7790
+# and have no egress; the control plane may reach exactly that port.
+screen="$(extract_policy "policy-meridian-screen" "$rendered")"
+if [[ -z "$screen" ]]; then
+  echo "failed to extract the screen NetworkPolicy" >&2
+  exit 1
+fi
+if grep -Eq '^  egress:' <<<"$screen" ||
+  ! grep -Eq 'port: 7790' <<<"$screen" ||
+  [[ "$(grep -c 'port:' <<<"$screen")" != 1 ]] ||
+  grep -Eq 'ipBlock|namespaceSelector: \{\}|podSelector: \{\}' <<<"$screen"; then
+  echo "screen NetworkPolicy must deny all egress and admit only the control plane on TCP 7790" >&2
+  exit 1
+fi
+if ! grep -Eq 'meridian.orloj.io/role: screen' <<<"$control_egress" ||
+  ! grep -Eq 'port: 7790' <<<"$control_egress"; then
+  echo "control-plane NetworkPolicy must reach the screen tunnel listener" >&2
+  exit 1
+fi
+if grep -Eq -- '--screen-image|--max-warm-screens' "$rendered"; then
+  echo "default chart enabled Browser Screen" >&2
+  exit 1
+fi
+
 provider_rendered="$(mktemp)"
 trap 'rm -f "$rendered" "$provider_rendered"' EXIT
+screen_image="ghcr.io/orlojhq/meridian-screen@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+"$HELM" template policy "$CHART" \
+  --namespace meridian \
+  --kube-version 1.36.0 \
+  --set "agentSandbox.screenImage=$screen_image" \
+  --set agentSandbox.maxWarmScreens=2 \
+  --set 'networkPolicy.screenEgressCIDRs[0]=203.0.113.0/24' \
+  "${digest_args[@]}" \
+  >"$provider_rendered"
+if ! grep -q -- "\"--screen-image=$screen_image\"" "$provider_rendered" ||
+  ! grep -q -- '--max-warm-screens=2' "$provider_rendered"; then
+  echo "chart did not wire the Browser Screen image and warm cap" >&2
+  exit 1
+fi
+control="$(extract_policy "policy-meridian-control-plane" "$provider_rendered")"
+screen="$(extract_policy "policy-meridian-screen" "$provider_rendered")"
+if ! grep -Eq '203\.0\.113\.0/24' <<<"$control" || grep -Eq '203\.0\.113\.0/24|^  egress:' <<<"$screen"; then
+  echo "screen egress CIDRs must apply to the control-plane proxy, never to screen pods" >&2
+  exit 1
+fi
+if "$HELM" template invalid "$CHART" --kube-version 1.36.0 \
+  --set agentSandbox.screenImage=ghcr.io/orlojhq/meridian-screen:latest "${digest_args[@]}" >/dev/null 2>&1; then
+  echo "values schema accepted an unpinned screen image" >&2
+  exit 1
+fi
 "$HELM" template policy "$CHART" \
   --namespace meridian \
   --kube-version 1.36.0 \

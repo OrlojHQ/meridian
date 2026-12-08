@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -173,6 +174,29 @@ func TestScreenHTTPSettingsAndMediaSecurityHeaders(t *testing.T) {
 	}
 	if got := blobResp.Header.Get("Content-Type"); got != "image/png" {
 		t.Fatalf("unexpected Content-Type header: %q", got)
+	}
+
+	// Range requests are served (browsers seek recordings this way) and keep
+	// the hardening headers.
+	rangeReq, err := http.NewRequest(http.MethodGet, ts.URL+listed.Items[0].ContentURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rangeReq.Header.Set("Authorization", "Bearer "+rawToken)
+	rangeReq.Header.Set("Range", "bytes=1-3")
+	rangeResp, err := ts.Client().Do(rangeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial, _ := io.ReadAll(rangeResp.Body)
+	_ = rangeResp.Body.Close()
+	if rangeResp.StatusCode != http.StatusPartialContent || string(partial) != "PNG" {
+		t.Fatalf("expected 206 with bytes 1-3, got %d %q", rangeResp.StatusCode, partial)
+	}
+	if rangeResp.Header.Get("Content-Security-Policy") != "default-src 'none'" ||
+		rangeResp.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		rangeResp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("range response lost hardening headers: %v", rangeResp.Header)
 	}
 
 	delResp := doReq(http.MethodDelete, listed.Items[0].ContentURL, nil)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -125,6 +126,9 @@ func (s *Service) deleteProject(
 	})
 	if err != nil {
 		return domain.Project{}, err
+	}
+	for _, capsuleID := range enqueue {
+		s.RevokeCapsuleScreen(capsuleID)
 	}
 	for _, capsuleID := range enqueue {
 		if err := s.queue.Enqueue(ctx, capsuleID); err != nil {
@@ -368,11 +372,19 @@ type artifactRemover interface {
 	Remove(context.Context, string) error
 }
 
+// artifactGC orders CAS garbage collection against publishers. A collector
+// holds it exclusively from its reference check through Remove; a publisher
+// that may reuse an existing blob holds it shared from Publish until its
+// referencing row commits, so a blob is never removed between the two.
+var artifactGC sync.RWMutex
+
 func (s *Service) releaseArtifacts(ctx context.Context, digests []string) error {
 	remover, ok := s.artifacts.(artifactRemover)
 	if !ok || len(digests) == 0 {
 		return nil
 	}
+	artifactGC.Lock()
+	defer artifactGC.Unlock()
 	seen := map[string]struct{}{}
 	for _, digest := range digests {
 		if _, ok := seen[digest]; ok {

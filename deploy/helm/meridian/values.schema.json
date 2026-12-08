@@ -55,7 +55,7 @@
     },
     "agentSandbox": {
       "type": "object", "additionalProperties": false,
-      "required": ["namespace", "class", "runtimeClassName", "isolationClass", "isolationHandlers", "storageClassName", "workspaceSize", "homeSize", "ttl", "operationTimeout", "startTimeout", "setupTimeout", "limits", "mcpWarmPool"],
+      "required": ["namespace", "class", "runtimeClassName", "isolationClass", "isolationHandlers", "storageClassName", "workspaceSize", "homeSize", "ttl", "operationTimeout", "startTimeout", "setupTimeout", "limits", "mcpWarmPool", "screenImage", "maxWarmScreens"],
       "properties": {
         "namespace": {"type": "string"}, "class": {"type": "string"},
         "runtimeClassName": {"type": "string"},
@@ -80,7 +80,9 @@
             "ephemeralStorage": {"type": "string", "minLength": 1}
           }
         },
-        "mcpWarmPool": {"type": "integer", "minimum": 0, "maximum": 8}
+        "mcpWarmPool": {"type": "integer", "minimum": 0, "maximum": 8},
+        "screenImage": {"type": "string", "maxLength": 512, "pattern": "^$|^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$"},
+        "maxWarmScreens": {"type": "integer", "minimum": 1, "maximum": 32}
       }
     },
     "persistence": {

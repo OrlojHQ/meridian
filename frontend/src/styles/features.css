@@ -6737,12 +6737,22 @@ button.turn-changes-chip:hover {
   cursor: zoom-in;
 }
 
+.pow-thumb-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .pow-thumb,
 .pow-video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+/* A clip is evidence: show the whole frame, never a crop. */
+.pow-video {
+  object-fit: contain;
 }
 
 .pow-card-meta {

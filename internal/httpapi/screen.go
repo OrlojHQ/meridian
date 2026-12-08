@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -254,16 +255,27 @@ func (s *Server) attachScreen(writer http.ResponseWriter, request *http.Request)
 	}
 	defer conn.CloseNow()
 
-	if err := s.service.AttachCapsuleScreenRFB(ctx, ticket.CapsuleID, ticket.ScreenMode, ticket.ScreenTakeover, conn); err != nil {
-		if errors.Is(err, domain.ErrConflict) {
-			_ = conn.Close(websocket.StatusPolicyViolation, "another viewer currently controls this screen")
-			return
-		}
-		if errors.Is(err, domain.ErrResourceExhausted) {
-			_ = conn.Close(websocket.StatusTryAgainLater, "maximum viewers reached")
-			return
-		}
-		_ = conn.Close(websocket.StatusNormalClosure, "")
+	err = s.service.AttachCapsuleScreenRFB(ctx, ticket.CapsuleID, ticket.ScreenMode, ticket.ScreenTakeover, conn)
+	code, reason := screenCloseReason(err)
+	_ = conn.Close(code, reason)
+}
+
+// screenCloseReason maps how a screen session ended to a WebSocket close
+// code and a short, fixed reason the viewer can show.
+func screenCloseReason(err error) (websocket.StatusCode, string) {
+	switch {
+	case err == nil, errors.Is(err, context.Canceled):
+		return websocket.StatusNormalClosure, ""
+	case errors.Is(err, domain.ErrConflict):
+		return websocket.StatusPolicyViolation, "another viewer controls this screen, or the screen stopped"
+	case errors.Is(err, domain.ErrResourceExhausted):
+		return websocket.StatusTryAgainLater, "maximum viewers reached"
+	case errors.Is(err, domain.ErrNotFound):
+		return websocket.StatusPolicyViolation, "screen not found"
+	case errors.Is(err, domain.ErrUnsupported):
+		return websocket.StatusPolicyViolation, "browser screen is unavailable"
+	default:
+		return websocket.StatusInternalError, "screen stream ended unexpectedly"
 	}
 }
 
@@ -331,11 +343,19 @@ func (s *Server) getCapsuleMedia(writer http.ResponseWriter, request *http.Reque
 	}
 	defer rc.Close()
 
-	writer.Header().Set("Content-Type", meta.MediaType)
-	writer.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
-	writer.Header().Set("Content-Security-Policy", "default-src 'none'")
-	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Cache-Control", "private, no-store")
+	header := writer.Header()
+	header.Set("Content-Type", meta.MediaType)
+	header.Set("Content-Security-Policy", "default-src 'none'")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Cache-Control", "private, no-store")
+	header.Set("Content-Disposition", "inline")
+	// A seekable blob answers Range requests, which browsers need to seek
+	// within a recording.
+	if seeker, ok := rc.(io.ReadSeeker); ok {
+		http.ServeContent(writer, request, "", meta.CreatedAt, seeker)
+		return
+	}
+	header.Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
 	writer.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(writer, rc)
 }

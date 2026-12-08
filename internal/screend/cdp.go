@@ -3,23 +3,28 @@ package screend
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
 
 const (
-	maxConsoleEntries = 100
-	maxNetworkEntries = 100
-	maxSnapshotNodes  = 160
+	maxConsoleEntries  = 100
+	maxNetworkEntries  = 100
+	maxSnapshotNodes   = 160
+	maxScreenshotBytes = 4 << 20
+	maxCDPMessageBytes = 32 << 20
 )
 
 // ActionRequest is one browser automation action sent from meridiand to meridian-screend.
@@ -91,21 +96,33 @@ type ViewportSize struct {
 	Height int `json:"height"`
 }
 
+// cdpConn is one DevTools WebSocket and the calls waiting on it. Its reader
+// goroutine fails exactly these calls when the socket closes, so a reconnect
+// can never strand a call on a socket no goroutine reads.
+type cdpConn struct {
+	ws      *websocket.Conn
+	pending map[int64]chan cdpReply
+}
+
 // CDPClient is a lightweight pure-Go Chrome DevTools Protocol client.
 type CDPClient struct {
 	cdpHTTPURL string
 	httpClient *http.Client
+	urlPolicy  func(string) error
 
-	mu       sync.Mutex
-	conn     *websocket.Conn
-	nextID   atomic.Int64
-	pending  map[int64]chan cdpReply
-	readLoop bool
-	closed   bool
+	// connectMu serializes connection attempts.
+	connectMu sync.Mutex
+
+	mu     sync.Mutex
+	conn   *cdpConn
+	nextID atomic.Int64
+	closed bool
 
 	stateMu       sync.RWMutex
 	currentURL    string
+	mainFrameID   string
 	viewport      ViewportSize
+	screen        ViewportSize
 	refs          map[string]ElementRef
 	consoleLogs   []ConsoleEntry
 	networkErrors []NetworkErrorEntry
@@ -135,11 +152,27 @@ func NewCDPClient(cdpHTTPURL string) *CDPClient {
 	return &CDPClient{
 		cdpHTTPURL: strings.TrimRight(cdpHTTPURL, "/"),
 		httpClient: &http.Client{Timeout: 5 * time.Second},
-		pending:    make(map[int64]chan cdpReply),
+		urlPolicy:  ValidateBrowserURL,
 		viewport:   ViewportSize{Width: 1280, Height: 800},
+		screen:     ViewportSize{Width: 1280, Height: 800},
 		refs:       make(map[string]ElementRef),
 		reqURLs:    make(map[string]struct{ url, method string }),
 	}
+}
+
+// SetURLPolicy sets the check every navigation target must pass.
+func (c *CDPClient) SetURLPolicy(policy func(string) error) {
+	if policy != nil {
+		c.urlPolicy = policy
+	}
+}
+
+// SetScreenSize records the display size, the default viewport.
+func (c *CDPClient) SetScreenSize(width, height int) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.screen = ViewportSize{Width: width, Height: height}
+	c.viewport = c.screen
 }
 
 func (c *CDPClient) CurrentURL() string {
@@ -148,55 +181,91 @@ func (c *CDPClient) CurrentURL() string {
 	return c.currentURL
 }
 
+// Reachable reports whether Chromium's DevTools endpoint answers.
+func (c *CDPClient) Reachable(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cdpHTTPURL+"/json/version", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// Close closes the DevTools connection; the client never reconnects after.
 func (c *CDPClient) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
-	if c.conn != nil {
-		err := c.conn.Close(websocket.StatusNormalClosure, "")
-		c.conn = nil
-		return err
+	conn := c.conn
+	c.conn = nil
+	c.mu.Unlock()
+	if conn != nil {
+		return conn.ws.Close(websocket.StatusNormalClosure, "")
 	}
 	return nil
 }
 
-func (c *CDPClient) ensureConnected(ctx context.Context) error {
+// ensureConnected returns the live connection, dialing one if needed.
+func (c *CDPClient) ensureConnected(ctx context.Context) (*cdpConn, error) {
 	c.mu.Lock()
-	if c.conn != nil && !c.closed {
+	if c.closed {
 		c.mu.Unlock()
-		return nil
+		return nil, errors.New("CDP client is closed")
+	}
+	if conn := c.conn; conn != nil {
+		c.mu.Unlock()
+		return conn, nil
+	}
+	c.mu.Unlock()
+
+	c.connectMu.Lock()
+	defer c.connectMu.Unlock()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, errors.New("CDP client is closed")
+	}
+	if conn := c.conn; conn != nil {
+		c.mu.Unlock()
+		return conn, nil
 	}
 	c.mu.Unlock()
 
 	wsURL, err := c.discoverPageWSURL(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: c.httpClient})
 	if err != nil {
-		return fmt.Errorf("dial CDP websocket: %w", err)
+		return nil, fmt.Errorf("dial CDP websocket: %w", err)
 	}
-	conn.SetReadLimit(32 << 20)
+	ws.SetReadLimit(maxCDPMessageBytes)
+	conn := &cdpConn{ws: ws, pending: make(map[int64]chan cdpReply)}
 
 	c.mu.Lock()
-	if c.conn != nil {
+	if c.closed {
 		c.mu.Unlock()
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return nil
+		_ = ws.Close(websocket.StatusNormalClosure, "")
+		return nil, errors.New("CDP client is closed")
 	}
 	c.conn = conn
-	c.closed = false
-	if !c.readLoop {
-		c.readLoop = true
-		go c.reader(conn)
-	}
 	c.mu.Unlock()
+	go c.reader(conn)
 
-	// Enable core domains so console logs and network errors stream continuously.
-	_, _ = c.call(ctx, "Page.enable", nil)
-	_, _ = c.call(ctx, "Runtime.enable", nil)
-	_, _ = c.call(ctx, "Network.enable", nil)
-	return nil
+	// Enable core domains on this connection so console logs, network
+	// errors, and navigations stream continuously.
+	for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
+		if _, err := c.callOn(ctx, conn, method, nil); err != nil {
+			return nil, err
+		}
+	}
+	return conn, nil
 }
 
 func (c *CDPClient) discoverPageWSURL(ctx context.Context) (string, error) {
@@ -213,38 +282,45 @@ func (c *CDPClient) discoverPageWSURL(ctx context.Context) (string, error) {
 		Type                 string `json:"type"`
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&targets); err != nil {
 		return "", err
 	}
-	for _, target := range targets {
-		if target.Type == "page" && target.WebSocketDebuggerURL != "" {
-			return target.WebSocketDebuggerURL, nil
-		}
+	base, err := url.Parse(c.cdpHTTPURL)
+	if err != nil {
+		return "", err
 	}
-	for _, target := range targets {
-		if target.WebSocketDebuggerURL != "" {
+	for _, pass := range []bool{true, false} {
+		for _, target := range targets {
+			if target.WebSocketDebuggerURL == "" || (pass && target.Type != "page") {
+				continue
+			}
+			// The debugger URL must point back at the DevTools endpoint.
+			parsed, err := url.Parse(target.WebSocketDebuggerURL)
+			if err != nil || parsed.Host != base.Host {
+				continue
+			}
 			return target.WebSocketDebuggerURL, nil
 		}
 	}
 	return "", errors.New("no CDP page target available")
 }
 
-func (c *CDPClient) reader(conn *websocket.Conn) {
+func (c *CDPClient) reader(conn *cdpConn) {
 	defer func() {
 		c.mu.Lock()
 		if c.conn == conn {
 			c.conn = nil
 		}
-		c.readLoop = false
-		for id, ch := range c.pending {
-			ch <- cdpReply{Err: errors.New("CDP connection closed")}
-			delete(c.pending, id)
-		}
+		pending := conn.pending
+		conn.pending = nil
 		c.mu.Unlock()
+		for _, ch := range pending {
+			ch <- cdpReply{Err: errors.New("CDP connection closed")}
+		}
 	}()
 
 	for {
-		_, data, err := conn.Read(context.Background())
+		_, data, err := conn.ws.Read(context.Background())
 		if err != nil {
 			return
 		}
@@ -254,13 +330,13 @@ func (c *CDPClient) reader(conn *websocket.Conn) {
 		}
 		if msg.ID != 0 {
 			c.mu.Lock()
-			ch := c.pending[msg.ID]
-			delete(c.pending, msg.ID)
+			ch := conn.pending[msg.ID]
+			delete(conn.pending, msg.ID)
 			c.mu.Unlock()
 			if ch != nil {
 				var reply cdpReply
 				if msg.Error != nil {
-					reply.Err = fmt.Errorf("CDP error %d: %s", msg.Error.Code, msg.Error.Message)
+					reply.Err = fmt.Errorf("CDP error %d: %s", msg.Error.Code, truncateString(msg.Error.Message, 256))
 				} else {
 					reply.Result = msg.Result
 				}
@@ -274,6 +350,34 @@ func (c *CDPClient) reader(conn *websocket.Conn) {
 
 func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 	switch method {
+	case "Page.frameNavigated":
+		var ev struct {
+			Frame struct {
+				ID       string `json:"id"`
+				ParentID string `json:"parentId"`
+				URL      string `json:"url"`
+			} `json:"frame"`
+		}
+		if json.Unmarshal(params, &ev) == nil && ev.Frame.ParentID == "" {
+			c.stateMu.Lock()
+			c.mainFrameID = ev.Frame.ID
+			c.currentURL = truncateString(ev.Frame.URL, 2048)
+			c.stateMu.Unlock()
+		}
+
+	case "Page.navigatedWithinDocument":
+		var ev struct {
+			FrameID string `json:"frameId"`
+			URL     string `json:"url"`
+		}
+		if json.Unmarshal(params, &ev) == nil {
+			c.stateMu.Lock()
+			if ev.FrameID != "" && ev.FrameID == c.mainFrameID {
+				c.currentURL = truncateString(ev.URL, 2048)
+			}
+			c.stateMu.Unlock()
+		}
+
 	case "Runtime.consoleAPICalled":
 		var ev struct {
 			Type string `json:"type"`
@@ -294,7 +398,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			}
 		}
 		c.appendConsole(ConsoleEntry{
-			Level:     ev.Type,
+			Level:     truncateString(ev.Type, 32),
 			Text:      truncateString(strings.Join(parts, " "), 512),
 			Timestamp: time.Now().UTC(),
 		})
@@ -334,7 +438,9 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			if len(c.reqURLs) > 512 {
 				c.reqURLs = make(map[string]struct{ url, method string })
 			}
-			c.reqURLs[ev.RequestID] = struct{ url, method string }{ev.Request.URL, ev.Request.Method}
+			c.reqURLs[ev.RequestID] = struct{ url, method string }{
+				truncateString(ev.Request.URL, 512), truncateString(ev.Request.Method, 16),
+			}
 			c.stateMu.Unlock()
 		}
 
@@ -368,7 +474,7 @@ func (c *CDPClient) handleEvent(method string, params json.RawMessage) {
 			info := c.reqURLs[ev.RequestID]
 			c.stateMu.Unlock()
 			c.appendNetworkError(NetworkErrorEntry{
-				URL:       truncateString(info.url, 512),
+				URL:       info.url,
 				Method:    info.method,
 				ErrorText: truncateString(ev.ErrorText, 256),
 				Timestamp: time.Now().UTC(),
@@ -396,9 +502,15 @@ func (c *CDPClient) appendNetworkError(entry NetworkErrorEntry) {
 }
 
 func (c *CDPClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	if err := c.ensureConnected(ctx); err != nil {
+	conn, err := c.ensureConnected(ctx)
+	if err != nil {
 		return nil, err
 	}
+	return c.callOn(ctx, conn, method, params)
+}
+
+// callOn sends one call on conn and waits for its reply.
+func (c *CDPClient) callOn(ctx context.Context, conn *cdpConn, method string, params any) (json.RawMessage, error) {
 	id := c.nextID.Add(1)
 	ch := make(chan cdpReply, 1)
 	payload := map[string]any{"id": id, "method": method}
@@ -411,17 +523,18 @@ func (c *CDPClient) call(ctx context.Context, method string, params any) (json.R
 	}
 
 	c.mu.Lock()
-	conn := c.conn
-	if conn == nil {
+	if conn.pending == nil {
 		c.mu.Unlock()
-		return nil, errors.New("CDP not connected")
+		return nil, errors.New("CDP connection closed")
 	}
-	c.pending[id] = ch
+	conn.pending[id] = ch
 	c.mu.Unlock()
 
-	if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+	if err := conn.ws.Write(ctx, websocket.MessageText, raw); err != nil {
 		c.mu.Lock()
-		delete(c.pending, id)
+		if conn.pending != nil {
+			delete(conn.pending, id)
+		}
 		c.mu.Unlock()
 		return nil, err
 	}
@@ -431,35 +544,129 @@ func (c *CDPClient) call(ctx context.Context, method string, params any) (json.R
 		return reply.Result, reply.Err
 	case <-ctx.Done():
 		c.mu.Lock()
-		delete(c.pending, id)
+		if conn.pending != nil {
+			delete(conn.pending, id)
+		}
 		c.mu.Unlock()
 		return nil, ctx.Err()
 	}
 }
 
-// ValidateBrowserURL allows only http:// and https:// URLs.
+// ValidateBrowserURL allows only http:// and https:// URLs without credentials.
 func ValidateBrowserURL(raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		parsed.User != nil {
 		return errors.New("URL must use http:// or https:// with a valid host")
 	}
 	return nil
+}
+
+// keyDefinition is the DevTools description of one named key.
+type keyDefinition struct {
+	key     string
+	code    string
+	keyCode int
+	text    string
+}
+
+var namedKeys = map[string]keyDefinition{
+	"enter":      {key: "Enter", code: "Enter", keyCode: 13, text: "\r"},
+	"tab":        {key: "Tab", code: "Tab", keyCode: 9},
+	"escape":     {key: "Escape", code: "Escape", keyCode: 27},
+	"esc":        {key: "Escape", code: "Escape", keyCode: 27},
+	"backspace":  {key: "Backspace", code: "Backspace", keyCode: 8},
+	"delete":     {key: "Delete", code: "Delete", keyCode: 46},
+	"arrowup":    {key: "ArrowUp", code: "ArrowUp", keyCode: 38},
+	"arrowdown":  {key: "ArrowDown", code: "ArrowDown", keyCode: 40},
+	"arrowleft":  {key: "ArrowLeft", code: "ArrowLeft", keyCode: 37},
+	"arrowright": {key: "ArrowRight", code: "ArrowRight", keyCode: 39},
+	"home":       {key: "Home", code: "Home", keyCode: 36},
+	"end":        {key: "End", code: "End", keyCode: 35},
+	"pageup":     {key: "PageUp", code: "PageUp", keyCode: 33},
+	"pagedown":   {key: "PageDown", code: "PageDown", keyCode: 34},
+	"space":      {key: " ", code: "Space", keyCode: 32, text: " "},
+	" ":          {key: " ", code: "Space", keyCode: 32, text: " "},
+}
+
+// resolveKey maps a key name or one printable character to its DevTools
+// key, code, virtual key code, and text, so Enter submits forms and typed
+// characters reach inputs.
+func resolveKey(name string) (keyDefinition, error) {
+	if def, ok := namedKeys[strings.ToLower(name)]; ok {
+		return def, nil
+	}
+	if utf8.RuneCountInString(name) != 1 {
+		return keyDefinition{}, fmt.Errorf("unsupported key %q", truncateString(name, 32))
+	}
+	r, _ := utf8.DecodeRuneInString(name)
+	def := keyDefinition{key: name, text: name}
+	switch {
+	case r >= 'a' && r <= 'z':
+		def.code, def.keyCode = "Key"+strings.ToUpper(name), int(r-'a'+'A')
+	case r >= 'A' && r <= 'Z':
+		def.code, def.keyCode = "Key"+name, int(r)
+	case r >= '0' && r <= '9':
+		def.code, def.keyCode = "Digit"+name, int(r)
+	case r < 0x20 || r == 0x7f:
+		return keyDefinition{}, fmt.Errorf("unsupported key %q", name)
+	}
+	return def, nil
+}
+
+func (c *CDPClient) pressKey(ctx context.Context, name string) error {
+	def, err := resolveKey(name)
+	if err != nil {
+		return err
+	}
+	down := map[string]any{
+		"type":                  "keyDown",
+		"key":                   def.key,
+		"code":                  def.code,
+		"windowsVirtualKeyCode": def.keyCode,
+		"nativeVirtualKeyCode":  def.keyCode,
+	}
+	if def.text != "" {
+		down["text"] = def.text
+		down["unmodifiedText"] = def.text
+	} else {
+		down["type"] = "rawKeyDown"
+	}
+	if _, err := c.call(ctx, "Input.dispatchKeyEvent", down); err != nil {
+		return err
+	}
+	_, err = c.call(ctx, "Input.dispatchKeyEvent", map[string]any{
+		"type":                  "keyUp",
+		"key":                   def.key,
+		"code":                  def.code,
+		"windowsVirtualKeyCode": def.keyCode,
+		"nativeVirtualKeyCode":  def.keyCode,
+	})
+	return err
 }
 
 // Execute runs one browser action against Chromium over CDP.
 func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionResponse, error) {
 	switch req.Action {
 	case "navigate":
-		if err := ValidateBrowserURL(req.URL); err != nil {
+		target := strings.TrimSpace(req.URL)
+		if err := c.urlPolicy(target); err != nil {
 			return ActionResponse{}, err
 		}
-		if _, err := c.call(ctx, "Page.navigate", map[string]any{"url": req.URL}); err != nil {
+		raw, err := c.call(ctx, "Page.navigate", map[string]any{"url": target})
+		if err != nil {
 			return ActionResponse{}, err
+		}
+		var nav struct {
+			ErrorText string `json:"errorText"`
+		}
+		if json.Unmarshal(raw, &nav) == nil && nav.ErrorText != "" {
+			return ActionResponse{}, fmt.Errorf("navigation failed: %s", truncateString(nav.ErrorText, 128))
 		}
 		c.stateMu.Lock()
-		c.currentURL = req.URL
+		c.currentURL = target
 		c.stateMu.Unlock()
-		return ActionResponse{OK: true, URL: req.URL}, nil
+		return ActionResponse{OK: true, URL: target}, nil
 
 	case "snapshot":
 		return c.snapshot(ctx)
@@ -473,19 +680,31 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		if button == "" {
 			button = "left"
 		}
+		if button != "left" && button != "right" && button != "middle" {
+			return ActionResponse{}, errors.New("button must be left, right, or middle")
+		}
+		if _, err := c.call(ctx, "Input.dispatchMouseEvent", map[string]any{
+			"type": "mouseMoved", "x": x, "y": y,
+		}); err != nil {
+			return ActionResponse{}, err
+		}
 		clicks := 1
 		if req.DoubleClick {
 			clicks = 2
 		}
-		for _, eventType := range []string{"mouseMoved", "mousePressed", "mouseReleased"} {
-			if _, err := c.call(ctx, "Input.dispatchMouseEvent", map[string]any{
-				"type":       eventType,
-				"x":          x,
-				"y":          y,
-				"button":     button,
-				"clickCount": clicks,
-			}); err != nil {
-				return ActionResponse{}, err
+		// A double click is two press/release pairs, the second with
+		// clickCount 2, as a real mouse produces.
+		for count := 1; count <= clicks; count++ {
+			for _, eventType := range []string{"mousePressed", "mouseReleased"} {
+				if _, err := c.call(ctx, "Input.dispatchMouseEvent", map[string]any{
+					"type":       eventType,
+					"x":          x,
+					"y":          y,
+					"button":     button,
+					"clickCount": count,
+				}); err != nil {
+					return ActionResponse{}, err
+				}
 			}
 		}
 		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
@@ -502,7 +721,7 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 			}
 		}
 		if req.Submit {
-			if _, err := c.Execute(ctx, ActionRequest{Action: "press_key", Key: "Enter"}); err != nil {
+			if err := c.pressKey(ctx, "Enter"); err != nil {
 				return ActionResponse{}, err
 			}
 		}
@@ -512,13 +731,8 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		if req.Key == "" {
 			return ActionResponse{}, errors.New("key is required")
 		}
-		for _, eventType := range []string{"keyDown", "keyUp"} {
-			if _, err := c.call(ctx, "Input.dispatchKeyEvent", map[string]any{
-				"type": eventType,
-				"key":  req.Key,
-			}); err != nil {
-				return ActionResponse{}, err
-			}
+		if err := c.pressKey(ctx, req.Key); err != nil {
+			return ActionResponse{}, err
 		}
 		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
 
@@ -564,7 +778,7 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 				return ActionResponse{}, err
 			}
 			c.stateMu.Lock()
-			c.currentURL = entry.URL
+			c.currentURL = truncateString(entry.URL, 2048)
 			c.stateMu.Unlock()
 		}
 		return ActionResponse{OK: true, URL: c.CurrentURL()}, nil
@@ -593,41 +807,7 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		return ActionResponse{OK: true, URL: c.CurrentURL(), Viewport: &ViewportSize{Width: req.Width, Height: req.Height}}, nil
 
 	case "screenshot":
-		format := "png"
-		mediaType := "image/png"
-		if strings.EqualFold(req.Format, "webp") {
-			format = "webp"
-			mediaType = "image/webp"
-		}
-		params := map[string]any{"format": format}
-		if req.FullPage {
-			params["captureBeyondViewport"] = true
-		}
-		raw, err := c.call(ctx, "Page.captureScreenshot", params)
-		if err != nil {
-			return ActionResponse{}, err
-		}
-		var shot struct {
-			Data string `json:"data"`
-		}
-		if err := json.Unmarshal(raw, &shot); err != nil || shot.Data == "" {
-			return ActionResponse{}, errors.New("empty screenshot data from CDP")
-		}
-		if _, err := base64.StdEncoding.DecodeString(shot.Data); err != nil {
-			return ActionResponse{}, errors.New("invalid base64 screenshot data from CDP")
-		}
-		c.stateMu.RLock()
-		vp := c.viewport
-		curURL := c.currentURL
-		c.stateMu.RUnlock()
-		return ActionResponse{
-			OK:          true,
-			URL:         curURL,
-			ImageBase64: shot.Data,
-			MediaType:   mediaType,
-			Width:       vp.Width,
-			Height:      vp.Height,
-		}, nil
+		return c.screenshot(ctx, req)
 
 	case "console_logs":
 		c.stateMu.RLock()
@@ -644,16 +824,96 @@ func (c *CDPClient) Execute(ctx context.Context, req ActionRequest) (ActionRespo
 		return ActionResponse{OK: true, URL: curURL, NetworkErrors: errs}, nil
 
 	default:
-		return ActionResponse{}, fmt.Errorf("unsupported browser action %q", req.Action)
+		return ActionResponse{}, fmt.Errorf("unsupported browser action %q", truncateString(req.Action, 32))
 	}
 }
 
+func (c *CDPClient) screenshot(ctx context.Context, req ActionRequest) (ActionResponse, error) {
+	format := "png"
+	mediaType := "image/png"
+	if strings.EqualFold(req.Format, "webp") {
+		format = "webp"
+		mediaType = "image/webp"
+	}
+	params := map[string]any{"format": format}
+	if req.FullPage {
+		params["captureBeyondViewport"] = true
+	}
+	raw, err := c.call(ctx, "Page.captureScreenshot", params)
+	if err != nil {
+		return ActionResponse{}, err
+	}
+	var shot struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &shot); err != nil || shot.Data == "" {
+		return ActionResponse{}, errors.New("empty screenshot data from CDP")
+	}
+	if base64.StdEncoding.DecodedLen(len(shot.Data)) > maxScreenshotBytes+3 {
+		return ActionResponse{}, fmt.Errorf("screenshot exceeds %d bytes; capture the viewport or use webp", maxScreenshotBytes)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(shot.Data)
+	if err != nil {
+		return ActionResponse{}, errors.New("invalid base64 screenshot data from CDP")
+	}
+	if len(decoded) > maxScreenshotBytes {
+		return ActionResponse{}, fmt.Errorf("screenshot exceeds %d bytes; capture the viewport or use webp", maxScreenshotBytes)
+	}
+	c.stateMu.RLock()
+	vp := c.viewport
+	curURL := c.currentURL
+	c.stateMu.RUnlock()
+	width, height, ok := imageDimensions(decoded)
+	if !ok {
+		width, height = vp.Width, vp.Height
+	}
+	return ActionResponse{
+		OK:          true,
+		URL:         curURL,
+		ImageBase64: shot.Data,
+		MediaType:   mediaType,
+		Width:       width,
+		Height:      height,
+	}, nil
+}
+
+// imageDimensions reads the pixel size from a PNG or WebP header.
+func imageDimensions(data []byte) (int, int, bool) {
+	if len(data) >= 24 && string(data[:8]) == "\x89PNG\r\n\x1a\n" && string(data[12:16]) == "IHDR" {
+		return int(binary.BigEndian.Uint32(data[16:20])), int(binary.BigEndian.Uint32(data[20:24])), true
+	}
+	if len(data) < 30 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	switch string(data[12:16]) {
+	case "VP8X":
+		w := 1 + (int(data[24]) | int(data[25])<<8 | int(data[26])<<16)
+		h := 1 + (int(data[27]) | int(data[28])<<8 | int(data[29])<<16)
+		return w, h, true
+	case "VP8 ":
+		w := int(binary.LittleEndian.Uint16(data[26:28]) & 0x3fff)
+		h := int(binary.LittleEndian.Uint16(data[28:30]) & 0x3fff)
+		return w, h, true
+	case "VP8L":
+		if data[20] != 0x2f {
+			return 0, 0, false
+		}
+		b := data[21:25]
+		w := 1 + (int(b[0]) | int(b[1]&0x3f)<<8)
+		h := 1 + (int(b[1]>>6) | int(b[2])<<2 | int(b[3]&0x0f)<<10)
+		return w, h, true
+	}
+	return 0, 0, false
+}
+
+// snapshotJS collects up to 160 visible interactive elements: hidden ones
+// are skipped before the cap is applied, not after.
 const snapshotJS = `(() => {
   const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="tab"],[contenteditable="true"]';
-  const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 160);
   const refs = [];
   let idx = 1;
-  for (const el of nodes) {
+  for (const el of document.querySelectorAll(selector)) {
+    if (refs.length >= 160) break;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
     const role = el.getAttribute('role') || el.tagName.toLowerCase();
@@ -704,9 +964,15 @@ func (c *CDPClient) snapshot(ctx context.Context) (ActionResponse, error) {
 	if len(val.Snapshot) > maxSnapshotNodes {
 		val.Snapshot = val.Snapshot[:maxSnapshotNodes]
 	}
+	val.URL = truncateString(val.URL, 2048)
+	val.Title = truncateString(val.Title, 256)
+	val.Text = truncateString(val.Text, 4096)
 	refMap := make(map[string]ElementRef, len(val.Snapshot))
-	for _, el := range val.Snapshot {
-		refMap[el.Ref] = el
+	for i := range val.Snapshot {
+		val.Snapshot[i].Name = truncateString(val.Snapshot[i].Name, 120)
+		val.Snapshot[i].Role = truncateString(val.Snapshot[i].Role, 32)
+		val.Snapshot[i].Tag = truncateString(val.Snapshot[i].Tag, 32)
+		refMap[val.Snapshot[i].Ref] = val.Snapshot[i]
 	}
 	c.stateMu.Lock()
 	if val.URL != "" {
@@ -737,14 +1003,19 @@ func (c *CDPClient) resolveCoords(ref string, x, y float64) (float64, float64, e
 	el, ok := c.refs[ref]
 	c.stateMu.RUnlock()
 	if !ok {
-		return 0, 0, fmt.Errorf("element ref %q not found; run browser_snapshot first", ref)
+		return 0, 0, fmt.Errorf("element ref %q not found; run browser_snapshot first", truncateString(ref, 16))
 	}
 	return el.X, el.Y, nil
 }
 
+// truncateString shortens s to at most max bytes without splitting a rune.
 func truncateString(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max]
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // MediaArtifactID identifies one proof-of-work screenshot or WebM clip (ADR 0078).
@@ -139,8 +140,13 @@ func (a CapsuleMediaArtifact) Validate() error {
 	if a.SizeBytes <= 0 {
 		return fmt.Errorf("%w: media size must be positive", ErrInvalid)
 	}
-	if a.Kind == MediaKindScreenshot && a.SizeBytes > MaxScreenshotBytes {
-		return fmt.Errorf("%w: screenshot exceeds %d bytes", ErrInvalid, MaxScreenshotBytes)
+	if a.Kind == MediaKindScreenshot {
+		if a.SizeBytes > MaxScreenshotBytes {
+			return fmt.Errorf("%w: screenshot exceeds %d bytes", ErrInvalid, MaxScreenshotBytes)
+		}
+		if a.DurationMs != 0 {
+			return fmt.Errorf("%w: a screenshot has no duration", ErrInvalid)
+		}
 	}
 	if a.Kind == MediaKindRecording {
 		if a.SizeBytes > MaxRecordingBytes {
@@ -150,10 +156,10 @@ func (a CapsuleMediaArtifact) Validate() error {
 			return fmt.Errorf("%w: recording duration exceeds %d ms", ErrInvalid, MaxRecordingDurationMs)
 		}
 	}
-	if len(a.Caption) > MaxMediaCaptionBytes || strings.ContainsAny(a.Caption, "\x00\r\n") {
+	if len(a.Caption) > MaxMediaCaptionBytes || !utf8.ValidString(a.Caption) || strings.ContainsAny(a.Caption, "\x00\r\n") {
 		return fmt.Errorf("%w: invalid media caption", ErrInvalid)
 	}
-	if len(a.URLPath) > MaxMediaURLPathBytes || strings.ContainsAny(a.URLPath, "\x00\r\n") {
+	if len(a.URLPath) > MaxMediaURLPathBytes || !utf8.ValidString(a.URLPath) || strings.ContainsAny(a.URLPath, "\x00\r\n") {
 		return fmt.Errorf("%w: invalid media url path", ErrInvalid)
 	}
 	if a.Width < 0 || a.Height < 0 || a.Width > 8192 || a.Height > 8192 || a.CreatedAt.IsZero() {
@@ -182,26 +188,113 @@ var (
 	ebmlMagic = []byte{0x1a, 0x45, 0xdf, 0xa3}
 )
 
+// MediaMagicHeaderBytes is how many leading bytes ValidateMediaMagicBytes
+// needs to recognize every supported type.
+const MediaMagicHeaderBytes = 64
+
 // ValidateMediaMagicBytes verifies the leading bytes of a screenshot or
-// recording strictly match the declared MIME type (ADR 0078).
+// recording strictly match the declared MIME type (ADR 0078). A PNG must
+// open with its IHDR chunk, a WebP with a VP8 chunk, and an EBML document
+// must declare DocType webm: Matroska (.mkv) and truncated headers fail.
 func ValidateMediaMagicBytes(mediaType string, header []byte) error {
 	switch mediaType {
 	case "image/png":
-		if len(header) >= len(pngMagic) && bytes.Equal(header[:len(pngMagic)], pngMagic) {
+		if len(header) >= 16 && bytes.Equal(header[:len(pngMagic)], pngMagic) &&
+			string(header[12:16]) == "IHDR" {
 			return nil
 		}
 	case "image/webp":
-		if len(header) >= 12 && bytes.Equal(header[:4], riffMagic) && bytes.Equal(header[8:12], webpMagic) {
+		if len(header) >= 16 && bytes.Equal(header[:4], riffMagic) && bytes.Equal(header[8:12], webpMagic) &&
+			string(header[12:15]) == "VP8" {
 			return nil
 		}
 	case "video/webm":
-		if len(header) >= len(ebmlMagic) && bytes.Equal(header[:len(ebmlMagic)], ebmlMagic) {
+		if len(header) >= len(ebmlMagic) && bytes.Equal(header[:len(ebmlMagic)], ebmlMagic) &&
+			ebmlDocType(header) == "webm" {
 			return nil
 		}
 	default:
 		return fmt.Errorf("%w: unsupported media type %q", ErrInvalid, mediaType)
 	}
 	return fmt.Errorf("%w: media bytes do not match declared content type %q", ErrInvalid, mediaType)
+}
+
+// ebmlDocType returns the DocType of the EBML header that opens data, or ""
+// when the header is malformed or does not fit in data.
+func ebmlDocType(data []byte) string {
+	pos := len(ebmlMagic)
+	headerSize, n := ebmlVint(data[pos:])
+	if n == 0 {
+		return ""
+	}
+	pos += n
+	// DocType usually comes early; scan as much of the header as data holds.
+	end := min(pos+headerSize, len(data))
+	for pos < end {
+		// Element IDs in the EBML header are two bytes (0x42xx) or one
+		// byte for Void/CRC-32.
+		var id int
+		switch {
+		case data[pos]&0x80 != 0:
+			id = int(data[pos])
+			pos++
+		case data[pos]&0x40 != 0 && pos+1 < end:
+			id = int(data[pos])<<8 | int(data[pos+1])
+			pos += 2
+		default:
+			return ""
+		}
+		size, n := ebmlVint(data[pos:end])
+		if n == 0 || size < 0 || pos+n+size > end {
+			return ""
+		}
+		pos += n
+		if id == 0x4282 {
+			return string(data[pos : pos+size])
+		}
+		pos += size
+	}
+	return ""
+}
+
+// ebmlVint decodes an EBML variable-length size and returns it with its
+// length; n is 0 when data holds no valid, known, header-sized value.
+func ebmlVint(data []byte) (int, int) {
+	if len(data) == 0 {
+		return 0, 0
+	}
+	first := data[0]
+	length := 0
+	for bit := range 8 {
+		if first&(0x80>>bit) != 0 {
+			length = bit + 1
+			break
+		}
+	}
+	if length == 0 || len(data) < length {
+		return 0, 0
+	}
+	value := uint64(first & (0xff >> length))
+	for i := 1; i < length; i++ {
+		value = value<<8 | uint64(data[i])
+	}
+	// An EBML header is small; a larger size is malformed or "unknown size".
+	if value > 4096 {
+		return 0, 0
+	}
+	return int(value), length
+}
+
+// TruncateUTF8 shortens s to at most maxBytes without splitting a rune.
+func TruncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // SanitizeMediaCaption strips control characters and caps length for safe display.
@@ -212,8 +305,5 @@ func SanitizeMediaCaption(raw string) string {
 		}
 		return r
 	}, strings.TrimSpace(raw))
-	if len(clean) > MaxMediaCaptionBytes {
-		clean = clean[:MaxMediaCaptionBytes]
-	}
-	return strings.TrimSpace(clean)
+	return strings.TrimSpace(TruncateUTF8(clean, MaxMediaCaptionBytes))
 }
