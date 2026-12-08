@@ -155,6 +155,10 @@ type Server struct {
 	trustedHarnessesMu     sync.Mutex
 	trustedHarnessesLoaded bool
 	trustedHarnesses       []harness.Profile
+	// Companion service environment and excluded preview ports (ADR 0077).
+	serviceEnvMu         sync.RWMutex
+	serviceEnv           map[string]string
+	excludedPreviewPorts map[uint16]struct{}
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
@@ -241,14 +245,15 @@ func NewServer(config ServerConfig) (*Server, error) {
 		config.PreviewPortDiscovery = discoverListeningPorts
 	}
 	server := &Server{
-		config:       config,
-		token:        sha256.Sum256([]byte(config.Token)),
-		state:        StateUnprepared,
-		runs:         make(map[string]*supervisedRun),
-		structured:   make(map[string]*structuredSession),
-		coord:        NewMailbox(),
-		stopped:      make(chan struct{}),
-		githubTokens: &tokenVault{},
+		config:               config,
+		token:                sha256.Sum256([]byte(config.Token)),
+		state:                StateUnprepared,
+		runs:                 make(map[string]*supervisedRun),
+		structured:           make(map[string]*structuredSession),
+		coord:                NewMailbox(),
+		stopped:              make(chan struct{}),
+		githubTokens:         &tokenVault{},
+		excludedPreviewPorts: parseExcludedPreviewPortsEnv(os.Getenv("MERIDIAN_EXCLUDED_PREVIEW_PORTS")),
 	}
 	server.coord.SetFileDirectory(config.CoordinationFiles)
 	server.coord.SetNotesDirectory(config.CoordinationNotes)
@@ -347,6 +352,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+CoordinationRepliesPath, s.authenticate(http.HandlerFunc(s.coordinationReplies)))
 	mux.Handle("POST "+CoordinationNotificationsPath, s.authenticate(http.HandlerFunc(s.coordinationNotifications)))
 	mux.Handle("PUT "+CoordinationConfigPath, s.authenticate(http.HandlerFunc(s.coordinationConfig)))
+	mux.Handle("POST "+ServicesConfigPath, s.authenticate(http.HandlerFunc(s.configureServices)))
+	mux.Handle("POST "+ServicesCheckPath, s.authenticate(http.HandlerFunc(s.checkServices)))
 	return mux
 }
 
@@ -641,10 +648,18 @@ func (s *Server) prepareWorkspace(ctx context.Context, input PrepareRequest) err
 		return err
 	}
 	if len(input.Setup) > 0 {
-		if err := s.config.CommandRunner(
-			ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit,
-		); err != nil {
-			return fmt.Errorf("run setup command: %w", err)
+		var setupErr error
+		if s.config.captureClone && len(s.serviceEnvSnapshot()) > 0 {
+			setupErr = runCommandWithEnv(
+				ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit, s.serviceEnvSnapshot(),
+			)
+		} else {
+			setupErr = s.config.CommandRunner(
+				ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit,
+			)
+		}
+		if setupErr != nil {
+			return fmt.Errorf("run setup command: %w", setupErr)
 		}
 	}
 	return writeMarker(input.Destination, requestHash(input))
@@ -848,27 +863,7 @@ func (w *limitWriter) Write(value []byte) (int, error) {
 }
 
 func runCommand(ctx context.Context, name string, arguments []string, directory string, outputLimit int64) error {
-	command := exec.Command(name, arguments...)
-	command.Env = childEnvironment(nil)
-	command.WaitDelay = 2 * time.Second
-	command.Dir = directory
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	output := &limitWriter{remaining: outputLimit}
-	command.Stdout, command.Stderr = output, output
-	if err := command.Start(); err != nil {
-		return err
-	}
-	defer syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		<-done
-		return ctx.Err()
-	}
+	return runCommandWithEnv(ctx, name, arguments, directory, outputLimit, nil)
 }
 
 func boundedError(err error) string {

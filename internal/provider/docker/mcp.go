@@ -78,40 +78,10 @@ func (p *Provider) MCPRuntime() ports.MCPRuntime {
 
 // ResolveImage turns a tag into name@sha256:…. forcePull pulls a tagged
 // reference before inspecting it, so a cached tag cannot hide a new digest.
-// An already pinned reference is checked and returned unchanged.
+// An already pinned reference is checked and returned unchanged. Pulls use
+// the same full-stream reader as companion service images.
 func (r *MCPRuntime) ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error) {
-	ref = strings.TrimSpace(ref)
-	if !domain.ValidMCPImageReference(ref) {
-		return "", fmt.Errorf("%w: image reference is invalid", domain.ErrInvalid)
-	}
-	if forcePull && !domain.ValidPinnedImage(ref) {
-		if err := r.pull(ctx, ref); err != nil {
-			return "", err
-		}
-	}
-	inspection, err := r.engine.ImageInspect(ctx, ref)
-	if err != nil && errdefs.IsNotFound(err) && !forcePull {
-		if err := r.pull(ctx, ref); err != nil {
-			return "", err
-		}
-		inspection, err = r.engine.ImageInspect(ctx, ref)
-	}
-	if err != nil {
-		return "", fmt.Errorf("resolve MCP image: %w", err)
-	}
-	if domain.ValidPinnedImage(ref) {
-		for _, digest := range inspection.RepoDigests {
-			if digest == ref {
-				return ref, nil
-			}
-		}
-		return "", fmt.Errorf("%w: image digest is not present locally", domain.ErrNotFound)
-	}
-	pinned, err := selectDigest(ref, inspection.RepoDigests)
-	if err != nil {
-		return "", err
-	}
-	return pinned, nil
+	return resolveDockerImageDigest(ctx, r.engine, r.config.SetupTimeout, ref, forcePull, "MCP")
 }
 
 // Start launches a hardened container from a pinned image. Secret files are
@@ -261,19 +231,6 @@ func (r *MCPRuntime) CleanupOrphans(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
-}
-
-func (r *MCPRuntime) pull(ctx context.Context, ref string) error {
-	pullCtx, cancel := context.WithTimeout(ctx, r.config.SetupTimeout)
-	defer cancel()
-	response, err := r.engine.ImagePull(pullCtx, ref, client.ImagePullOptions{})
-	if err != nil {
-		return fmt.Errorf("%w: pull MCP image", domain.ErrInvalid)
-	}
-	defer response.Close()
-	// Registry progress text can echo a reference. Discard it.
-	_, err = io.Copy(io.Discard, io.LimitReader(response, 8<<20))
-	return err
 }
 
 func (r *MCPRuntime) materializeSecrets(launch ports.MCPLaunch) (string, []mount.Mount, error) {

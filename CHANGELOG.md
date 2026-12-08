@@ -42,6 +42,22 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   container is evicted, and one cancelled caller does not fail a coalesced
   cold start.
 
+### Security
+
+- The dashboard depends on `react-router-dom` ^7.18.7, which installs
+  `react-router` 7.18.7. 7.18.2 had three HIGH advisories
+  (CVE-2026-139995, CVE-2026-139996, CVE-2026-139998) fixed in 7.18.5.
+
+- DeepSeek Harness 0.2.2-rc.1's lockfile resolves `cross-spawn` 7.0.6 and
+  `ws` 8.22.1. Packs cannot override upstream pins. `cross-spawn`'s command
+  and argument injection (CVE-2026-137199, CVE-2026-137197, CVE-2026-137198)
+  applies only when spawning Windows batch files, and this image runs on
+  Linux. `ws` 8.22.1's memory-exhaustion denial of service (CVE-2026-140009)
+  needs a WebSocket peer of the `dsh` process, which runs only in the `dsh`
+  Capsule. `.trivyignore.yaml` accepts exactly these findings for that
+  lockfile and those versions until 2027-01-07, to be removed once a `dsh`
+  release ships `cross-spawn` 7.1.1 or later and `ws` 8.23.0 or later.
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

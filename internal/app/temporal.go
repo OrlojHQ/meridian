@@ -525,6 +525,9 @@ func (s *Service) createDescendant(
 		if err := s.pinHarnessSetups(ctx, tx, result.Capsule.ID, ""); err != nil {
 			return err
 		}
+		if err := s.pinDescendantServices(ctx, tx, result.Capsule, source); err != nil {
+			return err
+		}
 		if err := tx.InsertTimeline(ctx, result.Timeline); err != nil {
 			return err
 		}
@@ -627,6 +630,11 @@ func (s *Service) Seal(
 	success = err == nil
 	if err == nil && result.Capsule.ProviderResourceID != "" {
 		s.StopGitHubRefresh(result.Capsule.ProviderResourceID)
+		// A sealed Capsule runs nothing new; its companion services stop.
+		// The seal itself stands if this fails, and the containers are
+		// removed with the Capsule or by the startup orphan sweep.
+		_ = stopCapsuleServices(context.WithoutCancel(ctx), s.serviceRuntime, s.store, s.clock,
+			result.Capsule.ID, result.Capsule.ProviderResourceID)
 	}
 	return result, err
 }

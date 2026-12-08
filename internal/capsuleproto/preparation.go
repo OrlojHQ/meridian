@@ -139,7 +139,13 @@ func (s *Server) finishPreparation(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.SetupTimeout)
 	defer cancel()
 	if len(input.Setup) > 0 {
-		if err := s.config.CommandRunner(ctx, input.Setup[0], input.Setup[1:], s.config.Workspace, s.config.OutputLimit); err != nil {
+		var setupErr error
+		if s.config.captureClone && len(s.serviceEnvSnapshot()) > 0 {
+			setupErr = runCommandWithEnv(ctx, input.Setup[0], input.Setup[1:], s.config.Workspace, s.config.OutputLimit, s.serviceEnvSnapshot())
+		} else {
+			setupErr = s.config.CommandRunner(ctx, input.Setup[0], input.Setup[1:], s.config.Workspace, s.config.OutputLimit)
+		}
+		if setupErr != nil {
 			writeProtocolError(w, http.StatusUnprocessableEntity, "setup_command_failed")
 			return
 		}

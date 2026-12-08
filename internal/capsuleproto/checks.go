@@ -113,7 +113,7 @@ func (s *Server) runChecks(writer http.ResponseWriter, request *http.Request) {
 	defer s.checks.Unlock()
 
 	headBefore, treeBefore, beforeOK := workspaceIdentity(request.Context(), s.config.Workspace)
-	results, code := runCheckedCommands(request.Context(), s.config.Workspace, input.Checks, limit)
+	results, code := runCheckedCommands(request.Context(), s.config.Workspace, input.Checks, limit, s.serviceEnvSnapshot())
 	if code != "" {
 		status := http.StatusUnprocessableEntity
 		if code == "cancelled" {
@@ -131,7 +131,7 @@ func (s *Server) runChecks(writer http.ResponseWriter, request *http.Request) {
 	})
 }
 
-func runCheckedCommands(ctx context.Context, workspace string, checks []CheckCommand, limit int64) ([]CheckCommandResult, string) {
+func runCheckedCommands(ctx context.Context, workspace string, checks []CheckCommand, limit int64, serviceEnv map[string]string) ([]CheckCommandResult, string) {
 	results := make([]CheckCommandResult, 0, len(checks))
 	for _, check := range checks {
 		if ctx.Err() != nil {
@@ -140,7 +140,7 @@ func runCheckedCommands(ctx context.Context, workspace string, checks []CheckCom
 		timeout := time.Duration(check.TimeoutSeconds) * time.Second
 		commandCtx, cancel := context.WithTimeout(ctx, timeout)
 		started := time.Now()
-		output, exitCode, timedOut, truncated, err := runCheckCommand(commandCtx, check.Argv[0], check.Argv[1:], workspace, limit)
+		output, exitCode, timedOut, truncated, err := runCheckCommand(commandCtx, check.Argv[0], check.Argv[1:], workspace, limit, serviceEnv)
 		cancel()
 		if err != nil && !timedOut {
 			return nil, "check_failed_to_start"
@@ -229,9 +229,9 @@ func workspaceIdentity(ctx context.Context, workspace string) (head, tree string
 	return head, tree, true
 }
 
-func runCheckCommand(ctx context.Context, name string, arguments []string, directory string, outputLimit int64) ([]byte, int, bool, bool, error) {
+func runCheckCommand(ctx context.Context, name string, arguments []string, directory string, outputLimit int64, serviceEnv map[string]string) ([]byte, int, bool, bool, error) {
 	command := exec.Command(name, arguments...)
-	command.Env = checkEnvironment()
+	command.Env = setupEnvironment(checkEnvironment(), layerServiceEnv(serviceEnv))
 	command.Dir = directory
 	command.WaitDelay = 2 * time.Second
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

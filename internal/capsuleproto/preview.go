@@ -52,7 +52,13 @@ func (s *Server) discoverPreviewPortsCached(fresh bool) ([]uint16, bool, error) 
 	if err != nil {
 		return nil, false, err
 	}
-	copied := append([]uint16(nil), ports...)
+	copied := make([]uint16, 0, len(ports))
+	for _, port := range ports {
+		if s.isExcludedPreviewPort(port) {
+			continue
+		}
+		copied = append(copied, port)
+	}
 	sort.Slice(copied, func(i, j int) bool { return copied[i] < copied[j] })
 	s.previewPortsMu.Lock()
 	s.previewPortsCached = copied

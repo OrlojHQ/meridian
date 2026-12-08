@@ -1233,7 +1233,11 @@ export function CapsuleDetail() {
           onClose={() => setSetupOpen(false)}
           className="setup-sheet"
         >
-          <CapsuleProfilePanel capsuleId={value.id} heading={false} />
+          <CapsuleProfilePanel
+            capsuleId={value.id}
+            heading={false}
+            servicesResettable={value.state === "Ready" && value.desiredState === "Ready"}
+          />
         </Dialog>,
         document.body,
       )}

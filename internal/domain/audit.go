@@ -96,6 +96,13 @@ const (
 	AuditMCPOAuthConnect    AuditAction = "mcp_server.oauth_connect"
 	AuditMCPOAuthDisconnect AuditAction = "mcp_server.oauth_disconnect"
 	AuditProjectMCPGrant    AuditAction = "project.grant_mcp"
+
+	// Ephemeral companion services (ADR 0077). Records carry ids only,
+	// never passwords, secret env values, or init SQL content.
+	AuditProjectServiceCreate AuditAction = "project_service.create"
+	AuditProjectServiceUpdate AuditAction = "project_service.update"
+	AuditProjectServiceDelete AuditAction = "project_service.delete"
+	AuditCapsuleServiceReset  AuditAction = "capsule_service.reset"
 )
 
 // AuditRecord is one append-only audit line. It holds ids only: no secret

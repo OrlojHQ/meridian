@@ -212,6 +212,11 @@ type Reader interface {
 	ListProjectMCPServers(context.Context, domain.ProjectID) ([]domain.ProjectMCPServer, error)
 	ListOwnerProjectMCPServers(context.Context, domain.UserID) ([]domain.ProjectMCPServer, error)
 	ListCapsuleMCPServers(context.Context, domain.CapsuleID) ([]domain.CapsuleMCPServer, error)
+	// Ephemeral companion services (ADR 0077).
+	GetProjectService(context.Context, domain.ProjectServiceID) (domain.ProjectService, error)
+	ListProjectServices(context.Context, domain.ProjectID) ([]domain.ProjectService, error)
+	GetCapsuleService(context.Context, domain.CapsuleID, string) (domain.CapsuleService, error)
+	ListCapsuleServices(context.Context, domain.CapsuleID) ([]domain.CapsuleService, error)
 }
 
 type Transaction interface {
@@ -373,6 +378,12 @@ type Transaction interface {
 	DeleteMCPServer(context.Context, domain.MCPServerID, domain.ResourceVersion) error
 	ReplaceProjectMCPServers(context.Context, domain.ProjectID, []domain.ProjectMCPServer) error
 	InsertCapsuleMCPServers(context.Context, []domain.CapsuleMCPServer) error
+	// Ephemeral companion services (ADR 0077).
+	InsertProjectService(context.Context, domain.ProjectService) error
+	UpdateProjectService(context.Context, domain.ProjectService, domain.ResourceVersion) error
+	DeleteProjectService(context.Context, domain.ProjectServiceID, domain.ResourceVersion) error
+	InsertCapsuleServices(context.Context, []domain.CapsuleService) error
+	UpdateCapsuleServiceState(context.Context, domain.CapsuleID, string, domain.CapsuleServiceState, string, time.Time) error
 }
 
 type Store interface {
@@ -434,6 +445,44 @@ type MCPRuntime interface {
 	Start(ctx context.Context, launch MCPLaunch) (MCPProcess, error)
 	Stop(ctx context.Context, instanceID string) error
 	CleanupOrphans(ctx context.Context) error
+}
+
+// CapsuleServiceLaunch describes one ephemeral companion service container or
+// Kubernetes native sidecar launched alongside a Capsule (ADR 0077). Image must
+// already be digest-pinned. Env holds container environment variables (including
+// ephemeral credentials and opened custom secrets) and must never be logged.
+type CapsuleServiceLaunch struct {
+	Name       string
+	Preset     domain.ServicePreset
+	Image      string
+	Port       uint16
+	MemoryMB   int
+	Env        map[string]string
+	TmpfsPaths []string
+	InitSQL    string
+}
+
+// CapsuleServiceResult reports the readiness outcome for one companion service.
+type CapsuleServiceResult struct {
+	Name           string
+	State          domain.CapsuleServiceState
+	FailureMessage string
+}
+
+// ServiceRuntime manages ephemeral companion services on the active Station
+// provider (Docker or Kubernetes Agent Sandbox; ADR 0077).
+type ServiceRuntime interface {
+	// ResolveImage pins ref to name@sha256:….
+	ResolveImage(ctx context.Context, ref string, forcePull bool) (string, error)
+	// StartCapsuleServices starts or reconciles a Capsule's companion services
+	// (used on Resume or recovery) and pushes the Capsule service environment to capsuled.
+	StartCapsuleServices(ctx context.Context, capsuleID domain.CapsuleID, resourceID string, services []CapsuleServiceLaunch, capsuleEnv map[string]string) ([]CapsuleServiceResult, error)
+	// StopCapsuleServices stops and removes all companion services for a Capsule (e.g. on Pause).
+	StopCapsuleServices(ctx context.Context, capsuleID domain.CapsuleID, resourceID string) error
+	// ResetCapsuleService recreates one companion service fresh without rebuilding the Capsule.
+	ResetCapsuleService(ctx context.Context, capsuleID domain.CapsuleID, resourceID string, service CapsuleServiceLaunch, capsuleEnv map[string]string, excludedPorts []uint16) (CapsuleServiceResult, error)
+	// CleanupOrphanServices removes leaked companion containers, networks, or init files.
+	CleanupOrphanServices(ctx context.Context) error
 }
 
 // IdempotencyRecord is one caller's outcome. Owner is the caller's user, or
@@ -868,6 +917,14 @@ type CreateCapsuleRequest struct {
 	// It may be nil. Implementations must not pass registry or runtime text,
 	// and the callback must return quickly.
 	ReportStartup func(StartupReport)
+	// Services are the Capsule's pinned ephemeral companion services (ADR 0077).
+	Services []CapsuleServiceLaunch
+	// ServiceEnv is the computed environment map injected into capsuled
+	// child processes (Setup, Runs, Shell, Checks) for this Capsule's services.
+	ServiceEnv map[string]string
+	// ExcludedPreviewPorts are reserved companion service ports excluded from
+	// capsuled's preview port discovery (ADR 0077).
+	ExcludedPreviewPorts []uint16
 }
 
 // StartupReport is numeric startup progress plus a fixed phase vocabulary.

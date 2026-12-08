@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -67,6 +68,16 @@ func TestSealMCPBindsOwnerAndMap(t *testing.T) {
 	asEnv.EnvNonce, asEnv.EnvCiphertext = oauthNonce, oauthCipher
 	if _, err := key.OpenMCP(asEnv); err == nil {
 		t.Fatal("oauth ciphertext opened as an env map")
+	}
+	short := server
+	short.EnvNonce = envNonce[:4]
+	if _, err := key.OpenMCP(short); !errors.Is(err, domain.ErrCorrupt) {
+		t.Fatalf("short nonce: %v", err)
+	}
+	short = server
+	short.EnvCiphertext = envCipher[:4]
+	if _, err := key.OpenMCP(short); !errors.Is(err, domain.ErrCorrupt) {
+		t.Fatalf("short ciphertext: %v", err)
 	}
 	emptyNonce, emptyCipher, _, _, emptyVersion, err := key.SealMCP(server, MCPSecrets{})
 	if err != nil || emptyVersion != 0 || emptyNonce != nil || emptyCipher != nil {

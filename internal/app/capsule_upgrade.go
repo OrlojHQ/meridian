@@ -521,6 +521,10 @@ func (s *Service) upgradeCapsule(
 	}
 	recorded = true
 	s.afterImageUpgrade(leadThreadID)
+	if capsule.State != domain.CapsulePaused {
+		// A paused Capsule's services start with its Resume.
+		s.restoreCapsuleServicesAfterUpgrade(recordCtx, updated.ID, updated.ProviderResourceID)
+	}
 	return updated, nil
 }
 

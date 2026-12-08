@@ -449,9 +449,12 @@ func (p *Provider) Create(
 	if err := p.recheckIsolation(opctx); err != nil {
 		return ports.ProviderResource{}, err
 	}
+	if err := validateCompanionLaunches(request.Services); err != nil {
+		return ports.ProviderResource{}, err
+	}
 	sandbox, err := p.sandboxes.Get(opctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		sandbox, err = p.sandboxes.Create(opctx, p.sandbox(request.CapsuleID, name, image), metav1.CreateOptions{})
+		sandbox, err = p.sandboxes.Create(opctx, p.sandboxWithServices(request.CapsuleID, name, image, request.Services, request.ExcludedPreviewPorts), metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			sandbox, err = p.sandboxes.Get(opctx, name, metav1.GetOptions{})
 		}
@@ -497,6 +500,12 @@ func (p *Provider) Create(
 			return ports.ProviderResource{}, err
 		}
 	}
+	if len(request.Services) > 0 {
+		plan.Progress(domain.PhaseStartingServices, 0, 0)
+		if err := p.ensureServicesSecret(opctx, sandbox, request.CapsuleID, request.Services); err != nil {
+			return ports.ProviderResource{}, err
+		}
+	}
 	startCtx, startCancel := context.WithTimeout(ctx, p.config.StartTimeout)
 	defer startCancel()
 	ready, err := p.waitForStateHook(startCtx, name, ports.ProviderReady, func(hookCtx context.Context, sandbox *sandboxv1beta1.Sandbox) error {
@@ -523,6 +532,20 @@ func (p *Provider) Create(
 		return ports.ProviderResource{}, err
 	}
 	defer session.Close()
+	if len(request.Services) > 0 || len(request.ServiceEnv) > 0 || len(request.ExcludedPreviewPorts) > 0 {
+		excluded := request.ExcludedPreviewPorts
+		if len(excluded) == 0 && len(request.Services) > 0 {
+			for _, svc := range request.Services {
+				excluded = append(excluded, svc.Port)
+			}
+		}
+		if err := client.ConfigureServices(setupContext, capsuleproto.ServicesConfigRequest{
+			Env:                  request.ServiceEnv,
+			ExcludedPreviewPorts: excluded,
+		}); err != nil {
+			return ports.ProviderResource{}, fmt.Errorf("configure Capsule service environment: %w", err)
+		}
+	}
 	repositoryURL, setup := request.RepositoryURL, append([]string(nil), request.Setup...)
 	if request.Restore {
 		repositoryURL, setup = "", nil
@@ -925,10 +948,22 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	if err := p.deleteOwnedSecret(opctx, sandbox, domain.CapsuleID(capsuleID), sandbox.Name+"-token", "token"); err != nil {
 		return err
 	}
+	if err := p.deleteOwnedSecret(opctx, sandbox, domain.CapsuleID(capsuleID), servicesSecretName(sandbox.Name), servicesSecretRole); err != nil {
+		return err
+	}
 	return p.deleteOwnedSecret(opctx, sandbox, domain.CapsuleID(capsuleID), podTLSSecretName(sandbox.Name), podTLSRole)
 }
 
 func (p *Provider) sandbox(capsuleID domain.CapsuleID, name, image string) *sandboxv1beta1.Sandbox {
+	return p.sandboxWithServices(capsuleID, name, image, nil, nil)
+}
+
+func (p *Provider) sandboxWithServices(
+	capsuleID domain.CapsuleID,
+	name, image string,
+	services []ports.CapsuleServiceLaunch,
+	excludedPreviewPorts []uint16,
+) *sandboxv1beta1.Sandbox {
 	labels := p.labels(capsuleID, "sandbox")
 	transport := p.newSandboxTransport()
 	annotations := map[string]string{
@@ -1050,6 +1085,9 @@ func (p *Provider) sandbox(capsuleID domain.CapsuleID, name, image string) *sand
 	}
 	if transport == transportPodMTLS {
 		applyPodMTLS(&sandbox.Spec.PodTemplate.Spec, name)
+	}
+	if len(services) > 0 || len(excludedPreviewPorts) > 0 {
+		applyCompanionServicesToPodSpec(&sandbox.Spec.PodTemplate.Spec, name, services, excludedPreviewPorts)
 	}
 	return sandbox
 }

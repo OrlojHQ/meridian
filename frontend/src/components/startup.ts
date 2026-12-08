@@ -3,6 +3,7 @@ import type { Capsule, CapsuleStartupPhase } from "../api/generated/types.gen";
 export const phaseLabels: Record<CapsuleStartupPhase, string> = {
   pulling_image: "Pulling image",
   creating_capsule: "Creating Capsule",
+  starting_services: "Starting services",
   starting_harness: "Starting harness",
   connecting: "Connecting",
 };

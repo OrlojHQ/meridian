@@ -94,7 +94,9 @@ func (s *Server) startShell(columns, rows uint16, access *harnesssetup.GitHubAcc
 		}
 		return err
 	}
-	command.Env = withPTYEnvironment(setupEnvironment(applyGitHubEnv(shellEnvironment(), access), gitEnv))
+	// Companion service variables sit under the GitHub and Git variables.
+	base := setupEnvironment(shellEnvironment(), layerServiceEnv(s.serviceEnvSnapshot(), gitEnv))
+	command.Env = withPTYEnvironment(setupEnvironment(applyGitHubEnv(base, access), gitEnv))
 	if access != nil {
 		access.Wipe()
 	}

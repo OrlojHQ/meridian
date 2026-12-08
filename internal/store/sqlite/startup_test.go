@@ -100,3 +100,51 @@ func TestStartupProgressIsBoundedAndRoundTrips(t *testing.T) {
 		t.Fatal("stored classification retained registry text")
 	}
 }
+
+func TestStartupAcceptsStartingServicesPhase(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	project := domain.Project{
+		OwnerUserID: domain.BootstrapOwnerID,
+		ID:          "project-1", Name: "project", CreatedAt: now, UpdatedAt: now, ResourceVersion: 1,
+	}
+	capsule := domain.Capsule{
+		ID: "capsule-1", ProjectID: project.ID, Name: "capsule",
+		State: domain.CapsuleCreating, DesiredState: domain.IntentReady,
+		CreatedAt: now, UpdatedAt: now, ResourceVersion: 1,
+	}
+	progress, err := domain.NewStartupProgress(
+		capsule.ID, domain.PhaseStartingServices, domain.IncludePhase(domain.ImagePullPhases(), domain.PhaseStartingServices), 0, 0, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Transact(ctx, func(tx ports.Transaction) error {
+		if err := tx.InsertProject(ctx, project); err != nil {
+			return err
+		}
+		if err := tx.InsertCapsule(ctx, capsule); err != nil {
+			return err
+		}
+		return tx.PutStartup(ctx, progress)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.View(ctx, func(reader ports.Reader) error {
+		got, err := reader.GetStartup(ctx, capsule.ID)
+		if err != nil {
+			return err
+		}
+		if got.Phase != domain.PhaseStartingServices || len(got.Phases) != 5 {
+			t.Fatalf("startup = %#v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

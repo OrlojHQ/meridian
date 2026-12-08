@@ -320,6 +320,57 @@ func (k *InstallationKey) OpenBlob(label string, nonce, ciphertext []byte) ([]by
 	return plain, nil
 }
 
+// sealJSON encrypts a JSON payload under aad. Callers that seal MCP maps and
+// companion-service maps share this so a short nonce cannot panic in Open.
+func (k *InstallationKey) sealJSON(aad []byte, payload any) ([]byte, []byte, error) {
+	plain, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer zero(plain)
+	if len(plain) > MaxValueBytes {
+		return nil, nil, fmt.Errorf("%w: sealed secret exceeds limit", domain.ErrInvalid)
+	}
+	block, err := aes.NewCipher(k.key[:])
+	if err != nil {
+		return nil, nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, nil, err
+	}
+	return nonce, aead.Seal(nil, nonce, plain, aad), nil
+}
+
+// openJSON decrypts a payload sealed by sealJSON into dest. A nonce or
+// ciphertext that is too short returns ErrCorrupt instead of panicking.
+func (k *InstallationKey) openJSON(aad, nonce, ciphertext []byte, dest any) error {
+	block, err := aes.NewCipher(k.key[:])
+	if err != nil {
+		return err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return err
+	}
+	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
+		return domain.ErrCorrupt
+	}
+	plain, err := aead.Open(nil, nonce, ciphertext, aad)
+	if err != nil {
+		return domain.ErrKeyMismatch
+	}
+	defer zero(plain)
+	if json.Unmarshal(plain, dest) != nil {
+		return domain.ErrCorrupt
+	}
+	return nil
+}
+
 func (k *InstallationKey) Zero() {
 	if k != nil {
 		zero(k.key[:])
