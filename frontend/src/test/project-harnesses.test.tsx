@@ -78,6 +78,7 @@ beforeEach(() => {
   vi.spyOn(api, "suggestProjectChecks").mockResolvedValue({ checks: [] });
   vi.spyOn(api, "allRoutines").mockResolvedValue({ items: [] });
   vi.spyOn(api, "projectConnection").mockResolvedValue({ connectionId: "" });
+  vi.spyOn(api, "projectServices").mockResolvedValue({ items: [] });
 });
 
 afterEach(() => {

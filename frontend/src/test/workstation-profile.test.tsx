@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { Profile, ProfileDiagnostic } from "../api/generated/types.gen";
@@ -23,6 +23,10 @@ function show(ui: React.ReactNode) {
     </QueryClientProvider>,
   );
 }
+
+beforeEach(() => {
+  vi.spyOn(api, "capsuleServices").mockResolvedValue({ items: [] });
+});
 
 afterEach(() => {
   cleanup();

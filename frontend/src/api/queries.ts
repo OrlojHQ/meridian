@@ -374,4 +374,17 @@ export const queries = {
       enabled: Boolean(projectId),
       staleTime: 15_000,
     }),
+  projectServices: (projectId: string) =>
+    queryOptions({
+      queryKey: ["project-services", projectId],
+      queryFn: ({ signal }) => api.projectServices(projectId, signal),
+      enabled: Boolean(projectId),
+    }),
+  capsuleServices: (capsuleId: string) =>
+    queryOptions({
+      queryKey: ["capsule-services", capsuleId],
+      queryFn: ({ signal }) => api.capsuleServices(capsuleId, signal),
+      enabled: Boolean(capsuleId),
+      refetchInterval: 5_000,
+    }),
 };

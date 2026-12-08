@@ -113,6 +113,8 @@ import {
   listMcpServers, createMcpServer, getMcpServer, updateMcpServer, deleteMcpServer,
   probeMcpServer, stopMcpServer, stopAllMcpServers, listProjectMcpServers, putProjectMcpServers,
   beginMcpoAuth, completeMcpoAuth, disconnectMcpoAuth, setProjectLazyNpx,
+  listProjectServices, createProjectService, updateProjectService, deleteProjectService,
+  listCapsuleServices, resetCapsuleService,
 } from "./generated/sdk.gen";
 import { projectHarnessImage } from "./harnessPacks";
 import type {
@@ -122,6 +124,7 @@ import type {
 } from "./generated/types.gen";
 import type { Profile, UpdateProfileRequest, ProfileDiagnostic, EndpointModelList, ListEndpointModelsRequestWritable } from "./generated/types.gen";
 import type { McpServer, McpServerPage, McpServerWrite, McpoAuthConnect, McpoAuthStart, ProjectMcpServer, ProjectMcpServerPage } from "./generated/types.gen";
+import type { ProjectService, ProjectServicePage, CreateProjectServiceRequest, UpdateProjectServiceRequest, CapsuleService, CapsuleServicePage } from "./generated/types.gen";
 import type {
   CheckAutoReworkRequest, CheckRun, CheckRunPage, CheckRunRequest, CheckSuggestion,
   ProjectChecks, ProjectChecksUpdate, RemoteCi,
@@ -478,13 +481,20 @@ export const api = {
     signal?: AbortSignal,
     setup?: string,
     mcpServerIds?: string[],
+    serviceNames?: string[],
   ) =>
     call<Capsule>(
       createCapsule({
         ...generatedOptions(signal),
         path: { projectId },
         headers: idempotencyHeaders(),
-        body: { name, harness, ...(setup ? {setup} : {}), ...(mcpServerIds ? { mcpServerIds } : {}) },
+        body: {
+          name,
+          harness,
+          ...(setup ? {setup} : {}),
+          ...(mcpServerIds ? { mcpServerIds } : {}),
+          ...(serviceNames ? { serviceNames } : {}),
+        },
       }),
     ),
   createProjectThread: (
@@ -499,6 +509,7 @@ export const api = {
     // notesDelivery default (ADR 0060 section 4); absent follows the Project.
     includeProjectNotes?: boolean,
     mcpServerIds?: string[],
+    serviceNames?: string[],
   ) =>
     call<ProjectThreadIntent>(
       createProjectThread({
@@ -512,9 +523,26 @@ export const api = {
           ...(coordination ? { coordination } : {}),
           ...(includeProjectNotes === undefined ? {} : { includeProjectNotes }),
           ...(mcpServerIds ? { mcpServerIds } : {}),
+          ...(serviceNames ? { serviceNames } : {}),
         },
       }),
     ),
+  projectServices: (projectId: string, signal?: AbortSignal) =>
+    call<ProjectServicePage>(listProjectServices({ ...generatedOptions(signal), path: { projectId } })),
+  createProjectService: (projectId: string, body: CreateProjectServiceRequest) =>
+    call<ProjectService>(createProjectService({ ...generatedOptions(), path: { projectId }, body })),
+  updateProjectService: (projectId: string, serviceId: string, body: UpdateProjectServiceRequest) =>
+    call<ProjectService>(updateProjectService({ ...generatedOptions(), path: { projectId, serviceId }, body })),
+  deleteProjectService: (projectId: string, serviceId: string, expectedResourceVersion?: number) =>
+    call<void>(deleteProjectService({
+      ...generatedOptions(),
+      path: { projectId, serviceId },
+      ...(expectedResourceVersion ? { body: { expectedResourceVersion } } : {}),
+    })),
+  capsuleServices: (capsuleId: string, signal?: AbortSignal) =>
+    call<CapsuleServicePage>(listCapsuleServices({ ...generatedOptions(signal), path: { capsuleId } })),
+  resetCapsuleService: (capsuleId: string, name: string) =>
+    call<CapsuleService>(resetCapsuleService({ ...generatedOptions(), path: { capsuleId, name } })),
   mcpServers: (signal?: AbortSignal) =>
     call<McpServerPage>(listMcpServers({ ...generatedOptions(signal) })),
   mcpServer: (serverId: string, signal?: AbortSignal) =>

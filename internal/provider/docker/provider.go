@@ -127,6 +127,10 @@ type Provider struct {
 	runtimeTransport *http.Transport
 	runtimeMu        sync.RWMutex
 	runtimeClients   map[string]*capsuleproto.Client
+	// companionMu serialises the companion container limit check with the
+	// starts it admits; maxCompanions is the Station-wide limit (ADR 0077).
+	companionMu   sync.Mutex
+	maxCompanions int
 }
 
 func New(config Config) (*Provider, error) {
@@ -244,7 +248,7 @@ func (p *Provider) Capabilities(context.Context) (ports.ProviderCapabilities, er
 func (p *Provider) Create(
 	ctx context.Context,
 	request ports.CreateCapsuleRequest,
-) (ports.ProviderResource, error) {
+) (_ ports.ProviderResource, createErr error) {
 	if request.CapsuleID == "" {
 		return ports.ProviderResource{}, fmt.Errorf("%w: Capsule ID is required", domain.ErrInvalid)
 	}
@@ -299,6 +303,28 @@ func (p *Provider) Create(
 	if err != nil {
 		return ports.ProviderResource{}, err
 	}
+	if len(request.Services) > 0 {
+		plan.Progress(domain.PhaseStartingServices, 0, 0)
+		if err := p.ensureServicesNetwork(operationContext, names.servicesNetwork, request.CapsuleID); err != nil {
+			return ports.ProviderResource{}, err
+		}
+		if err := p.connectServicesNetwork(operationContext, names.container, names.servicesNetwork); err != nil {
+			return ports.ProviderResource{}, err
+		}
+		// A Create that fails after this point must not leave companion
+		// containers running; a retry starts them again.
+		servicesStarted := true
+		defer func() {
+			if servicesStarted && createErr != nil {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), p.config.OperationTimeout)
+				defer cleanupCancel()
+				_ = p.stopCapsuleServiceContainers(cleanupCtx, names, request.CapsuleID)
+			}
+		}()
+		if err := p.startCompanionsWithinCapacity(operationContext, names, request.CapsuleID, request.Services); err != nil {
+			return ports.ProviderResource{}, err
+		}
+	}
 	plan.Progress(domain.PhaseStartingHarness, 0, 0)
 	if !alreadyRunning {
 		if createdFresh {
@@ -318,6 +344,23 @@ func (p *Provider) Create(
 	readinessCancel()
 	if err != nil {
 		return ports.ProviderResource{}, err
+	}
+	if len(request.Services) > 0 || len(request.ServiceEnv) > 0 || len(request.ExcludedPreviewPorts) > 0 {
+		excluded := request.ExcludedPreviewPorts
+		if len(excluded) == 0 && len(request.Services) > 0 {
+			excluded = excludedPortsFromServices(request.Services)
+		}
+		if err := supervisor.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
+			Env:                  request.ServiceEnv,
+			ExcludedPreviewPorts: excluded,
+		}); err != nil {
+			return ports.ProviderResource{}, fmt.Errorf("configure Capsule service environment: %w", err)
+		}
+		if len(request.Services) > 0 {
+			if _, err := p.waitForCompanionServices(ctx, supervisor, names, request.CapsuleID, request.Services); err != nil {
+				return ports.ProviderResource{}, err
+			}
+		}
 	}
 	setupContext, setupCancel := context.WithTimeout(ctx, p.config.SetupTimeout)
 	defer setupCancel()
@@ -477,6 +520,7 @@ func (p *Provider) changePause(
 		}
 	}
 	if pause {
+		_ = p.stopCapsuleServiceContainers(operationContext, resourceNamesForID(id), domain.CapsuleID(capsuleID))
 		return ports.ProviderResource{ID: id, State: ports.ProviderPaused}, nil
 	}
 	return p.Get(ctx, id)
@@ -533,10 +577,11 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	operationContext, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	names := resourceNames{
-		container:  id,
-		network:    id + "-network",
-		volume:     id + "-workspace",
-		homeVolume: id + "-home",
+		container:       id,
+		network:         id + "-network",
+		servicesNetwork: id + "-services",
+		volume:          id + "-workspace",
+		homeVolume:      id + "-home",
 	}
 	capsuleID, err := p.discoverCapsuleID(operationContext, names)
 	if err != nil {
@@ -565,6 +610,12 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 		} else if !errdefs.IsNotFound(err) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("inspect Capsule container: %w", err))
 		}
+	}
+	if err := p.stopCapsuleServiceContainers(operationContext, names, capsuleID); err != nil {
+		cleanupErrors = append(cleanupErrors, err)
+	}
+	if err := p.removeServicesNetwork(operationContext, names.servicesNetwork, capsuleID); err != nil {
+		cleanupErrors = append(cleanupErrors, err)
 	}
 	if err := p.removeNetwork(operationContext, names.network, capsuleID); err != nil {
 		cleanupErrors = append(cleanupErrors, err)
@@ -670,6 +721,22 @@ func (p *Provider) UpgradeImage(
 	options := p.ContainerCreateOptions(upgradeNames, imageID, token, labels)
 	if _, err := p.engine.ContainerCreate(opCtx, options); err != nil {
 		return ports.ProviderResource{}, fmt.Errorf("create upgraded Capsule container: %w", err)
+	}
+	// A Capsule with companion services keeps reaching them: the replacement
+	// joins the services network, which must be the Capsule's own.
+	servicesNetwork := names.container + "-services"
+	if inspection, svcNetErr := p.engine.NetworkInspect(opCtx, servicesNetwork, client.NetworkInspectOptions{}); svcNetErr == nil {
+		if _, err := p.verifyLabels(inspection.Network.Labels, capsuleID, servicesNetworkRole); err != nil {
+			_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+			return ports.ProviderResource{}, err
+		}
+		if err := p.connectServicesNetwork(opCtx, upgradeName, servicesNetwork); err != nil {
+			_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+			return ports.ProviderResource{}, err
+		}
+	} else if !errdefs.IsNotFound(svcNetErr) {
+		_, _ = p.engine.ContainerRemove(context.WithoutCancel(ctx), upgradeName, client.ContainerRemoveOptions{Force: true})
+		return ports.ProviderResource{}, fmt.Errorf("inspect Capsule services network: %w", svcNetErr)
 	}
 
 	// Stop the old container before starting the replacement so two capsuled
@@ -918,6 +985,16 @@ func (p *Provider) discoverCapsuleID(
 	} else if !errdefs.IsNotFound(err) {
 		return "", fmt.Errorf("inspect Capsule network: %w", err)
 	}
+	if names.servicesNetwork != "" {
+		servicesInspection, err := p.engine.NetworkInspect(ctx, names.servicesNetwork, client.NetworkInspectOptions{})
+		if err == nil {
+			if err := check(servicesInspection.Network.Labels, servicesNetworkRole); err != nil {
+				return "", err
+			}
+		} else if !errdefs.IsNotFound(err) {
+			return "", fmt.Errorf("inspect Capsule services network: %w", err)
+		}
+	}
 	volumeInspection, err := p.engine.VolumeInspect(ctx, names.volume, client.VolumeInspectOptions{})
 	if err == nil {
 		if err := check(volumeInspection.Volume.Labels, "workspace"); err != nil {
@@ -940,10 +1017,11 @@ func (p *Provider) discoverCapsuleID(
 }
 
 type resourceNames struct {
-	container  string
-	network    string
-	volume     string
-	homeVolume string
+	container       string
+	network         string
+	servicesNetwork string
+	volume          string
+	homeVolume      string
 }
 
 func (p *Provider) resourceNames(capsuleID domain.CapsuleID) resourceNames {
@@ -951,17 +1029,19 @@ func (p *Provider) resourceNames(capsuleID domain.CapsuleID) resourceNames {
 	suffix := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(hash[:10]))
 	base := p.config.NamePrefix + "-" + suffix
 	return resourceNames{
-		container:  base,
-		network:    base + "-network",
-		volume:     base + "-workspace",
-		homeVolume: base + "-home",
+		container:       base,
+		network:         base + "-network",
+		servicesNetwork: base + "-services",
+		volume:          base + "-workspace",
+		homeVolume:      base + "-home",
 	}
 }
 
 func (p *Provider) validResourceID(id string) bool {
 	return strings.HasPrefix(id, p.config.NamePrefix+"-") &&
 		!strings.ContainsAny(id, "/\\\x00\r\n") &&
-		!strings.HasSuffix(id, "-network") && !strings.HasSuffix(id, "-workspace") &&
+		!strings.HasSuffix(id, "-network") && !strings.HasSuffix(id, "-services") &&
+		!strings.HasSuffix(id, "-workspace") &&
 		!strings.HasSuffix(id, "-home") && !strings.HasSuffix(id, upgradeSuffix) &&
 		!strings.HasSuffix(id, previousSuffix)
 }

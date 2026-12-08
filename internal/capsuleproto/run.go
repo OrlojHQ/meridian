@@ -174,6 +174,7 @@ type GitPatchResponse struct {
 
 type supervisedRun struct {
 	setupEnv    map[string]string
+	serviceEnv  map[string]string
 	mu          sync.Mutex
 	capture     sync.WaitGroup
 	id          string
@@ -306,7 +307,7 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	run := &supervisedRun{
-		setupEnv: setupEnv, id: input.RunID, state: RunStarting, startedAt: time.Now().UTC(),
+		setupEnv: setupEnv, serviceEnv: s.serviceEnvSnapshot(), id: input.RunID, state: RunStarting, startedAt: time.Now().UTC(),
 		pty: profile.PTY, profile: profile, eventLimit: s.config.EventLimit,
 		outputLimit: s.config.OutputLimit,
 		secrets:     resolved,
@@ -419,7 +420,12 @@ func (r *supervisedRun) execute(
 	}
 	command := exec.Command(r.profile.Executable, arguments...)
 	command.Dir = directory
-	command.Env = setupEnvironment(childEnvironment(r.secrets), r.setupEnv)
+	// Companion service variables sit under the harness secrets and setup
+	// variables: a service can never replace a key, token, or gateway URL.
+	command.Env = setupEnvironment(
+		setupEnvironment(childEnvironment(r.secrets), layerServiceEnv(r.serviceEnv, r.secrets, r.setupEnv)),
+		r.setupEnv,
+	)
 	clearGitHubEnv(r.setupEnv)
 	clearSecretValues(r.secrets)
 	r.secrets = nil

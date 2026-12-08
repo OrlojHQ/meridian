@@ -161,6 +161,18 @@ func newRootCommand() *cobra.Command {
 		"maximum number of warm Station MCP containers (ADR 0075)",
 	)
 	command.Flags().IntVar(
+		&config.MaxCapsuleServices,
+		"max-capsule-services",
+		domain.DefaultMaxCapsuleServices,
+		"maximum number of companion services declared per Project (ADR 0077)",
+	)
+	command.Flags().IntVar(
+		&config.MaxCompanionContainers,
+		"max-companion-containers",
+		domain.DefaultMaxCompanionContainers,
+		"maximum number of Station-wide companion service containers on Docker; Kubernetes relies on namespace quotas (ADR 0077)",
+	)
+	command.Flags().IntVar(
 		&config.AgentSandbox.MCPWarmPool,
 		"mcp-warm-pool",
 		0,

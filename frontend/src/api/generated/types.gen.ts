@@ -190,6 +190,10 @@ export type CreateCapsuleRequest = {
      * When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized server. An empty array pins none.
      */
     mcpServerIds?: Array<string>;
+    /**
+     * When set, only these Project companion services are pinned. Omit to pin every enabled service. An empty array pins none.
+     */
+    serviceNames?: Array<string>;
 };
 
 export type LifecycleMutationRequest = {
@@ -1082,7 +1086,7 @@ export type CapsuleStartup = {
     updatedAt: string;
 };
 
-export type CapsuleStartupPhase = 'pulling_image' | 'creating_capsule' | 'starting_harness' | 'connecting';
+export type CapsuleStartupPhase = 'pulling_image' | 'creating_capsule' | 'starting_services' | 'starting_harness' | 'connecting';
 
 export type ImagePullProgress = {
     currentBytes: number;
@@ -1558,6 +1562,10 @@ export type CreateProjectThreadRequest = {
      * When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to pin every authorized server.
      */
     mcpServerIds?: Array<string>;
+    /**
+     * When set, only these Project companion services are pinned on the new Capsule. Omit to pin every enabled service. An empty array pins none.
+     */
+    serviceNames?: Array<string>;
     coordination?: CoordinationPolicy;
 };
 
@@ -2967,6 +2975,111 @@ export type ProjectMcpServer = {
 
 export type PutProjectMcpServers = {
     items: Array<ProjectMcpServer>;
+};
+
+export type ServicePreset = 'postgres' | 'redis' | 'minio' | 'custom';
+
+export type CapsuleServiceState = 'starting' | 'ready' | 'stopped' | 'failed';
+
+export type ProjectService = {
+    id: string;
+    projectId: string;
+    name: string;
+    preset: ServicePreset;
+    image: string;
+    resolvedImage: string;
+    port: number;
+    env?: {
+        [key: string]: string;
+    };
+    capsuleEnv?: {
+        [key: string]: string;
+    };
+    secretEnvKeys?: Array<string>;
+    injectedEnvVars?: Array<string>;
+    memoryMb: number;
+    tmpfsPaths?: Array<string>;
+    initSql?: string;
+    enabled: boolean;
+    resourceVersion: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type ProjectServicePage = {
+    items: Array<ProjectService>;
+};
+
+export type CreateProjectServiceRequest = {
+    name?: string;
+    preset?: ServicePreset;
+    image?: string;
+    port?: number;
+    env?: {
+        [key: string]: string;
+    };
+    capsuleEnv?: {
+        [key: string]: string;
+    };
+    secretEnv?: {
+        [key: string]: string;
+    };
+    memoryMb?: number;
+    tmpfsPaths?: Array<string>;
+    initSql?: string;
+    enabled?: boolean;
+};
+
+export type UpdateProjectServiceRequest = {
+    image?: string;
+    port?: number;
+    env?: {
+        [key: string]: string;
+    };
+    capsuleEnv?: {
+        [key: string]: string;
+    };
+    /**
+     * Sealed container secrets. Without replaceSecrets the values merge over the stored ones; with it they replace them.
+     */
+    secretEnv?: {
+        [key: string]: string;
+    };
+    /**
+     * Replace every stored secret; with an empty secretEnv, clear them.
+     */
+    replaceSecrets?: boolean;
+    memoryMb?: number;
+    tmpfsPaths?: Array<string>;
+    /**
+     * Replaces the stored init SQL when present; an empty string clears it.
+     */
+    initSql?: string;
+    enabled?: boolean;
+    refreshDigest?: boolean;
+    expectedResourceVersion?: number;
+};
+
+export type DeleteProjectServiceRequest = {
+    expectedResourceVersion?: number;
+};
+
+export type CapsuleService = {
+    capsuleId: string;
+    name: string;
+    preset: ServicePreset;
+    resolvedImage: string;
+    port: number;
+    memoryMb: number;
+    state: CapsuleServiceState;
+    failureMessage?: string;
+    injectedEnvVars?: Array<string>;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type CapsuleServicePage = {
+    items: Array<CapsuleService>;
 };
 
 export type CapabilitiesWritable = {
@@ -11156,3 +11269,252 @@ export type PutProjectMcpServersResponses = {
 };
 
 export type PutProjectMcpServersResponse = PutProjectMcpServersResponses[keyof PutProjectMcpServersResponses];
+
+export type ListProjectServicesData = {
+    body?: never;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/services';
+};
+
+export type ListProjectServicesErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListProjectServicesError = ListProjectServicesErrors[keyof ListProjectServicesErrors];
+
+export type ListProjectServicesResponses = {
+    /**
+     * Project companion services
+     */
+    200: ProjectServicePage;
+};
+
+export type ListProjectServicesResponse = ListProjectServicesResponses[keyof ListProjectServicesResponses];
+
+export type CreateProjectServiceData = {
+    body: CreateProjectServiceRequest;
+    path: {
+        projectId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/services';
+};
+
+export type CreateProjectServiceErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Request rate limit exceeded
+     */
+    429: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type CreateProjectServiceError = CreateProjectServiceErrors[keyof CreateProjectServiceErrors];
+
+export type CreateProjectServiceResponses = {
+    /**
+     * Companion service created
+     */
+    201: ProjectService;
+};
+
+export type CreateProjectServiceResponse = CreateProjectServiceResponses[keyof CreateProjectServiceResponses];
+
+export type DeleteProjectServiceData = {
+    body?: DeleteProjectServiceRequest;
+    path: {
+        projectId: string;
+        serviceId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/services/{serviceId}';
+};
+
+export type DeleteProjectServiceErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type DeleteProjectServiceError = DeleteProjectServiceErrors[keyof DeleteProjectServiceErrors];
+
+export type DeleteProjectServiceResponses = {
+    /**
+     * Companion service deleted
+     */
+    204: void;
+};
+
+export type DeleteProjectServiceResponse = DeleteProjectServiceResponses[keyof DeleteProjectServiceResponses];
+
+export type UpdateProjectServiceData = {
+    body: UpdateProjectServiceRequest;
+    path: {
+        projectId: string;
+        serviceId: string;
+    };
+    query?: never;
+    url: '/projects/{projectId}/services/{serviceId}';
+};
+
+export type UpdateProjectServiceErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Resource version or idempotency conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Transcript installation key is missing or does not match the encrypted Thread
+     */
+    423: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type UpdateProjectServiceError = UpdateProjectServiceErrors[keyof UpdateProjectServiceErrors];
+
+export type UpdateProjectServiceResponses = {
+    /**
+     * Companion service updated
+     */
+    200: ProjectService;
+};
+
+export type UpdateProjectServiceResponse = UpdateProjectServiceResponses[keyof UpdateProjectServiceResponses];
+
+export type ListCapsuleServicesData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/services';
+};
+
+export type ListCapsuleServicesErrors = {
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ListCapsuleServicesError = ListCapsuleServicesErrors[keyof ListCapsuleServicesErrors];
+
+export type ListCapsuleServicesResponses = {
+    /**
+     * Capsule companion services
+     */
+    200: CapsuleServicePage;
+};
+
+export type ListCapsuleServicesResponse = ListCapsuleServicesResponses[keyof ListCapsuleServicesResponses];
+
+export type ResetCapsuleServiceData = {
+    body?: never;
+    path: {
+        capsuleId: string;
+        name: string;
+    };
+    query?: never;
+    url: '/capsules/{capsuleId}/services/{name}/reset';
+};
+
+export type ResetCapsuleServiceErrors = {
+    /**
+     * Invalid request
+     */
+    400: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * The Capsule is not Ready, maintenance is active, or the service failed to come back; the message carries the bounded diagnostic.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Unsupported capability or illegal lifecycle transition
+     */
+    422: ErrorEnvelope;
+    /**
+     * Transcript installation key is missing or does not match the encrypted Thread
+     */
+    423: ErrorEnvelope;
+    /**
+     * Request rate limit exceeded
+     */
+    429: ErrorEnvelope;
+    /**
+     * Unexpected error
+     */
+    default: ErrorEnvelope;
+};
+
+export type ResetCapsuleServiceError = ResetCapsuleServiceErrors[keyof ResetCapsuleServiceErrors];
+
+export type ResetCapsuleServiceResponses = {
+    /**
+     * Companion service reset
+     */
+    200: CapsuleService;
+};
+
+export type ResetCapsuleServiceResponse = ResetCapsuleServiceResponses[keyof ResetCapsuleServiceResponses];

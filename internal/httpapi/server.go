@@ -222,6 +222,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /mcp-oauth/finished", s.mcpOAuthFinished)
 	s.mux.HandleFunc("GET /projects/{projectId}/mcp-servers", s.listProjectMCPServers)
 	s.mux.HandleFunc("PUT /projects/{projectId}/mcp-servers", s.putProjectMCPServers)
+	s.mux.HandleFunc("GET /projects/{projectId}/services", s.listProjectServices)
+	s.mux.HandleFunc("POST /projects/{projectId}/services", s.createProjectService)
+	s.mux.HandleFunc("PATCH /projects/{projectId}/services/{serviceId}", s.updateProjectService)
+	s.mux.HandleFunc("DELETE /projects/{projectId}/services/{serviceId}", s.deleteProjectService)
+	s.mux.HandleFunc("GET /capsules/{capsuleId}/services", s.listCapsuleServices)
+	s.mux.HandleFunc("POST /capsules/{capsuleId}/services/{name}/reset", s.resetCapsuleService)
 	s.mux.HandleFunc("PUT /projects/{projectId}/lazy-npx", s.putProjectLazyNpx)
 	s.mux.HandleFunc("GET /provider-connections", s.listProviderConnections)
 	s.mux.HandleFunc("POST /provider-connections", s.putProviderConnection)
@@ -637,6 +643,7 @@ func (s *Server) createProjectThread(writer http.ResponseWriter, request *http.R
 			Coordination:   coordination,
 			NoteChoice:     noteChoiceOf(input.IncludeProjectNotes),
 			MCPServerIDs:   mcpIDs,
+			ServiceNames:   input.ServiceNames,
 		},
 	)
 	if err != nil {
@@ -1366,6 +1373,9 @@ func (s *Server) createCapsule(writer http.ResponseWriter, request *http.Request
 			ids = append(ids, domain.MCPServerID(id))
 		}
 		ctx = app.ContextWithMCPServers(ctx, ids)
+	}
+	if input.ServiceNames != nil {
+		ctx = app.ContextWithServices(ctx, *input.ServiceNames)
 	}
 	capsule, err := s.service.CreateCapsuleForHarness(
 		ctx,
@@ -2550,6 +2560,7 @@ type createRequest struct {
 	Name         string    `json:"name"`
 	Harness      string    `json:"harness,omitempty"`
 	MCPServerIDs *[]string `json:"mcpServerIds,omitempty"`
+	ServiceNames *[]string `json:"serviceNames,omitempty"`
 }
 
 type createProjectRequest struct {
@@ -2665,6 +2676,7 @@ type createProjectThreadRequest struct {
 	Coordination        *coordinationPolicyJSON `json:"coordination,omitempty"`
 	IncludeProjectNotes *bool                   `json:"includeProjectNotes,omitempty"`
 	MCPServerIDs        *[]string               `json:"mcpServerIds,omitempty"`
+	ServiceNames        *[]string               `json:"serviceNames,omitempty"`
 }
 
 type harnessProfileJSON struct {

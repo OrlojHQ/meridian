@@ -146,7 +146,7 @@ func (e *fakeEngine) NetworkInspect(_ context.Context, id string, _ client.Netwo
 func (e *fakeEngine) NetworkCreate(_ context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	value := network.Inspect{Network: network.Network{Name: name, ID: name, Labels: options.Labels}}
+	value := network.Inspect{Network: network.Network{Name: name, ID: name, Internal: options.Internal, Labels: options.Labels}}
 	e.networks[name] = value
 	return client.NetworkCreateResult{ID: name}, nil
 }
@@ -174,7 +174,7 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, options client.Container
 	defer e.mu.Unlock()
 	e.created = &options
 	e.containers[options.Name] = container.InspectResponse{
-		ID: options.Name, Config: options.Config, HostConfig: options.HostConfig,
+		ID: options.Name, Name: "/" + options.Name, Config: options.Config, HostConfig: options.HostConfig,
 		State: &container.State{}, NetworkSettings: e.createNetwork,
 	}
 	return client.ContainerCreateResult{ID: options.Name}, nil
