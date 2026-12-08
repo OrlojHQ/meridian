@@ -158,6 +158,11 @@ type CreateProjectRoutineParams struct {
 	IdempotencyKey string
 }
 
+// CreateProjectServiceParams is parameters of createProjectService operation.
+type CreateProjectServiceParams struct {
+	ProjectId string
+}
+
 // CreateProjectThreadParams is parameters of createProjectThread operation.
 type CreateProjectThreadParams struct {
 	ProjectId      string
@@ -223,6 +228,12 @@ type DeleteProjectNoteParams struct {
 	// Note name without the .md suffix.
 	NoteName       string
 	IdempotencyKey string
+}
+
+// DeleteProjectServiceParams is parameters of deleteProjectService operation.
+type DeleteProjectServiceParams struct {
+	ProjectId string
+	ServiceId string
 }
 
 // DeleteProviderConnectionParams is parameters of deleteProviderConnection operation.
@@ -529,6 +540,11 @@ type ListCapsulePreviewPortsParams struct {
 	CapsuleId string
 }
 
+// ListCapsuleServicesParams is parameters of listCapsuleServices operation.
+type ListCapsuleServicesParams struct {
+	CapsuleId string
+}
+
 // ListCapsulesParams is parameters of listCapsules operation.
 type ListCapsulesParams struct {
 	ProjectId string
@@ -586,6 +602,11 @@ type ListProjectNotesParams struct {
 
 // ListProjectRoutinesParams is parameters of listProjectRoutines operation.
 type ListProjectRoutinesParams struct {
+	ProjectId string
+}
+
+// ListProjectServicesParams is parameters of listProjectServices operation.
+type ListProjectServicesParams struct {
 	ProjectId string
 }
 
@@ -776,6 +797,12 @@ type RenameCapsuleParams struct {
 type ReorderWorkQueueParams struct {
 	ThreadId       string
 	IdempotencyKey string
+}
+
+// ResetCapsuleServiceParams is parameters of resetCapsuleService operation.
+type ResetCapsuleServiceParams struct {
+	CapsuleId string
+	Name      string
 }
 
 // RespondThreadParams is parameters of respondThread operation.
@@ -1020,6 +1047,12 @@ type UpdateProjectChecksParams struct {
 type UpdateProjectEnvironmentParams struct {
 	ProjectId      string
 	IdempotencyKey string
+}
+
+// UpdateProjectServiceParams is parameters of updateProjectService operation.
+type UpdateProjectServiceParams struct {
+	ProjectId string
+	ServiceId string
 }
 
 // UpdateProviderConnectionParams is parameters of updateProviderConnection operation.

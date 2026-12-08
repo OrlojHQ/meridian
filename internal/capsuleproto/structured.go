@@ -275,6 +275,7 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 		pty: false, profile: profile, eventLimit: s.config.EventLimit,
 		outputLimit: s.config.OutputLimit,
 	}
+	setupEnv = s.mergeServiceEnv(setupEnv)
 	session := &structuredSession{
 		run: run, profile: profile, directory: directory, initial: input.Frame, setupEnv: setupEnv,
 		writes:     make(chan frameWrite, structuredWriteQueue),

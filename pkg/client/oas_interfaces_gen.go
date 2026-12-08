@@ -105,6 +105,10 @@ type CreateProjectRoutineRes interface {
 	createProjectRoutineRes()
 }
 
+type CreateProjectServiceRes interface {
+	createProjectServiceRes()
+}
+
 type CreateProjectThreadRes interface {
 	createProjectThreadRes()
 }
@@ -143,6 +147,10 @@ type DeleteProjectNoteRes interface {
 
 type DeleteProjectRes interface {
 	deleteProjectRes()
+}
+
+type DeleteProjectServiceRes interface {
+	deleteProjectServiceRes()
 }
 
 type DeleteRoutineRes interface {
@@ -321,6 +329,10 @@ type ListCapsulePreviewPortsRes interface {
 	listCapsulePreviewPortsRes()
 }
 
+type ListCapsuleServicesRes interface {
+	listCapsuleServicesRes()
+}
+
 type ListCapsulesRes interface {
 	listCapsulesRes()
 }
@@ -371,6 +383,10 @@ type ListProjectNotesRes interface {
 
 type ListProjectRoutinesRes interface {
 	listProjectRoutinesRes()
+}
+
+type ListProjectServicesRes interface {
+	listProjectServicesRes()
 }
 
 type ListProjectsRes interface {
@@ -509,6 +525,10 @@ type ReorderWorkQueueRes interface {
 	reorderWorkQueueRes()
 }
 
+type ResetCapsuleServiceRes interface {
+	resetCapsuleServiceRes()
+}
+
 type RespondThreadRes interface {
 	respondThreadRes()
 }
@@ -643,6 +663,10 @@ type UpdateMCPServerRes interface {
 
 type UpdateProfileRes interface {
 	updateProfileRes()
+}
+
+type UpdateProjectServiceRes interface {
+	updateProjectServiceRes()
 }
 
 type UpdateRoutineRes interface {

@@ -45,22 +45,24 @@ type Config struct {
 	PreviewListen      string
 	DataDir            string
 	// DataLease tunes the data directory lease; zero uses the defaults.
-	DataLease         datadir.Options
-	APITokenFile      string
-	AllowNonLoopback  bool
-	TranscriptKeyFile string
-	SecretKeyFile     string
-	IdlePause         time.Duration
-	IdleScanInterval  time.Duration
-	RuntimeRefresh    time.Duration
-	MaxLiveCapsules   int
-	MaxWarmMCPs       int
-	OfficialPackTag   string
-	Logger            *log.Logger
-	Docker            dockerprovider.Config
-	DockerCPUs        float64
-	AgentSandbox      agentsandboxprovider.Config
-	Observability     observability.Config
+	DataLease              datadir.Options
+	APITokenFile           string
+	AllowNonLoopback       bool
+	TranscriptKeyFile      string
+	SecretKeyFile          string
+	IdlePause              time.Duration
+	IdleScanInterval       time.Duration
+	RuntimeRefresh         time.Duration
+	MaxLiveCapsules        int
+	MaxWarmMCPs            int
+	MaxCapsuleServices     int
+	MaxCompanionContainers int
+	OfficialPackTag        string
+	Logger                 *log.Logger
+	Docker                 dockerprovider.Config
+	DockerCPUs             float64
+	AgentSandbox           agentsandboxprovider.Config
+	Observability          observability.Config
 
 	// AuditRetention deletes audit records older than this; zero keeps
 	// every record (ADR 0046).
@@ -482,6 +484,26 @@ func run(ctx context.Context, config Config) error {
 		if err := mcpRuntime.CleanupOrphans(ctx); err != nil {
 			config.Logger.Printf("WARNING: leftover MCP containers could not be removed: %v", err)
 		}
+	}
+	var serviceRuntime ports.ServiceRuntime
+	if source, ok := provider.(interface {
+		ServiceRuntime(int) ports.ServiceRuntime
+	}); ok {
+		serviceRuntime = source.ServiceRuntime(config.MaxCompanionContainers)
+	} else if source, ok := provider.(interface{ ServiceRuntime() ports.ServiceRuntime }); ok {
+		serviceRuntime = source.ServiceRuntime()
+	}
+	if serviceRuntime != nil {
+		service.ConfigureServices(serviceRuntime, config.MaxCapsuleServices)
+		reconciler.ConfigureServices(serviceRuntime)
+		if err := serviceRuntime.CleanupOrphanServices(ctx); err != nil {
+			config.Logger.Printf("WARNING: leftover companion service resources could not be removed: %v", err)
+		}
+		defer func() {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = serviceRuntime.CleanupOrphanServices(cleanCtx)
+		}()
 	}
 	if gatewayListener != nil {
 		authority, err := gatewaytls.NewAuthority(nil, providergateway.LeaseLifetime)

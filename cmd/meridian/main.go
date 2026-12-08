@@ -447,7 +447,7 @@ func newProjectCommand(config *cliConfig) *cobra.Command {
 	deleteProject.Flags().BoolVar(&deleteYes, "yes", false, "confirm deletion of the project and everything it owns")
 	deleteProject.Flags().StringVar(&deleteKey, "idempotency-key", "", "mutation replay key (generated if omitted)")
 
-	project.AddCommand(create, list, get, apply, deleteProject, newProjectChecksCommand(config), newProjectMCPCommand(config))
+	project.AddCommand(create, list, get, apply, deleteProject, newProjectChecksCommand(config), newProjectMCPCommand(config), newProjectServicesCommand(config))
 	return project
 }
 
@@ -857,7 +857,7 @@ func newCapsuleCommand(config *cliConfig) *cobra.Command {
 		},
 	}
 
-	capsule.AddCommand(create, list, get, newCapsulePromoteCommand(config), newCapsuleChecksCommand(config))
+	capsule.AddCommand(create, list, get, newCapsulePromoteCommand(config), newCapsuleChecksCommand(config), newCapsuleServicesCommand(config))
 	capsule.AddCommand(newLifecycleCommand(config, "pause"), newLifecycleCommand(config, "resume"))
 	capsule.AddCommand(newLifecycleCommand(config, "delete"), newLifecycleCommand(config, "retry"), newCapsuleUpgradeCommand(config))
 	capsule.AddCommand(newCapsuleGitCommand(config, false), newCapsuleGitCommand(config, true))

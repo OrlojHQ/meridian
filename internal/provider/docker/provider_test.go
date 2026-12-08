@@ -146,7 +146,7 @@ func (e *fakeEngine) NetworkInspect(_ context.Context, id string, _ client.Netwo
 func (e *fakeEngine) NetworkCreate(_ context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	value := network.Inspect{Network: network.Network{Name: name, ID: name, Labels: options.Labels}}
+	value := network.Inspect{Network: network.Network{Name: name, ID: name, Internal: options.Internal, Labels: options.Labels}}
 	e.networks[name] = value
 	return client.NetworkCreateResult{ID: name}, nil
 }

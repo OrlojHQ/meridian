@@ -97,6 +97,10 @@ type Service struct {
 	mcpRuntime            ports.MCPRuntime
 	mcpURL                string
 	mcpTrust              func() (string, error)
+	serviceRuntime        ports.ServiceRuntime
+	maxCapsuleServices    int
+	serviceCredsMu        sync.Mutex
+	serviceCreds          map[domain.CapsuleID]map[string]map[string]string
 	deliveryPushInCapsule bool
 	store                 ports.Store
 	clock                 ports.Clock
@@ -824,6 +828,9 @@ func (s *Service) CreateCapsuleForHarness(
 			return err
 		}
 		if err := s.pinCapsuleMCP(ctx, tx, result, mcpSelectionFrom(ctx)); err != nil {
+			return err
+		}
+		if err := s.pinCapsuleServices(ctx, tx, result, serviceSelectionFrom(ctx)); err != nil {
 			return err
 		}
 		if err := tx.InsertTimeline(ctx, domain.Timeline{

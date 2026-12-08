@@ -31,6 +31,7 @@ import {
   TerminalIcon,
 } from "../components/ui/Icons";
 import { countOpenPullRequests, PullRequestsPane } from "../components/PullRequestsPane";
+import { CapsuleServicesList } from "../components/ProjectServices";
 import { WorkQueuePane } from "../components/WorkQueuePane";
 import type { RequestedWorkspaceFile } from "./capsuleToolsContext";
 
@@ -394,6 +395,7 @@ function ActivityPane({
           ))}
         </ul>
       )}
+      <CapsuleServicesList capsuleId={capsule.id} ready={capsule.state === "Ready"} />
       <h3>Moments</h3>
       {!snapshotSupported ? (
         <p className="tool-empty">Filesystem Moments are unsupported by this provider.</p>

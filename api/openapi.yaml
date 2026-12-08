@@ -5210,6 +5210,131 @@ paths:
               schema: {$ref: "#/components/schemas/ProjectMCPServerPage"}
         "404": {$ref: "#/components/responses/NotFound"}
         default: {$ref: "#/components/responses/DefaultError"}
+  /projects/{projectId}/services:
+    get:
+      operationId: listProjectServices
+      summary: List ephemeral companion services declared on a Project
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Project companion services
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectServicePage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    post:
+      operationId: createProjectService
+      summary: Add an ephemeral companion service to a Project
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateProjectServiceRequest"}
+      responses:
+        "201":
+          description: Companion service created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectService"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /projects/{projectId}/services/{serviceId}:
+    patch:
+      operationId: updateProjectService
+      summary: Update an ephemeral companion service on a Project
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UpdateProjectServiceRequest"}
+      responses:
+        "200":
+          description: Companion service updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectService"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+    delete:
+      operationId: deleteProjectService
+      summary: Delete an ephemeral companion service from a Project
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DeleteProjectServiceRequest"}
+      responses:
+        "204":
+          description: Companion service deleted
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/services:
+    get:
+      operationId: listCapsuleServices
+      summary: List pinned ephemeral companion services for a Capsule
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+      responses:
+        "200":
+          description: Capsule companion services
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CapsuleServicePage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/DefaultError"}
+  /capsules/{capsuleId}/services/{name}/reset:
+    post:
+      operationId: resetCapsuleService
+      summary: Recreate one companion service container fresh on a Ready Capsule
+      tags: [services]
+      parameters:
+        - $ref: "#/components/parameters/CapsuleId"
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      responses:
+        "200":
+          description: Companion service reset
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CapsuleService"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        default: {$ref: "#/components/responses/DefaultError"}
 components:
   securitySchemes:
     bearerAuth:
@@ -5719,6 +5844,10 @@ components:
         mcpServerIds:
           type: array
           description: When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized server. An empty array pins none.
+          items: {type: string}
+        serviceNames:
+          type: array
+          description: When set, only these Project companion services are pinned. Omit to pin every enabled service. An empty array pins none.
           items: {type: string}
     LifecycleMutationRequest:
       type: object
@@ -6825,7 +6954,7 @@ components:
           format: date-time
     CapsuleStartupPhase:
       type: string
-      enum: [pulling_image, creating_capsule, starting_harness, connecting]
+      enum: [pulling_image, creating_capsule, starting_services, starting_harness, connecting]
     ImagePullProgress:
       type: object
       required: [currentBytes]
@@ -7543,6 +7672,10 @@ components:
         mcpServerIds:
           type: array
           description: When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to pin every authorized server.
+          items: {type: string}
+        serviceNames:
+          type: array
+          description: When set, only these Project companion services are pinned on the new Capsule. Omit to pin every enabled service. An empty array pins none.
           items: {type: string}
         coordination:
           $ref: "#/components/schemas/CoordinationPolicy"
@@ -9403,7 +9536,150 @@ components:
         items:
           type: array
           items: {$ref: "#/components/schemas/ProjectMCPServer"}
+    ServicePreset:
+      type: string
+      enum: [postgres, redis, minio, custom]
+    CapsuleServiceState:
+      type: string
+      enum: [starting, ready, stopped, failed]
+    ProjectService:
+      type: object
+      required:
+        - id
+        - projectId
+        - name
+        - preset
+        - image
+        - resolvedImage
+        - port
+        - memoryMb
+        - enabled
+        - resourceVersion
+        - createdAt
+        - updatedAt
+      properties:
+        id: {type: string}
+        projectId: {type: string}
+        name: {type: string}
+        preset: {$ref: "#/components/schemas/ServicePreset"}
+        image: {type: string}
+        resolvedImage: {type: string}
+        port: {type: integer, minimum: 1024, maximum: 65535}
+        env:
+          type: object
+          additionalProperties: {type: string}
+        capsuleEnv:
+          type: object
+          additionalProperties: {type: string}
+        secretEnvKeys:
+          type: array
+          items: {type: string}
+        injectedEnvVars:
+          type: array
+          items: {type: string}
+        memoryMb: {type: integer, minimum: 64, maximum: 2048}
+        tmpfsPaths:
+          type: array
+          items: {type: string}
+        initSql: {type: string}
+        enabled: {type: boolean}
+        resourceVersion: {type: integer, format: int64, minimum: 1}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ProjectServicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/ProjectService"}
+    CreateProjectServiceRequest:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 32}
+        preset: {$ref: "#/components/schemas/ServicePreset"}
+        image: {type: string, minLength: 1, maxLength: 512}
+        port: {type: integer, minimum: 1024, maximum: 65535}
+        env:
+          type: object
+          additionalProperties: {type: string}
+        capsuleEnv:
+          type: object
+          additionalProperties: {type: string}
+        secretEnv:
+          type: object
+          additionalProperties: {type: string}
+        memoryMb: {type: integer, minimum: 64, maximum: 2048}
+        tmpfsPaths:
+          type: array
+          maxItems: 2
+          items: {type: string}
+        initSql: {type: string, maxLength: 65536}
+        enabled: {type: boolean}
+    UpdateProjectServiceRequest:
+      type: object
+      properties:
+        image: {type: string, minLength: 1, maxLength: 512}
+        port: {type: integer, minimum: 1024, maximum: 65535}
+        env:
+          type: object
+          additionalProperties: {type: string}
+        capsuleEnv:
+          type: object
+          additionalProperties: {type: string}
+        secretEnv:
+          type: object
+          additionalProperties: {type: string}
+        replaceSecrets: {type: boolean}
+        memoryMb: {type: integer, minimum: 64, maximum: 2048}
+        tmpfsPaths:
+          type: array
+          maxItems: 2
+          items: {type: string}
+        initSql: {type: string, maxLength: 65536}
+        enabled: {type: boolean}
+        refreshDigest: {type: boolean}
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    DeleteProjectServiceRequest:
+      type: object
+      properties:
+        expectedResourceVersion: {type: integer, format: int64, minimum: 1}
+    CapsuleService:
+      type: object
+      required:
+        - capsuleId
+        - name
+        - preset
+        - resolvedImage
+        - port
+        - memoryMb
+        - state
+        - createdAt
+        - updatedAt
+      properties:
+        capsuleId: {type: string}
+        name: {type: string}
+        preset: {$ref: "#/components/schemas/ServicePreset"}
+        resolvedImage: {type: string}
+        port: {type: integer, minimum: 1024, maximum: 65535}
+        memoryMb: {type: integer, minimum: 64, maximum: 2048}
+        state: {$ref: "#/components/schemas/CapsuleServiceState"}
+        failureMessage: {type: string}
+        injectedEnvVars:
+          type: array
+          items: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CapsuleServicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CapsuleService"}
 tags:
+  - name: services
+    description: Ephemeral companion backing services per Project and Capsule (ADR 0077).
   - name: probes
     description: Process health and readiness.
   - name: audit

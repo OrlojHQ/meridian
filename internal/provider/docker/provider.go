@@ -299,6 +299,18 @@ func (p *Provider) Create(
 	if err != nil {
 		return ports.ProviderResource{}, err
 	}
+	if len(request.Services) > 0 {
+		plan.Progress(domain.PhaseStartingServices, 0, 0)
+		if err := p.ensureServicesNetwork(operationContext, names.servicesNetwork, request.CapsuleID); err != nil {
+			return ports.ProviderResource{}, err
+		}
+		if err := p.connectServicesNetwork(operationContext, names.container, names.servicesNetwork); err != nil {
+			return ports.ProviderResource{}, err
+		}
+		if err := p.startCompanionContainers(operationContext, names, request.CapsuleID, request.Services); err != nil {
+			return ports.ProviderResource{}, err
+		}
+	}
 	plan.Progress(domain.PhaseStartingHarness, 0, 0)
 	if !alreadyRunning {
 		if createdFresh {
@@ -318,6 +330,23 @@ func (p *Provider) Create(
 	readinessCancel()
 	if err != nil {
 		return ports.ProviderResource{}, err
+	}
+	if len(request.Services) > 0 || len(request.ServiceEnv) > 0 || len(request.ExcludedPreviewPorts) > 0 {
+		excluded := request.ExcludedPreviewPorts
+		if len(excluded) == 0 && len(request.Services) > 0 {
+			excluded = excludedPortsFromServices(request.Services)
+		}
+		if err := supervisor.ConfigureServices(ctx, capsuleproto.ServicesConfigRequest{
+			Env:                  request.ServiceEnv,
+			ExcludedPreviewPorts: excluded,
+		}); err != nil {
+			return ports.ProviderResource{}, fmt.Errorf("configure Capsule service environment: %w", err)
+		}
+		if len(request.Services) > 0 {
+			if _, err := p.waitForCompanionServices(ctx, supervisor, names, request.CapsuleID, request.Services); err != nil {
+				return ports.ProviderResource{}, err
+			}
+		}
 	}
 	setupContext, setupCancel := context.WithTimeout(ctx, p.config.SetupTimeout)
 	defer setupCancel()
@@ -477,6 +506,7 @@ func (p *Provider) changePause(
 		}
 	}
 	if pause {
+		_ = p.stopCapsuleServiceContainers(operationContext, resourceNamesForID(id), domain.CapsuleID(capsuleID))
 		return ports.ProviderResource{ID: id, State: ports.ProviderPaused}, nil
 	}
 	return p.Get(ctx, id)
@@ -533,10 +563,11 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	operationContext, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	names := resourceNames{
-		container:  id,
-		network:    id + "-network",
-		volume:     id + "-workspace",
-		homeVolume: id + "-home",
+		container:       id,
+		network:         id + "-network",
+		servicesNetwork: id + "-services",
+		volume:          id + "-workspace",
+		homeVolume:      id + "-home",
 	}
 	capsuleID, err := p.discoverCapsuleID(operationContext, names)
 	if err != nil {
@@ -565,6 +596,12 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 		} else if !errdefs.IsNotFound(err) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("inspect Capsule container: %w", err))
 		}
+	}
+	if err := p.stopCapsuleServiceContainers(operationContext, names, capsuleID); err != nil {
+		cleanupErrors = append(cleanupErrors, err)
+	}
+	if err := p.removeServicesNetwork(operationContext, names.servicesNetwork, capsuleID); err != nil {
+		cleanupErrors = append(cleanupErrors, err)
 	}
 	if err := p.removeNetwork(operationContext, names.network, capsuleID); err != nil {
 		cleanupErrors = append(cleanupErrors, err)
@@ -670,6 +707,9 @@ func (p *Provider) UpgradeImage(
 	options := p.ContainerCreateOptions(upgradeNames, imageID, token, labels)
 	if _, err := p.engine.ContainerCreate(opCtx, options); err != nil {
 		return ports.ProviderResource{}, fmt.Errorf("create upgraded Capsule container: %w", err)
+	}
+	if _, svcNetErr := p.engine.NetworkInspect(opCtx, names.container+"-services", client.NetworkInspectOptions{}); svcNetErr == nil {
+		_ = p.connectServicesNetwork(opCtx, upgradeName, names.container+"-services")
 	}
 
 	// Stop the old container before starting the replacement so two capsuled
@@ -940,10 +980,11 @@ func (p *Provider) discoverCapsuleID(
 }
 
 type resourceNames struct {
-	container  string
-	network    string
-	volume     string
-	homeVolume string
+	container       string
+	network         string
+	servicesNetwork string
+	volume          string
+	homeVolume      string
 }
 
 func (p *Provider) resourceNames(capsuleID domain.CapsuleID) resourceNames {
@@ -951,17 +992,19 @@ func (p *Provider) resourceNames(capsuleID domain.CapsuleID) resourceNames {
 	suffix := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(hash[:10]))
 	base := p.config.NamePrefix + "-" + suffix
 	return resourceNames{
-		container:  base,
-		network:    base + "-network",
-		volume:     base + "-workspace",
-		homeVolume: base + "-home",
+		container:       base,
+		network:         base + "-network",
+		servicesNetwork: base + "-services",
+		volume:          base + "-workspace",
+		homeVolume:      base + "-home",
 	}
 }
 
 func (p *Provider) validResourceID(id string) bool {
 	return strings.HasPrefix(id, p.config.NamePrefix+"-") &&
 		!strings.ContainsAny(id, "/\\\x00\r\n") &&
-		!strings.HasSuffix(id, "-network") && !strings.HasSuffix(id, "-workspace") &&
+		!strings.HasSuffix(id, "-network") && !strings.HasSuffix(id, "-services") &&
+		!strings.HasSuffix(id, "-workspace") &&
 		!strings.HasSuffix(id, "-home") && !strings.HasSuffix(id, upgradeSuffix) &&
 		!strings.HasSuffix(id, previousSuffix)
 }

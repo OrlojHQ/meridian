@@ -58,10 +58,11 @@ func FormatBytes(n int64) string {
 type StartupPhase string
 
 const (
-	PhasePullingImage    StartupPhase = "pulling_image"
-	PhaseCreatingCapsule StartupPhase = "creating_capsule"
-	PhaseStartingHarness StartupPhase = "starting_harness"
-	PhaseConnecting      StartupPhase = "connecting"
+	PhasePullingImage     StartupPhase = "pulling_image"
+	PhaseCreatingCapsule  StartupPhase = "creating_capsule"
+	PhaseStartingServices StartupPhase = "starting_services"
+	PhaseStartingHarness  StartupPhase = "starting_harness"
+	PhaseConnecting       StartupPhase = "connecting"
 )
 
 // MaxPullBytes is the largest image-pull byte count Meridian will store or
@@ -69,10 +70,11 @@ const (
 const MaxPullBytes int64 = 1 << 40
 
 var startupRank = map[StartupPhase]int{
-	PhasePullingImage:    0,
-	PhaseCreatingCapsule: 1,
-	PhaseStartingHarness: 2,
-	PhaseConnecting:      3,
+	PhasePullingImage:     0,
+	PhaseCreatingCapsule:  1,
+	PhaseStartingServices: 2,
+	PhaseStartingHarness:  3,
+	PhaseConnecting:       4,
 }
 
 func (p StartupPhase) Valid() bool {
@@ -86,6 +88,8 @@ func (p StartupPhase) Label() string {
 		return "Pulling image"
 	case PhaseCreatingCapsule:
 		return "Creating Capsule"
+	case PhaseStartingServices:
+		return "Starting services"
 	case PhaseStartingHarness:
 		return "Starting harness"
 	case PhaseConnecting:
@@ -120,7 +124,7 @@ func IncludePhase(phases []StartupPhase, phase StartupPhase) []StartupPhase {
 	next := append(append([]StartupPhase(nil), phases...), phase)
 	ordered := make([]StartupPhase, 0, len(startupRank))
 	for _, candidate := range []StartupPhase{
-		PhasePullingImage, PhaseCreatingCapsule, PhaseStartingHarness, PhaseConnecting,
+		PhasePullingImage, PhaseCreatingCapsule, PhaseStartingServices, PhaseStartingHarness, PhaseConnecting,
 	} {
 		for _, item := range next {
 			if item == candidate {

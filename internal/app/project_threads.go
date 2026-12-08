@@ -29,6 +29,8 @@ type CreateProjectThreadInput struct {
 	// MCPServerIDs, when set, pins only these Project-authorized servers.
 	// Nil pins every server the Project authorizes.
 	MCPServerIDs *[]domain.MCPServerID
+	// ServiceNames overrides which Project companion services pin onto this Capsule (ADR 0077).
+	ServiceNames *[]string
 }
 
 // projectThreadSpec is everything needed to insert a provisioning Project
@@ -45,6 +47,7 @@ type projectThreadSpec struct {
 	Origin         *ThreadOrigin
 	NoteChoice     domain.NoteChoice
 	MCPServerIDs   *[]domain.MCPServerID
+	ServiceNames   *[]string
 }
 
 type ProjectThreadResult struct {
@@ -112,7 +115,7 @@ func (s *Service) CreateProjectThread(
 		result.Intent, err = s.insertProjectThreadTx(ctx, tx, projectThreadSpec{
 			ProjectID: input.ProjectID, Name: input.Name, Harness: input.Harness,
 			Prompt: input.Prompt, IdempotencyKey: input.IdempotencyKey, Role: domain.CapsuleMain,
-			NoteChoice: input.NoteChoice, MCPServerIDs: input.MCPServerIDs,
+			NoteChoice: input.NoteChoice, MCPServerIDs: input.MCPServerIDs, ServiceNames: input.ServiceNames,
 		})
 		if err != nil {
 			return err
@@ -212,6 +215,9 @@ func (s *Service) insertProjectThreadTx(
 		return domain.ProjectThreadIntent{}, err
 	}
 	if err := s.pinCapsuleMCP(ctx, tx, capsule, spec.MCPServerIDs); err != nil {
+		return domain.ProjectThreadIntent{}, err
+	}
+	if err := s.pinCapsuleServices(ctx, tx, capsule, spec.ServiceNames); err != nil {
 		return domain.ProjectThreadIntent{}, err
 	}
 	if err := tx.InsertTimeline(ctx, domain.Timeline{

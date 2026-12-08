@@ -346,6 +346,20 @@ func encodeCreateProjectRoutineRequest(
 	return nil
 }
 
+func encodeCreateProjectServiceRequest(
+	req *CreateProjectServiceRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeCreateProjectThreadRequest(
 	req *CreateProjectThreadRequest,
 	r *http.Request,
@@ -466,6 +480,26 @@ func encodeDeleteProjectNoteRequest(
 	e := new(jx.Encoder)
 	{
 		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeDeleteProjectServiceRequest(
+	req OptDeleteProjectServiceRequest,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	if !req.Set {
+		// Keep request with empty body if value is not set.
+		return nil
+	}
+	e := new(jx.Encoder)
+	{
+		if req.Set {
+			req.Encode(e)
+		}
 	}
 	encoded := e.Bytes()
 	ht.SetBody(r, bytes.NewReader(encoded), contentType)
@@ -1328,6 +1362,20 @@ func encodeUpdateProjectChecksRequest(
 
 func encodeUpdateProjectEnvironmentRequest(
 	req *EnvironmentMutation,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeUpdateProjectServiceRequest(
+	req *UpdateProjectServiceRequest,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"

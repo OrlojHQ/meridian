@@ -305,6 +305,7 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		writeProtocolError(writer, http.StatusUnprocessableEntity, code)
 		return
 	}
+	setupEnv = s.mergeServiceEnv(setupEnv)
 	run := &supervisedRun{
 		setupEnv: setupEnv, id: input.RunID, state: RunStarting, startedAt: time.Now().UTC(),
 		pty: profile.PTY, profile: profile, eventLimit: s.config.EventLimit,

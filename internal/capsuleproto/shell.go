@@ -94,7 +94,7 @@ func (s *Server) startShell(columns, rows uint16, access *harnesssetup.GitHubAcc
 		}
 		return err
 	}
-	command.Env = withPTYEnvironment(setupEnvironment(applyGitHubEnv(shellEnvironment(), access), gitEnv))
+	command.Env = withPTYEnvironment(setupEnvironment(applyGitHubEnv(shellEnvironment(), access), s.mergeServiceEnv(gitEnv)))
 	if access != nil {
 		access.Wipe()
 	}

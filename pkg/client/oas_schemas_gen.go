@@ -2476,6 +2476,206 @@ func (s *CapsuleRoutine) SetOutcome(val OptRoutineOutcome) {
 	s.Outcome = val
 }
 
+// Ref: #/components/schemas/CapsuleService
+type CapsuleService struct {
+	CapsuleId       string              `json:"capsuleId"`
+	Name            string              `json:"name"`
+	Preset          ServicePreset       `json:"preset"`
+	ResolvedImage   string              `json:"resolvedImage"`
+	Port            int                 `json:"port"`
+	MemoryMb        int                 `json:"memoryMb"`
+	State           CapsuleServiceState `json:"state"`
+	FailureMessage  OptString           `json:"failureMessage"`
+	InjectedEnvVars []string            `json:"injectedEnvVars"`
+	CreatedAt       time.Time           `json:"createdAt"`
+	UpdatedAt       time.Time           `json:"updatedAt"`
+}
+
+// GetCapsuleId returns the value of CapsuleId.
+func (s *CapsuleService) GetCapsuleId() string {
+	return s.CapsuleId
+}
+
+// GetName returns the value of Name.
+func (s *CapsuleService) GetName() string {
+	return s.Name
+}
+
+// GetPreset returns the value of Preset.
+func (s *CapsuleService) GetPreset() ServicePreset {
+	return s.Preset
+}
+
+// GetResolvedImage returns the value of ResolvedImage.
+func (s *CapsuleService) GetResolvedImage() string {
+	return s.ResolvedImage
+}
+
+// GetPort returns the value of Port.
+func (s *CapsuleService) GetPort() int {
+	return s.Port
+}
+
+// GetMemoryMb returns the value of MemoryMb.
+func (s *CapsuleService) GetMemoryMb() int {
+	return s.MemoryMb
+}
+
+// GetState returns the value of State.
+func (s *CapsuleService) GetState() CapsuleServiceState {
+	return s.State
+}
+
+// GetFailureMessage returns the value of FailureMessage.
+func (s *CapsuleService) GetFailureMessage() OptString {
+	return s.FailureMessage
+}
+
+// GetInjectedEnvVars returns the value of InjectedEnvVars.
+func (s *CapsuleService) GetInjectedEnvVars() []string {
+	return s.InjectedEnvVars
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *CapsuleService) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *CapsuleService) GetUpdatedAt() time.Time {
+	return s.UpdatedAt
+}
+
+// SetCapsuleId sets the value of CapsuleId.
+func (s *CapsuleService) SetCapsuleId(val string) {
+	s.CapsuleId = val
+}
+
+// SetName sets the value of Name.
+func (s *CapsuleService) SetName(val string) {
+	s.Name = val
+}
+
+// SetPreset sets the value of Preset.
+func (s *CapsuleService) SetPreset(val ServicePreset) {
+	s.Preset = val
+}
+
+// SetResolvedImage sets the value of ResolvedImage.
+func (s *CapsuleService) SetResolvedImage(val string) {
+	s.ResolvedImage = val
+}
+
+// SetPort sets the value of Port.
+func (s *CapsuleService) SetPort(val int) {
+	s.Port = val
+}
+
+// SetMemoryMb sets the value of MemoryMb.
+func (s *CapsuleService) SetMemoryMb(val int) {
+	s.MemoryMb = val
+}
+
+// SetState sets the value of State.
+func (s *CapsuleService) SetState(val CapsuleServiceState) {
+	s.State = val
+}
+
+// SetFailureMessage sets the value of FailureMessage.
+func (s *CapsuleService) SetFailureMessage(val OptString) {
+	s.FailureMessage = val
+}
+
+// SetInjectedEnvVars sets the value of InjectedEnvVars.
+func (s *CapsuleService) SetInjectedEnvVars(val []string) {
+	s.InjectedEnvVars = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *CapsuleService) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *CapsuleService) SetUpdatedAt(val time.Time) {
+	s.UpdatedAt = val
+}
+
+func (*CapsuleService) resetCapsuleServiceRes() {}
+
+// Ref: #/components/schemas/CapsuleServicePage
+type CapsuleServicePage struct {
+	Items []CapsuleService `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *CapsuleServicePage) GetItems() []CapsuleService {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *CapsuleServicePage) SetItems(val []CapsuleService) {
+	s.Items = val
+}
+
+func (*CapsuleServicePage) listCapsuleServicesRes() {}
+
+// Ref: #/components/schemas/CapsuleServiceState
+type CapsuleServiceState string
+
+const (
+	CapsuleServiceStateStarting CapsuleServiceState = "starting"
+	CapsuleServiceStateReady    CapsuleServiceState = "ready"
+	CapsuleServiceStateStopped  CapsuleServiceState = "stopped"
+	CapsuleServiceStateFailed   CapsuleServiceState = "failed"
+)
+
+// AllValues returns all CapsuleServiceState values.
+func (CapsuleServiceState) AllValues() []CapsuleServiceState {
+	return []CapsuleServiceState{
+		CapsuleServiceStateStarting,
+		CapsuleServiceStateReady,
+		CapsuleServiceStateStopped,
+		CapsuleServiceStateFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CapsuleServiceState) MarshalText() ([]byte, error) {
+	switch s {
+	case CapsuleServiceStateStarting:
+		return []byte(s), nil
+	case CapsuleServiceStateReady:
+		return []byte(s), nil
+	case CapsuleServiceStateStopped:
+		return []byte(s), nil
+	case CapsuleServiceStateFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CapsuleServiceState) UnmarshalText(data []byte) error {
+	switch CapsuleServiceState(data) {
+	case CapsuleServiceStateStarting:
+		*s = CapsuleServiceStateStarting
+		return nil
+	case CapsuleServiceStateReady:
+		*s = CapsuleServiceStateReady
+		return nil
+	case CapsuleServiceStateStopped:
+		*s = CapsuleServiceStateStopped
+		return nil
+	case CapsuleServiceStateFailed:
+		*s = CapsuleServiceStateFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Bounded startup progress. phases is the ordered set this provider reports for the current start.
 // pull is present only while an image is pulling and contains byte counts, never registry text.
 // Ref: #/components/schemas/CapsuleStartup
@@ -2530,10 +2730,11 @@ func (s *CapsuleStartup) SetUpdatedAt(val time.Time) {
 type CapsuleStartupPhase string
 
 const (
-	CapsuleStartupPhasePullingImage    CapsuleStartupPhase = "pulling_image"
-	CapsuleStartupPhaseCreatingCapsule CapsuleStartupPhase = "creating_capsule"
-	CapsuleStartupPhaseStartingHarness CapsuleStartupPhase = "starting_harness"
-	CapsuleStartupPhaseConnecting      CapsuleStartupPhase = "connecting"
+	CapsuleStartupPhasePullingImage     CapsuleStartupPhase = "pulling_image"
+	CapsuleStartupPhaseCreatingCapsule  CapsuleStartupPhase = "creating_capsule"
+	CapsuleStartupPhaseStartingServices CapsuleStartupPhase = "starting_services"
+	CapsuleStartupPhaseStartingHarness  CapsuleStartupPhase = "starting_harness"
+	CapsuleStartupPhaseConnecting       CapsuleStartupPhase = "connecting"
 )
 
 // AllValues returns all CapsuleStartupPhase values.
@@ -2541,6 +2742,7 @@ func (CapsuleStartupPhase) AllValues() []CapsuleStartupPhase {
 	return []CapsuleStartupPhase{
 		CapsuleStartupPhasePullingImage,
 		CapsuleStartupPhaseCreatingCapsule,
+		CapsuleStartupPhaseStartingServices,
 		CapsuleStartupPhaseStartingHarness,
 		CapsuleStartupPhaseConnecting,
 	}
@@ -2552,6 +2754,8 @@ func (s CapsuleStartupPhase) MarshalText() ([]byte, error) {
 	case CapsuleStartupPhasePullingImage:
 		return []byte(s), nil
 	case CapsuleStartupPhaseCreatingCapsule:
+		return []byte(s), nil
+	case CapsuleStartupPhaseStartingServices:
 		return []byte(s), nil
 	case CapsuleStartupPhaseStartingHarness:
 		return []byte(s), nil
@@ -2570,6 +2774,9 @@ func (s *CapsuleStartupPhase) UnmarshalText(data []byte) error {
 		return nil
 	case CapsuleStartupPhaseCreatingCapsule:
 		*s = CapsuleStartupPhaseCreatingCapsule
+		return nil
+	case CapsuleStartupPhaseStartingServices:
+		*s = CapsuleStartupPhaseStartingServices
 		return nil
 	case CapsuleStartupPhaseStartingHarness:
 		*s = CapsuleStartupPhaseStartingHarness
@@ -5415,6 +5622,9 @@ type CreateCapsuleRequest struct {
 	// When set, only these Project-authorized Station MCP servers are pinned. Omit to pin every authorized
 	// server. An empty array pins none.
 	McpServerIds []string `json:"mcpServerIds"`
+	// When set, only these Project companion services are pinned. Omit to pin every enabled service. An
+	// empty array pins none.
+	ServiceNames []string `json:"serviceNames"`
 }
 
 // GetSetup returns the value of Setup.
@@ -5437,6 +5647,11 @@ func (s *CreateCapsuleRequest) GetMcpServerIds() []string {
 	return s.McpServerIds
 }
 
+// GetServiceNames returns the value of ServiceNames.
+func (s *CreateCapsuleRequest) GetServiceNames() []string {
+	return s.ServiceNames
+}
+
 // SetSetup sets the value of Setup.
 func (s *CreateCapsuleRequest) SetSetup(val OptString) {
 	s.Setup = val
@@ -5455,6 +5670,11 @@ func (s *CreateCapsuleRequest) SetHarness(val OptString) {
 // SetMcpServerIds sets the value of McpServerIds.
 func (s *CreateCapsuleRequest) SetMcpServerIds(val []string) {
 	s.McpServerIds = val
+}
+
+// SetServiceNames sets the value of ServiceNames.
+func (s *CreateCapsuleRequest) SetServiceNames(val []string) {
+	s.ServiceNames = val
 }
 
 type CreateCapsuleUnprocessableEntity ErrorEnvelope
@@ -5836,6 +6056,176 @@ type CreateProjectRoutineNotFound ErrorEnvelope
 
 func (*CreateProjectRoutineNotFound) createProjectRoutineRes() {}
 
+type CreateProjectServiceBadRequest ErrorEnvelope
+
+func (*CreateProjectServiceBadRequest) createProjectServiceRes() {}
+
+type CreateProjectServiceConflict ErrorEnvelope
+
+func (*CreateProjectServiceConflict) createProjectServiceRes() {}
+
+type CreateProjectServiceNotFound ErrorEnvelope
+
+func (*CreateProjectServiceNotFound) createProjectServiceRes() {}
+
+// Ref: #/components/schemas/CreateProjectServiceRequest
+type CreateProjectServiceRequest struct {
+	Name       OptString                                `json:"name"`
+	Preset     OptServicePreset                         `json:"preset"`
+	Image      OptString                                `json:"image"`
+	Port       OptInt                                   `json:"port"`
+	Env        OptCreateProjectServiceRequestEnv        `json:"env"`
+	CapsuleEnv OptCreateProjectServiceRequestCapsuleEnv `json:"capsuleEnv"`
+	SecretEnv  OptCreateProjectServiceRequestSecretEnv  `json:"secretEnv"`
+	MemoryMb   OptInt                                   `json:"memoryMb"`
+	TmpfsPaths []string                                 `json:"tmpfsPaths"`
+	InitSql    OptString                                `json:"initSql"`
+	Enabled    OptBool                                  `json:"enabled"`
+}
+
+// GetName returns the value of Name.
+func (s *CreateProjectServiceRequest) GetName() OptString {
+	return s.Name
+}
+
+// GetPreset returns the value of Preset.
+func (s *CreateProjectServiceRequest) GetPreset() OptServicePreset {
+	return s.Preset
+}
+
+// GetImage returns the value of Image.
+func (s *CreateProjectServiceRequest) GetImage() OptString {
+	return s.Image
+}
+
+// GetPort returns the value of Port.
+func (s *CreateProjectServiceRequest) GetPort() OptInt {
+	return s.Port
+}
+
+// GetEnv returns the value of Env.
+func (s *CreateProjectServiceRequest) GetEnv() OptCreateProjectServiceRequestEnv {
+	return s.Env
+}
+
+// GetCapsuleEnv returns the value of CapsuleEnv.
+func (s *CreateProjectServiceRequest) GetCapsuleEnv() OptCreateProjectServiceRequestCapsuleEnv {
+	return s.CapsuleEnv
+}
+
+// GetSecretEnv returns the value of SecretEnv.
+func (s *CreateProjectServiceRequest) GetSecretEnv() OptCreateProjectServiceRequestSecretEnv {
+	return s.SecretEnv
+}
+
+// GetMemoryMb returns the value of MemoryMb.
+func (s *CreateProjectServiceRequest) GetMemoryMb() OptInt {
+	return s.MemoryMb
+}
+
+// GetTmpfsPaths returns the value of TmpfsPaths.
+func (s *CreateProjectServiceRequest) GetTmpfsPaths() []string {
+	return s.TmpfsPaths
+}
+
+// GetInitSql returns the value of InitSql.
+func (s *CreateProjectServiceRequest) GetInitSql() OptString {
+	return s.InitSql
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *CreateProjectServiceRequest) GetEnabled() OptBool {
+	return s.Enabled
+}
+
+// SetName sets the value of Name.
+func (s *CreateProjectServiceRequest) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetPreset sets the value of Preset.
+func (s *CreateProjectServiceRequest) SetPreset(val OptServicePreset) {
+	s.Preset = val
+}
+
+// SetImage sets the value of Image.
+func (s *CreateProjectServiceRequest) SetImage(val OptString) {
+	s.Image = val
+}
+
+// SetPort sets the value of Port.
+func (s *CreateProjectServiceRequest) SetPort(val OptInt) {
+	s.Port = val
+}
+
+// SetEnv sets the value of Env.
+func (s *CreateProjectServiceRequest) SetEnv(val OptCreateProjectServiceRequestEnv) {
+	s.Env = val
+}
+
+// SetCapsuleEnv sets the value of CapsuleEnv.
+func (s *CreateProjectServiceRequest) SetCapsuleEnv(val OptCreateProjectServiceRequestCapsuleEnv) {
+	s.CapsuleEnv = val
+}
+
+// SetSecretEnv sets the value of SecretEnv.
+func (s *CreateProjectServiceRequest) SetSecretEnv(val OptCreateProjectServiceRequestSecretEnv) {
+	s.SecretEnv = val
+}
+
+// SetMemoryMb sets the value of MemoryMb.
+func (s *CreateProjectServiceRequest) SetMemoryMb(val OptInt) {
+	s.MemoryMb = val
+}
+
+// SetTmpfsPaths sets the value of TmpfsPaths.
+func (s *CreateProjectServiceRequest) SetTmpfsPaths(val []string) {
+	s.TmpfsPaths = val
+}
+
+// SetInitSql sets the value of InitSql.
+func (s *CreateProjectServiceRequest) SetInitSql(val OptString) {
+	s.InitSql = val
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *CreateProjectServiceRequest) SetEnabled(val OptBool) {
+	s.Enabled = val
+}
+
+type CreateProjectServiceRequestCapsuleEnv map[string]string
+
+func (s *CreateProjectServiceRequestCapsuleEnv) init() CreateProjectServiceRequestCapsuleEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type CreateProjectServiceRequestEnv map[string]string
+
+func (s *CreateProjectServiceRequestEnv) init() CreateProjectServiceRequestEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type CreateProjectServiceRequestSecretEnv map[string]string
+
+func (s *CreateProjectServiceRequestSecretEnv) init() CreateProjectServiceRequestSecretEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
 type CreateProjectThreadBadRequest ErrorEnvelope
 
 func (*CreateProjectThreadBadRequest) createProjectThreadRes() {}
@@ -5862,7 +6252,10 @@ type CreateProjectThreadRequest struct {
 	IncludeProjectNotes OptBool `json:"includeProjectNotes"`
 	// When set, only these Project-authorized Station MCP servers are pinned on the new Capsule. Omit to
 	// pin every authorized server.
-	McpServerIds []string              `json:"mcpServerIds"`
+	McpServerIds []string `json:"mcpServerIds"`
+	// When set, only these Project companion services are pinned on the new Capsule. Omit to pin every
+	// enabled service. An empty array pins none.
+	ServiceNames []string              `json:"serviceNames"`
 	Coordination OptCoordinationPolicy `json:"coordination"`
 }
 
@@ -5889,6 +6282,11 @@ func (s *CreateProjectThreadRequest) GetIncludeProjectNotes() OptBool {
 // GetMcpServerIds returns the value of McpServerIds.
 func (s *CreateProjectThreadRequest) GetMcpServerIds() []string {
 	return s.McpServerIds
+}
+
+// GetServiceNames returns the value of ServiceNames.
+func (s *CreateProjectThreadRequest) GetServiceNames() []string {
+	return s.ServiceNames
 }
 
 // GetCoordination returns the value of Coordination.
@@ -5919,6 +6317,11 @@ func (s *CreateProjectThreadRequest) SetIncludeProjectNotes(val OptBool) {
 // SetMcpServerIds sets the value of McpServerIds.
 func (s *CreateProjectThreadRequest) SetMcpServerIds(val []string) {
 	s.McpServerIds = val
+}
+
+// SetServiceNames sets the value of ServiceNames.
+func (s *CreateProjectThreadRequest) SetServiceNames(val []string) {
+	s.ServiceNames = val
 }
 
 // SetCoordination sets the value of Coordination.
@@ -6522,6 +6925,34 @@ func (*DeleteProjectNoteNotFound) deleteProjectNoteRes() {}
 type DeleteProjectNoteUnprocessableEntity ErrorEnvelope
 
 func (*DeleteProjectNoteUnprocessableEntity) deleteProjectNoteRes() {}
+
+type DeleteProjectServiceConflict ErrorEnvelope
+
+func (*DeleteProjectServiceConflict) deleteProjectServiceRes() {}
+
+// DeleteProjectServiceNoContent is response for DeleteProjectService operation.
+type DeleteProjectServiceNoContent struct{}
+
+func (*DeleteProjectServiceNoContent) deleteProjectServiceRes() {}
+
+type DeleteProjectServiceNotFound ErrorEnvelope
+
+func (*DeleteProjectServiceNotFound) deleteProjectServiceRes() {}
+
+// Ref: #/components/schemas/DeleteProjectServiceRequest
+type DeleteProjectServiceRequest struct {
+	ExpectedResourceVersion OptInt64 `json:"expectedResourceVersion"`
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *DeleteProjectServiceRequest) GetExpectedResourceVersion() OptInt64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *DeleteProjectServiceRequest) SetExpectedResourceVersion(val OptInt64) {
+	s.ExpectedResourceVersion = val
+}
 
 type DeleteProjectUnprocessableEntity ErrorEnvelope
 
@@ -7891,6 +8322,7 @@ func (*ErrorEnvelope) getTimelineRes()                 {}
 func (*ErrorEnvelope) getWorkingNoteRes()              {}
 func (*ErrorEnvelope) listAuditRecordsRes()            {}
 func (*ErrorEnvelope) listCapsuleDeliveriesRes()       {}
+func (*ErrorEnvelope) listCapsuleServicesRes()         {}
 func (*ErrorEnvelope) listCoordinationRequestsRes()    {}
 func (*ErrorEnvelope) listMembersRes()                 {}
 func (*ErrorEnvelope) listMomentsRes()                 {}
@@ -7899,6 +8331,7 @@ func (*ErrorEnvelope) listProjectNoteProposalsRes()    {}
 func (*ErrorEnvelope) listProjectNoteRevisionsRes()    {}
 func (*ErrorEnvelope) listProjectNotesRes()            {}
 func (*ErrorEnvelope) listProjectRoutinesRes()         {}
+func (*ErrorEnvelope) listProjectServicesRes()         {}
 func (*ErrorEnvelope) listProjectsRes()                {}
 func (*ErrorEnvelope) listRoutineFiresRes()            {}
 func (*ErrorEnvelope) listSecretsRes()                 {}
@@ -14563,6 +14996,144 @@ func (o OptCoordinationRequestState) Or(d CoordinationRequestState) Coordination
 	return d
 }
 
+// NewOptCreateProjectServiceRequestCapsuleEnv returns new OptCreateProjectServiceRequestCapsuleEnv with value set to v.
+func NewOptCreateProjectServiceRequestCapsuleEnv(v CreateProjectServiceRequestCapsuleEnv) OptCreateProjectServiceRequestCapsuleEnv {
+	return OptCreateProjectServiceRequestCapsuleEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCreateProjectServiceRequestCapsuleEnv is optional CreateProjectServiceRequestCapsuleEnv.
+type OptCreateProjectServiceRequestCapsuleEnv struct {
+	Value CreateProjectServiceRequestCapsuleEnv
+	Set   bool
+}
+
+// IsSet returns true if OptCreateProjectServiceRequestCapsuleEnv was set.
+func (o OptCreateProjectServiceRequestCapsuleEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCreateProjectServiceRequestCapsuleEnv) Reset() {
+	var v CreateProjectServiceRequestCapsuleEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCreateProjectServiceRequestCapsuleEnv) SetTo(v CreateProjectServiceRequestCapsuleEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCreateProjectServiceRequestCapsuleEnv) Get() (v CreateProjectServiceRequestCapsuleEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCreateProjectServiceRequestCapsuleEnv) Or(d CreateProjectServiceRequestCapsuleEnv) CreateProjectServiceRequestCapsuleEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptCreateProjectServiceRequestEnv returns new OptCreateProjectServiceRequestEnv with value set to v.
+func NewOptCreateProjectServiceRequestEnv(v CreateProjectServiceRequestEnv) OptCreateProjectServiceRequestEnv {
+	return OptCreateProjectServiceRequestEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCreateProjectServiceRequestEnv is optional CreateProjectServiceRequestEnv.
+type OptCreateProjectServiceRequestEnv struct {
+	Value CreateProjectServiceRequestEnv
+	Set   bool
+}
+
+// IsSet returns true if OptCreateProjectServiceRequestEnv was set.
+func (o OptCreateProjectServiceRequestEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCreateProjectServiceRequestEnv) Reset() {
+	var v CreateProjectServiceRequestEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCreateProjectServiceRequestEnv) SetTo(v CreateProjectServiceRequestEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCreateProjectServiceRequestEnv) Get() (v CreateProjectServiceRequestEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCreateProjectServiceRequestEnv) Or(d CreateProjectServiceRequestEnv) CreateProjectServiceRequestEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptCreateProjectServiceRequestSecretEnv returns new OptCreateProjectServiceRequestSecretEnv with value set to v.
+func NewOptCreateProjectServiceRequestSecretEnv(v CreateProjectServiceRequestSecretEnv) OptCreateProjectServiceRequestSecretEnv {
+	return OptCreateProjectServiceRequestSecretEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCreateProjectServiceRequestSecretEnv is optional CreateProjectServiceRequestSecretEnv.
+type OptCreateProjectServiceRequestSecretEnv struct {
+	Value CreateProjectServiceRequestSecretEnv
+	Set   bool
+}
+
+// IsSet returns true if OptCreateProjectServiceRequestSecretEnv was set.
+func (o OptCreateProjectServiceRequestSecretEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCreateProjectServiceRequestSecretEnv) Reset() {
+	var v CreateProjectServiceRequestSecretEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCreateProjectServiceRequestSecretEnv) SetTo(v CreateProjectServiceRequestSecretEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCreateProjectServiceRequestSecretEnv) Get() (v CreateProjectServiceRequestSecretEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCreateProjectServiceRequestSecretEnv) Or(d CreateProjectServiceRequestSecretEnv) CreateProjectServiceRequestSecretEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptDateTime returns new OptDateTime with value set to v.
 func NewOptDateTime(v time.Time) OptDateTime {
 	return OptDateTime{
@@ -14603,6 +15174,52 @@ func (o OptDateTime) Get() (v time.Time, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptDateTime) Or(d time.Time) time.Time {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptDeleteProjectServiceRequest returns new OptDeleteProjectServiceRequest with value set to v.
+func NewOptDeleteProjectServiceRequest(v DeleteProjectServiceRequest) OptDeleteProjectServiceRequest {
+	return OptDeleteProjectServiceRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDeleteProjectServiceRequest is optional DeleteProjectServiceRequest.
+type OptDeleteProjectServiceRequest struct {
+	Value DeleteProjectServiceRequest
+	Set   bool
+}
+
+// IsSet returns true if OptDeleteProjectServiceRequest was set.
+func (o OptDeleteProjectServiceRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDeleteProjectServiceRequest) Reset() {
+	var v DeleteProjectServiceRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDeleteProjectServiceRequest) SetTo(v DeleteProjectServiceRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDeleteProjectServiceRequest) Get() (v DeleteProjectServiceRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDeleteProjectServiceRequest) Or(d DeleteProjectServiceRequest) DeleteProjectServiceRequest {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -15621,6 +16238,98 @@ func (o OptProjectMCPServerPolicyOverrides) Or(d ProjectMCPServerPolicyOverrides
 	return d
 }
 
+// NewOptProjectServiceCapsuleEnv returns new OptProjectServiceCapsuleEnv with value set to v.
+func NewOptProjectServiceCapsuleEnv(v ProjectServiceCapsuleEnv) OptProjectServiceCapsuleEnv {
+	return OptProjectServiceCapsuleEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptProjectServiceCapsuleEnv is optional ProjectServiceCapsuleEnv.
+type OptProjectServiceCapsuleEnv struct {
+	Value ProjectServiceCapsuleEnv
+	Set   bool
+}
+
+// IsSet returns true if OptProjectServiceCapsuleEnv was set.
+func (o OptProjectServiceCapsuleEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptProjectServiceCapsuleEnv) Reset() {
+	var v ProjectServiceCapsuleEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptProjectServiceCapsuleEnv) SetTo(v ProjectServiceCapsuleEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptProjectServiceCapsuleEnv) Get() (v ProjectServiceCapsuleEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptProjectServiceCapsuleEnv) Or(d ProjectServiceCapsuleEnv) ProjectServiceCapsuleEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptProjectServiceEnv returns new OptProjectServiceEnv with value set to v.
+func NewOptProjectServiceEnv(v ProjectServiceEnv) OptProjectServiceEnv {
+	return OptProjectServiceEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptProjectServiceEnv is optional ProjectServiceEnv.
+type OptProjectServiceEnv struct {
+	Value ProjectServiceEnv
+	Set   bool
+}
+
+// IsSet returns true if OptProjectServiceEnv was set.
+func (o OptProjectServiceEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptProjectServiceEnv) Reset() {
+	var v ProjectServiceEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptProjectServiceEnv) SetTo(v ProjectServiceEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptProjectServiceEnv) Get() (v ProjectServiceEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptProjectServiceEnv) Or(d ProjectServiceEnv) ProjectServiceEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptProjectState returns new OptProjectState with value set to v.
 func NewOptProjectState(v ProjectState) OptProjectState {
 	return OptProjectState{
@@ -16121,6 +16830,52 @@ func (o OptSendThreadMessageRequestDelivery) Get() (v SendThreadMessageRequestDe
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSendThreadMessageRequestDelivery) Or(d SendThreadMessageRequestDelivery) SendThreadMessageRequestDelivery {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptServicePreset returns new OptServicePreset with value set to v.
+func NewOptServicePreset(v ServicePreset) OptServicePreset {
+	return OptServicePreset{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptServicePreset is optional ServicePreset.
+type OptServicePreset struct {
+	Value ServicePreset
+	Set   bool
+}
+
+// IsSet returns true if OptServicePreset was set.
+func (o OptServicePreset) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptServicePreset) Reset() {
+	var v ServicePreset
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptServicePreset) SetTo(v ServicePreset) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptServicePreset) Get() (v ServicePreset, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptServicePreset) Or(d ServicePreset) ServicePreset {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -17225,6 +17980,144 @@ func (o OptUpdateProfileRequestDefaultConnections) Get() (v UpdateProfileRequest
 
 // Or returns value if set, or given parameter if does not.
 func (o OptUpdateProfileRequestDefaultConnections) Or(d UpdateProfileRequestDefaultConnections) UpdateProfileRequestDefaultConnections {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptUpdateProjectServiceRequestCapsuleEnv returns new OptUpdateProjectServiceRequestCapsuleEnv with value set to v.
+func NewOptUpdateProjectServiceRequestCapsuleEnv(v UpdateProjectServiceRequestCapsuleEnv) OptUpdateProjectServiceRequestCapsuleEnv {
+	return OptUpdateProjectServiceRequestCapsuleEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUpdateProjectServiceRequestCapsuleEnv is optional UpdateProjectServiceRequestCapsuleEnv.
+type OptUpdateProjectServiceRequestCapsuleEnv struct {
+	Value UpdateProjectServiceRequestCapsuleEnv
+	Set   bool
+}
+
+// IsSet returns true if OptUpdateProjectServiceRequestCapsuleEnv was set.
+func (o OptUpdateProjectServiceRequestCapsuleEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUpdateProjectServiceRequestCapsuleEnv) Reset() {
+	var v UpdateProjectServiceRequestCapsuleEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUpdateProjectServiceRequestCapsuleEnv) SetTo(v UpdateProjectServiceRequestCapsuleEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUpdateProjectServiceRequestCapsuleEnv) Get() (v UpdateProjectServiceRequestCapsuleEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUpdateProjectServiceRequestCapsuleEnv) Or(d UpdateProjectServiceRequestCapsuleEnv) UpdateProjectServiceRequestCapsuleEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptUpdateProjectServiceRequestEnv returns new OptUpdateProjectServiceRequestEnv with value set to v.
+func NewOptUpdateProjectServiceRequestEnv(v UpdateProjectServiceRequestEnv) OptUpdateProjectServiceRequestEnv {
+	return OptUpdateProjectServiceRequestEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUpdateProjectServiceRequestEnv is optional UpdateProjectServiceRequestEnv.
+type OptUpdateProjectServiceRequestEnv struct {
+	Value UpdateProjectServiceRequestEnv
+	Set   bool
+}
+
+// IsSet returns true if OptUpdateProjectServiceRequestEnv was set.
+func (o OptUpdateProjectServiceRequestEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUpdateProjectServiceRequestEnv) Reset() {
+	var v UpdateProjectServiceRequestEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUpdateProjectServiceRequestEnv) SetTo(v UpdateProjectServiceRequestEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUpdateProjectServiceRequestEnv) Get() (v UpdateProjectServiceRequestEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUpdateProjectServiceRequestEnv) Or(d UpdateProjectServiceRequestEnv) UpdateProjectServiceRequestEnv {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptUpdateProjectServiceRequestSecretEnv returns new OptUpdateProjectServiceRequestSecretEnv with value set to v.
+func NewOptUpdateProjectServiceRequestSecretEnv(v UpdateProjectServiceRequestSecretEnv) OptUpdateProjectServiceRequestSecretEnv {
+	return OptUpdateProjectServiceRequestSecretEnv{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptUpdateProjectServiceRequestSecretEnv is optional UpdateProjectServiceRequestSecretEnv.
+type OptUpdateProjectServiceRequestSecretEnv struct {
+	Value UpdateProjectServiceRequestSecretEnv
+	Set   bool
+}
+
+// IsSet returns true if OptUpdateProjectServiceRequestSecretEnv was set.
+func (o OptUpdateProjectServiceRequestSecretEnv) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptUpdateProjectServiceRequestSecretEnv) Reset() {
+	var v UpdateProjectServiceRequestSecretEnv
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptUpdateProjectServiceRequestSecretEnv) SetTo(v UpdateProjectServiceRequestSecretEnv) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptUpdateProjectServiceRequestSecretEnv) Get() (v UpdateProjectServiceRequestSecretEnv, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptUpdateProjectServiceRequestSecretEnv) Or(d UpdateProjectServiceRequestSecretEnv) UpdateProjectServiceRequestSecretEnv {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -19129,6 +20022,250 @@ func (s *ProjectProviderConnection) GetConnectionId() string {
 func (s *ProjectProviderConnection) SetConnectionId(val string) {
 	s.ConnectionId = val
 }
+
+// Ref: #/components/schemas/ProjectService
+type ProjectService struct {
+	ID              string                      `json:"id"`
+	ProjectId       string                      `json:"projectId"`
+	Name            string                      `json:"name"`
+	Preset          ServicePreset               `json:"preset"`
+	Image           string                      `json:"image"`
+	ResolvedImage   string                      `json:"resolvedImage"`
+	Port            int                         `json:"port"`
+	Env             OptProjectServiceEnv        `json:"env"`
+	CapsuleEnv      OptProjectServiceCapsuleEnv `json:"capsuleEnv"`
+	SecretEnvKeys   []string                    `json:"secretEnvKeys"`
+	InjectedEnvVars []string                    `json:"injectedEnvVars"`
+	MemoryMb        int                         `json:"memoryMb"`
+	TmpfsPaths      []string                    `json:"tmpfsPaths"`
+	InitSql         OptString                   `json:"initSql"`
+	Enabled         bool                        `json:"enabled"`
+	ResourceVersion int64                       `json:"resourceVersion"`
+	CreatedAt       time.Time                   `json:"createdAt"`
+	UpdatedAt       time.Time                   `json:"updatedAt"`
+}
+
+// GetID returns the value of ID.
+func (s *ProjectService) GetID() string {
+	return s.ID
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *ProjectService) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetName returns the value of Name.
+func (s *ProjectService) GetName() string {
+	return s.Name
+}
+
+// GetPreset returns the value of Preset.
+func (s *ProjectService) GetPreset() ServicePreset {
+	return s.Preset
+}
+
+// GetImage returns the value of Image.
+func (s *ProjectService) GetImage() string {
+	return s.Image
+}
+
+// GetResolvedImage returns the value of ResolvedImage.
+func (s *ProjectService) GetResolvedImage() string {
+	return s.ResolvedImage
+}
+
+// GetPort returns the value of Port.
+func (s *ProjectService) GetPort() int {
+	return s.Port
+}
+
+// GetEnv returns the value of Env.
+func (s *ProjectService) GetEnv() OptProjectServiceEnv {
+	return s.Env
+}
+
+// GetCapsuleEnv returns the value of CapsuleEnv.
+func (s *ProjectService) GetCapsuleEnv() OptProjectServiceCapsuleEnv {
+	return s.CapsuleEnv
+}
+
+// GetSecretEnvKeys returns the value of SecretEnvKeys.
+func (s *ProjectService) GetSecretEnvKeys() []string {
+	return s.SecretEnvKeys
+}
+
+// GetInjectedEnvVars returns the value of InjectedEnvVars.
+func (s *ProjectService) GetInjectedEnvVars() []string {
+	return s.InjectedEnvVars
+}
+
+// GetMemoryMb returns the value of MemoryMb.
+func (s *ProjectService) GetMemoryMb() int {
+	return s.MemoryMb
+}
+
+// GetTmpfsPaths returns the value of TmpfsPaths.
+func (s *ProjectService) GetTmpfsPaths() []string {
+	return s.TmpfsPaths
+}
+
+// GetInitSql returns the value of InitSql.
+func (s *ProjectService) GetInitSql() OptString {
+	return s.InitSql
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *ProjectService) GetEnabled() bool {
+	return s.Enabled
+}
+
+// GetResourceVersion returns the value of ResourceVersion.
+func (s *ProjectService) GetResourceVersion() int64 {
+	return s.ResourceVersion
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *ProjectService) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetUpdatedAt returns the value of UpdatedAt.
+func (s *ProjectService) GetUpdatedAt() time.Time {
+	return s.UpdatedAt
+}
+
+// SetID sets the value of ID.
+func (s *ProjectService) SetID(val string) {
+	s.ID = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *ProjectService) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetName sets the value of Name.
+func (s *ProjectService) SetName(val string) {
+	s.Name = val
+}
+
+// SetPreset sets the value of Preset.
+func (s *ProjectService) SetPreset(val ServicePreset) {
+	s.Preset = val
+}
+
+// SetImage sets the value of Image.
+func (s *ProjectService) SetImage(val string) {
+	s.Image = val
+}
+
+// SetResolvedImage sets the value of ResolvedImage.
+func (s *ProjectService) SetResolvedImage(val string) {
+	s.ResolvedImage = val
+}
+
+// SetPort sets the value of Port.
+func (s *ProjectService) SetPort(val int) {
+	s.Port = val
+}
+
+// SetEnv sets the value of Env.
+func (s *ProjectService) SetEnv(val OptProjectServiceEnv) {
+	s.Env = val
+}
+
+// SetCapsuleEnv sets the value of CapsuleEnv.
+func (s *ProjectService) SetCapsuleEnv(val OptProjectServiceCapsuleEnv) {
+	s.CapsuleEnv = val
+}
+
+// SetSecretEnvKeys sets the value of SecretEnvKeys.
+func (s *ProjectService) SetSecretEnvKeys(val []string) {
+	s.SecretEnvKeys = val
+}
+
+// SetInjectedEnvVars sets the value of InjectedEnvVars.
+func (s *ProjectService) SetInjectedEnvVars(val []string) {
+	s.InjectedEnvVars = val
+}
+
+// SetMemoryMb sets the value of MemoryMb.
+func (s *ProjectService) SetMemoryMb(val int) {
+	s.MemoryMb = val
+}
+
+// SetTmpfsPaths sets the value of TmpfsPaths.
+func (s *ProjectService) SetTmpfsPaths(val []string) {
+	s.TmpfsPaths = val
+}
+
+// SetInitSql sets the value of InitSql.
+func (s *ProjectService) SetInitSql(val OptString) {
+	s.InitSql = val
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *ProjectService) SetEnabled(val bool) {
+	s.Enabled = val
+}
+
+// SetResourceVersion sets the value of ResourceVersion.
+func (s *ProjectService) SetResourceVersion(val int64) {
+	s.ResourceVersion = val
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *ProjectService) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetUpdatedAt sets the value of UpdatedAt.
+func (s *ProjectService) SetUpdatedAt(val time.Time) {
+	s.UpdatedAt = val
+}
+
+func (*ProjectService) createProjectServiceRes() {}
+func (*ProjectService) updateProjectServiceRes() {}
+
+type ProjectServiceCapsuleEnv map[string]string
+
+func (s *ProjectServiceCapsuleEnv) init() ProjectServiceCapsuleEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type ProjectServiceEnv map[string]string
+
+func (s *ProjectServiceEnv) init() ProjectServiceEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/ProjectServicePage
+type ProjectServicePage struct {
+	Items []ProjectService `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ProjectServicePage) GetItems() []ProjectService {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ProjectServicePage) SetItems(val []ProjectService) {
+	s.Items = val
+}
+
+func (*ProjectServicePage) listProjectServicesRes() {}
 
 // Active is a live Project. deleting means cascade cleanup is in progress. failed means an owned
 // container could not be removed. deleted means the Project and its transcripts, artifacts,
@@ -21286,6 +22423,14 @@ func (s *ReportedModels) SetThreadId(val OptString) {
 
 func (*ReportedModels) getReportedModelsRes() {}
 
+type ResetCapsuleServiceConflict ErrorEnvelope
+
+func (*ResetCapsuleServiceConflict) resetCapsuleServiceRes() {}
+
+type ResetCapsuleServiceNotFound ErrorEnvelope
+
+func (*ResetCapsuleServiceNotFound) resetCapsuleServiceRes() {}
+
 type RespondThreadBadRequest ErrorEnvelope
 
 func (*RespondThreadBadRequest) respondThreadRes() {}
@@ -22876,6 +24021,62 @@ func (s *SendThreadMessageRequestDelivery) UnmarshalText(data []byte) error {
 type SendThreadMessageUnprocessableEntity ErrorEnvelope
 
 func (*SendThreadMessageUnprocessableEntity) sendThreadMessageRes() {}
+
+// Ref: #/components/schemas/ServicePreset
+type ServicePreset string
+
+const (
+	ServicePresetPostgres ServicePreset = "postgres"
+	ServicePresetRedis    ServicePreset = "redis"
+	ServicePresetMinio    ServicePreset = "minio"
+	ServicePresetCustom   ServicePreset = "custom"
+)
+
+// AllValues returns all ServicePreset values.
+func (ServicePreset) AllValues() []ServicePreset {
+	return []ServicePreset{
+		ServicePresetPostgres,
+		ServicePresetRedis,
+		ServicePresetMinio,
+		ServicePresetCustom,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ServicePreset) MarshalText() ([]byte, error) {
+	switch s {
+	case ServicePresetPostgres:
+		return []byte(s), nil
+	case ServicePresetRedis:
+		return []byte(s), nil
+	case ServicePresetMinio:
+		return []byte(s), nil
+	case ServicePresetCustom:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ServicePreset) UnmarshalText(data []byte) error {
+	switch ServicePreset(data) {
+	case ServicePresetPostgres:
+		*s = ServicePresetPostgres
+		return nil
+	case ServicePresetRedis:
+		*s = ServicePresetRedis
+		return nil
+	case ServicePresetMinio:
+		*s = ServicePresetMinio
+		return nil
+	case ServicePresetCustom:
+		*s = ServicePresetCustom
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/Session
 type Session struct {
@@ -27332,6 +28533,187 @@ func (s *UpdateProfileRequestDefaultConnections) init() UpdateProfileRequestDefa
 type UpdateProfileUnprocessableEntity ErrorEnvelope
 
 func (*UpdateProfileUnprocessableEntity) updateProfileRes() {}
+
+type UpdateProjectServiceBadRequest ErrorEnvelope
+
+func (*UpdateProjectServiceBadRequest) updateProjectServiceRes() {}
+
+type UpdateProjectServiceConflict ErrorEnvelope
+
+func (*UpdateProjectServiceConflict) updateProjectServiceRes() {}
+
+type UpdateProjectServiceNotFound ErrorEnvelope
+
+func (*UpdateProjectServiceNotFound) updateProjectServiceRes() {}
+
+// Ref: #/components/schemas/UpdateProjectServiceRequest
+type UpdateProjectServiceRequest struct {
+	Image                   OptString                                `json:"image"`
+	Port                    OptInt                                   `json:"port"`
+	Env                     OptUpdateProjectServiceRequestEnv        `json:"env"`
+	CapsuleEnv              OptUpdateProjectServiceRequestCapsuleEnv `json:"capsuleEnv"`
+	SecretEnv               OptUpdateProjectServiceRequestSecretEnv  `json:"secretEnv"`
+	ReplaceSecrets          OptBool                                  `json:"replaceSecrets"`
+	MemoryMb                OptInt                                   `json:"memoryMb"`
+	TmpfsPaths              []string                                 `json:"tmpfsPaths"`
+	InitSql                 OptString                                `json:"initSql"`
+	Enabled                 OptBool                                  `json:"enabled"`
+	RefreshDigest           OptBool                                  `json:"refreshDigest"`
+	ExpectedResourceVersion OptInt64                                 `json:"expectedResourceVersion"`
+}
+
+// GetImage returns the value of Image.
+func (s *UpdateProjectServiceRequest) GetImage() OptString {
+	return s.Image
+}
+
+// GetPort returns the value of Port.
+func (s *UpdateProjectServiceRequest) GetPort() OptInt {
+	return s.Port
+}
+
+// GetEnv returns the value of Env.
+func (s *UpdateProjectServiceRequest) GetEnv() OptUpdateProjectServiceRequestEnv {
+	return s.Env
+}
+
+// GetCapsuleEnv returns the value of CapsuleEnv.
+func (s *UpdateProjectServiceRequest) GetCapsuleEnv() OptUpdateProjectServiceRequestCapsuleEnv {
+	return s.CapsuleEnv
+}
+
+// GetSecretEnv returns the value of SecretEnv.
+func (s *UpdateProjectServiceRequest) GetSecretEnv() OptUpdateProjectServiceRequestSecretEnv {
+	return s.SecretEnv
+}
+
+// GetReplaceSecrets returns the value of ReplaceSecrets.
+func (s *UpdateProjectServiceRequest) GetReplaceSecrets() OptBool {
+	return s.ReplaceSecrets
+}
+
+// GetMemoryMb returns the value of MemoryMb.
+func (s *UpdateProjectServiceRequest) GetMemoryMb() OptInt {
+	return s.MemoryMb
+}
+
+// GetTmpfsPaths returns the value of TmpfsPaths.
+func (s *UpdateProjectServiceRequest) GetTmpfsPaths() []string {
+	return s.TmpfsPaths
+}
+
+// GetInitSql returns the value of InitSql.
+func (s *UpdateProjectServiceRequest) GetInitSql() OptString {
+	return s.InitSql
+}
+
+// GetEnabled returns the value of Enabled.
+func (s *UpdateProjectServiceRequest) GetEnabled() OptBool {
+	return s.Enabled
+}
+
+// GetRefreshDigest returns the value of RefreshDigest.
+func (s *UpdateProjectServiceRequest) GetRefreshDigest() OptBool {
+	return s.RefreshDigest
+}
+
+// GetExpectedResourceVersion returns the value of ExpectedResourceVersion.
+func (s *UpdateProjectServiceRequest) GetExpectedResourceVersion() OptInt64 {
+	return s.ExpectedResourceVersion
+}
+
+// SetImage sets the value of Image.
+func (s *UpdateProjectServiceRequest) SetImage(val OptString) {
+	s.Image = val
+}
+
+// SetPort sets the value of Port.
+func (s *UpdateProjectServiceRequest) SetPort(val OptInt) {
+	s.Port = val
+}
+
+// SetEnv sets the value of Env.
+func (s *UpdateProjectServiceRequest) SetEnv(val OptUpdateProjectServiceRequestEnv) {
+	s.Env = val
+}
+
+// SetCapsuleEnv sets the value of CapsuleEnv.
+func (s *UpdateProjectServiceRequest) SetCapsuleEnv(val OptUpdateProjectServiceRequestCapsuleEnv) {
+	s.CapsuleEnv = val
+}
+
+// SetSecretEnv sets the value of SecretEnv.
+func (s *UpdateProjectServiceRequest) SetSecretEnv(val OptUpdateProjectServiceRequestSecretEnv) {
+	s.SecretEnv = val
+}
+
+// SetReplaceSecrets sets the value of ReplaceSecrets.
+func (s *UpdateProjectServiceRequest) SetReplaceSecrets(val OptBool) {
+	s.ReplaceSecrets = val
+}
+
+// SetMemoryMb sets the value of MemoryMb.
+func (s *UpdateProjectServiceRequest) SetMemoryMb(val OptInt) {
+	s.MemoryMb = val
+}
+
+// SetTmpfsPaths sets the value of TmpfsPaths.
+func (s *UpdateProjectServiceRequest) SetTmpfsPaths(val []string) {
+	s.TmpfsPaths = val
+}
+
+// SetInitSql sets the value of InitSql.
+func (s *UpdateProjectServiceRequest) SetInitSql(val OptString) {
+	s.InitSql = val
+}
+
+// SetEnabled sets the value of Enabled.
+func (s *UpdateProjectServiceRequest) SetEnabled(val OptBool) {
+	s.Enabled = val
+}
+
+// SetRefreshDigest sets the value of RefreshDigest.
+func (s *UpdateProjectServiceRequest) SetRefreshDigest(val OptBool) {
+	s.RefreshDigest = val
+}
+
+// SetExpectedResourceVersion sets the value of ExpectedResourceVersion.
+func (s *UpdateProjectServiceRequest) SetExpectedResourceVersion(val OptInt64) {
+	s.ExpectedResourceVersion = val
+}
+
+type UpdateProjectServiceRequestCapsuleEnv map[string]string
+
+func (s *UpdateProjectServiceRequestCapsuleEnv) init() UpdateProjectServiceRequestCapsuleEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type UpdateProjectServiceRequestEnv map[string]string
+
+func (s *UpdateProjectServiceRequestEnv) init() UpdateProjectServiceRequestEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+type UpdateProjectServiceRequestSecretEnv map[string]string
+
+func (s *UpdateProjectServiceRequestSecretEnv) init() UpdateProjectServiceRequestSecretEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
 
 type UpdateRoutineBadRequest ErrorEnvelope
 

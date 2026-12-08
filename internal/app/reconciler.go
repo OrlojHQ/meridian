@@ -42,6 +42,7 @@ type Reconciler struct {
 	sessionReady        func(context.Context, domain.Capsule) error
 	launcherReady       func(context.Context, domain.Capsule) error
 	revokeMCP           func(domain.CapsuleID)
+	serviceRuntime      ports.ServiceRuntime
 	onSettled           func(context.Context, domain.Capsule)
 	// runtimeStopped fails the Runs a stopped runtime lost, before the
 	// reconciler starts that runtime again.
@@ -144,6 +145,9 @@ func (r *Reconciler) ConfigureTemporal(
 
 // SetMCPRevoker drops Station MCP leases when a Capsule pauses or is deleted.
 func (r *Reconciler) SetMCPRevoker(fn func(domain.CapsuleID)) { r.revokeMCP = fn }
+
+// ConfigureServices attaches the companion service runtime to the reconciler (ADR 0077).
+func (r *Reconciler) ConfigureServices(rt ports.ServiceRuntime) { r.serviceRuntime = rt }
 
 func NewReconciler(
 	store ports.Store,
@@ -476,6 +480,13 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			Setup:          append([]string(nil), project.Setup...),
 			ImageReference: capsule.WorkspaceImage(project),
 		})
+		if launches, svcEnv, excludedPorts, svcErr := r.loadCapsuleServiceLaunches(ctx, capsule.ID); svcErr != nil {
+			return svcErr
+		} else if len(launches) > 0 {
+			createRequest.Services = launches
+			createRequest.ServiceEnv = svcEnv
+			createRequest.ExcludedPreviewPorts = excludedPorts
+		}
 		if preCloneResolve {
 			// Skip Pass 1 git clone: resolve remote HEAD inside the Capsule
 			// and restore directly from the setup cache on hit (ADR 0019).
@@ -530,7 +541,13 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		}
 		r.observeProvider("create", started, err)
 		if err != nil {
+			if len(createRequest.Services) > 0 {
+				r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceFailed, err.Error())
+			}
 			return err
+		}
+		if len(createRequest.Services) > 0 {
+			r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceReady, "")
 		}
 		capsule.ProviderResourceID = resource.ID
 		if capsule.State != domain.CapsulePreparing {
@@ -584,6 +601,9 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 			if err != nil {
 				return err
 			}
+			if err := r.startCapsuleServicesOnResume(ctx, capsule.ID, resource.ID); err != nil {
+				return err
+			}
 		}
 		if resource.State == ports.ProviderPreparing && capsule.State == domain.CapsuleReady {
 			// A provider whose control plane restarts runtimes itself
@@ -635,6 +655,10 @@ func (r *Reconciler) reconcile(ctx context.Context, id domain.CapsuleID) error {
 		if resource.State != ports.ProviderPaused && resource.State != ports.ProviderStopped {
 			return fmt.Errorf("provider resource %s did not pause", resource.ID)
 		}
+		if r.serviceRuntime != nil {
+			_ = r.serviceRuntime.StopCapsuleServices(ctx, capsule.ID, resource.ID)
+		}
+		r.markAllCapsuleServices(ctx, capsule.ID, domain.CapsuleServiceStopped, "")
 		if capsule.State != domain.CapsulePaused {
 			previous := capsule.ResourceVersion
 			if err := capsule.Transition(domain.CapsulePaused, r.clock.Now()); err != nil {
@@ -693,6 +717,9 @@ func (r *Reconciler) restartStopped(
 		return &restartFailure{message: fmt.Sprintf(
 			"Capsule runtime is %s after being started again", restarted.State,
 		)}
+	}
+	if err := r.startCapsuleServicesOnResume(ctx, capsule.ID, restarted.ID); err != nil {
+		return &restartFailure{message: "Capsule companion services could not be started again: " + err.Error(), cause: err}
 	}
 	previous := capsule.ResourceVersion
 	capsule.UpdatedAt = r.clock.Now().UTC()

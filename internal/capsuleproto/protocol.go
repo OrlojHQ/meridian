@@ -68,11 +68,13 @@ type StatusResponse struct {
 }
 
 type PrepareRequest struct {
-	Force         bool                `json:"force,omitempty"`
-	RepositoryURL string              `json:"repositoryUrl,omitempty"`
-	Destination   string              `json:"destination"`
-	Setup         []string            `json:"setup,omitempty"`
-	GitCredential *GitHTTPSCredential `json:"gitCredential,omitempty"`
+	Force                bool                `json:"force,omitempty"`
+	RepositoryURL        string              `json:"repositoryUrl,omitempty"`
+	Destination          string              `json:"destination"`
+	Setup                []string            `json:"setup,omitempty"`
+	GitCredential        *GitHTTPSCredential `json:"gitCredential,omitempty"`
+	ServiceEnv           map[string]string   `json:"serviceEnv,omitempty"`
+	ExcludedPreviewPorts []uint16            `json:"excludedPreviewPorts,omitempty"`
 }
 
 type GitHTTPSCredential struct {
@@ -155,6 +157,10 @@ type Server struct {
 	trustedHarnessesMu     sync.Mutex
 	trustedHarnessesLoaded bool
 	trustedHarnesses       []harness.Profile
+	// Companion service environment and excluded preview ports (ADR 0077).
+	serviceEnvMu         sync.RWMutex
+	serviceEnv           map[string]string
+	excludedPreviewPorts map[uint16]struct{}
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
@@ -241,14 +247,15 @@ func NewServer(config ServerConfig) (*Server, error) {
 		config.PreviewPortDiscovery = discoverListeningPorts
 	}
 	server := &Server{
-		config:       config,
-		token:        sha256.Sum256([]byte(config.Token)),
-		state:        StateUnprepared,
-		runs:         make(map[string]*supervisedRun),
-		structured:   make(map[string]*structuredSession),
-		coord:        NewMailbox(),
-		stopped:      make(chan struct{}),
-		githubTokens: &tokenVault{},
+		config:               config,
+		token:                sha256.Sum256([]byte(config.Token)),
+		state:                StateUnprepared,
+		runs:                 make(map[string]*supervisedRun),
+		structured:           make(map[string]*structuredSession),
+		coord:                NewMailbox(),
+		stopped:              make(chan struct{}),
+		githubTokens:         &tokenVault{},
+		excludedPreviewPorts: parseExcludedPreviewPortsEnv(os.Getenv("MERIDIAN_EXCLUDED_PREVIEW_PORTS")),
 	}
 	server.coord.SetFileDirectory(config.CoordinationFiles)
 	server.coord.SetNotesDirectory(config.CoordinationNotes)
@@ -347,6 +354,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+CoordinationRepliesPath, s.authenticate(http.HandlerFunc(s.coordinationReplies)))
 	mux.Handle("POST "+CoordinationNotificationsPath, s.authenticate(http.HandlerFunc(s.coordinationNotifications)))
 	mux.Handle("PUT "+CoordinationConfigPath, s.authenticate(http.HandlerFunc(s.coordinationConfig)))
+	mux.Handle("POST "+ServicesConfigPath, s.authenticate(http.HandlerFunc(s.configureServices)))
+	mux.Handle("POST "+ServicesCheckPath, s.authenticate(http.HandlerFunc(s.checkServices)))
 	return mux
 }
 
@@ -640,11 +649,27 @@ func (s *Server) prepareWorkspace(ctx context.Context, input PrepareRequest) err
 	if err := ensurePrivateWorktreeExcludes(input.Destination); err != nil {
 		return err
 	}
+	if len(input.ServiceEnv) > 0 || len(input.ExcludedPreviewPorts) > 0 {
+		if err := s.applyServicesConfig(ServicesConfigRequest{
+			Env:                  input.ServiceEnv,
+			ExcludedPreviewPorts: input.ExcludedPreviewPorts,
+		}); err != nil {
+			return err
+		}
+	}
 	if len(input.Setup) > 0 {
-		if err := s.config.CommandRunner(
-			ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit,
-		); err != nil {
-			return fmt.Errorf("run setup command: %w", err)
+		var setupErr error
+		if s.config.captureClone && len(s.serviceEnvSnapshot()) > 0 {
+			setupErr = runCommandWithEnv(
+				ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit, s.serviceEnvSnapshot(),
+			)
+		} else {
+			setupErr = s.config.CommandRunner(
+				ctx, input.Setup[0], input.Setup[1:], input.Destination, s.config.OutputLimit,
+			)
+		}
+		if setupErr != nil {
+			return fmt.Errorf("run setup command: %w", setupErr)
 		}
 	}
 	return writeMarker(input.Destination, requestHash(input))

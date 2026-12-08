@@ -322,10 +322,19 @@ export function NewSessionDialog({
 
   const chosenProject = projectItems.find((project) => project.id === projectId);
   const [disabledMcp, setDisabledMcp] = useState<string[]>([]);
+  const [disabledServices, setDisabledServices] = useState<string[]>([]);
   const projectMcp = useQuery({
     ...queries.projectMcpServers(chosenProject?.id ?? ""),
     enabled: Boolean(chosenProject),
   });
+  const projectServices = useQuery({
+    ...queries.projectServices(chosenProject?.id ?? ""),
+    enabled: Boolean(chosenProject),
+  });
+  const enabledProjectServices = useMemo(
+    () => (projectServices.data?.items ?? []).filter((item) => item.enabled),
+    [projectServices.data?.items],
+  );
   const stationMcp = useQuery(queries.mcpServers());
   const pinned = useMemo(
     () => (chosenProject ? pinnedLeads(items, chosenProject.id) : []),
@@ -419,7 +428,10 @@ export function NewSessionDialog({
         const mcpServerIds = disabledMcp.length === 0
           ? undefined
           : (projectMcp.data?.items ?? []).map((item) => item.serverId).filter((id) => !disabledMcp.includes(id));
-        const intent = mcpServerIds === undefined
+        const serviceNames = disabledServices.length === 0
+          ? undefined
+          : enabledProjectServices.map((item) => item.name).filter((name) => !disabledServices.includes(name));
+        const intent = mcpServerIds === undefined && serviceNames === undefined
           ? includeProjectNotes === undefined
             ? await api.createProjectThread(chosenProject.id, harnessId, "", undefined, coordination)
             : await api.createProjectThread(
@@ -440,16 +452,20 @@ export function NewSessionDialog({
               undefined,
               includeProjectNotes,
               mcpServerIds,
+              serviceNames,
             );
         return { path: sessionPath(intent.capsuleId, intent.threadId), projectId: chosenProject.id };
       }
       const mcpServerIds = disabledMcp.length === 0
         ? undefined
         : (projectMcp.data?.items ?? []).map((item) => item.serverId).filter((id) => !disabledMcp.includes(id));
+      const serviceNames = disabledServices.length === 0
+        ? undefined
+        : enabledProjectServices.map((item) => item.name).filter((name) => !disabledServices.includes(name));
       const capsuleName = `${harnessId}-${crypto.randomUUID().slice(0, 8)}`;
-      const capsule = mcpServerIds === undefined
+      const capsule = mcpServerIds === undefined && serviceNames === undefined
         ? await api.createCapsule(chosenProject.id, capsuleName, harnessId)
-        : await api.createCapsule(chosenProject.id, capsuleName, harnessId, undefined, undefined, mcpServerIds);
+        : await api.createCapsule(chosenProject.id, capsuleName, harnessId, undefined, undefined, mcpServerIds, serviceNames);
       return { path: sessionPath(capsule.id, TERMINAL_SESSION), projectId: chosenProject.id, capsule };
     },
     onSuccess: (created) => {
@@ -696,6 +712,25 @@ export function NewSessionDialog({
                 </label>
               );
             })}
+          </fieldset>
+        )}
+        {enabledProjectServices.length > 0 && (
+          <fieldset className="lead-options service-options">
+            <legend>Companion services</legend>
+            {enabledProjectServices.map((service) => (
+              <label key={service.id} className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={!disabledServices.includes(service.name)}
+                  onChange={(event) => setDisabledServices((current) =>
+                    event.currentTarget.checked
+                      ? current.filter((name) => name !== service.name)
+                      : [...current, service.name],
+                  )}
+                />
+                {service.name} <span className="mono">:{service.port}</span>
+              </label>
+            ))}
           </fieldset>
         )}
         {blocked && (

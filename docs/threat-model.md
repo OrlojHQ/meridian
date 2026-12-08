@@ -2528,3 +2528,55 @@ Residual risks:
 - Kubernetes does not expose a portable per-pod PID limit. `podPidsLimit`
   remains an operator setting. The sandbox does not read the image's
   configured user; it always runs as uid 65534.
+
+### Ephemeral companion services (ADR 0077)
+
+Projects may declare ephemeral backing services (`postgres`, `redis`, `minio`,
+or `custom`) that `meridiand` runs alongside each Capsule and tears down when
+the Capsule pauses, seals, or is deleted. Controls and boundaries:
+
+- **Zero Docker socket and no DinD.** `meridiand` owns companion container and
+  sidecar lifecycle on the Station. Capsules never receive a container runtime
+  socket or cluster credentials.
+- **Network isolation and zero host ports.** On Docker, companion service
+  containers attach only to a per-Capsule `internal: true` bridge network
+  (`meridian-<hash>-services`) with zero published host ports and zero internet
+  egress; other Capsules cannot resolve or reach them. On Kubernetes, companion
+  services run as native sidecar `initContainers` (`restartPolicy: Always`)
+  inside the Capsule's own `Sandbox` Pod with `HostAliases` mapping `127.0.0.1`
+  to declared service names, inheriting the Capsule's verified `RuntimeClass`
+  (ADR 0050), `automountServiceAccountToken: false`, and Pod `NetworkPolicy`.
+- **Digest pinning and registry SSRF protection.** Service image tags are
+  resolved on save via `ResolveImage` (Docker) or `resolveRegistryDigest` with
+  `dialpolicy.PublicClient()` (Kubernetes, refusing loopback, link-local,
+  private addresses, and redirects). Companion containers launch strictly from
+  immutable `name@sha256:…` digests.
+- **Hardening, resource caps, and port collision prevention.** Every companion
+  container runs non-root (`70:70` for Postgres, `999:999` for Redis,
+  `65534:65534` for MinIO/custom unless a non-root Docker image user is set),
+  drops all capabilities, sets `no-new-privileges`, uses a read-only root
+  filesystem with bounded `tmpfs`/`EmptyDir`, and enforces memory (`64–2048`
+  MiB), CPU, PID, per-Project (`--max-capsule-services`, default 4), and
+  Station-wide (`--max-companion-containers`, default 32) caps. Declared ports
+  must be unique per Project, in `1024–65535`, and cannot collide with
+  `capsuled` (`7777`, `7778`). Reserved service ports are excluded from
+  `capsuled`'s preview port discovery.
+- **Ephemeral credentials and redaction.** Random per-Capsule service passwords
+  and custom secret env vars are sealed at rest with AES-256-GCM under the
+  installation KEK (AAD bound to project/capsule, service id, and name) and
+  never stored plaintext in SQLite, never written into `/workspace`, never
+  included in Moments, and never returned by API or audit records. Startup
+  failure diagnostics are redacted and bounded before persistence or display.
+- **Owner scoping.** Project and Capsule services enforce ADR 0046 owner
+  scoping through the scoped store; another member cannot read, mutate, or
+  reset a service belonging to someone else's Project or Capsule.
+
+Residual risks:
+
+- A hostile Capsule can connect to its own companion services and exhaust their
+  bounded `tmpfs` or memory limit, crashing only that Capsule's own companion
+  containers without affecting other Capsules or host storage.
+- On Kubernetes, companion sidecars share the Capsule Pod's network namespace
+  and egress policy, so a custom companion image on Kubernetes has the same
+  egress as the Capsule itself. Operators who want stricter image trust should
+  use the built-in presets or review custom image digests before pinning them.
