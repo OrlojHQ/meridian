@@ -408,7 +408,11 @@ itself is unreviewed upstream code with the authority of the harness. Its
 dependency versions are upstream's: the pack cannot override a vulnerable
 transitive pin, so known advisories can ship until a `dsh` release fixes them,
 and each one the dependency scan accepts is listed with an expiry in
-`.trivyignore.yaml`. The build checks `--help` for DeepSeek Harness's own text so Debian's unrelated
+`.trivyignore.yaml`. Besides `undici` 8.11.2, the current lockfile resolves
+`cross-spawn` 7.0.6, whose command and argument injection applies only when
+spawning Windows batch files (this image runs on Linux), and `ws` 8.22.1,
+whose memory-exhaustion denial of service needs a WebSocket peer of the `dsh`
+process inside the Capsule. The build checks `--help` for DeepSeek Harness's own text so Debian's unrelated
 `dsh` cannot stand in for it. The launcher disables DeepSeek's product
 telemetry. `dsh` applies its own workspace-write sandbox and asks Meridian's
 permission prompt for escalations; neither is a Meridian boundary. Its model
