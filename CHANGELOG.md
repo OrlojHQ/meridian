@@ -7,24 +7,49 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-08
+
 ### Added
 
 - Station MCP servers. An operator registers an image once; meridiand resolves
   the tag to a digest, probes the tool catalog, and stops the container.
   Capsules answer `tools/list` from that catalog and wake a hardened container
   only for a tool call. Secrets stay on the Station. `meridian-coord` still
-  skips harness prompts; these servers do not (ADR 0075).
+  skips harness prompts; these servers do not (ADR 0075)
+  ([#362](https://github.com/OrlojHQ/meridian/pull/362)).
 - Agent Sandbox Stations run those MCP servers as hardened Sandboxes, with
   digest-pinned images, secrets that exist only for that sandbox, and an
-  optional warm pool that is off unless `--mcp-warm-pool` is set (ADR 0076).
+  optional warm pool that is off unless `--mcp-warm-pool` is set (ADR 0076)
+  ([#363](https://github.com/OrlojHQ/meridian/pull/363)).
 - Station-brokered OAuth for an MCP server. The Station seals the refresh
   token, injects a short-lived access token at spawn, and shows
   `needs_reconnect` when the provider refuses the refresh. Tokens are not
-  returned by the API.
+  returned by the API
+  ([#363](https://github.com/OrlojHQ/meridian/pull/363)).
 - An opt-in per Project lazy wrapper for imported npx MCP servers that have
   no credentials. `tools/list` is answered from a cached catalog; the process
   starts on the first tool call and stops when idle while the shim keeps
-  serving. It is off by default.
+  serving. It is off by default
+  ([#363](https://github.com/OrlojHQ/meridian/pull/363)).
+- A Project can declare ephemeral companion services that start with each
+  Capsule on Docker and Kubernetes and stop when the Capsule pauses or is
+  deleted (ADR 0077). Presets are `postgres`, `redis`, and `minio`; a custom
+  service uses a digest-pinned image. Credentials are sealed on the Station
+  and injected into setup, runs, shells, and checks. The Capsule never
+  receives a container runtime API. `meridian project services` and
+  `meridian capsule services` manage them, and Project settings and the new
+  session dialog show **Companion services**. Startup shows **Starting
+  services** until they are ready
+  ([#367](https://github.com/OrlojHQ/meridian/pull/367)).
+- A Project can turn on an ephemeral browser screen: a scale-to-zero
+  Chromium workload, separate from the Capsule, with **Watch** and **Take
+  Over**, a built-in `meridian-browser` MCP server, and **Proof of work**
+  screenshots and short WebM clips (ADR 0078). Nothing runs until an agent
+  uses the browser or someone opens the **Screen** tab, and the screen stops
+  once it is idle. Egress is either the public web with private addresses
+  blocked, or only the Capsule's own preview ports. `meridian screen` and
+  Project settings control it. The Station needs `--screen-image`
+  ([#368](https://github.com/OrlojHQ/meridian/pull/368)).
 
 ### Changed
 
@@ -58,14 +83,16 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   starting another Thread or Run while the Capsule is awake, no longer
   replaces that catalog with the connection's default model. Other harnesses
   already re-apply the connection passed with the new session. Upgrading the
-  Capsule image picks this up for a Capsule that is already running.
+  Capsule image picks this up for a Capsule that is already running
+  ([#370](https://github.com/OrlojHQ/meridian/pull/370)).
 - Station MCP status events are limited to the caller's servers. Changing an
   image, command, or secret stops the warm container. Idle containers are
   reaped. Pi threads are not given a flag they do not accept. Refreshing
   tools probes again, and refreshing a tag pulls before it reuses a cached
   digest. Secret files are readable by the container user. A crashed
   container is evicted, and one cancelled caller does not fail a coalesced
-  cold start.
+  cold start
+  ([#362](https://github.com/OrlojHQ/meridian/pull/362)).
 - Active Agent Sandbox Capsules and in-flight Runs are no longer deleted 24
   hours after creation
   ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
@@ -80,12 +107,20 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Start fresh on a Docker Capsule removes the old workspace and home volumes
   instead of mounting them into the new container
   ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+- Closing a view stops its GitHub device-flow poll and its terminal
+  connection. A loading action on Account, sign-in, and delete Project
+  clears when the request fails, not only when it succeeds. Repository
+  results in the new Project dialog mark the selected option. The shell,
+  the Thread model picker, and provider connections keep related draft
+  state together, so closing or switching them resets it in one step
+  ([#369](https://github.com/OrlojHQ/meridian/pull/369)).
 
 ### Security
 
 - The dashboard depends on `react-router-dom` ^7.18.7, which installs
   `react-router` 7.18.7. 7.18.2 had three HIGH advisories
-  (CVE-2026-139995, CVE-2026-139996, CVE-2026-139998) fixed in 7.18.5.
+  (CVE-2026-139995, CVE-2026-139996, CVE-2026-139998) fixed in 7.18.5
+  ([#371](https://github.com/OrlojHQ/meridian/pull/371)).
 
 - DeepSeek Harness 0.2.2-rc.1's lockfile resolves `cross-spawn` 7.0.6 and
   `ws` 8.22.1. Packs cannot override upstream pins. `cross-spawn`'s command
@@ -95,7 +130,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   needs a WebSocket peer of the `dsh` process, which runs only in the `dsh`
   Capsule. `.trivyignore.yaml` accepts exactly these findings for that
   lockfile and those versions until 2027-01-07, to be removed once a `dsh`
-  release ships `cross-spawn` 7.1.1 or later and `ws` 8.23.0 or later.
+  release ships `cross-spawn` 7.1.1 or later and `ws` 8.23.0 or later
+  ([#371](https://github.com/OrlojHQ/meridian/pull/371)).
 
 ## [0.29.0] - 2026-12-07
 
@@ -2923,7 +2959,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/OrlojHQ/meridian/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...v0.28.0
 [0.27.3]: https://github.com/OrlojHQ/meridian/compare/v0.27.2...v0.27.3
