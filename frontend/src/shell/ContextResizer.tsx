@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -84,6 +84,15 @@ function defaultWidth(): number {
   return clampWidth(Math.min(DEFAULT_MAX_REM * rem, Math.max(MIN_REM * rem, window.innerWidth * DEFAULT_VW)));
 }
 
+function subscribeWindowResize(onChange: () => void) {
+  window.addEventListener("resize", onChange);
+  return () => window.removeEventListener("resize", onChange);
+}
+
+function getViewportWidth() {
+  return typeof window === "undefined" ? 0 : window.innerWidth;
+}
+
 /**
  * The drag handle on the left edge of the Capsule tools panel. It renders
  * inside the shell so it reads the same --context-width as the panel.
@@ -95,20 +104,18 @@ export function ContextResizer({
   width: number | undefined;
   onChange: (width: number | undefined) => void;
 }) {
-  const [, setViewport] = useState(0);
+  // aria-valuenow and the bounds depend on the window size.
+  useSyncExternalStore(subscribeWindowResize, getViewportWidth, () => 0);
   const dragging = useRef(false);
   const pending = useRef<number | undefined>(undefined);
   const frame = useRef<number | undefined>(undefined);
-  const latest = useRef(width);
-  latest.current = width;
 
-  // aria-valuenow and the bounds depend on the window size.
   useEffect(() => {
-    const onResize = () => setViewport((value) => value + 1);
-    window.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("resize", onResize);
-      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+      if (frame.current !== undefined) {
+        cancelAnimationFrame(frame.current);
+        frame.current = undefined;
+      }
       document.documentElement.classList.remove(RESIZING_CLASS);
     };
   }, []);
@@ -117,7 +124,6 @@ export function ContextResizer({
   const current = width === undefined ? defaultWidth() : clampWidth(width);
 
   const commit = (next: number | undefined) => {
-    latest.current = next;
     onChange(next);
     writeContextWidth(next);
   };
@@ -134,7 +140,7 @@ export function ContextResizer({
       cancelAnimationFrame(frame.current);
       frame.current = undefined;
     }
-    const next = pending.current ?? latest.current;
+    const next = pending.current ?? width;
     pending.current = undefined;
     if (next !== undefined) commit(next);
   };

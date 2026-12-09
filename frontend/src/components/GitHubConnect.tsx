@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -66,11 +66,11 @@ export function GitHubConnect() {
   const [deviceError, setDeviceError] = useState("");
   const version = connection.data?.resourceVersion ?? 0;
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     await cache.invalidateQueries({ queryKey: ["github-connection"] });
     await cache.invalidateQueries({ queryKey: ["github-connection-check"] });
     await cache.invalidateQueries({ queryKey: ["profile"] });
-  };
+  }, [cache]);
 
   const useHost = useMutation({
     mutationFn: () => api.useHostGitHub(version),
@@ -93,36 +93,6 @@ export function GitHubConnect() {
       await refresh();
     },
   });
-
-  useEffect(() => {
-    if (!device) return;
-    let stopped = false;
-    let timer = 0;
-    const poll = async () => {
-      try {
-        const status = await api.pollGitHubDevice();
-        if (stopped) return;
-        if (status.status === "connected") {
-          setDevice(null);
-          await refresh();
-          return;
-        }
-        if (status.status === "denied" || status.status === "expired") {
-          setDevice(null);
-          setDeviceError(status.status === "denied" ? "GitHub authorization was declined." : "That code expired. Try again.");
-          return;
-        }
-        timer = window.setTimeout(poll, device.intervalSeconds * 1000);
-      } catch (error) {
-        if (!stopped) setDeviceError(normalizeAPIError(error).message);
-      }
-    };
-    timer = window.setTimeout(poll, device.intervalSeconds * 1000);
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [device]);
 
   if (connection.isPending || (connection.isSuccess && connection.data.status !== "active" && host.isLoading)) {
     return <p role="status">Checking GitHub…</p>;
@@ -170,7 +140,17 @@ export function GitHubConnect() {
           </p>
           {device ? (
             <DeviceStep
+              key={device.userCode}
               device={device}
+              onConnected={async () => {
+                setDevice(null);
+                await refresh();
+              }}
+              onTerminalError={(message) => {
+                setDevice(null);
+                setDeviceError(message);
+              }}
+              onPollError={setDeviceError}
               onCancel={() => {
                 setDevice(null);
                 void api.cancelGitHubDevice().catch(() => undefined);
@@ -200,7 +180,59 @@ export function GitHubConnect() {
   );
 }
 
-function DeviceStep({ device, onCancel }: { device: GitHubDevice; onCancel: () => void }) {
+function DeviceStep({
+  device,
+  onConnected,
+  onTerminalError,
+  onPollError,
+  onCancel,
+}: {
+  device: GitHubDevice;
+  onConnected: () => Promise<void>;
+  onTerminalError: (message: string) => void;
+  onPollError: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const handleConnected = useEffectEvent(onConnected);
+  const handleTerminalError = useEffectEvent(onTerminalError);
+  const handlePollError = useEffectEvent(onPollError);
+
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- poll reschedules timer inside an async callback; cleanup clears timer and sets stopped=true.
+  useEffect(() => {
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const status = await api.pollGitHubDevice();
+        if (stopped) return;
+        if (status.status === "connected") {
+          await handleConnected();
+          return;
+        }
+        if (status.status === "denied" || status.status === "expired") {
+          handleTerminalError(
+            status.status === "denied"
+              ? "GitHub authorization was declined."
+              : "That code expired. Try again.",
+          );
+          return;
+        }
+        schedule();
+      } catch (error) {
+        if (!stopped) handlePollError(normalizeAPIError(error).message);
+      }
+    };
+    const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void poll(), device.intervalSeconds * 1000);
+    };
+    schedule();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [device.intervalSeconds]);
+
   return (
     <div className="github-device">
       <p>Enter this code on GitHub. This page picks up the approval on its own.</p>

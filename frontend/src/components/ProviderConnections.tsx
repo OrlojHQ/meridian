@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import { ConnectionPlanUsage } from "./PlanUsageMeters";
@@ -231,7 +231,7 @@ const clipboardReadable=()=>typeof navigator!=="undefined"&&typeof navigator.cli
 // sign-in itself never reaches the browser.
 function AntigravitySignInPanel({connection,onDone}:{connection?:ProviderConnection;onDone:(signedIn?:boolean)=>void}){
  const cache=useQueryClient();
- const [understood,setUnderstood]=useState(!!connection);
+ const [understood,setUnderstood]=useState(false);
  const [code,setCode]=useState("");
  const [pasteError,setPasteError]=useState("");
  const codeId=useId();
@@ -242,6 +242,7 @@ function AntigravitySignInPanel({connection,onDone}:{connection?:ProviderConnect
  const cancel=useMutation({mutationFn:()=>signIn?api.cancelAntigravitySignIn(signIn.id):Promise.resolve(),onSettled:()=>onDone()});
  const current:AntigravitySignIn|undefined=send.data&&(!status.data||status.data.state==="awaiting_code"||status.data.state==="completing")?send.data:status.data??signIn;
  const state=current?.state;
+ const canStart=Boolean(connection)||understood;
  useEffect(()=>{if(state==="completed")void cache.invalidateQueries({queryKey:["provider-connections"]});},[state,cache]);
  if(!signIn){
   return <div className="antigravity-sign-in">
@@ -253,7 +254,7 @@ function AntigravitySignInPanel({connection,onDone}:{connection?:ProviderConnect
     </div>
     <label className="checkbox-label"><input type="checkbox" checked={understood} onChange={event=>setUnderstood(event.target.checked)}/>I understand that agy Capsules receive this sign-in</label>
    </>}
-   <button type="button" className="primary-button" disabled={!understood||start.isPending} onClick={()=>start.mutate()}>{connection?"Sign in to Google again":"Sign in with Google"}</button>
+   <button type="button" className="primary-button" disabled={!canStart||start.isPending} onClick={()=>start.mutate()}>{connection?"Sign in to Google again":"Sign in with Google"}</button>
    {start.isPending && <p role="status" className="antigravity-progress"><Spinner/>Starting sign-in…</p>}
    {start.isError && <p role="alert">{normalizeAPIError(start.error).message}</p>}
   </div>;
@@ -302,20 +303,217 @@ function AntigravitySignInPanel({connection,onDone}:{connection?:ProviderConnect
  </div>;
 }
 
+type ConnectionFormState = {
+ provider: ProviderConnectionType;
+ name: string;
+ key: string;
+ editing?: ProviderConnection;
+ baseUrl: string;
+ model: string;
+ catalog: { id: string; name: string }[];
+ loadingModels: boolean;
+ modelError: string;
+ privateHttp: boolean;
+ loginKind: "api_key" | "oauth";
+ fallback: boolean;
+};
+
+const initialConnectionFormState: ConnectionFormState = {
+ provider: "openai",
+ name: "",
+ key: "",
+ baseUrl: "",
+ model: "",
+ catalog: [],
+ loadingModels: false,
+ modelError: "",
+ privateHttp: false,
+ loginKind: "api_key",
+ fallback: false,
+};
+
+type ConnectionFormAction =
+ | { type: "selectProvider"; provider: ProviderConnectionType }
+ | { type: "setName"; value: string }
+ | { type: "setKey"; value: string }
+ | { type: "setBaseUrl"; value: string }
+ | { type: "setModel"; value: string }
+ | { type: "setPrivateHttp"; value: boolean }
+ | { type: "setLoginKind"; value: "api_key" | "oauth" }
+ | { type: "setFallback"; value: boolean; clearKey?: boolean }
+ | { type: "reset" }
+ | { type: "startEditing"; item: ProviderConnection }
+ | { type: "switchToAnthropicForReauth"; connectionId: string }
+ | { type: "loadModelsStart" }
+ | { type: "loadModelsSuccess"; catalog: { id: string; name: string }[]; model: string }
+ | { type: "loadModelsError"; error: string };
+
+function connectionFormReducer(
+ state: ConnectionFormState,
+ action: ConnectionFormAction,
+): ConnectionFormState {
+ switch (action.type) {
+  case "selectProvider":
+   return {
+    ...state,
+    provider: action.provider,
+    privateHttp: false,
+    loginKind: "api_key",
+    fallback: false,
+   };
+  case "setName":
+   return { ...state, name: action.value };
+  case "setKey":
+   return { ...state, key: action.value };
+  case "setBaseUrl":
+   return { ...state, baseUrl: action.value, catalog: [], model: "" };
+  case "setModel":
+   return { ...state, model: action.value };
+  case "setPrivateHttp":
+   return { ...state, privateHttp: action.value };
+  case "setLoginKind":
+   return { ...state, loginKind: action.value };
+  case "setFallback":
+   return { ...state, fallback: action.value, ...(action.clearKey ? { key: "" } : {}) };
+  case "reset":
+   return {
+    ...state,
+    key: "",
+    editing: undefined,
+    baseUrl: "",
+    model: "",
+    catalog: [],
+    modelError: "",
+    privateHttp: false,
+    loginKind: "api_key",
+    fallback: false,
+   };
+  case "startEditing":
+   return {
+    ...state,
+    editing: action.item,
+    provider: action.item.provider,
+    name: action.item.name,
+    key: "",
+    baseUrl: action.item.baseUrl ?? "",
+    model: action.item.defaultModel ?? "",
+    privateHttp: !!action.item.allowPrivateHttp,
+    loginKind: action.item.credentialKind === "oauth" ? "oauth" : "api_key",
+    fallback: action.item.provider === "anthropic" || action.item.provider === "cursor",
+   };
+  case "switchToAnthropicForReauth":
+   return {
+    ...state,
+    editing: state.editing && state.editing.id !== action.connectionId ? undefined : state.editing,
+    provider: "anthropic",
+   };
+  case "loadModelsStart":
+   return { ...state, loadingModels: true, modelError: "" };
+  case "loadModelsSuccess":
+   return { ...state, loadingModels: false, catalog: action.catalog, model: action.model };
+  case "loadModelsError":
+   return { ...state, loadingModels: false, modelError: action.error };
+ }
+}
+
+type ClaudeSignInState = {
+ starting: boolean;
+ finishing: boolean;
+ message: string;
+ continueURL: string;
+ active?: { id: string; manual: boolean };
+ wantCode: boolean;
+ code: string;
+};
+
+const initialClaudeSignInState: ClaudeSignInState = {
+ starting: false,
+ finishing: false,
+ message: "",
+ continueURL: "",
+ wantCode: false,
+ code: "",
+};
+
+type ClaudeSignInAction =
+ | { type: "start" }
+ | { type: "started"; active: { id: string; manual: boolean }; continueURL?: string }
+ | { type: "startDone" }
+ | { type: "error"; message: string }
+ | { type: "settled"; message: string }
+ | { type: "setWantCode"; value: boolean }
+ | { type: "setCode"; value: string }
+ | { type: "finishStart" }
+ | { type: "finishSettled"; message: string }
+ | { type: "finishDone" };
+
+function claudeSignInReducer(
+ state: ClaudeSignInState,
+ action: ClaudeSignInAction,
+): ClaudeSignInState {
+ switch (action.type) {
+  case "start":
+   return {
+    starting: true,
+    finishing: false,
+    message: "",
+    wantCode: false,
+    continueURL: "",
+    active: undefined,
+    code: "",
+   };
+  case "started":
+   return {
+    ...state,
+    active: action.active,
+    ...(action.continueURL !== undefined ? { continueURL: action.continueURL } : {}),
+   };
+  case "startDone":
+   return { ...state, starting: false };
+  case "error":
+   return { ...state, message: action.message };
+  case "settled":
+   return {
+    ...state,
+    continueURL: "",
+    active: undefined,
+    wantCode: false,
+    code: "",
+    message: action.message,
+   };
+  case "setWantCode":
+   return { ...state, wantCode: action.value };
+  case "setCode":
+   return { ...state, code: action.value };
+  case "finishStart":
+   return { ...state, code: "", finishing: true, message: "" };
+  case "finishSettled":
+   return {
+    ...state,
+    active: undefined,
+    wantCode: false,
+    continueURL: "",
+    message: action.message,
+   };
+  case "finishDone":
+   return { ...state, finishing: false };
+ }
+}
+
 export function ProviderConnections({ embedded = false }: { embedded?: boolean } = {}){
  const cache=useQueryClient();const connections=useQuery({queryKey:["provider-connections"],queryFn:api.providerConnections});
  const providerLabelId=useId();
- const [provider,setProvider]=useState<ProviderConnectionType>("openai");const [name,setName]=useState("");const [key,setKey]=useState("");const [editing,setEditing]=useState<ProviderConnection>();
+ const [form,dispatchForm]=useReducer(connectionFormReducer,initialConnectionFormState);
+ const [claudeLogin,dispatchClaude]=useReducer(claudeSignInReducer,initialClaudeSignInState);
+ const {provider,name,key,editing,baseUrl,model,catalog,loadingModels,modelError,privateHttp,loginKind,fallback}=form;
+ const {starting,finishing,message,continueURL,active,wantCode,code}=claudeLogin;
  const [reauthorizing,setReauthorizing]=useState<string>();const [removing,setRemoving]=useState<string>();
- const [baseUrl,setBaseUrl]=useState("");const [model,setModel]=useState("");const [catalog,setCatalog]=useState<{id:string;name:string}[]>([]);const [loadingModels,setLoadingModels]=useState(false);const [modelError,setModelError]=useState("");const [privateHttp,setPrivateHttp]=useState(false);
- const [loginKind,setLoginKind]=useState<"api_key"|"oauth">("api_key");
- const [fallback,setFallback]=useState(false);const [starting,setStarting]=useState(false);const [finishing,setFinishing]=useState(false);const [message,setMessage]=useState("");const [continueURL,setContinueURL]=useState("");
- const [active,setActive]=useState<{id:string,manual:boolean}|undefined>();const [wantCode,setWantCode]=useState(false);const [code,setCode]=useState("");
- const [attempt,setAttempt]=useState(0);const [grokAttempt,setGrokAttempt]=useState(0);const [cursorAttempt,setCursorAttempt]=useState(0);const [googleAttempt,setGoogleAttempt]=useState(0);
+ const [attempts,setAttempts]=useState({chatgpt:0,grok:0,cursor:0,google:0});
  // signedIn is set once a sign-in from the add form finishes, so the form
  // offers another account instead of opening the same sign-in again.
  const [signedIn,setSignedIn]=useState(false);
  const anotherAccount=<div className="connection-form-actions"><button type="button" className="secondary" onClick={()=>setSignedIn(false)}>Sign in with another account</button></div>;
+ const completeSignIn=(kind:keyof typeof attempts,done?:boolean)=>{setAttempts(current=>({...current,[kind]:current[kind]+1}));setSignedIn(!!done);};
  const polls=useRef(0);
  const popupRef=useRef<Window|null>(null);
  useEffect(()=>()=>{polls.current++;},[]);
@@ -324,17 +522,15 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const canAdd=gatewayEnabled||!!connections.data?.antigravityAvailable;
  const activeProvider:ProviderConnectionType=!gatewayEnabled&&connections.data?.antigravityAvailable&&!editing?"antigravity":provider;
  const custom=isCustom(activeProvider);const claude=activeProvider==="anthropic";const chatgpt=activeProvider==="chatgpt";const grok=activeProvider==="grok";const cursor=activeProvider==="cursor";const antigravity=activeProvider==="antigravity";const privateHttpAllowed=!!connections.data?.privateHttpAllowed;
- const reset=()=>{setKey("");setEditing(undefined);setBaseUrl("");setModel("");setCatalog([]);setModelError("");setPrivateHttp(false);setLoginKind("api_key");setFallback(false);};
+ const reset=()=>dispatchForm({type:"reset"});
  async function loadModels(){
-  setLoadingModels(true);setModelError("");
+  dispatchForm({type:"loadModelsStart"});
   try{
    const list=await api.listEndpointModels({provider,baseUrl,apiKey:key,allowPrivateHttp:privateHttp,...(editing?{connectionId:editing.id}:{})});
    const models=list.models??[];
-   setCatalog(models);
    const suggested=list.suggested&&models.some(item=>item.id===list.suggested)?list.suggested:models[0]?.id??"";
-   setModel(suggested);
-  }catch(error){setModelError(normalizeAPIError(error).message);}
-  finally{setLoadingModels(false);}
+   dispatchForm({type:"loadModelsSuccess",catalog:models,model:suggested});
+  }catch(error){dispatchForm({type:"loadModelsError",error:normalizeAPIError(error).message});}
  }
  const save=useMutation({mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),onSuccess:()=>{reset();save.reset();return cache.invalidateQueries({queryKey:["provider-connections"]});}});
  const remove=useMutation({mutationFn:(id:string)=>api.deleteProviderConnection(id),onSuccess:()=>{setRemoving(undefined);return cache.invalidateQueries({queryKey:["provider-connections"]});}});
@@ -346,25 +542,25 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
   const popup=window.open("about:blank","meridian-claude-login","popup,width=520,height=760");
   popupRef.current=popup;
   if(connectionId){
-   if(editing&&editing.id!==connectionId)setEditing(undefined);
-   setProvider("anthropic");
+   dispatchForm({type:"switchToAnthropicForReauth",connectionId});
   }
-  setStarting(true);setFinishing(false);setMessage("");setWantCode(false);setContinueURL("");setActive(undefined);setCode("");
+  dispatchClaude({type:"start"});
   let started;
   try{
    started=await api.beginClaudeLogin(connectionId?{connectionId}:{});
   }catch(error){
    popup?.close();
    if(popupRef.current===popup)popupRef.current=null;
-   if(generation===polls.current)setMessage(normalizeAPIError(error).message);
+   if(generation===polls.current)dispatchClaude({type:"error",message:normalizeAPIError(error).message});
    return;
   }finally{
-   if(generation===polls.current)setStarting(false);
+   if(generation===polls.current)dispatchClaude({type:"startDone"});
   }
   if(generation!==polls.current){popup?.close();return;}
+  let fallbackUrl:string|undefined;
   if(popup&&!popup.closed)popup.location.href=started.authorizeUrl;
-  else setContinueURL(started.authorizeUrl);
-  setActive({id:started.loginId,manual:started.manual});
+  else fallbackUrl=started.authorizeUrl;
+  dispatchClaude({type:"started",active:{id:started.loginId,manual:started.manual},continueURL:fallbackUrl});
   if(started.manual)return;
   try{
    const deadline=Date.now()+10*60*1000;
@@ -373,23 +569,20 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
     if(generation!==polls.current)return;
     if(status.status==="complete"){
      popup?.close();if(popupRef.current===popup)popupRef.current=null;
-     setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
-     setMessage("Signed in. Meridian stored the login encrypted and will not show it.");
+     dispatchClaude({type:"settled",message:"Signed in. Meridian stored the login encrypted and will not show it."});
      await cache.invalidateQueries({queryKey:["provider-connections"]});
      return;
     }
     if(status.status==="failed"){
-     setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
-     setMessage("Claude sign-in failed. Try again.");
+     dispatchClaude({type:"settled",message:"Claude sign-in failed. Try again."});
      return;
     }
     await new Promise(resolve=>setTimeout(resolve,1000));
    }
    if(generation===polls.current){
-    setContinueURL("");setActive(undefined);setWantCode(false);setCode("");
-    setMessage("Claude sign-in expired. Try again.");
+    dispatchClaude({type:"settled",message:"Claude sign-in expired. Try again."});
    }
-  }catch(error){if(generation===polls.current)setMessage(normalizeAPIError(error).message);}
+  }catch(error){if(generation===polls.current)dispatchClaude({type:"error",message:normalizeAPIError(error).message});}
  }
  async function finish(){
   if(!active||finishing)return;
@@ -397,27 +590,25 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
   const value=code.trim();
   if(!value)return;
   const generation=++polls.current;
-  setCode("");setFinishing(true);setMessage("");
+  dispatchClaude({type:"finishStart"});
   try{
    await api.finishClaudeLogin(loginId,value);
    if(generation!==polls.current)return;
    popupRef.current?.close();popupRef.current=null;
-   setActive(undefined);setWantCode(false);setContinueURL("");
-   setMessage("Signed in. Meridian stored the login encrypted and will not show it.");
+   dispatchClaude({type:"finishSettled",message:"Signed in. Meridian stored the login encrypted and will not show it."});
    await cache.invalidateQueries({queryKey:["provider-connections"]});
   }catch(error){
    if(generation!==polls.current)return;
    // The daemon spends a sign-in on its first exchange, so a retry needs a
    // new one. Drop the code form instead of inviting another paste.
    popupRef.current?.close();popupRef.current=null;
-   setActive(undefined);setWantCode(false);setContinueURL("");
-   setMessage(normalizeAPIError(error).message);
+   dispatchClaude({type:"finishSettled",message:normalizeAPIError(error).message});
   }
-  finally{if(generation===polls.current)setFinishing(false);}
+  finally{if(generation===polls.current)dispatchClaude({type:"finishDone"});}
  }
  const savedKind=loginKind==="oauth"?"setup token":"API key";
  const items=connections.data?.items??[];
- const startEditing=(item:ProviderConnection)=>{setEditing(item);setProvider(item.provider);setName(item.name);setKey("");setBaseUrl(item.baseUrl??"");setModel(item.defaultModel??"");setPrivateHttp(!!item.allowPrivateHttp);setLoginKind(item.credentialKind==="oauth"?"oauth":"api_key");setFallback(item.provider==="anthropic"||item.provider==="cursor");};
+ const startEditing=(item:ProviderConnection)=>dispatchForm({type:"startEditing",item});
  const revoke=(item:ProviderConnection)=>save.mutate({id:item.id,body:{provider:item.provider,name:item.name,apiKey:"",expectedResourceVersion:item.resourceVersion,revoked:true}});
  const signInProviders=["ChatGPT","Claude",...(connections.data?.grokAvailable?["Grok"]:[]),...(connections.data?.cursorAvailable?["Cursor"]:[]),...(connections.data?.antigravityAvailable?["Google"]:[])];
  const signInLede=signInProviders.length<=2?signInProviders.join(" or "):`${signInProviders.slice(0,-1).join(", ")}, or ${signInProviders[signInProviders.length-1]}`;
@@ -462,28 +653,28 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  })}</ul>}
  {canAdd && <form className="connection-form" onSubmit={event=>{event.preventDefault();if(chatgpt||grok||antigravity||((claude||cursor)&&!fallback))return;if(!custom&&!key)return;save.mutate({id:editing?.id,body:body()});}}>
  <h3>{editing?`Update ${editing.name}`:items.length>0?"Add another connection":"Add a connection"}</h3>
- <div className="connection-form-field rich-select-field"><span id={providerLabelId}>Provider</span><RichSelect labelledBy={providerLabelId} value={activeProvider} disabled={!!editing} onChange={value=>{setProvider(value);setPrivateHttp(false);setLoginKind("api_key");setFallback(false);setSignedIn(false);}} options={(Object.keys(providerLabels) as ProviderConnectionType[]).filter(value=>(gatewayEnabled||value==="antigravity"||value===activeProvider)&&(value!=="antigravity"||connections.data?.antigravityAvailable||activeProvider==="antigravity")).map(value=>({value,label:providerLabels[value],description:providerDescriptions[value],icon:<ProviderMark provider={value} size="sm"/>}))}/></div>
- {!chatgpt && !grok && !cursor && !antigravity && <label>Connection name<input value={name} maxLength={128} onChange={event=>setName(event.target.value)}/></label>}
+ <div className="connection-form-field rich-select-field"><span id={providerLabelId}>Provider</span><RichSelect labelledBy={providerLabelId} value={activeProvider} disabled={!!editing} onChange={value=>{dispatchForm({type:"selectProvider",provider:value});setSignedIn(false);}} options={(Object.keys(providerLabels) as ProviderConnectionType[]).filter(value=>(gatewayEnabled||value==="antigravity"||value===activeProvider)&&(value!=="antigravity"||connections.data?.antigravityAvailable||activeProvider==="antigravity")).map(value=>({value,label:providerLabels[value],description:providerDescriptions[value],icon:<ProviderMark provider={value} size="sm"/>}))}/></div>
+ {!chatgpt && !grok && !cursor && !antigravity && <label>Connection name<input value={name} maxLength={128} onChange={event=>dispatchForm({type:"setName",value:event.target.value})}/></label>}
  {custom && <>
  <p>{activeProvider==="openai-compatible"?"Codex, OpenCode, Pi, DeepSeek Harness, and Grok Build use this endpoint. Codex needs the Responses API (/v1/responses); the others use Chat Completions and need a default model.":"Claude Code, DeepSeek Harness, and Grok Build use this endpoint through the Anthropic Messages API."} Meridian sends requests from the server; Capsules never see this address or key.</p>
- <label>Base URL<input value={baseUrl} required maxLength={2048} placeholder={privateHttp?"http://192.168.1.20:8000":"https://models.example.com"} onChange={event=>{setBaseUrl(event.target.value);setCatalog([]);setModel("");}}/></label>
+ <label>Base URL<input value={baseUrl} required maxLength={2048} placeholder={privateHttp?"http://192.168.1.20:8000":"https://models.example.com"} onChange={event=>dispatchForm({type:"setBaseUrl",value:event.target.value})}/></label>
  {activeProvider==="openai-compatible" ? <>
   <div className="connection-form-actions">
    <button type="button" disabled={!baseUrl||loadingModels} onClick={()=>void loadModels()}>{loadingModels?"Loading models…":"Load models"}</button>
   </div>
   {modelError && <p role="alert">{modelError}</p>}
-  {catalog.length>0 && <label>Default model<select value={model} required onChange={event=>setModel(event.target.value)}>{catalog.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
- </> : <label>Default model<input value={model} maxLength={256} placeholder="model-id" onChange={event=>setModel(event.target.value)}/></label>}
- {privateHttpAllowed && <label className="checkbox-label"><input type="checkbox" checked={privateHttp} onChange={event=>setPrivateHttp(event.target.checked)}/>Use plain HTTP to a private-network server</label>}
+  {catalog.length>0 && <label>Default model<select value={model} required onChange={event=>dispatchForm({type:"setModel",value:event.target.value})}>{catalog.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+ </> : <label>Default model<input value={model} maxLength={256} placeholder="model-id" onChange={event=>dispatchForm({type:"setModel",value:event.target.value})}/></label>}
+ {privateHttpAllowed && <label className="checkbox-label"><input type="checkbox" checked={privateHttp} onChange={event=>dispatchForm({type:"setPrivateHttp",value:event.target.checked})}/>Use plain HTTP to a private-network server</label>}
  {privateHttp && <p role="note">Plain HTTP sends prompts, code, and any API key unencrypted between Meridian and the model server. Use it only on a network you trust, such as a LAN or tailnet. Meridian connects only to loopback and private addresses in this mode.</p>}
  </>}
  {chatgpt && (signedIn ? anotherAccount : <div className="chatgpt-sign-in">
  <p>Sign in once so Codex uses your ChatGPT plan in every Capsule, for terminals and Threads. Meridian keeps the login encrypted on this installation and gives Capsules only a short-lived gateway token. Use this only on a Meridian you alone control, and don't share it with other people.</p>
- {connections.data?.chatgptAvailable ? <ChatGPTSignInPanel key={attempt} onDone={done=>{setAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with ChatGPT is unavailable on this installation.</p>}
+ {connections.data?.chatgptAvailable ? <ChatGPTSignInPanel key={attempts.chatgpt} onDone={done=>completeSignIn("chatgpt",done)}/> : <p>Sign in with ChatGPT is unavailable on this installation.</p>}
  </div>)}
  {grok && (signedIn ? anotherAccount : <div className="grok-sign-in">
  <p>Sign in once so Grok Build uses your Grok / X plan in every Capsule, for terminals and Threads. Meridian keeps the rotating refresh token encrypted on this installation and gives Capsules only a short-lived gateway lease.</p>
- {connections.data?.grokAvailable ? <GrokSignInPanel key={grokAttempt} onDone={done=>{setGrokAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with Grok is unavailable on this installation.</p>}
+ {connections.data?.grokAvailable ? <GrokSignInPanel key={attempts.grok} onDone={done=>completeSignIn("grok",done)}/> : <p>Sign in with Grok is unavailable on this installation.</p>}
  </div>)}
  {cursor && (signedIn ? anotherAccount : <div className="cursor-sign-in">
  <p>Connect your standalone Cursor account so Grok Build uses your Cursor plan and full model catalog in every Capsule, for terminals and Threads.</p>
@@ -491,39 +682,39 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
   <strong>Stays separate from xAI / Grok.</strong>
   <p>Meridian signs in directly to Cursor and blocks account-unification calls, so your standalone Cursor subscription is never unified. Credentials stay encrypted on this installation and Capsules receive only a short-lived gateway lease.</p>
  </div>
- {!editing && !fallback && (connections.data?.cursorAvailable ? <CursorSignInPanel key={cursorAttempt} secondaryAction={<button type="button" className="secondary" onClick={()=>setFallback(true)}>Use a Cursor API key instead</button>} onDone={done=>{setCursorAttempt(value=>value+1);setSignedIn(!!done);}}/> : <div className="cursor-sign-in"><p>Browser sign-in with Cursor is unavailable on this installation.</p><button type="button" className="secondary" onClick={()=>setFallback(true)}>Use a Cursor API key instead</button></div>)}
+ {!editing && !fallback && (connections.data?.cursorAvailable ? <CursorSignInPanel key={attempts.cursor} secondaryAction={<button type="button" className="secondary" onClick={()=>dispatchForm({type:"setFallback",value:true})}>Use a Cursor API key instead</button>} onDone={done=>completeSignIn("cursor",done)}/> : <div className="cursor-sign-in"><p>Browser sign-in with Cursor is unavailable on this installation.</p><button type="button" className="secondary" onClick={()=>dispatchForm({type:"setFallback",value:true})}>Use a Cursor API key instead</button></div>)}
  {fallback && <div className="cursor-key-fallback">
-  <label>Connection name<input value={name} maxLength={128} placeholder="Cursor" onChange={event=>setName(event.target.value)}/></label>
-  <label>Cursor API key<input type="password" autoComplete="off" value={key} maxLength={4096} placeholder="key_…" onChange={event=>setKey(event.target.value)}/></label>
+  <label>Connection name<input value={name} maxLength={128} placeholder="Cursor" onChange={event=>dispatchForm({type:"setName",value:event.target.value})}/></label>
+  <label>Cursor API key<input type="password" autoComplete="off" value={key} maxLength={4096} placeholder="key_…" onChange={event=>dispatchForm({type:"setKey",value:event.target.value})}/></label>
   <p className="antigravity-fineprint">Create a User API key in <a href={cursorDashboardSettings} target="_blank" rel="noopener noreferrer">Cursor Dashboard</a> under Integrations. Meridian exchanges it on this installation and never sends it to Capsules.</p>
   <div className="connection-form-actions">
    <button type="submit" className="primary-button" disabled={save.isPending||!key}>{editing?"Replace Cursor API key":"Save Cursor API key"}</button>
-   {editing ? <button type="button" className="secondary" onClick={reset}>Cancel</button> : <button type="button" className="secondary" onClick={()=>{setFallback(false);setKey("");}}>Back to browser sign-in</button>}
+   {editing ? <button type="button" className="secondary" onClick={reset}>Cancel</button> : <button type="button" className="secondary" onClick={()=>dispatchForm({type:"setFallback",value:false,clearKey:true})}>Back to browser sign-in</button>}
   </div>
  </div>}
  </div>)}
- {antigravity && (signedIn ? anotherAccount : connections.data?.antigravityAvailable ? <AntigravitySignInPanel key={googleAttempt} onDone={done=>{setGoogleAttempt(value=>value+1);setSignedIn(!!done);}}/> : <p>Sign in with Google is unavailable on this installation.</p>)}
+ {antigravity && (signedIn ? anotherAccount : connections.data?.antigravityAvailable ? <AntigravitySignInPanel key={attempts.google} onDone={done=>completeSignIn("google",done)}/> : <p>Sign in with Google is unavailable on this installation.</p>)}
  {claude && <div className="claude-login">
  <p>Sign in with your Claude account.</p>
  <button type="button" className="primary-button claude-sign-in" disabled={busy} onClick={()=>void signIn(editing?.provider==="anthropic"?editing.id:undefined)}><img src={claudeMark} alt="" />{editing?"Sign in again":"Sign in with Claude"}</button>
  {continueURL && <p><a href={continueURL} target="_blank" rel="noopener noreferrer">Continue to Claude</a></p>}
- {active&&(active.manual||wantCode) && <><p>{active.manual?"This browser cannot return here automatically. Paste the code Claude shows. Meridian exchanges it and does not keep the code.":"Paste the code Claude shows if the window did not return. Meridian exchanges it and does not keep the code."}</p><label>Authorization code<input type="password" autoComplete="off" value={code} maxLength={2048} disabled={finishing} onChange={event=>setCode(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();if(!busy&&code.trim())void finish();}}}/></label><button type="button" disabled={busy||!code.trim()} onClick={()=>void finish()}>Finish sign-in</button></>}
- {active&&!active.manual&&!wantCode && <button type="button" className="secondary" onClick={()=>setWantCode(true)}>Enter the code from Claude</button>}
+ {active&&(active.manual||wantCode) && <><p>{active.manual?"This browser cannot return here automatically. Paste the code Claude shows. Meridian exchanges it and does not keep the code.":"Paste the code Claude shows if the window did not return. Meridian exchanges it and does not keep the code."}</p><label>Authorization code<input type="password" autoComplete="off" value={code} maxLength={2048} disabled={finishing} onChange={event=>dispatchClaude({type:"setCode",value:event.target.value})} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();if(!busy&&code.trim())void finish();}}}/></label><button type="button" disabled={busy||!code.trim()} onClick={()=>void finish()}>Finish sign-in</button></>}
+ {active&&!active.manual&&!wantCode && <button type="button" className="secondary" onClick={()=>dispatchClaude({type:"setWantCode",value:true})}>Enter the code from Claude</button>}
  {message && <p role="status">{message}</p>}
- {!fallback && <button type="button" className="secondary" onClick={()=>setFallback(true)}>Use an API key or a setup token instead</button>}
+ {!fallback && <button type="button" className="secondary" onClick={()=>dispatchForm({type:"setFallback",value:true})}>Use an API key or a setup token instead</button>}
  {fallback && <div className="claude-login-fallback">
   <div className="choice-row">
-   <label><input type="radio" name="claude-login-kind" checked={loginKind==="api_key"} onChange={()=>setLoginKind("api_key")}/>API key</label>
-   <label><input type="radio" name="claude-login-kind" checked={loginKind==="oauth"} onChange={()=>setLoginKind("oauth")}/>Setup token</label>
+   <label><input type="radio" name="claude-login-kind" checked={loginKind==="api_key"} onChange={()=>dispatchForm({type:"setLoginKind",value:"api_key"})}/>API key</label>
+   <label><input type="radio" name="claude-login-kind" checked={loginKind==="oauth"} onChange={()=>dispatchForm({type:"setLoginKind",value:"oauth"})}/>Setup token</label>
   </div>
-  <input type="password" aria-label={loginKind==="api_key"?"API key":"Setup token"} autoComplete="off" value={key} maxLength={4096} onChange={event=>setKey(event.target.value)}/>
-  <button disabled={save.isPending||!key}>{editing?`Replace ${savedKind}`:`Save ${savedKind}`}</button>
+  <input type="password" aria-label={loginKind==="api_key"?"API key":"Setup token"} autoComplete="off" value={key} maxLength={4096} onChange={event=>dispatchForm({type:"setKey",value:event.target.value})}/>
+  <button type="submit" disabled={save.isPending||!key}>{editing?`Replace ${savedKind}`:`Save ${savedKind}`}</button>
  </div>}
 </div>}
  {editing && custom && <p>Saving replaces the stored key. Enter it again, or leave it empty if the server needs none.</p>}
- {!claude && !cursor && !signInOnly(activeProvider) && <label>{custom?"API key (optional)":"API key"}<input type="password" autoComplete="off" value={key} required={!custom} maxLength={4096} onChange={event=>setKey(event.target.value)}/></label>}
+ {!claude && !cursor && !signInOnly(activeProvider) && <label>{custom?"API key (optional)":"API key"}<input type="password" autoComplete="off" value={key} required={!custom} maxLength={4096} onChange={event=>dispatchForm({type:"setKey",value:event.target.value})}/></label>}
  {((!claude && !cursor && !signInOnly(activeProvider)) || (editing && !cursor)) && <div className="connection-form-actions">
-  {!claude && !cursor && !signInOnly(activeProvider) && <button disabled={save.isPending || (!custom && !key) || (custom && !baseUrl) || (activeProvider==="openai-compatible" && !model)}>{editing?(custom?"Save endpoint":"Replace API key"):"Save connection"}</button>}
+  {!claude && !cursor && !signInOnly(activeProvider) && <button type="submit" disabled={save.isPending || (!custom && !key) || (custom && !baseUrl) || (activeProvider==="openai-compatible" && !model)}>{editing?(custom?"Save endpoint":"Replace API key"):"Save connection"}</button>}
   {editing && <button type="button" className="secondary" onClick={reset}>Cancel</button>}
  </div>}
  </form>}

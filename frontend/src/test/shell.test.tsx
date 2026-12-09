@@ -1389,3 +1389,61 @@ describe("team mode sign-in", () => {
     expect(screen.getByText("Sign in to see your Projects")).toBeInTheDocument();
   });
 });
+
+describe("shell route-scoped overlays on back navigation", () => {
+  it("does not reopen the mobile sidebar or New Capsule dialog when navigating back", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
+    vi.spyOn(api, "capsules").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "capabilities").mockResolvedValue({ ...capabilities, structured: true });
+    vi.spyOn(api, "harnessSetups").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "providerConnections").mockResolvedValue({ items: [], enabled: true });
+    vi.spyOn(api, "projectHarnessSetup").mockResolvedValue({ setup: "" });
+    vi.spyOn(api, "projectConnection").mockResolvedValue({ connectionId: "" });
+
+    function RouteControls() {
+      const navigate = useNavigate();
+      const loc = useLocation();
+      return (
+        <div>
+          <span data-testid="path">{loc.pathname}</span>
+          <button type="button" onClick={() => navigate("/ui/other")}>
+            Go other
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            Go back
+          </button>
+        </div>
+      );
+    }
+
+    wrapper(
+      <Routes>
+        <Route path="/ui" element={<AppShell />}>
+          <Route index element={<RouteControls />} />
+          <Route path="other" element={<RouteControls />} />
+        </Route>
+      </Routes>,
+      "/ui",
+    );
+
+    // Open mobile sidebar on /ui, navigate to /ui/other (closes it), then go Back.
+    await userEvent.click(await screen.findByRole("button", { name: "Open activity sidebar" }));
+    expect(screen.getByRole("button", { name: "Close activity sidebar" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Go other" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/ui/other");
+    expect(screen.queryByRole("button", { name: "Close activity sidebar" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/ui");
+    expect(screen.queryByRole("button", { name: "Close activity sidebar" })).toBeNull();
+
+    // Open New Capsule dialog on /ui, navigate away (closes it), then go Back.
+    await openMeridianLauncher();
+    expect(screen.getByRole("dialog", { name: "New Capsule" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Go other" }));
+    expect(screen.queryByRole("dialog", { name: "New Capsule" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/ui");
+    expect(screen.queryByRole("dialog", { name: "New Capsule" })).toBeNull();
+  });
+});

@@ -68,6 +68,7 @@ export function AuthenticationState() {
     } catch (value) {
       form.reset();
       setError(normalizeAPIError(value).message);
+    } finally {
       setSubmitting(false);
     }
   }

@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -446,8 +446,7 @@ export function ThreadDetail({
     threadQuery.data?.state !== "archived" &&
     threadQuery.data?.state !== "deleted";
   const streamClosed = ended !== undefined || !followAllowed;
-  const endedRef = useRef(streamClosed);
-  endedRef.current = streamClosed;
+  const isStreamClosed = useEffectEvent(() => streamClosed);
   const sessionLive = !streamClosed;
   // A terminal Run no longer changes, so its failure text is read once.
   const endedRun = useQuery({
@@ -478,10 +477,11 @@ export function ThreadDetail({
       ]),
     [capsuleId, queryClient, threadId],
   );
-  const refreshSummariesRef = useRef(refreshSummaries);
-  refreshSummariesRef.current = refreshSummaries;
+  const triggerRefreshSummaries = useEffectEvent(() => refreshSummaries());
   const activeThreadIdRef = useRef(threadId);
-  activeThreadIdRef.current = threadId;
+  useLayoutEffect(() => {
+    activeThreadIdRef.current = threadId;
+  }, [threadId]);
   const latestCursorRef = useRef(0);
   // Targeted metadata refresh: never invalidates ["thread-blocks", threadId]
   // (which would abort and reopen the live SSE stream) or wide ["capsules"].
@@ -561,7 +561,7 @@ export function ThreadDetail({
         const event = block.event;
         if (event?.type === "status" || event?.type === "end") {
           const next = event.type === "status" && isBusyAdapterStatus(event.status);
-          if (event.type === "end" || next !== busy) void refreshSummariesRef.current();
+          if (event.type === "end" || next !== busy) void triggerRefreshSummaries();
           busy = next;
         }
         // Streamed blocks stay in component state. Writing them into the
@@ -570,7 +570,7 @@ export function ThreadDetail({
       },
       setStatus,
       (expected, received) => setGap({ expected, received }),
-      () => endedRef.current,
+      () => isStreamClosed(),
     );
     return () => {
       controller.abort();

@@ -84,12 +84,14 @@ export function ImportThisComputer({ profile }: { profile?: Profile }) {
           <button
             type="button"
             className="primary-button"
-            onClick={() => {
+            onClick={async () => {
               setVersionAtOpen(profile?.resourceVersion);
-              void bridge.openImport?.().then(
-                (ok) => setOpened(ok ? "opened" : "failed"),
-                () => setOpened("failed"),
-              );
+              try {
+                const ok = await bridge.openImport?.();
+                setOpened(ok ? "opened" : "failed");
+              } catch {
+                setOpened("failed");
+              }
             }}
           >
             {imported.length > 0 ? "Review this computer's setup again" : "Review this computer's setup"}

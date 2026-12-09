@@ -4,9 +4,11 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
+  useReducer,
   useRef,
-  useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import {
@@ -225,22 +227,80 @@ function SessionList({
   );
 }
 
-function useOnline() {
-  const [online, setOnline] = useState(navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
 }
 
-function notificationPermission(): NotificationPermission | "unsupported" {
+function getOnlineSnapshot() {
+  return typeof navigator === "undefined" ? true : navigator.onLine;
+}
+
+function useOnline() {
+  return useSyncExternalStore(subscribeOnline, getOnlineSnapshot, () => true);
+}
+
+type NotificationPermissionState = NotificationPermission | "unsupported";
+
+function notificationPermission(): NotificationPermissionState {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+}
+
+const notificationListeners = new Set<() => void>();
+let notificationOverride: NotificationPermissionState | undefined;
+
+function emitNotificationChange() {
+  for (const listener of notificationListeners) listener();
+}
+
+function getNotificationSnapshot(): NotificationPermissionState {
+  return notificationOverride ?? notificationPermission();
+}
+
+function subscribeNotificationPermission(onChange: () => void) {
+  notificationListeners.add(onChange);
+  if (typeof Notification === "undefined") {
+    return () => {
+      notificationListeners.delete(onChange);
+      if (notificationListeners.size === 0) notificationOverride = undefined;
+    };
+  }
+  let cancelled = false;
+  let status: PermissionStatus | undefined;
+  const sync = () => {
+    if (cancelled) return;
+    notificationOverride = undefined;
+    onChange();
+  };
+  navigator.permissions
+    ?.query({ name: "notifications" as PermissionName })
+    .then((result) => {
+      if (cancelled) return;
+      status = result;
+      sync();
+      result.addEventListener("change", sync);
+    })
+    .catch(() => undefined);
+  return () => {
+    cancelled = true;
+    notificationListeners.delete(onChange);
+    if (notificationListeners.size === 0) notificationOverride = undefined;
+    status?.removeEventListener("change", sync);
+  };
+}
+
+async function requestBrowserNotificationPermission() {
+  if (typeof Notification === "undefined") return;
+  try {
+    notificationOverride = await Notification.requestPermission();
+    emitNotificationChange();
+  } catch {
+    // Browser refused or dismissed the permission prompt.
+  }
 }
 
 function GatewaySettingsButton() {
@@ -260,28 +320,11 @@ function GatewaySettingsButton() {
 // The desktop shell posts the same content-free alert itself.
 function NotificationOptIn() {
   const bridge = desktopBridge();
-  const [permission, setPermission] = useState(notificationPermission);
-  useEffect(() => {
-    if (typeof Notification === "undefined") return;
-    let cancelled = false;
-    let status: PermissionStatus | undefined;
-    const sync = () => {
-      if (!cancelled) setPermission(Notification.permission);
-    };
-    navigator.permissions
-      ?.query({ name: "notifications" as PermissionName })
-      .then((result) => {
-        if (cancelled) return;
-        status = result;
-        sync();
-        result.addEventListener("change", sync);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      status?.removeEventListener("change", sync);
-    };
-  }, []);
+  const permission = useSyncExternalStore(
+    subscribeNotificationPermission,
+    getNotificationSnapshot,
+    () => "unsupported",
+  );
   if (bridge) {
     return (
       <span
@@ -320,7 +363,7 @@ function NotificationOptIn() {
       aria-label="Enable browser notifications"
       title='Ask this browser for notifications. Alerts stay content-free: a count and "Meridian needs you".'
       onClick={() => {
-        void Notification.requestPermission().then((result) => setPermission(result));
+        void requestBrowserNotificationPermission();
       }}
     >
       Notify me
@@ -404,12 +447,195 @@ function StatusBar({ items, onOpenSettings }: { items: WorkingSetItem[]; onOpenS
   );
 }
 
+const CLOCK_INTERVAL_MS = 30_000;
+let clockNow = Date.now();
+const clockListeners = new Set<() => void>();
+let clockTimer: number | undefined;
+
+function subscribeClock(onChange: () => void) {
+  clockListeners.add(onChange);
+  if (clockTimer === undefined && typeof window !== "undefined") {
+    clockNow = Date.now();
+    clockTimer = window.setInterval(() => {
+      clockNow = Date.now();
+      for (const listener of clockListeners) listener();
+    }, CLOCK_INTERVAL_MS);
+  }
+  return () => {
+    clockListeners.delete(onChange);
+    if (clockListeners.size === 0 && clockTimer !== undefined && typeof window !== "undefined") {
+      window.clearInterval(clockTimer);
+      clockTimer = undefined;
+    }
+  };
+}
+
+function getClockSnapshot() {
+  return clockNow;
+}
+
+type ShellState = {
+  filter: string;
+  sessionProject: string;
+  newSessionOpen: boolean;
+  sidebarOpen: boolean;
+  contextOpen: boolean;
+  contextTab?: ContextTab;
+  requestedTab?: { tab: ContextTab; nonce: number };
+  requestedFile?: RequestedWorkspaceFile;
+  requestNonce: number;
+  contextWidth: number | undefined;
+  newProjectOpen: boolean;
+  deleteProject?: Project;
+  paletteOpen: boolean;
+  shortcutsOpen: boolean;
+  pendingStation: StationAction | null;
+  recentCommands: string[];
+};
+
+function createInitialShellState(initialContextOpen: boolean): ShellState {
+  return {
+    filter: "",
+    sessionProject: "",
+    newSessionOpen: false,
+    sidebarOpen: false,
+    contextOpen: initialContextOpen,
+    requestNonce: 0,
+    contextWidth: readContextWidth(),
+    newProjectOpen: false,
+    paletteOpen: false,
+    shortcutsOpen: false,
+    pendingStation: null,
+    recentCommands: [],
+  };
+}
+
+type ShellAction =
+  | { type: "setFilter"; value: string }
+  | { type: "setSessionProject"; value: string }
+  | { type: "openNewSession"; projectId?: string }
+  | { type: "closeNewSession" }
+  | { type: "openSidebar" }
+  | { type: "closeSidebar" }
+  | { type: "openContext"; tab?: ContextTab }
+  | { type: "openFile"; path: string; line?: number }
+  | { type: "hideContext" }
+  | { type: "syncTools"; open: boolean; tab?: ContextTab }
+  | { type: "setContextWidth"; width: number | undefined }
+  | { type: "setNewProjectOpen"; open: boolean }
+  | { type: "setDeleteProject"; project?: Project }
+  | { type: "openPalette" }
+  | { type: "closePalette" }
+  | { type: "togglePalette" }
+  | { type: "runPaletteCommand"; id: string }
+  | { type: "setShortcutsOpen"; open: boolean }
+  | { type: "setPendingStation"; action: StationAction | null };
+
+function shellReducer(state: ShellState, action: ShellAction): ShellState {
+  switch (action.type) {
+    case "setFilter":
+      return { ...state, filter: action.value };
+    case "setSessionProject":
+      return { ...state, sessionProject: action.value };
+    case "openNewSession":
+      return {
+        ...state,
+        sessionProject: action.projectId ?? "",
+        sidebarOpen: false,
+        newSessionOpen: true,
+      };
+    case "closeNewSession":
+      return state.newSessionOpen ? { ...state, newSessionOpen: false } : state;
+    case "openSidebar":
+      return state.sidebarOpen ? state : { ...state, sidebarOpen: true };
+    case "closeSidebar":
+      return state.sidebarOpen ? { ...state, sidebarOpen: false } : state;
+    case "openContext": {
+      const nextNonce = action.tab ? state.requestNonce + 1 : state.requestNonce;
+      return {
+        ...state,
+        requestNonce: nextNonce,
+        contextOpen: true,
+        contextTab: action.tab,
+        requestedTab: action.tab ? { tab: action.tab, nonce: nextNonce } : state.requestedTab,
+      };
+    }
+    case "openFile": {
+      const nextNonce = state.requestNonce + 1;
+      return {
+        ...state,
+        requestNonce: nextNonce,
+        contextOpen: true,
+        contextTab: "files",
+        requestedTab: { tab: "files", nonce: nextNonce },
+        requestedFile: { path: action.path, line: action.line, nonce: nextNonce },
+      };
+    }
+    case "hideContext":
+      return state.contextOpen ? { ...state, contextOpen: false } : state;
+    case "syncTools":
+      return state.contextOpen === action.open && state.contextTab === action.tab
+        ? state
+        : { ...state, contextOpen: action.open, contextTab: action.tab };
+    case "setContextWidth":
+      return { ...state, contextWidth: action.width };
+    case "setNewProjectOpen":
+      return state.newProjectOpen === action.open ? state : { ...state, newProjectOpen: action.open };
+    case "setDeleteProject":
+      return { ...state, deleteProject: action.project };
+    case "openPalette":
+      return { ...state, sidebarOpen: false, paletteOpen: true };
+    case "closePalette":
+      return state.paletteOpen ? { ...state, paletteOpen: false } : state;
+    case "togglePalette":
+      return { ...state, shortcutsOpen: false, paletteOpen: !state.paletteOpen };
+    case "runPaletteCommand":
+      return {
+        ...state,
+        paletteOpen: false,
+        recentCommands: [
+          action.id,
+          ...state.recentCommands.filter((id) => id !== action.id),
+        ].slice(0, MAX_RECENT),
+      };
+    case "setShortcutsOpen":
+      return state.shortcutsOpen === action.open ? state : { ...state, shortcutsOpen: action.open };
+    case "setPendingStation":
+      return { ...state, pendingStation: action.action };
+  }
+}
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const settingsSection = useSettingsSection();
+  // Closed until the operator opens a tool. A review route can open on the
+  // first paint; the terminal tool waits until we know it is not the primary
+  // surface.
+  const [state, dispatch] = useReducer(
+    shellReducer,
+    requestedTool(location.pathname, location.hash) === "changes",
+    createInitialShellState,
+  );
+  const {
+    filter,
+    sessionProject,
+    newSessionOpen,
+    sidebarOpen,
+    contextOpen,
+    contextTab,
+    requestedTab,
+    requestedFile,
+    contextWidth,
+    newProjectOpen,
+    deleteProject,
+    paletteOpen,
+    shortcutsOpen,
+    pendingStation,
+    recentCommands,
+  } = state;
   const openSettings = useCallback((section: SettingsSectionId) => {
-    setSidebarOpen(false);
+    dispatch({ type: "closeSidebar" });
     navigate({
       pathname: location.pathname,
       search: openSettingsSearch(location.search, section),
@@ -426,30 +652,7 @@ export function AppShell() {
       { replace: true },
     );
   }, [location.hash, location.pathname, location.search, navigate]);
-  const [filter, setFilter] = useState("");
-  // The Project the New Capsule dialog starts with. A Project row's + sets it.
-  const [sessionProject, setSessionProject] = useState("");
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  // Closed until the operator opens a tool. A review route can open on the
-  // first paint; the terminal tool waits until we know it is not the primary
-  // surface.
-  const [contextOpen, setContextOpen] = useState(
-    () => requestedTool(location.pathname, location.hash) === "changes",
-  );
-  // The tab a collapsed-rail button asked for. Undefined lets the route pick.
-  const [contextTab, setContextTab] = useState<ContextTab>();
-  const [requestedTab, setRequestedTab] = useState<{ tab: ContextTab; nonce: number }>();
-  const [requestedFile, setRequestedFile] = useState<RequestedWorkspaceFile>();
-  const requestNonce = useRef(0);
-  // The operator's chosen panel width in pixels. Undefined uses the default.
-  const [contextWidth, setContextWidth] = useState(readContextWidth);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [deleteProject, setDeleteProject] = useState<Project>();
   const queryClient = useQueryClient();
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [pendingStation, setPendingStation] = useState<StationAction | null>(null);
   const stationSwitcher = hasStationSwitcher(desktopBridge());
   const openGateway = useDesktopGateway();
   const onLocalStation = openGateway.data?.local === true;
@@ -459,34 +662,17 @@ export function AppShell() {
   const requestStation = useCallback(
     (action: StationAction) => {
       if (action.kind === "slot" && action.slot === 1 && onLocalStation) return;
-      if (stationNeedsDraftWarning()) setPendingStation(action);
+      if (stationNeedsDraftWarning()) dispatch({ type: "setPendingStation", action });
       else runStationAction(action);
     },
     [onLocalStation],
   );
-  useEffect(() => bindStationActions(requestStation), [requestStation]);
-  useEffect(() => {
-    if (!stationSwitcher) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!stationShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      requestStation({ kind: "slot", slot: Number(event.key) });
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [requestStation, stationSwitcher]);
-  // Recent palette commands live only in page memory.
-  const [recentCommands, setRecentCommands] = useState<string[]>([]);
-  const [now, setNow] = useState(() => Date.now());
+  const onStationAction = useEffectEvent((action: StationAction) => requestStation(action));
+  useEffect(() => bindStationActions(onStationAction), []);
+  const now = useSyncExternalStore(subscribeClock, getClockSnapshot, () => Date.now());
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    setNewSessionOpen(false);
+    dispatch({ type: "closeNewSession" });
   }, [location.key]);
 
   const { projects, projectItems, items, ready, sessionsReady } = useWorkingSet();
@@ -588,12 +774,7 @@ export function AppShell() {
   const toolsRouteKey = `${location.pathname}?${sessionId}${location.hash}`;
   const openContext = (tab?: ContextTab) => {
     toolsChoice.current = { route: toolsRouteKey, open: true };
-    setContextTab(tab);
-    if (tab) {
-      requestNonce.current += 1;
-      setRequestedTab({ tab, nonce: requestNonce.current });
-    }
-    setContextOpen(true);
+    dispatch({ type: "openContext", tab });
   };
   const capsuleToolsActions = useMemo<CapsuleToolsActions | undefined>(
     () =>
@@ -601,18 +782,11 @@ export function AppShell() {
         ? {
             openChanges: () => {
               toolsChoice.current = { route: toolsRouteKey, open: true };
-              requestNonce.current += 1;
-              setContextTab("changes");
-              setRequestedTab({ tab: "changes", nonce: requestNonce.current });
-              setContextOpen(true);
+              dispatch({ type: "openContext", tab: "changes" });
             },
             openFile: (path: string, line?: number) => {
               toolsChoice.current = { route: toolsRouteKey, open: true };
-              requestNonce.current += 1;
-              setContextTab("files");
-              setRequestedTab({ tab: "files", nonce: requestNonce.current });
-              setRequestedFile({ path, line, nonce: requestNonce.current });
-              setContextOpen(true);
+              dispatch({ type: "openFile", path, line });
             },
           }
         : undefined,
@@ -620,13 +794,13 @@ export function AppShell() {
   );
   const hideContext = () => {
     toolsChoice.current = { route: toolsRouteKey, open: false };
-    setContextOpen(false);
+    dispatch({ type: "hideContext" });
   };
 
   // Navigating closes the phone sidebar. This must not depend on the working
   // set, which is rebuilt on every render and would close it as it opens.
   useEffect(() => {
-    setSidebarOpen(false);
+    dispatch({ type: "closeSidebar" });
   }, [location.pathname, sessionId]);
 
   useEffect(() => {
@@ -640,101 +814,124 @@ export function AppShell() {
     // working set catches up, so an open panel does not linger on a new Thread.
     if (waiting) {
       if (!requested) {
-        setContextTab(undefined);
-        setContextOpen(false);
+        dispatch({ type: "syncTools", open: false, tab: undefined });
       }
       return;
     }
     toolsRoute.current = toolsRouteKey;
-    setContextTab(requested);
-    setContextOpen(shouldOpenTools(requested, cliSession));
+    dispatch({ type: "syncTools", open: shouldOpenTools(requested, cliSession), tab: requested });
   }, [toolsRouteKey, location.pathname, location.hash, capsuleId, items, cliSession, sessionsReady]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
-        goPrefix.current = false;
-        window.clearTimeout(goPrefixTimer.current);
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (goPrefix.current) {
-        goPrefix.current = false;
-        window.clearTimeout(goPrefixTimer.current);
-        if (key === "n") {
-          event.preventDefault();
-          const path = nextNeedingMePath(items, capsuleId);
-          if (path) navigate(path);
-          return;
-        }
-      }
-      if (key === "g") {
-        goPrefix.current = true;
-        window.clearTimeout(goPrefixTimer.current);
-        goPrefixTimer.current = window.setTimeout(() => {
-          goPrefix.current = false;
-        }, GO_PREFIX_MS);
-        return;
-      }
-      if (event.key === "?") {
-        event.preventDefault();
-        setShortcutsOpen(true);
-        return;
-      }
-      if (event.key === "n") {
-        event.preventDefault();
-        setNewProjectOpen(true);
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        document.querySelector<HTMLInputElement>("#activity-filter")?.focus();
-        return;
-      }
-      if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
-      if (visibleCapsules.length === 0) return;
-      event.preventDefault();
-      const current = visibleCapsules.findIndex((capsule) => capsule.id === capsuleId);
-      const direction = event.key === "j" || event.key === "ArrowDown" ? 1 : -1;
-      const next =
-        current < 0
-          ? direction > 0
-            ? 0
-            : visibleCapsules.length - 1
-          : (current + direction + visibleCapsules.length) % visibleCapsules.length;
-      navigate(`/ui/capsules/${encodeURIComponent(visibleCapsules[next].id)}`);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.clearTimeout(goPrefixTimer.current);
-    };
-  }, [capsuleId, items, navigate, visibleCapsules]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPaletteShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setShortcutsOpen(false);
-      setPaletteOpen((open) => !open);
-    };
-    // Capture so a focused terminal cannot consume ⌘K first.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+  const openDeleteProject = useCallback((project?: Project) => {
+    dispatch({ type: "setDeleteProject", project });
+  }, []);
+  const openNewProject = useCallback(() => {
+    dispatch({ type: "setNewProjectOpen", open: true });
+  }, []);
+  const openNewSession = useCallback((projectId?: string) => {
+    dispatch({ type: "openNewSession", projectId });
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isSettingsShortcut(event)) return;
+  const handleCaptureKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (stationSwitcher && stationShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      requestStation({ kind: "slot", slot: Number(event.key) });
+      return;
+    }
+    if (isPaletteShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      dispatch({ type: "togglePalette" });
+      return;
+    }
+    if (isSettingsShortcut(event)) {
       event.preventDefault();
       event.stopPropagation();
       if (settingsSection) closeSettings();
       else openSettings("general");
+      return;
+    }
+    if (isNewCapsuleShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (newSessionOpen || newProjectOpen || paletteOpen) return;
+      const routeProjectId = pathID(location.pathname, "projects");
+      const capsuleProjectId =
+        items.find((item) => item.capsule.id === capsuleId)?.capsule.projectId ?? "";
+      const current = routeProjectId || capsuleProjectId;
+      if (!current && projectItems.length === 0) {
+        dispatch({ type: "setNewProjectOpen", open: true });
+        return;
+      }
+      openNewSession(current || undefined);
+    }
+  });
+
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
+      goPrefix.current = false;
+      window.clearTimeout(goPrefixTimer.current);
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (goPrefix.current) {
+      goPrefix.current = false;
+      window.clearTimeout(goPrefixTimer.current);
+      if (key === "n") {
+        event.preventDefault();
+        const path = nextNeedingMePath(items, capsuleId);
+        if (path) navigate(path);
+        return;
+      }
+    }
+    if (key === "g") {
+      goPrefix.current = true;
+      window.clearTimeout(goPrefixTimer.current);
+      goPrefixTimer.current = window.setTimeout(() => {
+        goPrefix.current = false;
+      }, GO_PREFIX_MS);
+      return;
+    }
+    if (event.key === "?") {
+      event.preventDefault();
+      dispatch({ type: "setShortcutsOpen", open: true });
+      return;
+    }
+    if (event.key === "n") {
+      event.preventDefault();
+      dispatch({ type: "setNewProjectOpen", open: true });
+      return;
+    }
+    if (event.key === "/") {
+      event.preventDefault();
+      document.querySelector<HTMLInputElement>("#activity-filter")?.focus();
+      return;
+    }
+    if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    if (visibleCapsules.length === 0) return;
+    event.preventDefault();
+    const current = visibleCapsules.findIndex((capsule) => capsule.id === capsuleId);
+    const direction = event.key === "j" || event.key === "ArrowDown" ? 1 : -1;
+    const next =
+      current < 0
+        ? direction > 0
+          ? 0
+          : visibleCapsules.length - 1
+        : (current + direction + visibleCapsules.length) % visibleCapsules.length;
+    navigate(`/ui/capsules/${encodeURIComponent(visibleCapsules[next].id)}`);
+  });
+
+  useEffect(() => {
+    // Capture so a focused terminal cannot consume global ⌘K / ⌘, / ⌘N / station shortcuts.
+    window.addEventListener("keydown", handleCaptureKeyDown, true);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleCaptureKeyDown, true);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.clearTimeout(goPrefixTimer.current);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [closeSettings, openSettings, settingsSection]);
+  }, []);
 
   const requestCapsuleAction = useCallback(
     (id: string, action: CapsuleActionRequest) => {
@@ -797,14 +994,10 @@ export function AppShell() {
             actions: {
               navigate,
               requestCapsuleAction,
-              openNewProject: () => setNewProjectOpen(true),
-              openNewSession: (projectId) => {
-                setSessionProject(projectId);
-                setSidebarOpen(false);
-                setNewSessionOpen(true);
-              },
-              openDeleteProject: setDeleteProject,
-              openShortcuts: () => setShortcutsOpen(true),
+              openNewProject,
+              openNewSession,
+              openDeleteProject,
+              openShortcuts: () => dispatch({ type: "setShortcutsOpen", open: true }),
               openSettings: (section) => {
                 if (isSettingsSection(section)) openSettings(section);
               },
@@ -824,21 +1017,21 @@ export function AppShell() {
       capabilities.data,
       navigate,
       requestCapsuleAction,
+      openNewProject,
+      openNewSession,
+      openDeleteProject,
       stationSwitcher,
       requestStation,
       openSettings,
     ],
   );
   const runPaletteCommand = (command: PaletteCommand) => {
-    setPaletteOpen(false);
-    setRecentCommands((current) =>
-      [command.id, ...current.filter((id) => id !== command.id)].slice(0, MAX_RECENT),
-    );
+    dispatch({ type: "runPaletteCommand", id: command.id });
     command.run();
   };
 
   const onSidebarKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") setSidebarOpen(false);
+    if (event.key === "Escape") dispatch({ type: "closeSidebar" });
   };
 
   const grouped = projectItems.map((project) => ({
@@ -853,39 +1046,6 @@ export function AppShell() {
     .filter((item) => item.activity.group === "attention")
     .sort((left, right) => byTime(left) - byTime(right));
   const activeProjectId = items.find((item) => item.capsule.id === capsuleId)?.capsule.projectId;
-  const openNewSession = (projectId?: string) => {
-    setSessionProject(projectId ?? "");
-    setSidebarOpen(false);
-    setNewSessionOpen(true);
-  };
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isNewCapsuleShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (newSessionOpen || newProjectOpen || paletteOpen) return;
-      const routeProjectId = pathID(location.pathname, "projects");
-      const capsuleProjectId =
-        items.find((item) => item.capsule.id === capsuleId)?.capsule.projectId ?? "";
-      const current = routeProjectId || capsuleProjectId;
-      if (!current && projectItems.length === 0) {
-        setNewProjectOpen(true);
-        return;
-      }
-      openNewSession(current || undefined);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [
-    capsuleId,
-    items,
-    location.pathname,
-    newProjectOpen,
-    newSessionOpen,
-    openNewSession,
-    paletteOpen,
-    projectItems.length,
-  ]);
   const prefetchTimerRef = useRef<number | undefined>(undefined);
   const cancelPrefetch = useCallback(() => {
     if (prefetchTimerRef.current !== undefined) {
@@ -910,11 +1070,11 @@ export function AppShell() {
   );
   const outletContext = useMemo<ShellOutletContext>(
     () => ({
-      openNewProject: () => setNewProjectOpen(true),
-      openDeleteProject: setDeleteProject,
+      openNewProject,
+      openDeleteProject,
       openNewSession,
     }),
-    [openNewSession],
+    [openDeleteProject, openNewProject, openNewSession],
   );
   const startCapsuleIn = (project: Project) => openNewSession(project.id);
   const renderItem = (
@@ -991,7 +1151,7 @@ export function AppShell() {
             aria-label={`Delete ${capsule.name}`}
             title="Delete Capsule"
             onClick={() => {
-              setSidebarOpen(false);
+              dispatch({ type: "closeSidebar" });
               requestCapsuleAction(capsule.id, "delete");
             }}
           >
@@ -1029,7 +1189,7 @@ export function AppShell() {
         type="button"
         className="mobile-menu-button icon-button"
         aria-label="Open activity sidebar"
-        onClick={() => setSidebarOpen(true)}
+        onClick={() => dispatch({ type: "openSidebar" })}
       >
         <MenuIcon />
       </button>
@@ -1038,7 +1198,7 @@ export function AppShell() {
           type="button"
           className="sidebar-scrim"
           aria-label="Close activity sidebar"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => dispatch({ type: "closeSidebar" })}
         />
       )}
       <aside
@@ -1062,10 +1222,7 @@ export function AppShell() {
             className="header-commands"
             aria-label="Commands"
             aria-keyshortcuts={isApplePlatform() ? "Meta+K" : "Control+K"}
-            onClick={() => {
-              setSidebarOpen(false);
-              setPaletteOpen(true);
-            }}
+            onClick={() => dispatch({ type: "openPalette" })}
           >
             <CommandIcon />
             <span className="key-combo" aria-hidden="true">
@@ -1078,7 +1235,7 @@ export function AppShell() {
         <button
           type="button"
           className="primary-button new-capsule"
-          onClick={() => setNewProjectOpen(true)}
+          onClick={openNewProject}
         >
           <PlusIcon />
           {projects.isSuccess && projectItems.length === 0 ? "Create your first project" : "New project"}
@@ -1090,7 +1247,7 @@ export function AppShell() {
             id="activity-filter"
             value={filter}
             placeholder="Filter work"
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) => dispatch({ type: "setFilter", value: event.target.value })}
           />
           <kbd>/</kbd>
         </label>
@@ -1151,7 +1308,7 @@ export function AppShell() {
                 activeProjectId={activeProjectId}
                 renderItem={(item) => renderItem(item, { showProject: false })}
                 onNewCapsule={startCapsuleIn}
-                onDeleteProject={setDeleteProject}
+                onDeleteProject={openDeleteProject}
               />
               {pin.isError && (
                 <p className="sidebar-status" role="alert">
@@ -1197,7 +1354,7 @@ export function AppShell() {
       {deleteProject && (
         <DeleteProjectDialog
           project={deleteProject}
-          onCancel={() => setDeleteProject(undefined)}
+          onCancel={() => dispatch({ type: "setDeleteProject", project: undefined })}
           onDeleted={(deleted) => {
             navigate(
               destinationAfterProjectDelete(
@@ -1207,7 +1364,7 @@ export function AppShell() {
               ),
               { replace: true },
             );
-            setDeleteProject(undefined);
+            dispatch({ type: "setDeleteProject", project: undefined });
             void queryClient.invalidateQueries({ queryKey: ["projects"] });
             void queryClient.invalidateQueries({ queryKey: ["board"] });
             void queryClient.invalidateQueries({ queryKey: ["capsules", deleted.id] });
@@ -1266,7 +1423,10 @@ export function AppShell() {
           </button>
           )}
           {contextOpen && (
-            <ContextResizer width={contextWidth} onChange={setContextWidth} />
+            <ContextResizer
+              width={contextWidth}
+              onChange={(width) => dispatch({ type: "setContextWidth", width })}
+            />
           )}
           {contextOpen && (
             <ErrorBoundary compact resetKey={`${toolsCapsuleId}:${contextTab ?? ""}`}>
@@ -1293,13 +1453,13 @@ export function AppShell() {
         open={newProjectOpen}
         harnessImages={capabilities.data?.harnessImages ?? []}
         verifiedIsolation={capabilities.data?.isolation}
-        onClose={() => setNewProjectOpen(false)}
+        onClose={() => dispatch({ type: "setNewProjectOpen", open: false })}
       />
       {newSessionOpen && (
         <NewSessionDialog
           projectId={sessionProject}
-          onProjectChange={setSessionProject}
-          onClose={() => setNewSessionOpen(false)}
+          onProjectChange={(value) => dispatch({ type: "setSessionProject", value })}
+          onClose={() => dispatch({ type: "closeNewSession" })}
         />
       )}
       {pendingStation && (
@@ -1312,7 +1472,7 @@ export function AppShell() {
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setPendingStation(null);
+                dispatch({ type: "setPendingStation", action: null });
               }
             }}
           >
@@ -1328,7 +1488,7 @@ export function AppShell() {
                   type="button"
                   className="secondary"
                   autoFocus
-                  onClick={() => setPendingStation(null)}
+                  onClick={() => dispatch({ type: "setPendingStation", action: null })}
                 >
                   Stay
                 </button>
@@ -1337,7 +1497,7 @@ export function AppShell() {
                   className="primary-button"
                   onClick={() => {
                     const action = pendingStation;
-                    setPendingStation(null);
+                    dispatch({ type: "setPendingStation", action: null });
                     runStationAction(action);
                   }}
                 >
@@ -1362,11 +1522,11 @@ export function AppShell() {
           commands={paletteCommands}
           recent={recentCommands}
           onRun={runPaletteCommand}
-          onClose={() => setPaletteOpen(false)}
+          onClose={() => dispatch({ type: "closePalette" })}
         />
       )}
       {shortcutsOpen && (
-        <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />
+        <KeyboardShortcutsDialog onClose={() => dispatch({ type: "setShortcutsOpen", open: false })} />
       )}
     </div>
   );

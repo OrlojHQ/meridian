@@ -139,3 +139,27 @@ it("shows a reconnect banner when the login needs attention", async () => {
   expect(await screen.findByText(/The GitHub login expired/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Reconnect GitHub" })).toHaveAttribute("href", "/ui/settings/account#github");
 });
+
+it("stops device polling after a poll error without restarting on parent re-render", async () => {
+  vi.spyOn(api, "githubConnection").mockResolvedValue({
+    connected: false,
+    deviceFlow: true,
+    resourceVersion: 1,
+  });
+  vi.spyOn(api, "hostGitHubLogin").mockResolvedValue({ available: false, state: "unavailable" });
+  vi.spyOn(api, "beginGitHubDevice").mockResolvedValue({
+    userCode: "ABCD-1234",
+    verificationUri: "https://github.com/login/device",
+    intervalSeconds: 0.01,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const poll = vi.spyOn(api, "pollGitHubDevice").mockRejectedValue(new Error("Temporary network error"));
+
+  show(<GitHubConnect />);
+  await userEvent.click(await screen.findByRole("button", { name: "Connect with a device code" }));
+  expect(await screen.findByText("ABCD-1234")).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not be completed/i);
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(poll).toHaveBeenCalledTimes(1);
+});

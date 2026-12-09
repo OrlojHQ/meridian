@@ -6,11 +6,14 @@ import {
   lazy,
   memo,
   type ReactNode,
+  type RefObject,
   Suspense,
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -636,7 +639,7 @@ export function RequestCard({
             value={input}
             onChange={(event) => setInput(event.target.value)}
           />
-          <button disabled={mutation.isPending || input === ""}>Send response</button>
+          <button type="submit" disabled={mutation.isPending || input === ""}>Send response</button>
         </form>
       ) : (
         <div className="chat-request-actions">
@@ -966,7 +969,7 @@ function ThreadComposer({
   firstMessage,
   toolbar,
   models,
-  attachRef,
+  addFilesRef,
 }: {
   thread: Thread;
   activity: ChatActivity;
@@ -993,34 +996,31 @@ function ThreadComposer({
   // The harness's latest reported models; absent when it reports none.
   models?: ThreadModels;
   // The thread drop target calls this with files dropped outside the composer.
-  attachRef?: (add: (files: File[]) => void) => void;
+  addFilesRef?: RefObject<((files: File[]) => void) | null>;
 }) {
   const [message, setMessage] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string>();
   const [wakingStage, setWakingStage] = useState<string>();
-  const draftToken = useRef(Symbol("composer-draft"));
+  const [draftToken] = useState(() => Symbol("composer-draft"));
   const [queue, setQueue] = useState<QueuedFollowUp[]>([]);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string>();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const images = models?.images === true;
-  const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
   const nextQueueId = useRef(1);
   const nextOptimisticId = useRef(1);
-  const queueRef = useRef(queue);
-  queueRef.current = queue;
+  const peekQueue = useEffectEvent(() => queue[0]);
   useEffect(() => {
     // Attached files are part of the draft: a reload loses them too.
     const pending =
       message.trim() !== "" ||
       attachments.length > 0 ||
       queue.some((item) => item.text.trim() !== "" || item.attachments.length > 0);
-    trackComposerDraft(draftToken.current, pending);
-    return () => trackComposerDraft(draftToken.current, false);
-  }, [message, attachments, queue]);
+    trackComposerDraft(draftToken, pending);
+    return () => trackComposerDraft(draftToken, false);
+  }, [draftToken, message, attachments, queue]);
   const runningRef = useRef(false);
   const flushingRef = useRef(false);
   const wokeOnSendRef = useRef(false);
@@ -1147,22 +1147,21 @@ function ThreadComposer({
   const selected = Math.min(active, Math.max(entries.length - 1, 0));
   const addFiles = useCallback(
     (files: File[]) => {
-      void takeAttachments(attachmentsRef.current, files, images).then((result) => {
+      void takeAttachments(attachments, files, images).then((result) => {
         setAttachments(result.items);
         setAttachmentError(result.error);
       });
     },
-    [images],
+    [attachments, images],
   );
-  useEffect(() => {
-    attachRef?.(addFiles);
-  }, [addFiles, attachRef]);
+  useImperativeHandle(addFilesRef, () => addFiles, [addFiles]);
   const enqueue = (text: string, queued: PendingAttachment[]) => {
     const trimmed = text.trim();
     if (!trimmed && queued.length === 0) return;
+    const id = nextQueueId.current++;
     setQueue((current) => [
       ...current,
-      { id: nextQueueId.current++, text: trimmed, attachments: queued },
+      { id, text: trimmed, attachments: queued },
     ]);
   };
   const takeBack = (item: QueuedFollowUp) => {
@@ -1199,7 +1198,7 @@ function ThreadComposer({
     const wasRunning = runningRef.current;
     runningRef.current = turnRunning;
     if (!wasRunning || turnRunning || ended || flushingRef.current) return;
-    const head = queueRef.current[0];
+    const head = peekQueue();
     if (!head) return;
     flushingRef.current = true;
     const send =
@@ -1552,7 +1551,9 @@ export function ThreadConversation({
 }) {
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
   const blocksRef = useRef(blocks);
-  blocksRef.current = blocks;
+  useLayoutEffect(() => {
+    blocksRef.current = blocks;
+  }, [blocks]);
   const pendingOptimistic = useMemo(() => {
     if (optimistic.length === 0) return optimistic;
     return optimistic.filter((entry) => {
@@ -1735,10 +1736,10 @@ export function ThreadConversation({
     [mergedLiveKey, focusLabel, chat.turnStartedAt, timerActive],
   );
   const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
-  const addFilesRef = useRef<(files: File[]) => void>(() => undefined);
+  const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [dropOver, setDropOver] = useState(false);
   const onDragOver = (event: DragEvent) => {
-    if (!event.dataTransfer.types?.includes("Files")) return;
+    if (!canCompose || !event.dataTransfer.types?.includes("Files")) return;
     event.preventDefault();
     setDropOver(true);
   };
@@ -1752,10 +1753,10 @@ export function ThreadConversation({
         setDropOver(false);
       }}
       onDrop={(event) => {
-        if (!event.dataTransfer.types?.includes("Files")) return;
+        if (!canCompose || !event.dataTransfer.types?.includes("Files")) return;
         event.preventDefault();
         setDropOver(false);
-        addFilesRef.current(filesFromList(event.dataTransfer.files));
+        addFilesRef.current?.(filesFromList(event.dataTransfer.files));
       }}
     >
       <div className="thread-scroll-frame">
@@ -1850,9 +1851,7 @@ export function ThreadConversation({
           }}
           onConflict={onRefresh}
           firstMessage={firstMessage}
-          attachRef={(add) => {
-            addFilesRef.current = add;
-          }}
+          addFilesRef={addFilesRef}
         />
       )}
     </div>

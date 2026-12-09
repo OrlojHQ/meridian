@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
@@ -65,8 +65,7 @@ export function BlockerPeek({
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PeekState>({ status: "loading" });
   const toggle = useRef<HTMLButtonElement>(null);
-  const messageCount = useRef(thread.messageCount);
-  messageCount.current = thread.messageCount;
+  const getMessageCount = useEffectEvent(() => thread.messageCount);
   const regionId = useId();
   const threadId = thread.id;
 
@@ -74,14 +73,19 @@ export function BlockerPeek({
     if (!open) return;
     const controller = new AbortController();
     setState({ status: "loading" });
-    const after = Math.max(messageCount.current - PEEK_WINDOW, 0);
-    (async () => {
-      const blocks = await api.threadBlocks(threadId, after, controller.signal);
-      const fresh = await api.thread(threadId, controller.signal);
-      return { thread: fresh, request: openRequest(blocks.items, fresh.currentRunState) };
-    })().then(
-      (result) => {
-        if (!controller.signal.aborted) setState({ status: "ready", ...result });
+    const after = Math.max(getMessageCount() - PEEK_WINDOW, 0);
+    void Promise.all([
+      api.threadBlocks(threadId, after, controller.signal),
+      api.thread(threadId, controller.signal),
+    ]).then(
+      ([blocks, fresh]) => {
+        if (!controller.signal.aborted) {
+          setState({
+            status: "ready",
+            thread: fresh,
+            request: openRequest(blocks.items, fresh.currentRunState),
+          });
+        }
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setState({ status: "error", error });

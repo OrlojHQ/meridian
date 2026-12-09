@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { Project } from "../api/generated/types.gen";
@@ -30,14 +30,17 @@ function writeCollapsed(ids: Set<string>) {
 
 function useCollapsedProjects() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const collapsedRef = useRef(collapsed);
+  useLayoutEffect(() => {
+    collapsedRef.current = collapsed;
+  }, [collapsed]);
   const toggle = useCallback((id: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      writeCollapsed(next);
-      return next;
-    });
+    const next = new Set(collapsedRef.current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    collapsedRef.current = next;
+    setCollapsed(next);
+    writeCollapsed(next);
   }, []);
   return { collapsed, toggle };
 }

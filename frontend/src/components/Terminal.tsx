@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { AttachTicket } from "../api/generated/types.gen";
@@ -123,11 +123,14 @@ export function TerminalView({
   const activeRef = useRef(true);
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef(reconnect);
-  reconnectRef.current = reconnect;
+  useLayoutEffect(() => {
+    reconnectRef.current = reconnect;
+  }, [reconnect]);
   const [status, setStatus] = useState<TerminalStatus>("connecting");
   const [gap, setGap] = useState<number>();
   const [generation, setGeneration] = useState(0);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- WebSocket is created after async ticket fetch inside connect(); cleanup aborts, clears timers/RAF, and closes activeSocket.
   useEffect(() => {
     if (!supported || !hostRef.current) {
       setStatus("closed");
@@ -135,6 +138,11 @@ export function TerminalView({
     }
 
     activeRef.current = true;
+    let currentStatus: TerminalStatus = "connecting";
+    const updateStatus = (next: TerminalStatus) => {
+      currentStatus = next;
+      setStatus(next);
+    };
     const terminal = new Terminal({
       cursorBlink: true,
       convertEol: false,
@@ -173,6 +181,7 @@ export function TerminalView({
 
     let timer: number | undefined;
     let currentController: AbortController | undefined;
+    let activeSocket: WebSocket | null = null;
     const sendResize = () => {
       const socket = socketRef.current;
       if (socket?.readyState === WebSocket.OPEN) {
@@ -213,7 +222,7 @@ export function TerminalView({
 
     const connect = async () => {
       if (!activeRef.current) return;
-      setStatus(cursorRef.current > 0 ? "reconnecting" : "connecting");
+      updateStatus(cursorRef.current > 0 ? "reconnecting" : "connecting");
       currentController = new AbortController();
       try {
         const ticket = requestTicket
@@ -221,16 +230,20 @@ export function TerminalView({
           : await api.attachTicket(runId ?? "", cursorRef.current, currentController.signal);
         if (!activeRef.current) return;
         if (ticketExpired(ticket)) {
-          setStatus("expired");
+          updateStatus("expired");
           if (reconnectRef.current) timer = window.setTimeout(connect, 500);
           return;
         }
         const socket = new WebSocket(terminalSocketURL(ticket, runId));
         socket.binaryType = "arraybuffer";
+        if (activeSocket && activeSocket.readyState < WebSocket.CLOSING) {
+          activeSocket.close(1000, "terminal reconnected");
+        }
+        activeSocket = socket;
         socketRef.current = socket;
         socket.addEventListener("open", () => {
           if (!activeRef.current) return;
-          setStatus("attached");
+          updateStatus("attached");
           sendResize();
         });
         socket.addEventListener("message", async (event) => {
@@ -251,7 +264,7 @@ export function TerminalView({
               data?: string;
             };
             if (frame.type === "exit") {
-              setStatus("exited");
+              updateStatus("exited");
               socket.close(1000, "shell exited");
               return;
             }
@@ -274,30 +287,30 @@ export function TerminalView({
           }
         });
         socket.addEventListener("close", () => {
+          if (activeSocket === socket) activeSocket = null;
           if (socketRef.current === socket) socketRef.current = null;
           if (!activeRef.current) return;
-          setStatus((current) => {
-            if (current === "exited" || current === "unavailable") return current;
-            if (reconnectRef.current) {
-              timer = window.setTimeout(connect, 1_000);
-              return "reconnecting";
-            }
-            return "closed";
-          });
+          if (currentStatus === "exited" || currentStatus === "unavailable") return;
+          if (reconnectRef.current) {
+            updateStatus("reconnecting");
+            timer = window.setTimeout(connect, 1_000);
+          } else {
+            updateStatus("closed");
+          }
         });
         socket.addEventListener("error", () => socket.close());
       } catch (error) {
         if (!activeRef.current) return;
         const normalized = normalizeAPIError(error);
         if (permanentCodes.has(normalized.code) || normalized.status === 404) {
-          setStatus("unavailable");
+          updateStatus("unavailable");
           return;
         }
         if (reconnectRef.current) {
-          setStatus("reconnecting");
+          updateStatus("reconnecting");
           timer = window.setTimeout(connect, 1_000);
         } else {
-          setStatus("closed");
+          updateStatus("closed");
         }
       }
     };
@@ -312,7 +325,8 @@ export function TerminalView({
       resizeObserver.disconnect();
       document.documentElement.removeEventListener("meridian-theme", applyTheme);
       input.dispose();
-      const socket = socketRef.current;
+      const socket = activeSocket ?? socketRef.current;
+      activeSocket = null;
       socketRef.current = null;
       if (socket && socket.readyState < WebSocket.CLOSING) {
         socket.close(1000, "terminal unmounted");

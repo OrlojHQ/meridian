@@ -191,6 +191,65 @@ describe("Composer Worker Model picker", () => {
       cleanup();
     }
   });
+
+  it("clears pending model state once applied so reverting models never resurrects a pending switch", async () => {
+    vi.spyOn(api, "setThreadModel").mockResolvedValue({ thread: plainThread });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderPicker = (models: ThreadModels) => (
+      <QueryClientProvider client={client}>
+        <ThreadModelPicker
+          thread={plainThread}
+          models={models}
+          disabled={false}
+          onSwitched={() => undefined}
+          onConflict={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderPicker(leadModels));
+    await userEvent.click(screen.getByRole("button", { name: /Model: Opus 4\.6/ }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /Sonnet 4\.6/ }));
+    expect(screen.getByRole("button", { name: "Model: Sonnet 4.6, switching" })).toBeInTheDocument();
+
+    // Harness applies Sonnet 4.6.
+    rerender(renderPicker({ ...leadModels, current: "sonnet", currentLabel: "Sonnet 4.6", resolved: "Sonnet 4.6" }));
+    expect(screen.getByRole("button", { name: "Model: Sonnet 4.6" })).toBeInTheDocument();
+
+    // Harness later changes back to Opus 4.6 (e.g. from CLI/TUI); picker must not show Sonnet as pending again.
+    rerender(renderPicker(leadModels));
+    expect(screen.getByRole("button", { name: "Model: Opus 4.6" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /switching/i })).toBeNull();
+  });
+
+  it("stays closed if model options empty while open and later repopulate", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderPicker = (models: ThreadModels) => (
+      <QueryClientProvider client={client}>
+        <ThreadModelPicker
+          thread={plainThread}
+          models={models}
+          disabled={false}
+          onSwitched={() => undefined}
+          onConflict={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderPicker(leadModels));
+    await userEvent.click(screen.getByRole("button", { name: /Model: Opus 4\.6/ }));
+    expect(screen.getByRole("menu", { name: "Models" })).toBeInTheDocument();
+
+    rerender(renderPicker({ ...leadModels, options: [] }));
+    expect(screen.queryByRole("menu", { name: "Models" })).toBeNull();
+
+    rerender(renderPicker(leadModels));
+    expect(screen.queryByRole("menu", { name: "Models" })).toBeNull();
+  });
 });
 
 describe("Subagent model and harness status", () => {

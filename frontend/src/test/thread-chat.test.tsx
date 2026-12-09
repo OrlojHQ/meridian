@@ -19,6 +19,7 @@ import {
   latestThreadCommands,
   slashQuery,
 } from "../components/slashCommands";
+import { ThreadConversation } from "../components/ThreadConversation";
 import {
   adapterCanSteer,
   composerBusyHint,
@@ -1764,5 +1765,35 @@ describe("Thread markdown", () => {
     await user.click(bashRow);
     expect(screen.getByText("Input")).toBeInTheDocument();
     expect(screen.getByText(/ok\s+github\.com\/OrlojHQ\/meridian\/internal\/webui/)).toBeInTheDocument();
+  });
+
+  it("ignores file drops cleanly after the composer unmounts", () => {
+    const t = transcript();
+    t.user("hello");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderConv = (canCompose: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ThreadConversation
+            thread={thread}
+            blocks={t.blocks}
+            raw={false}
+            canCompose={canCompose}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const { container, rerender } = render(renderConv(true));
+    rerender(renderConv(false));
+    const root = container.querySelector(".thread-conversation")!;
+    const file = new File(["hi"], "note.txt", { type: "text/plain" });
+    expect(() =>
+      fireEvent.drop(root, {
+        dataTransfer: { types: ["Files"], files: [file] },
+      }),
+    ).not.toThrow();
   });
 });
