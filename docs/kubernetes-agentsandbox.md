@@ -42,22 +42,34 @@ work inside the Capsule after it is Ready. Their sum must stay below the
 Sandbox TTL.
 
 The Sandbox TTL (`--agentsandbox-ttl`, Helm value `agentSandbox.ttl`, default
-`24h`, accepted range `1m` to `30d`) is an **idle lifetime** (ADR 0075), not a
+`24h`, accepted range `1m` to `30d`) is an **idle lifetime** (ADR 0079), not a
 fixed wall-clock deadline from creation. Meridian sets
 `spec.lifecycle.shutdownPolicy=Delete` and pushes `spec.lifecycle.shutdownTime`
-to `now + ttl` on create, on resume, on authenticated activity, and on a
-throttled heartbeat while a Run is active (at most once every 5 minutes, or
-sooner when `ttl` is short or expiry is near), so the controller never deletes
-a Sandbox while work is in progress. Pausing a Capsule does not extend its idle
-lifetime. When an inactive Capsule passes `ttl`, the Agent Sandbox controller
-deletes the Sandbox and its workspace and home PVCs; Meridian detects the
-missing resource, records a clear failure reason stating that the runtime
-expired and the workspace was removed, keeps the encrypted Thread transcript
-readable, and offers a one-click **Start fresh** action that creates a new
-Sandbox and fresh workspace for the same Thread. A readiness failure is
-reported as `Sandbox failed readiness: <reason>` with the condition's short
-reason; controller and kubelet message text is never copied into
-Capsule-facing errors.
+to `now + ttl` on create, on resume, on authenticated activity, and from a
+heartbeat that covers every Capsule with a started Run, so the controller does
+not delete a Sandbox while work is in progress. Writes are throttled to once
+every 5 minutes per Sandbox (`ttl/4` when shorter) except near expiry, and run
+in the background: a slow or unavailable Kubernetes API never delays a request.
+Pausing a Capsule or upgrading its image does not extend its idle lifetime. The
+Capsule page, Thread, sidebar, and board show when an idle runtime expires.
+
+A Sandbox's pod-mTLS certificates are valid for 365 days, and its shutdown time
+is never extended past an hour before they expire. A Sandbox created before
+idle lifetimes has certificates that expire an hour after its first shutdown
+time, so it keeps that original deadline.
+
+When an inactive Capsule passes `ttl`, the Agent Sandbox controller deletes the
+Sandbox and its workspace and home PVCs. Meridian detects the missing resource,
+fails the Capsule with failure code `runtime_gone` and a sentence stating that
+the runtime expired and the workspace was removed, keeps the encrypted Thread
+transcript readable, and offers a one-click **Start fresh** action that creates
+a new Sandbox and fresh workspace for the same Thread. Capsules that failed
+with `provider resource <id> is deleted` before this release get the same code
+when the daemon upgrades its database.
+
+A readiness failure is reported as `Sandbox failed readiness: <reason>` with
+the condition's short reason; controller and kubelet message text is never
+copied into Capsule-facing errors.
 
 ## Ephemeral MCP sandboxes
 

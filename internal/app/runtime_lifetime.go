@@ -59,7 +59,7 @@ func (s *Service) extendRuntimeLifetime(ctx context.Context, capsuleID domain.Ca
 
 // ExtendActiveRunLifetimes keeps the runtime of every Capsule with a started
 // Run from expiring while the Run works, whether or not it produces output
-// (ADR 0075). It covers every such Capsule, with no batch limit, and does not
+// (ADR 0079). It covers every such Capsule, with no batch limit, and does not
 // depend on the live runtime refresh. It never touches LastActivityAt, so idle
 // pause still sees only real activity. Extensions run in the background; the
 // provider throttles them.

@@ -10,7 +10,7 @@ import (
 )
 
 // runtimeRecreatedData is the payload of a capsule.runtime_recreated event:
-// the provider resource that Start fresh replaced (ADR 0075).
+// the provider resource that Start fresh replaced (ADR 0079).
 type runtimeRecreatedData struct {
 	PreviousResourceID string `json:"previousResourceId,omitempty"`
 }

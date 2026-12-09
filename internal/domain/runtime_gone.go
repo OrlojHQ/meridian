@@ -6,7 +6,7 @@ import (
 )
 
 // RuntimeGone is the Capsule failure code for a runtime whose provider
-// resource expired or was removed outside Meridian (ADR 0075). The runtime
+// resource expired or was removed outside Meridian (ADR 0079). The runtime
 // and its workspace are gone; the only recovery is a fresh runtime for the
 // same Capsule. It is persisted in capsules.failure_code, so clients and the
 // retry path never classify a failure by its text.

@@ -4278,6 +4278,12 @@ func (s *Capsule) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.ExpiresAt.Set {
+			e.FieldStart("expiresAt")
+			s.ExpiresAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
@@ -4291,7 +4297,7 @@ func (s *Capsule) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfCapsule = [27]string{
+var jsonFieldsNameOfCapsule = [28]string{
 	0:  "preparation",
 	1:  "startup",
 	2:  "failureCode",
@@ -4316,9 +4322,10 @@ var jsonFieldsNameOfCapsule = [27]string{
 	21: "checks",
 	22: "routine",
 	23: "githubAccess",
-	24: "createdAt",
-	25: "updatedAt",
-	26: "resourceVersion",
+	24: "expiresAt",
+	25: "createdAt",
+	26: "updatedAt",
+	27: "resourceVersion",
 }
 
 // Decode decodes Capsule from json.
@@ -4594,8 +4601,18 @@ func (s *Capsule) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"githubAccess\"")
 			}
+		case "expiresAt":
+			if err := func() error {
+				s.ExpiresAt.Reset()
+				if err := s.ExpiresAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"expiresAt\"")
+			}
 		case "createdAt":
-			requiredBitSet[3] |= 1 << 0
+			requiredBitSet[3] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -4607,7 +4624,7 @@ func (s *Capsule) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"createdAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[3] |= 1 << 1
+			requiredBitSet[3] |= 1 << 2
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -4619,7 +4636,7 @@ func (s *Capsule) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"updatedAt\"")
 			}
 		case "resourceVersion":
-			requiredBitSet[3] |= 1 << 2
+			requiredBitSet[3] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.ResourceVersion = int64(v)
@@ -4643,7 +4660,7 @@ func (s *Capsule) Decode(d *jx.Decoder) error {
 		0b10111000,
 		0b10110000,
 		0b00000000,
-		0b00000111,
+		0b00001110,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -4713,6 +4730,8 @@ func (s *CapsuleFailureCode) Decode(d *jx.Decoder) error {
 		*s = CapsuleFailureCodeImageNotFound
 	case CapsuleFailureCodeRepositoryAccess:
 		*s = CapsuleFailureCodeRepositoryAccess
+	case CapsuleFailureCodeRuntimeGone:
+		*s = CapsuleFailureCodeRuntimeGone
 	default:
 		*s = CapsuleFailureCode(v)
 	}

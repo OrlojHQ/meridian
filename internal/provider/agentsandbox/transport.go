@@ -33,7 +33,7 @@ const (
 	transportPortForward = "port-forward"
 
 	// podTLSCertLifetime is the validity of a new Sandbox's pod-mTLS
-	// certificates (ADR 0075). An idle lifetime is extended while the Capsule
+	// certificates (ADR 0079). An idle lifetime is extended while the Capsule
 	// is used, so the certificates cannot end with the first ShutdownTime as
 	// they did under ADR 0065. Extensions never pass the certificate expiry
 	// minus podTLSExpiryMargin, so a Capsule used for a year is deleted before
@@ -105,7 +105,7 @@ func applyPodMTLS(spec *corev1.PodSpec, sandboxName string) {
 
 // ensurePodTLSSecret returns the Sandbox's TLS Secret, creating it with fresh
 // material when it does not exist. The certificates last podTLSCertLifetime;
-// lifetime extensions stop short of their expiry (ADR 0075). A Secret made
+// lifetime extensions stop short of their expiry (ADR 0079). A Secret made
 // before idle lifetimes expires an hour after that Sandbox's first
 // ShutdownTime and is reused as it is, so that Sandbox is never extended
 // past it.

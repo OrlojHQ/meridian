@@ -23,7 +23,7 @@ const (
 	lifetimeFailureBackoff    = 30 * time.Second
 	lifetimeNearExpiryBackoff = 5 * time.Second
 	// podTLSExpiryMargin keeps ShutdownTime this far before the pod-mTLS
-	// certificate expires (ADR 0075). The Secret is immutable and is never
+	// certificate expires (ADR 0079). The Secret is immutable and is never
 	// rotated, so a Sandbox outliving its certificate would stay alive while
 	// every handshake failed.
 	podTLSExpiryMargin = time.Hour

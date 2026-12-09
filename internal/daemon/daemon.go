@@ -881,7 +881,7 @@ func run(ctx context.Context, config Config) error {
 		// A provider with an idle lifetime deletes a runtime nobody extends.
 		// Started Runs keep theirs alive on this loop, independent of the
 		// live runtime refresh, and the first pass runs now so a restart
-		// does not leave a long Run unextended (ADR 0075).
+		// does not leave a long Run unextended (ADR 0079).
 		lifetimeCtx, stopLifetime := context.WithCancel(systemCtx)
 		lifetimeDone := make(chan struct{})
 		go func() {
