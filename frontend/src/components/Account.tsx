@@ -106,6 +106,7 @@ function ClaimInstallation() {
     } catch (value) {
       form.reset();
       setError(normalizeAPIError(value).message);
+    } finally {
       setSubmitting(false);
     }
   }

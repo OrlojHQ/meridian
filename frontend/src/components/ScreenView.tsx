@@ -136,6 +136,7 @@ export function ScreenView({
   }, [isRecording]);
 
   // Connect/reconnect noVNC RFB whenever the screen is active or mode/takeover changes.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- RFB listeners are attached after the async ticket fetch; cleanup aborts, removes both listeners, and disconnects activeRfb.
   useEffect(() => {
     if (!supported || capsule.state !== "Ready" || !isActive) {
       if (rfbRef.current) {
@@ -155,6 +156,8 @@ export function ScreenView({
 
     const controller = new AbortController();
     let activeRfb: RFB | null = null;
+    let onConnect: (() => void) | null = null;
+    let onDisconnect: ((event: Event) => void) | null = null;
     let disposed = false;
 
     setConnState("connecting");
@@ -167,23 +170,23 @@ export function ScreenView({
       .then((ticket) => {
         if (disposed || !canvasHostRef.current) return;
         const wsURL = screenSocketURL(ticket, capsule.id);
-        const rfb = new RFB(canvasHostRef.current, wsURL, {
+        activeRfb = new RFB(canvasHostRef.current, wsURL, {
           shared: true,
           wsProtocols: ["binary"],
         });
-        rfb.scaleViewport = true;
-        rfb.resizeSession = false;
-        rfb.viewOnly = mode === "view";
-        rfb.background = "#121614";
-        rfb.focusOnClick = mode === "control";
+        activeRfb.scaleViewport = true;
+        activeRfb.resizeSession = false;
+        activeRfb.viewOnly = mode === "view";
+        activeRfb.background = "#121614";
+        activeRfb.focusOnClick = mode === "control";
 
-        rfb.addEventListener("connect", () => {
+        onConnect = () => {
           if (disposed) return;
           setConnState("connected");
           setConnError(null);
           invalidateScreen();
-        });
-        rfb.addEventListener("disconnect", (event) => {
+        };
+        onDisconnect = (event: Event) => {
           if (disposed) return;
           const detail = (event as CustomEvent<{ clean?: boolean }>).detail;
           if (mode === "control" && !detail?.clean) {
@@ -193,10 +196,12 @@ export function ScreenView({
             setConnState("disconnected");
           }
           invalidateScreen();
-        });
+        };
 
-        activeRfb = rfb;
-        rfbRef.current = rfb;
+        activeRfb.addEventListener("connect", onConnect);
+        activeRfb.addEventListener("disconnect", onDisconnect);
+
+        rfbRef.current = activeRfb;
       })
       .catch((err) => {
         if (disposed || controller.signal.aborted) return;
@@ -209,6 +214,8 @@ export function ScreenView({
       disposed = true;
       controller.abort();
       if (activeRfb) {
+        if (onConnect) activeRfb.removeEventListener("connect", onConnect);
+        if (onDisconnect) activeRfb.removeEventListener("disconnect", onDisconnect);
         try {
           activeRfb.disconnect();
         } catch {

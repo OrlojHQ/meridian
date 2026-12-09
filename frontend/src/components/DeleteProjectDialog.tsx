@@ -55,6 +55,7 @@ export function DeleteProjectDialog({
       onDeleted(await api.deleteProject(project));
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error("Project could not be deleted"));
+    } finally {
       setPending(false);
     }
   }

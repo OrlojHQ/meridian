@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -208,6 +209,27 @@ describe("Board blocker peek", () => {
     renderWith(<Board />);
     expect(await screen.findByText("Failed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Peek/ })).toBeNull();
+  });
+
+  it("loads the request cleanly under React StrictMode", async () => {
+    vi.spyOn(api, "board").mockResolvedValue({ truncated: false, items: [first] });
+    vi.spyOn(api, "threadBlocks").mockImplementation(async (threadId) => ({
+      items: blocksFor(threadId),
+      nextCursor: 300,
+      more: false,
+    }));
+    vi.spyOn(api, "thread").mockImplementation(async (threadId) =>
+      thread(threadId, "capsule-tests", { resourceVersion: 9 }),
+    );
+    renderWith(
+      <StrictMode>
+        <Board />
+      </StrictMode>,
+    );
+
+    const toggle = await screen.findByRole("button", { name: "Peek at permission request" });
+    await userEvent.click(toggle);
+    expect(await screen.findByRole("region", { name: "Permission required" })).toBeInTheDocument();
   });
 });
 

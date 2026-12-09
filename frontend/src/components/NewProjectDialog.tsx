@@ -266,6 +266,7 @@ export function NewProjectDialog({
                 <button
                   type="button"
                   role="option"
+                  aria-selected={repositoryUrl === repo.url}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     setRepositoryUrl(repo.url);

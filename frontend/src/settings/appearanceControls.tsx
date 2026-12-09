@@ -203,8 +203,9 @@ function ColorField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState(value.slice(1).toUpperCase());
-  useEffect(() => setDraft(value.slice(1).toUpperCase()), [value]);
+  const [draftState, setDraftState] = useState<{ baseValue: string; text: string } | null>(null);
+  const draft =
+    draftState && draftState.baseValue === value ? draftState.text : value.slice(1).toUpperCase();
   return (
     <div className="settings-color-field">
       <input
@@ -212,7 +213,10 @@ function ColorField({
         className="settings-color-swatch"
         aria-label={`${label} color picker`}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          setDraftState(null);
+          onChange(event.target.value);
+        }}
       />
       <span className="settings-color-hash" aria-hidden="true">
         #
@@ -226,14 +230,19 @@ function ColorField({
         maxLength={7}
         value={draft}
         onChange={(event) => {
-          setDraft(event.target.value.replace(/^#/, "").toUpperCase());
+          const text = event.target.value.replace(/^#/, "").toUpperCase();
           const next = normalizeHex(event.target.value);
-          if (next && event.target.value.replace(/^#/, "").length === 6) onChange(next);
+          if (next && text.length === 6) {
+            setDraftState(null);
+            onChange(next);
+          } else {
+            setDraftState({ baseValue: value, text });
+          }
         }}
         onBlur={() => {
           const next = normalizeHex(draft);
+          setDraftState(null);
           if (next) onChange(next);
-          else setDraft(value.slice(1).toUpperCase());
         }}
       />
     </div>

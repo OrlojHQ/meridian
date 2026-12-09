@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useId, useReducer, useRef, type KeyboardEvent } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { Thread, WorkerModelSetting } from "../api/generated/types.gen";
@@ -172,6 +172,126 @@ function moveMenuFocus(event: KeyboardEvent<HTMLElement>) {
 // effort button. Each opens its own menu. Only the model menu scrolls. A
 // change applies from the next turn, and the harness reports its models again
 // once it has applied it. For lead Threads, the model menu also includes a
+type PendingSwitch = {
+  id: string;
+  refusalSnapshot: string | undefined;
+};
+
+type PickerState = {
+  open: Setting | null;
+  view: "models" | "worker";
+  query: string;
+  workerQuery: string;
+  workerCustomOpen: boolean;
+  workerHarnessDraft: string;
+  workerCustomInput: string;
+  pendingModel?: PendingSwitch;
+  pendingEffort?: PendingSwitch;
+};
+
+const initialPickerState: PickerState = {
+  open: null,
+  view: "models",
+  query: "",
+  workerQuery: "",
+  workerCustomOpen: false,
+  workerHarnessDraft: "",
+  workerCustomInput: "",
+};
+
+const resetModelMenuDrafts = {
+  query: "",
+  workerQuery: "",
+  view: "models" as const,
+  workerCustomOpen: false,
+  workerHarnessDraft: "",
+  workerCustomInput: "",
+};
+
+type PickerAction =
+  | { type: "toggle"; setting: Setting }
+  | { type: "close" }
+  | { type: "escape" }
+  | { type: "setQuery"; value: string }
+  | { type: "openWorkerView"; customOpen: boolean; harnessDraft: string }
+  | { type: "backToModels" }
+  | { type: "chooseWorkerMatch" }
+  | { type: "openWorkerCustom" }
+  | { type: "setWorkerHarness"; harness: string }
+  | { type: "setWorkerQuery"; value: string }
+  | { type: "setWorkerCustomInput"; value: string }
+  | { type: "requestModel"; id: string; refusalSnapshot: string | undefined }
+  | { type: "clearModelRequest" }
+  | { type: "requestEffort"; id: string; refusalSnapshot: string | undefined }
+  | { type: "clearEffortRequest" }
+  | { type: "reconcile"; clearModel: boolean; clearEffort: boolean; closeMenu: boolean };
+
+function pickerReducer(state: PickerState, action: PickerAction): PickerState {
+  switch (action.type) {
+    case "toggle": {
+      const nextOpen = state.open === action.setting ? null : action.setting;
+      return nextOpen === "model"
+        ? { ...state, open: nextOpen }
+        : { ...state, open: nextOpen, ...resetModelMenuDrafts };
+    }
+    case "close":
+      return state.open === null ? state : { ...state, open: null, ...resetModelMenuDrafts };
+    case "escape":
+      if (state.open === "model" && state.view === "worker") {
+        return { ...state, view: "models" };
+      }
+      return state.open === null ? state : { ...state, open: null, ...resetModelMenuDrafts };
+    case "setQuery":
+      return { ...state, query: action.value };
+    case "openWorkerView":
+      return {
+        ...state,
+        workerCustomOpen: action.customOpen,
+        workerHarnessDraft: action.harnessDraft,
+        view: "worker",
+      };
+    case "backToModels":
+      return { ...state, view: "models" };
+    case "chooseWorkerMatch":
+      return { ...state, workerCustomOpen: false, workerHarnessDraft: "" };
+    case "openWorkerCustom":
+      return { ...state, workerCustomOpen: true };
+    case "setWorkerHarness":
+      return { ...state, workerHarnessDraft: action.harness, workerQuery: "" };
+    case "setWorkerQuery":
+      return { ...state, workerQuery: action.value };
+    case "setWorkerCustomInput":
+      return { ...state, workerCustomInput: action.value };
+    case "requestModel":
+      return {
+        ...state,
+        open: null,
+        ...resetModelMenuDrafts,
+        pendingModel: { id: action.id, refusalSnapshot: action.refusalSnapshot },
+      };
+    case "clearModelRequest":
+      return state.pendingModel === undefined ? state : { ...state, pendingModel: undefined };
+    case "requestEffort":
+      return {
+        ...state,
+        open: null,
+        ...resetModelMenuDrafts,
+        pendingEffort: { id: action.id, refusalSnapshot: action.refusalSnapshot },
+      };
+    case "clearEffortRequest":
+      return state.pendingEffort === undefined ? state : { ...state, pendingEffort: undefined };
+    case "reconcile": {
+      if (!action.clearModel && !action.clearEffort && !action.closeMenu) return state;
+      return {
+        ...state,
+        ...(action.closeMenu ? { open: null, ...resetModelMenuDrafts } : {}),
+        ...(action.clearModel ? { pendingModel: undefined } : {}),
+        ...(action.clearEffort ? { pendingEffort: undefined } : {}),
+      };
+    }
+  }
+}
+
 // Worker Model row with Match / Custom defaults for new subagents.
 export function ThreadModelPicker({
   thread,
@@ -189,19 +309,26 @@ export function ThreadModelPicker({
   const queryClient = useQueryClient();
   const grantId = thread.coordinationGrantId ?? "";
   const isLead = Boolean(grantId && !thread.parentThreadId);
-  const [open, setOpen] = useState<Setting | null>(null);
-  const [view, setView] = useState<"models" | "worker">("models");
-  const [query, setQuery] = useState("");
-  const [workerQuery, setWorkerQuery] = useState("");
-  const [workerCustomOpen, setWorkerCustomOpen] = useState(false);
-  const [workerHarnessDraft, setWorkerHarnessDraft] = useState("");
-  const [workerCustomInput, setWorkerCustomInput] = useState("");
-  const [requestedModel, setRequestedModel] = useState<string>();
-  const [requestedEffort, setRequestedEffort] = useState<string>();
+  const [state, dispatch] = useReducer(pickerReducer, initialPickerState);
+  const { view, query, workerQuery, workerCustomOpen, workerHarnessDraft, workerCustomInput } = state;
   const modelMenuId = useId();
   const effortMenuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const effort = models.effort && models.effort.options.length > 1 ? models.effort : undefined;
+  const modelResolved =
+    state.pendingModel !== undefined &&
+    (models.current === state.pendingModel.id ||
+      models.lastModelRefusal !== state.pendingModel.refusalSnapshot);
+  const effortResolved =
+    state.pendingEffort !== undefined &&
+    (effort?.current === state.pendingEffort.id ||
+      models.lastEffortRefusal !== state.pendingEffort.refusalSnapshot);
+  const openInvalid =
+    (state.open === "model" && models.options.length === 0) ||
+    (state.open === "effort" && !effort);
+  const open: Setting | null = openInvalid ? null : state.open;
+  const requestedModel = modelResolved ? undefined : state.pendingModel?.id;
+  const requestedEffort = effortResolved ? undefined : state.pendingEffort?.id;
 
   const grant = useQuery({
     ...queries.coordinationGrant(grantId),
@@ -236,8 +363,7 @@ export function ThreadModelPicker({
         : api.setThreadEffort(thread.id, thread.resourceVersion, id),
     onSuccess: () => onSwitched(),
     onError: async (error, { setting }) => {
-      if (setting === "model") setRequestedModel(undefined);
-      else setRequestedEffort(undefined);
+      dispatch(setting === "model" ? { type: "clearModelRequest" } : { type: "clearEffortRequest" });
       if (normalizeAPIError(error).code === "conflict") await onConflict();
     },
   });
@@ -247,51 +373,35 @@ export function ThreadModelPicker({
       return api.updateCoordinationGrant(grant.data, { workerModel: next });
     },
     onSuccess: () => {
-      setWorkerCustomInput("");
+      dispatch({ type: "setWorkerCustomInput", value: "" });
     },
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["coordination-grant", grantId] });
     },
   });
-  // Once the harness reports what it switched to, or refuses the switch,
-  // stop showing the request as pending.
+  // Clear fulfilled/refused pending requests and close invalidated menus so
+  // stale reducer state cannot reactivate if models or options change later.
   useEffect(() => {
-    if (requestedModel !== undefined && models.current === requestedModel) setRequestedModel(undefined);
-  }, [models.current, requestedModel]);
+    if (!modelResolved && !effortResolved && !openInvalid) return;
+    dispatch({
+      type: "reconcile",
+      clearModel: modelResolved,
+      clearEffort: effortResolved,
+      closeMenu: openInvalid,
+    });
+  }, [modelResolved, effortResolved, openInvalid]);
+  const isWorkerSubmenuOpen = useEffectEvent(() => open === "model" && view === "worker");
   useEffect(() => {
-    if (models.lastModelRefusal) setRequestedModel(undefined);
-  }, [models.lastModelRefusal]);
-  useEffect(() => {
-    if (requestedEffort !== undefined && effort?.current === requestedEffort) setRequestedEffort(undefined);
-  }, [effort, requestedEffort]);
-  useEffect(() => {
-    if (models.lastEffortRefusal) setRequestedEffort(undefined);
-  }, [models.lastEffortRefusal]);
-  useEffect(() => {
-    if (open === "model" && models.options.length === 0) setOpen(null);
-    if (open === "effort" && !effort) setOpen(null);
-  }, [open, effort, models.options.length]);
-  useEffect(() => {
-    if (open !== "model") {
-      setQuery("");
-      setWorkerQuery("");
-      setView("models");
-      setWorkerCustomOpen(false);
-      setWorkerHarnessDraft("");
-      setWorkerCustomInput("");
-    }
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) setOpen(null);
+      if (root.current && !root.current.contains(event.target as Node)) {
+        dispatch({ type: "close" });
+      }
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (open === "model" && view === "worker") {
-        event.stopPropagation();
-        setView("models");
-        return;
-      }
-      setOpen(null);
+      if (isWorkerSubmenuOpen()) event.stopPropagation();
+      dispatch({ type: "escape" });
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -299,7 +409,7 @@ export function ThreadModelPicker({
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, view]);
+  }, [open]);
   if (models.options.length === 0 && !models.current) return null;
   const modelPending = pendingLabel(models, requestedModel);
   const effortPending = pendingLabel(effort, requestedEffort);
@@ -313,14 +423,19 @@ export function ThreadModelPicker({
   const shownModels =
     searchable && query ? models.options.filter((option) => matches(option, query)) : models.options;
   const choose = (setting: Setting, id: string) => {
-    setOpen(null);
     const current = setting === "model" ? models.current : effort?.current;
-    if (id === current || mutation.isPending) return;
-    if (setting === "model") setRequestedModel(id);
-    else setRequestedEffort(id);
+    if (id === current || mutation.isPending) {
+      dispatch({ type: "close" });
+      return;
+    }
+    if (setting === "model") {
+      dispatch({ type: "requestModel", id, refusalSnapshot: models.lastModelRefusal });
+    } else {
+      dispatch({ type: "requestEffort", id, refusalSnapshot: models.lastEffortRefusal });
+    }
     mutation.mutate({ setting, id });
   };
-  const toggle = (setting: Setting) => setOpen((current) => (current === setting ? null : setting));
+  const toggle = (setting: Setting) => dispatch({ type: "toggle", setting });
   const modelSwitching = modelPending !== undefined;
   const effortSwitching = effortPending !== undefined;
 
@@ -360,8 +475,7 @@ export function ThreadModelPicker({
   const isCustomActive = workerSetting.mode === "custom" || workerCustomOpen;
 
   const chooseWorkerMatch = () => {
-    setWorkerCustomOpen(false);
-    setWorkerHarnessDraft("");
+    dispatch({ type: "chooseWorkerMatch" });
     if (workerSetting.mode === "match" || workerMutation.isPending) return;
     workerMutation.mutate({ mode: "match" });
   };
@@ -444,7 +558,7 @@ export function ThreadModelPicker({
                   spellCheck={false}
                   autoFocus
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => dispatch({ type: "setQuery", value: event.target.value })}
                   onKeyDown={(event) => {
                     // Enter picks the first match, so a few letters and Enter
                     // switch models without the pointer. Always consume Enter so
@@ -478,11 +592,13 @@ export function ThreadModelPicker({
                     role="menuitem"
                     className="composer-model-option composer-worker-row"
                     aria-haspopup="menu"
-                    onClick={() => {
-                      setWorkerCustomOpen(workerSetting.mode === "custom");
-                      setWorkerHarnessDraft(savedWorkerHarness);
-                      setView("worker");
-                    }}
+                    onClick={() =>
+                      dispatch({
+                        type: "openWorkerView",
+                        customOpen: workerSetting.mode === "custom",
+                        harnessDraft: savedWorkerHarness,
+                      })
+                    }
                   >
                     <span className="composer-model-option-label">Worker Model</span>
                     <span className="composer-worker-value">
@@ -500,7 +616,7 @@ export function ThreadModelPicker({
                   type="button"
                   className="composer-worker-back"
                   aria-label="Back to models"
-                  onClick={() => setView("models")}
+                  onClick={() => dispatch({ type: "backToModels" })}
                 >
                   <ChevronLeftIcon />
                   <span>Worker Model</span>
@@ -533,7 +649,7 @@ export function ThreadModelPicker({
                       aria-checked={isCustomActive}
                       className="composer-model-option"
                       disabled={workerMutation.isPending}
-                      onClick={() => setWorkerCustomOpen(true)}
+                      onClick={() => dispatch({ type: "openWorkerCustom" })}
                     >
                       <span className="composer-model-option-text">
                         <span className="composer-model-option-label">Custom</span>
@@ -560,10 +676,7 @@ export function ThreadModelPicker({
                               activeWorkerHarness === harness ? " active" : ""
                             }`}
                             aria-pressed={activeWorkerHarness === harness}
-                            onClick={() => {
-                              setWorkerHarnessDraft(harness);
-                              setWorkerQuery("");
-                            }}
+                            onClick={() => dispatch({ type: "setWorkerHarness", harness })}
                           >
                             {harnessName(harness)}
                           </button>
@@ -580,7 +693,7 @@ export function ThreadModelPicker({
                       autoComplete="off"
                       spellCheck={false}
                       value={workerQuery}
-                      onChange={(event) => setWorkerQuery(event.target.value)}
+                      onChange={(event) => dispatch({ type: "setWorkerQuery", value: event.target.value })}
                       onKeyDown={(event) => {
                         if (event.key !== "Enter") return;
                         event.preventDefault();
@@ -627,7 +740,7 @@ export function ThreadModelPicker({
                             aria-label="Custom worker model ID"
                             placeholder="Model ID"
                             value={workerCustomInput}
-                            onChange={(event) => setWorkerCustomInput(event.target.value)}
+                            onChange={(event) => dispatch({ type: "setWorkerCustomInput", value: event.target.value })}
                             onKeyDown={(event) => {
                               if (event.key !== "Enter") return;
                               event.preventDefault();
