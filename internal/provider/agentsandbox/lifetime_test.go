@@ -280,3 +280,93 @@ func TestExpiredOrDeletedSandboxReturnsErrRuntimeDeletedAndRecreatesCleanly(t *t
 		t.Fatalf("GitStatus on deleted Sandbox = %v, want ErrRuntimeDeleted", err)
 	}
 }
+
+// A Suspended (Paused) Sandbox that the controller marks Expired before GC
+// removes it must be reported as ProviderDeleted, refused by Resume without
+// extending it, and replaced by Create. If a Sandbox disappears or expires
+// while Resume is waiting for readiness, waitForState must fail fast with
+// ErrRuntimeDeleted instead of spinning until timeout.
+func TestExpiredSuspendedSandboxAndMidWaitDeletionReturnErrRuntimeDeleted(t *testing.T) {
+	ctx := context.Background()
+	current := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	provider, agents, _ := testProviderWith(t, func(config *Config) {
+		config.TTL = 24 * time.Hour
+		config.OperationTimeout = 30 * time.Second
+	})
+	provider.now = func() time.Time { return current }
+
+	resource, err := provider.Create(ctx, ports.CreateCapsuleRequest{CapsuleID: "cap-suspended-expired"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Pause(ctx, resource.ID); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := provider.sandboxes.Get(ctx, resource.ID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := sb.DeepCopy()
+	expired.Generation = 2
+	expired.Status.Conditions = []metav1.Condition{
+		{
+			Type:               string(sandboxv1beta1.SandboxConditionSuspended),
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: 2,
+		},
+		{
+			Type:               string(sandboxv1beta1.SandboxConditionReady),
+			Status:             metav1.ConditionFalse,
+			Reason:             sandboxv1beta1.SandboxReasonExpired,
+			ObservedGeneration: 1,
+		},
+	}
+	if err := agents.Tracker().Update(
+		sandboxv1beta1.GroupVersion.WithResource("sandboxes"), expired, provider.config.Namespace,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := provider.Get(ctx, resource.ID)
+	if err != nil || got.State != ports.ProviderDeleted {
+		t.Fatalf("Get on expired suspended Sandbox = %+v, %v; want ProviderDeleted", got, err)
+	}
+	current = current.Add(25 * time.Hour)
+	if _, err := provider.Resume(ctx, resource.ID); !errors.Is(err, domain.ErrRuntimeDeleted) {
+		t.Fatalf("Resume on expired suspended Sandbox = %v, want ErrRuntimeDeleted", err)
+	}
+	recreated, err := provider.Create(ctx, ports.CreateCapsuleRequest{CapsuleID: "cap-suspended-expired"})
+	if err != nil || recreated.State != ports.ProviderReady {
+		t.Fatalf("Create after expired suspended Sandbox = %+v, %v; want ProviderReady", recreated, err)
+	}
+
+	// Mid-wait deletion: after Resume updates OperatingMode, the Sandbox is
+	// deleted while waitForStateHook polls for Ready. It must fail fast with
+	// ErrRuntimeDeleted rather than retrying NotFound until OperationTimeout.
+	if _, err := provider.Pause(ctx, recreated.ID); err != nil {
+		t.Fatal(err)
+	}
+	var updatedOnce atomic.Bool
+	agents.PrependReactor("update", "sandboxes", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if updatedOnce.CompareAndSwap(false, true) {
+			return false, nil, nil
+		}
+		return false, nil, nil
+	})
+	var deletedMidWait atomic.Bool
+	agents.PrependReactor("get", "sandboxes", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if updatedOnce.Load() && deletedMidWait.CompareAndSwap(false, true) {
+			_ = agents.Tracker().Delete(
+				sandboxv1beta1.GroupVersion.WithResource("sandboxes"), provider.config.Namespace, recreated.ID,
+			)
+		}
+		return false, nil, nil
+	})
+	began := time.Now()
+	if _, err := provider.Resume(ctx, recreated.ID); !errors.Is(err, domain.ErrRuntimeDeleted) {
+		t.Fatalf("Resume when Sandbox deleted mid-wait = %v, want ErrRuntimeDeleted", err)
+	}
+	if elapsed := time.Since(began); elapsed > 2*time.Second {
+		t.Fatalf("mid-wait deletion took %s, want fast fail", elapsed)
+	}
+}

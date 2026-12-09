@@ -14,6 +14,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/OrlojHQ/meridian/internal/store/sqlite"
 	fake "github.com/OrlojHQ/meridian/internal/testutil/fakeprovider"
+	"github.com/OrlojHQ/meridian/internal/transcripts"
 )
 
 type runtimeGoneFixture struct {
@@ -289,5 +290,108 @@ func TestRuntimeGoneDuringPreparation(t *testing.T) {
 	gone := waitForRuntimeGone(t, f.service, capsule.ID)
 	if strings.Contains(gone.Failure, "setup") {
 		t.Fatalf("failure = %q, want the runtime-gone sentence", gone.Failure)
+	}
+}
+
+type cancelDeletedRuntime struct {
+	*runRuntime
+}
+
+func (r *cancelDeletedRuntime) CancelRun(context.Context, string, domain.RunID) (ports.RuntimeRun, error) {
+	return ports.RuntimeRun{}, domain.ErrRuntimeDeleted
+}
+
+// Cancelling a Run or structured Thread whose runtime was deleted must fail
+// the Run with the runtime-gone sentence and enqueue the Capsule as
+// runtime_gone, rather than reporting an unresponsive harness.
+func TestCancelOnDeletedRuntimeFailsRunAndEnqueuesRuntimeGone(t *testing.T) {
+	ctx, cancel := context.WithCancel(operatorContext())
+	t.Cleanup(cancel)
+	store, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	clock := &testClock{now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)}
+	ids := &testIDs{}
+	provider := fake.New(fake.Options{})
+	reconciler := app.NewReconciler(store, provider, clock, ids)
+	runtime := &cancelDeletedRuntime{runRuntime: &runRuntime{}}
+	service := app.NewService(store, clock, ids, reconciler, runtime)
+	reconciler.ConfigureRuntimeGone(service.FailRemovedRuntimeRuns)
+	key, err := transcripts.NewInstallationKey("cancel-deleted-test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	structured := &structuredRuntime{}
+	service.ConfigureThreads(structured, key)
+	reconciler.Start(ctx)
+	t.Cleanup(reconciler.Close)
+	f := runtimeGoneFixture{ctx: ctx, store: store, service: service, reconciler: reconciler, clock: clock}
+
+	// 1. Plain Run cancel on a deleted runtime.
+	cap1 := f.readyCapsule(t, "cancel-run")
+	run, err := f.service.StartRun(f.ctx, cap1.ID, "mock", "work", "start-run-1", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.Set(cap1.ProviderResourceID, ports.ProviderDeleted, "")
+	cancelled, err := f.service.CancelRun(f.ctx, run.ID, run.ResourceVersion, "cancel-run-1")
+	if err != nil {
+		t.Fatalf("CancelRun on deleted runtime = %v, want nil (not ErrHarnessUnresponsive)", err)
+	}
+	if cancelled.State != domain.RunFailed || cancelled.Failure != domain.RuntimeGoneRunFailure(0) {
+		t.Fatalf("Run after cancel = %s %q, want Failed runtime-gone", cancelled.State, cancelled.Failure)
+	}
+	waitForRuntimeGone(t, f.service, cap1.ID)
+
+	// 2. Structured Thread cancel on a deleted runtime.
+	cap2 := f.readyCapsule(t, "cancel-thread")
+	created, err := f.service.CreateThread(f.ctx, app.CreateThreadInput{
+		CapsuleID: cap2.ID, Harness: "mock", FirstMessage: "hello", Start: true, IdempotencyKey: "thread-cancel-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	structured.mu.Lock()
+	structured.cancelErr = domain.ErrRuntimeDeleted
+	structured.mu.Unlock()
+	provider.Set(cap2.ProviderResourceID, ports.ProviderDeleted, "")
+	res, err := f.service.CancelThread(f.ctx, created.Thread.ID, created.Thread.ResourceVersion, "cancel-thread-1")
+	if err != nil {
+		t.Fatalf("CancelThread on deleted runtime = %v, want nil (not ErrHarnessUnresponsive)", err)
+	}
+	if res.Thread.State != domain.ThreadPaused {
+		t.Fatalf("Thread state = %s, want paused", res.Thread.State)
+	}
+	if res.Run == nil || res.Run.State != domain.RunFailed || res.Run.Failure != domain.RuntimeGoneRunFailure(0) {
+		t.Fatalf("Thread Run = %+v, want Failed runtime-gone", res.Run)
+	}
+	waitForRuntimeGone(t, f.service, cap2.ID)
+}
+
+type disappearingStoppedProvider struct {
+	*fake.Provider
+}
+
+func (p *disappearingStoppedProvider) Resume(_ context.Context, id string) (ports.ProviderResource, error) {
+	p.Set(id, ports.ProviderDeleted, "")
+	return ports.ProviderResource{}, domain.ErrRuntimeDeleted
+}
+
+// If a stopped runtime disappears before or during restartStopped's Resume,
+// the Capsule must fail as runtime_gone rather than a plain restartFailure.
+func TestRestartStoppedHandlesGoneRuntimeAsRuntimeGone(t *testing.T) {
+	provider := &disappearingStoppedProvider{Provider: fake.New(fake.Options{})}
+	f := newRuntimeGoneFixture(t, provider)
+	capsule := f.readyCapsule(t, "stopped-then-gone")
+	provider.Set(capsule.ProviderResourceID, ports.ProviderStopped, "exited")
+	if err := f.reconciler.Enqueue(asSystem(f.ctx), capsule.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone := waitForRuntimeGone(t, f.service, capsule.ID)
+	if gone.Failure != domain.RuntimeGoneMessage(0) {
+		t.Fatalf("failure = %q, want %q", gone.Failure, domain.RuntimeGoneMessage(0))
 	}
 }

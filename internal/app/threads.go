@@ -1263,6 +1263,20 @@ func (s *Service) finishStructuredCancel(
 	cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessCancelWait)
 	defer stop()
 	runtimeRun, cancelErr := s.structured.CancelStructured(cancelCtx, resourceID, result.Run.ID)
+	if errors.Is(cancelErr, domain.ErrRuntimeDeleted) {
+		if err := s.failRemovedRuntimeRun(ctx, result.Run.ID, id); err != nil {
+			return result, err
+		}
+		s.recheckStoppedRuntime(ctx, result.Thread.CapsuleID, cancelErr)
+		s.notifyThread(id)
+		if fresh, getErr := s.GetRunStored(ctx, result.Run.ID); getErr == nil {
+			result.Run = &fresh
+		}
+		if fresh, getErr := s.GetThread(ctx, id); getErr == nil {
+			result.Thread = fresh
+		}
+		return result, nil
+	}
 	if errors.Is(cancelErr, domain.ErrRuntimeStopped) {
 		return result, nil
 	}
@@ -2580,7 +2594,7 @@ func (s *Service) latestResumeState(
 }
 
 // runtimeRecreatedSince reports whether the Capsule's runtime was recreated
-// after (or at) savedAt, invalidating harness session state saved in the old
+// after savedAt, invalidating harness session state saved in the old
 // runtime's home directory.
 func (s *Service) runtimeRecreatedSince(
 	ctx context.Context, capsuleID domain.CapsuleID, savedAt time.Time,
@@ -2595,7 +2609,7 @@ func (s *Service) runtimeRecreatedSince(
 		return false, err
 	}
 	for _, event := range events {
-		if event.Type == runtimeRecreatedEvent && !event.Timestamp.Before(savedAt) {
+		if event.Type == runtimeRecreatedEvent && event.Timestamp.After(savedAt) {
 			return true, nil
 		}
 	}

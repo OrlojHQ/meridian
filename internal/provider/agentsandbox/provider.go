@@ -702,6 +702,9 @@ func (p *Provider) setOperatingMode(
 		needsTTL := false
 		if extendTTL {
 			if lifetime, err = p.lifetimeTarget(ctx, sandbox, domain.CapsuleID(capsuleID), now); err != nil {
+				if retryableLifetimeTargetError(err) {
+					return false, nil
+				}
 				return false, err
 			}
 			needsTTL = lifetime.needsUpdate(sandbox)
@@ -1270,6 +1273,11 @@ func (p *Provider) waitForStateHook(
 	err := wait.PollUntilContextCancel(ctx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		sandbox, err := p.sandboxes.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			if apierrors.IsNotFound(err) {
+				p.invalidatePodClient(name)
+				p.forgetLifetime(name)
+				return false, domain.ErrRuntimeDeleted
+			}
 			if retryableKubernetesError(err) {
 				lastError = err
 				return false, nil
@@ -1287,6 +1295,11 @@ func (p *Provider) waitForStateHook(
 		state, err := sandboxState(sandbox)
 		if err != nil {
 			return false, err
+		}
+		if state == ports.ProviderDeleted && target != ports.ProviderDeleted {
+			p.invalidatePodClient(name)
+			p.forgetLifetime(name)
+			return false, domain.ErrRuntimeDeleted
 		}
 		if state == target {
 			matchedSandbox = sandbox
@@ -1313,6 +1326,11 @@ func (p *Provider) waitForStateHook(
 }
 
 func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) {
+	ready := conditionFor(sandbox, sandboxv1beta1.SandboxConditionReady)
+	if ready != nil && ready.Status == metav1.ConditionFalse &&
+		ready.Reason == sandboxv1beta1.SandboxReasonExpired {
+		return ports.ProviderDeleted, nil
+	}
 	if sandbox.Spec.OperatingMode == sandboxv1beta1.SandboxOperatingModeSuspended {
 		condition := conditionFor(sandbox, sandboxv1beta1.SandboxConditionSuspended)
 		if condition != nil && condition.ObservedGeneration >= sandbox.Generation &&
@@ -1321,7 +1339,6 @@ func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) 
 		}
 		return ports.ProviderPreparing, nil
 	}
-	ready := conditionFor(sandbox, sandboxv1beta1.SandboxConditionReady)
 	if ready == nil || ready.ObservedGeneration < sandbox.Generation ||
 		ready.Status == metav1.ConditionUnknown {
 		return ports.ProviderPreparing, nil
@@ -1333,8 +1350,6 @@ func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) 
 	case sandboxv1beta1.SandboxReasonDependenciesNotReady,
 		sandboxv1beta1.SandboxReasonSuspended:
 		return ports.ProviderPreparing, nil
-	case sandboxv1beta1.SandboxReasonExpired:
-		return ports.ProviderDeleted, nil
 	default:
 		return "", fmt.Errorf("Sandbox failed readiness: %s", safeReason(ready.Reason))
 	}

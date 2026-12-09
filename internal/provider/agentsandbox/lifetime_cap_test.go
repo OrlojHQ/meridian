@@ -237,3 +237,95 @@ func TestImageUpgradeDoesNotExtendTheIdleLifetime(t *testing.T) {
 		t.Fatalf("idle upgrade moved ShutdownTime from %v to %v", before, got)
 	}
 }
+
+// Recreating a Capsule via Start fresh reuses the deterministic Sandbox name
+// with a new UID and a 365-day pod-mTLS Secret. A cached cert cap from the
+// previous UID must not cap the new Sandbox, and transient Kubernetes errors
+// when reading the Secret during extension are retried.
+func TestRecreatedSandboxDoesNotInheritLegacyCertCapAndRetriesTransientSecretErrors(t *testing.T) {
+	ctx := context.Background()
+	created := time.Now().UTC().Truncate(time.Second)
+	current := created
+	provider, agents, core := testProviderWith(t, func(config *Config) {
+		config.InCluster = true
+		config.TTL = 24 * time.Hour
+	})
+	usePodTLSRuntime(t, provider, core)
+	provider.now = func() time.Time { return current }
+
+	first, err := provider.Create(ctx, ports.CreateCapsuleRequest{CapsuleID: "cap-recreate-uid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstShutdown := shutdownTime(t, provider, first.ID)
+	secrets := core.CoreV1().Secrets(provider.config.Namespace)
+	secret, err := secrets.Get(ctx, podTLSSecretName(first.ID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := capsuleproto.GeneratePodTLS(capsuleproto.PodTLSServerName(first.ID), firstShutdown.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.Data = legacy
+	if _, err := secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	provider.forgetLifetime(first.ID)
+	current = created.Add(6 * time.Hour)
+	if err := provider.ExtendLifetime(ctx, first.ID); err != nil {
+		t.Fatalf("ExtendLifetime on legacy Sandbox: %v", err)
+	}
+	if got := shutdownTime(t, provider, first.ID); !got.Equal(firstShutdown) {
+		t.Fatalf("legacy ShutdownTime = %v, want %v", got, firstShutdown)
+	}
+
+	// Simulate the Sandbox being recreated with a new UID and a fresh 365-day
+	// Secret while keeping the stale certNotAfter entry in memory (as if an
+	// earlier lookup wrote it without a forgetLifetime in between).
+	sb, err := provider.sandboxes.Get(ctx, first.ID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSandbox := sb.DeepCopy()
+	newSandbox.UID = sb.UID + "-recreated"
+	if err := agents.Tracker().Update(
+		sandboxv1beta1.GroupVersion.WithResource("sandboxes"), newSandbox, provider.config.Namespace,
+	); err != nil {
+		t.Fatal(err)
+	}
+	freshMaterial, err := capsuleproto.GeneratePodTLS(capsuleproto.PodTLSServerName(first.ID), current.Add(podTLSCertLifetime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err = secrets.Get(ctx, podTLSSecretName(first.ID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.OwnerReferences[0].UID = newSandbox.UID
+	secret.Data = freshMaterial
+	if _, err := secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject one transient 503 on the Secret lookup; ExtendLifetime must retry
+	// it and extend the new Sandbox by the full TTL rather than keeping the
+	// old UID's cap.
+	var injected atomic.Bool
+	core.PrependReactor("get", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if injected.CompareAndSwap(false, true) {
+			return true, nil, apierrors.NewServiceUnavailable("transient secret API error")
+		}
+		return false, nil, nil
+	})
+	current = created.Add(20 * time.Hour)
+	if err := provider.ExtendLifetime(ctx, first.ID); err != nil {
+		t.Fatalf("ExtendLifetime on recreated Sandbox: %v", err)
+	}
+	if !injected.Load() {
+		t.Fatal("expected transient secret error reactor to run")
+	}
+	if got, want := shutdownTime(t, provider, first.ID), current.Add(24*time.Hour); !got.Equal(want) {
+		t.Fatalf("recreated ShutdownTime = %v, want %v (must not inherit old UID cap)", got, want)
+	}
+}

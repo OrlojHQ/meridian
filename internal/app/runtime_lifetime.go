@@ -47,13 +47,16 @@ func (s *Service) extendRuntimeLifetime(ctx context.Context, capsuleID domain.Ca
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		defer s.lifetimeWG.Done()
-		err := s.lifetime.ExtendLifetime(ctx, resourceID)
-		s.lifetimeMu.Lock()
-		delete(s.lifetimeInFlight, resourceID)
-		s.lifetimeMu.Unlock()
-		if errors.Is(err, domain.ErrRuntimeDeleted) && s.queue != nil && capsuleID != "" {
-			_ = s.queue.Enqueue(ctx, capsuleID)
-		}
+		var err error
+		defer func() {
+			s.lifetimeMu.Lock()
+			delete(s.lifetimeInFlight, resourceID)
+			s.lifetimeMu.Unlock()
+			if errors.Is(err, domain.ErrRuntimeDeleted) && s.queue != nil && capsuleID != "" {
+				_ = s.queue.Enqueue(ctx, capsuleID)
+			}
+		}()
+		err = s.lifetime.ExtendLifetime(ctx, resourceID)
 	}()
 }
 

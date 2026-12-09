@@ -402,6 +402,16 @@ func (s *Service) CancelRun(
 	if s.observer != nil {
 		s.observer.ProviderOperation(s.providerName, "cancel", operationResult(err), time.Since(started))
 	}
+	if errors.Is(err, domain.ErrRuntimeDeleted) {
+		if failErr := s.failRemovedRuntimeRun(ctx, id, ""); failErr != nil {
+			return result, failErr
+		}
+		s.recheckStoppedRuntime(ctx, capsule.ID, err)
+		if fresh, getErr := s.GetRunStored(ctx, id); getErr == nil {
+			return fresh, nil
+		}
+		return result, nil
+	}
 	if errors.Is(err, domain.ErrRuntimeStopped) {
 		// The runtime is gone. Cancelling stays durable so recovery can
 		// retry when it returns.

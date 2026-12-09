@@ -876,7 +876,7 @@ export function ThreadDetail({
             </span>
           )
         )}
-        {runtimeExpiry && (
+        {!embedded && runtimeExpiry && (
           <span
             className={`pill expiry-pill expiry-pill-${runtimeExpiry.tone}`}
             title={runtimeExpiry.title}

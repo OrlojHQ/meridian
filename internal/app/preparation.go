@@ -158,6 +158,8 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 							candidate.Reused = true
 							candidate.Stage = "ready"
 							return false, r.savePreparation(ctx, candidate)
+						} else if errors.Is(err, domain.ErrRuntimeDeleted) {
+							return false, err
 						}
 						p.CacheMiss = "Prepared files unavailable; preparing fresh"
 						p.CacheKey = ""
@@ -272,6 +274,8 @@ func (r *Reconciler) completePreparation(ctx context.Context, c domain.Capsule, 
 				p.Reused = true
 				p.Stage = "ready"
 				return false, r.savePreparation(ctx, p)
+			} else if errors.Is(err, domain.ErrRuntimeDeleted) {
+				return false, err
 			}
 			// A failed restore can leave partial files. Recreate the original checkout
 			// through the provider before attempting fresh setup.

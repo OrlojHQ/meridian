@@ -809,7 +809,13 @@ func (r *Reconciler) restartStopped(
 		return err
 	}
 	if err != nil {
+		if isProviderResourceGone(err) {
+			return r.handleRuntimeGone(ctx, capsule)
+		}
 		return &restartFailure{message: "Capsule runtime could not be started again: " + err.Error(), cause: err}
+	}
+	if restarted.State == ports.ProviderDeleted {
+		return r.handleRuntimeGone(ctx, capsule)
 	}
 	if restarted.State != ports.ProviderReady {
 		return &restartFailure{message: fmt.Sprintf(

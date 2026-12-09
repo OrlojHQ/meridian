@@ -10,6 +10,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/ports"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 )
@@ -41,8 +42,10 @@ type sandboxLifetime struct {
 	// capped is set when the last extension stopped at the certificate
 	// limit; moving closer to expiry then cannot move ShutdownTime further.
 	capped bool
-	// certNotAfter is the earliest pod-mTLS certificate expiry, once read.
-	// The Secret is immutable, so it is read at most once per Sandbox.
+	// certNotAfter is the earliest pod-mTLS certificate expiry for certUID.
+	// The Secret is immutable per Sandbox UID, so it is read at most once
+	// per Sandbox instance and never bleeds across a Start fresh recreation.
+	certUID      types.UID
 	certNotAfter time.Time
 	certChecked  bool
 }
@@ -75,22 +78,23 @@ func (p *Provider) ExtendLifetime(ctx context.Context, id string) error {
 	if !p.validResourceID(id) {
 		return domain.ErrNotFound
 	}
-	if !p.beginExtension(id) {
+	state := p.beginExtension(id)
+	if state == nil {
 		return nil
 	}
-	return p.finishExtension(ctx, id)
+	return p.finishExtension(ctx, id, state)
 }
 
 // finishExtension runs an extension beginExtension claimed and releases it.
-func (p *Provider) finishExtension(ctx context.Context, id string) error {
+func (p *Provider) finishExtension(ctx context.Context, id string, claimed *sandboxLifetime) error {
 	err := p.extendLifetime(ctx, id)
 	p.lifetimeMu.Lock()
-	if state := p.lifetimes[id]; state != nil {
-		state.inFlight = false
+	if p.lifetimes[id] == claimed {
+		claimed.inFlight = false
 		if err != nil {
-			state.failedAt = p.clockNow()
+			claimed.failedAt = p.clockNow()
 		} else {
-			state.failedAt = time.Time{}
+			claimed.failedAt = time.Time{}
 		}
 	}
 	p.lifetimeMu.Unlock()
@@ -104,25 +108,26 @@ func (p *Provider) extendLifetimeBestEffort(id string) {
 	if !p.validResourceID(id) {
 		return
 	}
-	if !p.beginExtension(id) {
+	state := p.beginExtension(id)
+	if state == nil {
 		return
 	}
 	p.lifetimeWG.Add(1)
 	go func() {
 		defer p.lifetimeWG.Done()
-		_ = p.finishExtension(context.Background(), id)
+		_ = p.finishExtension(context.Background(), id, state)
 	}()
 }
 
-func (p *Provider) beginExtension(id string) bool {
+func (p *Provider) beginExtension(id string) *sandboxLifetime {
 	p.lifetimeMu.Lock()
 	defer p.lifetimeMu.Unlock()
 	state := p.lifetimeLocked(id)
 	if !p.extensionDueLocked(state, p.clockNow()) {
-		return false
+		return nil
 	}
 	state.inFlight = true
-	return true
+	return state
 }
 
 func (p *Provider) extensionDueLocked(state *sandboxLifetime, now time.Time) bool {
@@ -179,6 +184,9 @@ func (p *Provider) extendLifetime(ctx context.Context, id string) error {
 		now := p.clockNow()
 		lifetime, err := p.lifetimeTarget(ctx, sandbox, domain.CapsuleID(capsuleID), now)
 		if err != nil {
+			if retryableLifetimeTargetError(err) {
+				return false, nil
+			}
 			return false, err
 		}
 		if !lifetime.needsUpdate(sandbox) {
@@ -263,7 +271,7 @@ func (p *Provider) podTLSNotAfter(
 ) (time.Time, error) {
 	p.lifetimeMu.Lock()
 	state := p.lifetimeLocked(sandbox.Name)
-	if state.certChecked {
+	if state.certChecked && state.certUID == sandbox.UID {
 		notAfter := state.certNotAfter
 		p.lifetimeMu.Unlock()
 		return notAfter, nil
@@ -287,10 +295,20 @@ func (p *Provider) podTLSNotAfter(
 		}
 	}
 	p.lifetimeMu.Lock()
-	state = p.lifetimeLocked(sandbox.Name)
-	state.certNotAfter, state.certChecked = notAfter, true
+	if current := p.lifetimes[sandbox.Name]; current == state {
+		current.certUID = sandbox.UID
+		current.certNotAfter = notAfter
+		current.certChecked = true
+	}
 	p.lifetimeMu.Unlock()
 	return notAfter, nil
+}
+
+func retryableLifetimeTargetError(err error) bool {
+	return !errors.Is(err, domain.ErrCorrupt) &&
+		!errors.Is(err, domain.ErrConflict) &&
+		!errors.Is(err, domain.ErrInvalid) &&
+		retryableKubernetesError(err)
 }
 
 func (p *Provider) clockNow() time.Time {
