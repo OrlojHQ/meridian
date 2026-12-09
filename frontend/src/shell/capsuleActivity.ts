@@ -1,5 +1,5 @@
 import type { Capsule, ChildRollup, PinnedHarnessSetup, Run, Thread } from "../api/generated/types.gen";
-import { phaseLabels } from "../components/startup";
+import { isRuntimeGoneFailure, phaseLabels } from "../components/startup";
 import { endedSessionState, failureText } from "../components/threadChat";
 import { describeChecks } from "./checks";
 
@@ -98,9 +98,10 @@ export function describeCapsule(
     return { group: "sealed", label: "Sealed", agent, since: capsule.updatedAt };
   }
   if (capsule.state === "Failed") {
+    const label = isRuntimeGoneFailure(capsule) ? "Runtime gone" : "Capsule failed";
     return {
       group: "attention",
-      label: "Capsule failed",
+      label,
       agent,
       since: capsule.updatedAt,
       detail: failureText(capsule.failure) || undefined,
@@ -505,6 +506,56 @@ export function relativeTime(value?: string, now = Date.now()) {
   if (seconds < 3_600) return `${Math.floor(seconds / 60)}m`;
   if (seconds < 86_400) return `${Math.floor(seconds / 3_600)}h`;
   return `${Math.floor(seconds / 86_400)}d`;
+}
+
+export type CapsuleExpiry = {
+  label: string;
+  shortLabel: string;
+  tone: "normal" | "warning" | "expired";
+  title: string;
+};
+
+const EXPIRY_WARNING_MS = 2 * 60 * 60 * 1_000;
+
+/**
+ * Formats an optional provider idle-deletion deadline (`Capsule.expiresAt`) for
+ * status surfaces so sleeping Capsules approaching expiry are visible.
+ */
+export function formatExpiry(expiresAt?: string, now = Date.now()): CapsuleExpiry | undefined {
+  if (!expiresAt) return undefined;
+  const deadline = Date.parse(expiresAt);
+  if (Number.isNaN(deadline)) return undefined;
+  const stamp = new Date(deadline).toLocaleString();
+  const remaining = deadline - now;
+  if (remaining <= 0) {
+    return {
+      label: "Expired",
+      shortLabel: "expired",
+      tone: "expired",
+      title: `Idle runtime expired at ${stamp}`,
+    };
+  }
+  const minutes = Math.ceil(remaining / 60_000);
+  let span: string;
+  if (remaining < 60_000) {
+    span = "<1m";
+  } else if (minutes < 60) {
+    span = `${minutes}m`;
+  } else if (minutes < 24 * 60) {
+    const hours = Math.floor(minutes / 60);
+    const remMinutes = minutes % 60;
+    span = hours < 2 && remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+  } else {
+    const days = Math.floor(minutes / (24 * 60));
+    const remHours = Math.floor((minutes % (24 * 60)) / 60);
+    span = remHours > 0 && days < 7 ? `${days}d ${remHours}h` : `${days}d`;
+  }
+  return {
+    label: `Expires in ${span}`,
+    shortLabel: `expires in ${span}`,
+    tone: remaining <= EXPIRY_WARNING_MS ? "warning" : "normal",
+    title: `Idle runtime expires at ${stamp}`,
+  };
 }
 
 // The session a Capsule opens on when none is named: whatever needs the

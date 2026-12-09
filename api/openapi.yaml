@@ -3479,7 +3479,11 @@ paths:
   /capsules/{capsuleId}/retry:
     post:
       operationId: retryCapsule
-      summary: Retry failed preparation in the same Capsule
+      summary: Retry failed preparation or start a fresh runtime in the same Capsule
+      description: >-
+        Retries a Capsule whose startup or preparation failed, or allocates a
+        fresh runtime and workspace for the same Capsule and Thread(s) when the
+        previous runtime expired or was removed (failureCode=runtime_gone).
       tags: [capsules]
       parameters:
         - $ref: "#/components/parameters/CapsuleId"
@@ -7159,6 +7163,14 @@ components:
             Present only while Meridian cannot refresh the GitHub App
             installation token in this Capsule (ADR 0061). Absent when the
             refresh works or the Capsule has no GitHub access.
+        expiresAt:
+          type: string
+          format: date-time
+          description: >-
+            When the provider will delete an idle Capsule runtime and its
+            workspace if no activity occurs. Present for providers with an idle
+            runtime lifetime (such as Kubernetes Agent Sandbox) while the
+            Capsule is Ready or Paused.
         createdAt:
           type: string
           format: date-time
@@ -7215,9 +7227,11 @@ components:
     CapsuleFailureCode:
       type: string
       description: >
-        Image-pull failure, or repository_access when a clone cannot read the
-        repository. Git output is never copied into the failure text.
-      enum: [registry_unreachable, auth_required, image_not_found, repository_access]
+        Image-pull failure, repository_access when a clone cannot read the
+        repository, or runtime_gone when the provider deleted an expired or
+        removed runtime and its workspace. Git and controller output are never
+        copied into the failure text.
+      enum: [registry_unreachable, auth_required, image_not_found, repository_access, runtime_gone]
     CapsuleState:
       type: string
       enum: [Creating, Preparing, Ready, Paused, Failed, Sealed, Deleting, Deleted]

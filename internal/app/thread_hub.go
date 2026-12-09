@@ -288,7 +288,9 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 			return
 		}
 		if syncErr != nil {
-			if errors.Is(syncErr, domain.ErrNotFound) || errors.Is(syncErr, domain.ErrRuntimeStopped) {
+			if errors.Is(syncErr, domain.ErrNotFound) ||
+				errors.Is(syncErr, domain.ErrRuntimeStopped) ||
+				errors.Is(syncErr, domain.ErrRuntimeDeleted) {
 				h.setPumping(id, entry, false)
 				_ = h.service.reconcileStructuredRun(systemCtx, capsule, thread, run)
 				h.notify(id)
@@ -298,6 +300,7 @@ func (h *threadHub) runPump(ctx context.Context, id domain.ThreadID, entry *thre
 			}
 			continue
 		}
+		h.service.extendRuntimeLifetime(systemCtx, capsule.ID, capsule.ProviderResourceID)
 		if changed {
 			// notifyThread was already invoked by syncThreadWithWait; loop
 			// immediately to drain any further buffered events.

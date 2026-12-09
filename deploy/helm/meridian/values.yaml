@@ -64,6 +64,12 @@ agentSandbox:
   storageClassName: ""
   workspaceSize: 10Gi
   homeSize: 2Gi
+  # Idle lifetime before the Agent Sandbox controller deletes an inactive
+  # Sandbox and its workspace/home PVCs (1m to 30d; must exceed operationTimeout
+  # + startTimeout + setupTimeout). Meridian pushes ShutdownTime forward on
+  # create, resume, authenticated activity, and while a Run is active. At expiry
+  # the workspace is removed; the Thread transcript remains readable and offers
+  # Start fresh to create a new runtime.
   ttl: 24h
   operationTimeout: 2m
   startTimeout: 10m

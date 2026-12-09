@@ -2801,6 +2801,7 @@ type capsuleJSON struct {
 	LeadThreadID        string                       `json:"leadThreadId,omitempty"`
 	LinkID              string                       `json:"linkId,omitempty"`
 	PromotedAt          string                       `json:"promotedAt,omitempty"`
+	ExpiresAt           string                       `json:"expiresAt,omitempty"`
 	PinnedHarnessSetups []pinnedHarnessSetupJSON     `json:"pinnedHarnessSetups,omitempty"`
 	Checks              *app.ChecksSummaryView       `json:"checks,omitempty"`
 	Routine             *app.CapsuleRoutineView      `json:"routine,omitempty"`
@@ -3159,6 +3160,7 @@ func capsuleResponse(capsule domain.Capsule, pins []domain.PinnedHarnessSetup) c
 		LeadThreadID:    string(capsule.LeadThreadID),
 		LinkID:          string(capsule.LinkID),
 		PromotedAt:      formatOptionalTime(capsule.PromotedAt),
+		ExpiresAt:       formatOptionalTime(capsule.ExpiresAt),
 		CreatedAt:       capsule.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt:       capsule.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		ResourceVersion: int64(capsule.ResourceVersion),

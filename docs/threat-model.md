@@ -1093,10 +1093,28 @@ daemon notices and the reconciler starts it for a Capsule desired Ready
 (ADR 0044). The restart budget is 3 starts in 10 minutes, after which a
 crash-looping Capsule fails instead of consuming engine capacity forever. A
 paused Capsule that an engine restart stopped stays stopped. Agent Sandbox
-leaves Pod restarts and crash-loop back-off to Kubernetes. Idle pause, absolute provider/Capsule deletion TTL, reusable setup
-Moment retention, user Moment retention, and ticket/credential expiry remain
-separate clocks: pause cannot renew an absolute TTL or turn destruction into
-retention.
+leaves Pod restarts and crash-loop back-off to Kubernetes. Under ADR 0079, Agent
+Sandbox's `ttl` (`--agentsandbox-ttl` / `agentSandbox.ttl`) is an idle deletion
+lifetime (`ShutdownPolicyDelete`) rather than a fixed
+create-time wall clock: Meridian extends `ShutdownTime` on create, resume,
+authenticated activity, and active-Run heartbeats (throttled per Sandbox and
+verified for ownership on every update), while pausing or idle image upgrades
+never extend it. Extensions run in the background, single-flight per Sandbox,
+bounded and backed off, so a slow or failing Kubernetes API delays no request;
+a failed extension changes nothing and is retried by the next activity or
+heartbeat. Idle pause, provider idle deletion TTL, reusable setup Moment
+retention, user Moment retention, and ticket/credential expiry remain separate
+clocks: pause cannot renew the deletion TTL or turn destruction into retention,
+and namespace ResourceQuota, LimitRange, `MaxLiveCapsules`, and operator
+deletion remain the hard capacity bounds for continuously active Capsules.
+When a provider deletes an expired or removed runtime, Meridian records the
+`runtime_gone` failure code and a fixed sentence without copying controller
+text, and requires an explicit operator-authenticated Start fresh action (which
+re-checks Project state and isolation floor) to allocate a new runtime and
+workspace. Start fresh deletes what is left of the replaced runtime first, so
+no volume of the old runtime is mounted into the new one. A reconcile records
+the failure only while the Capsule still names the resource it found gone, so
+it cannot fail a runtime created after it began.
 
 Reusable setup Moments are keyed by a versioned prepare hash covering canonical
 repository and exact revision, immutable image, setup arguments, relevant
@@ -2283,8 +2301,16 @@ network, with these controls:
   ownership-checked like the token Secret. The Pod's read-only projection
   includes the server pair and client certificate, never `client.key`.
   `meridiand` reads the client key through the Kubernetes API per operation
-  and keeps no key material in its data directory or database. Certificates
-  expire an hour after the Sandbox's shutdown time.
+  and keeps no key material in its data directory or database. ADR 0065 made
+  the certificates expire an hour after the Sandbox's first shutdown time,
+  about `TTL + 1h`. ADR 0079 makes the shutdown time an idle lifetime that
+  activity extends, so new certificates are valid for 365 days. That is a
+  longer window for a leaked key, but the key opens only that one Sandbox's
+  listener under its pinned name, and the Secret is immutable, single-Capsule
+  scoped, and deleted with the Sandbox. Lifetime extensions never set the
+  shutdown time later than the earliest certificate expiry minus one hour, so
+  no Sandbox lives on unreachable behind an expired certificate. A Sandbox
+  whose Secret predates ADR 0079 keeps its original deadline.
 - **Pinning, not addressing, identifies the Capsule.** The client trusts only
   that Capsule's server certificate, under the unresolvable name
   `<sandbox>.capsule.meridian.invalid`, with standard verification and no

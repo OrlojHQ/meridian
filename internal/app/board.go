@@ -298,6 +298,7 @@ func (s *Service) boardItem(ctx context.Context, capsule domain.Capsule) (BoardI
 }
 
 func (s *Service) boardItemIn(ctx context.Context, reader ports.Reader, capsule domain.Capsule) (BoardItem, error) {
+	s.attachCapsuleExpiry(&capsule)
 	item := BoardItem{Capsule: capsule}
 	if err := loadStartup(ctx, reader, &item.Capsule); err != nil {
 		return BoardItem{}, err

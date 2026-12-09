@@ -18,6 +18,7 @@ const failureTitles: Record<string, string> = {
   auth_required: "Authentication required",
   image_not_found: "Image not found",
   repository_access: "Couldn't access repository",
+  runtime_gone: "Runtime gone",
 };
 
 function stepState(

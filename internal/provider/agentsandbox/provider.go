@@ -47,6 +47,11 @@ const (
 	annotationID     = "meridian.orloj.io/capsule-id"
 	annotationImage  = "meridian.orloj.io/image-reference"
 	annotationClass  = "meridian.orloj.io/class"
+
+	// defaultLifetimeThrottle bounds how often activity or active-run heartbeats
+	// update Sandbox.Spec.Lifecycle.ShutdownTime. Shorter TTLs clamp this to
+	// TTL/4 so active runs are always extended well before expiry.
+	defaultLifetimeThrottle = 5 * time.Minute
 )
 
 type Config struct {
@@ -217,6 +222,10 @@ type Provider struct {
 	// podAddress resolves capsuled's pod-network address (ADR 0065); tests
 	// point it at a local TLS listener.
 	podAddress func(*corev1.Pod) (string, error)
+	// now returns the current UTC time; tests override it to drive idle-TTL
+	// and throttle behavior deterministically.
+	now      func() time.Time
+	throttle time.Duration
 
 	isolationMu sync.Mutex
 	isolation   verifiedRuntimeClass
@@ -226,6 +235,11 @@ type Provider struct {
 
 	podClientMu sync.RWMutex
 	podClients  map[string]*cachedPodClient
+
+	lifetimeMu sync.Mutex
+	lifetimes  map[string]*sandboxLifetime
+	// lifetimeWG tracks background lifetime extensions; tests wait on it.
+	lifetimeWG sync.WaitGroup
 }
 
 func New(config Config) (*Provider, error) {
@@ -275,7 +289,10 @@ func NewWithClients(
 		config: resolved, restConfig: restConfig, sandboxes: sandboxes, core: core,
 		discovery: discoveryClient, snapshots: snapshots, forwarder: forwarder,
 		podAddress: defaultPodAddress,
+		now:        func() time.Time { return time.Now().UTC() },
+		throttle:   defaultLifetimeThrottle,
 		podClients: make(map[string]*cachedPodClient),
+		lifetimes:  make(map[string]*sandboxLifetime),
 	}, nil
 }
 
@@ -453,7 +470,22 @@ func (p *Provider) Create(
 		return ports.ProviderResource{}, err
 	}
 	sandbox, err := p.sandboxes.Get(opctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	if err == nil {
+		// If a previous Sandbox for this Capsule is already marked Expired and
+		// waiting for controller GC, remove it before creating a fresh one.
+		if state, stateErr := sandboxState(sandbox); stateErr == nil && state == ports.ProviderDeleted {
+			if _, verifyErr := p.verifySandboxIdentity(sandbox, request.CapsuleID); verifyErr != nil {
+				return ports.ProviderResource{}, verifyErr
+			}
+			if deleteErr := p.Delete(opctx, name); deleteErr != nil {
+				return ports.ProviderResource{}, deleteErr
+			}
+			sandbox, err = p.sandboxes.Create(opctx, p.sandboxWithServices(request.CapsuleID, name, image, request.Services, request.ExcludedPreviewPorts), metav1.CreateOptions{})
+			if apierrors.IsAlreadyExists(err) {
+				sandbox, err = p.sandboxes.Get(opctx, name, metav1.GetOptions{})
+			}
+		}
+	} else if apierrors.IsNotFound(err) {
 		sandbox, err = p.sandboxes.Create(opctx, p.sandboxWithServices(request.CapsuleID, name, image, request.Services, request.ExcludedPreviewPorts), metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			sandbox, err = p.sandboxes.Get(opctx, name, metav1.GetOptions{})
@@ -464,6 +496,9 @@ func (p *Provider) Create(
 	}
 	if err := p.verifySandbox(sandbox, request.CapsuleID, image); err != nil {
 		return ports.ProviderResource{}, err
+	}
+	if sandbox.Spec.Lifecycle.ShutdownTime != nil {
+		p.recordLifetime(sandbox.Name, p.clockNow(), sandbox.Spec.Lifecycle.ShutdownTime.Time, false)
 	}
 	transport, err := sandboxTransport(sandbox)
 	if err != nil {
@@ -588,6 +623,7 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 	sandbox, err := p.sandboxes.Get(opctx, id, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		p.invalidatePodClient(id)
+		p.forgetLifetime(id)
 		return ports.ProviderResource{ID: id, State: ports.ProviderDeleted}, nil
 	}
 	if err != nil {
@@ -601,21 +637,29 @@ func (p *Provider) Get(ctx context.Context, id string) (ports.ProviderResource, 
 	if err != nil || res.State != ports.ProviderReady {
 		p.invalidatePodClient(id)
 	}
+	if err == nil {
+		if res.State == ports.ProviderDeleted {
+			p.forgetLifetime(id)
+		} else if sandbox.Spec.Lifecycle.ShutdownTime != nil {
+			p.recordKnownExpiry(sandbox.Name, sandbox.Spec.Lifecycle.ShutdownTime.Time)
+		}
+	}
 	return res, err
 }
 
 func (p *Provider) Pause(ctx context.Context, id string) (ports.ProviderResource, error) {
-	return p.setOperatingMode(ctx, id, sandboxv1beta1.SandboxOperatingModeSuspended)
+	return p.setOperatingMode(ctx, id, sandboxv1beta1.SandboxOperatingModeSuspended, false)
 }
 
 func (p *Provider) Resume(ctx context.Context, id string) (ports.ProviderResource, error) {
-	return p.setOperatingMode(ctx, id, sandboxv1beta1.SandboxOperatingModeRunning)
+	return p.setOperatingMode(ctx, id, sandboxv1beta1.SandboxOperatingModeRunning, true)
 }
 
 func (p *Provider) setOperatingMode(
 	ctx context.Context,
 	id string,
 	mode sandboxv1beta1.SandboxOperatingMode,
+	extendTTL bool,
 ) (ports.ProviderResource, error) {
 	if !p.validResourceID(id) {
 		return ports.ProviderResource{}, domain.ErrNotFound
@@ -636,24 +680,57 @@ func (p *Provider) setOperatingMode(
 	}, func(ctx context.Context) (bool, error) {
 		sandbox, err := p.sandboxes.Get(ctx, id, metav1.GetOptions{})
 		if err != nil {
-			if retryableKubernetesError(err) && !apierrors.IsNotFound(err) {
+			if apierrors.IsNotFound(err) {
+				p.forgetLifetime(id)
+				return false, domain.ErrRuntimeDeleted
+			}
+			if retryableKubernetesError(err) {
 				return false, nil
 			}
 			return false, mapKubernetesError("get Sandbox", err)
 		}
-		if _, err := p.verifySandboxIdentity(sandbox, ""); err != nil {
+		capsuleID, err := p.verifySandboxIdentity(sandbox, "")
+		if err != nil {
 			return false, err
 		}
-		if sandbox.Spec.OperatingMode == mode {
+		if state, stateErr := sandboxState(sandbox); stateErr == nil && state == ports.ProviderDeleted {
+			p.forgetLifetime(id)
+			return false, domain.ErrRuntimeDeleted
+		}
+		now := p.clockNow()
+		var lifetime lifetimeTarget
+		needsTTL := false
+		if extendTTL {
+			if lifetime, err = p.lifetimeTarget(ctx, sandbox, domain.CapsuleID(capsuleID), now); err != nil {
+				if retryableLifetimeTargetError(err) {
+					return false, nil
+				}
+				return false, err
+			}
+			needsTTL = lifetime.needsUpdate(sandbox)
+		}
+		if sandbox.Spec.OperatingMode == mode && !needsTTL {
+			if extendTTL && sandbox.Spec.Lifecycle.ShutdownTime != nil {
+				p.recordLifetime(id, now, sandbox.Spec.Lifecycle.ShutdownTime.Time, lifetime.capped)
+			}
 			return true, nil
 		}
 		copy := sandbox.DeepCopy()
 		copy.Spec.OperatingMode = mode
+		if needsTTL {
+			lifetime.apply(copy)
+		}
 		_, err = p.sandboxes.Update(ctx, copy, metav1.UpdateOptions{})
 		if retryableKubernetesError(err) {
 			return false, nil
 		}
-		return err == nil, mapKubernetesError("update Sandbox operating mode", err)
+		if err != nil {
+			return false, mapKubernetesError("update Sandbox operating mode", err)
+		}
+		if needsTTL {
+			p.recordLifetime(id, now, copy.Spec.Lifecycle.ShutdownTime.Time, lifetime.capped)
+		}
+		return true, nil
 	})
 	if err != nil {
 		return ports.ProviderResource{}, err
@@ -729,7 +806,7 @@ func (p *Provider) UpgradeImage(
 
 	if request.Paused || wasSuspended {
 		if !wasSuspended {
-			if _, err := p.setOperatingMode(ctx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended); err != nil {
+			if _, err := p.setOperatingMode(ctx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended, false); err != nil {
 				return ports.ProviderResource{}, err
 			}
 		}
@@ -757,23 +834,23 @@ func (p *Provider) UpgradeImage(
 		}); err != nil {
 			return ports.ProviderResource{}, errors.Join(upgradeErr, fmt.Errorf("restore previous Sandbox image: %w", err))
 		}
-		if _, err := p.setOperatingMode(rbCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended); err != nil {
+		if _, err := p.setOperatingMode(rbCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended, false); err != nil {
 			return ports.ProviderResource{}, errors.Join(upgradeErr, fmt.Errorf("suspend upgraded Sandbox: %w", err))
 		}
 		startCtx, startCancel := context.WithTimeout(context.WithoutCancel(ctx), p.config.StartTimeout)
 		defer startCancel()
-		if _, err := p.setOperatingMode(startCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeRunning); err != nil {
+		if _, err := p.setOperatingMode(startCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeRunning, false); err != nil {
 			return ports.ProviderResource{}, errors.Join(upgradeErr, fmt.Errorf("restart previous Sandbox: %w", err))
 		}
 		return ports.ProviderResource{}, upgradeErr
 	}
 
-	if _, err := p.setOperatingMode(ctx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended); err != nil {
+	if _, err := p.setOperatingMode(ctx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeSuspended, false); err != nil {
 		return rollback(err)
 	}
 	startCtx, startCancel := context.WithTimeout(ctx, p.config.StartTimeout)
 	defer startCancel()
-	ready, err := p.setOperatingMode(startCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeRunning)
+	ready, err := p.setOperatingMode(startCtx, request.ResourceID, sandboxv1beta1.SandboxOperatingModeRunning, false)
 	if err != nil {
 		return rollback(err)
 	}
@@ -906,6 +983,7 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	p.invalidatePodClient(id)
+	p.forgetLifetime(id)
 	opctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
 	sandbox, err := p.sandboxes.Get(opctx, id, metav1.GetOptions{})
@@ -977,7 +1055,7 @@ func (p *Provider) sandboxWithServices(
 	readOnlyRootFilesystem := true
 	uid, gid := int64(10001), int64(10001)
 	defaultMode := int32(0o400)
-	shutdown := metav1.NewTime(time.Now().UTC().Add(p.config.TTL))
+	shutdown := metav1.NewTime(p.clockNow().Add(p.config.TTL))
 	policy := sandboxv1beta1.ShutdownPolicyDelete
 	storageClass := p.config.StorageClass
 	sandbox := &sandboxv1beta1.Sandbox{
@@ -1195,6 +1273,11 @@ func (p *Provider) waitForStateHook(
 	err := wait.PollUntilContextCancel(ctx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		sandbox, err := p.sandboxes.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			if apierrors.IsNotFound(err) {
+				p.invalidatePodClient(name)
+				p.forgetLifetime(name)
+				return false, domain.ErrRuntimeDeleted
+			}
 			if retryableKubernetesError(err) {
 				lastError = err
 				return false, nil
@@ -1212,6 +1295,11 @@ func (p *Provider) waitForStateHook(
 		state, err := sandboxState(sandbox)
 		if err != nil {
 			return false, err
+		}
+		if state == ports.ProviderDeleted && target != ports.ProviderDeleted {
+			p.invalidatePodClient(name)
+			p.forgetLifetime(name)
+			return false, domain.ErrRuntimeDeleted
 		}
 		if state == target {
 			matchedSandbox = sandbox
@@ -1238,6 +1326,11 @@ func (p *Provider) waitForStateHook(
 }
 
 func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) {
+	ready := conditionFor(sandbox, sandboxv1beta1.SandboxConditionReady)
+	if ready != nil && ready.Status == metav1.ConditionFalse &&
+		ready.Reason == sandboxv1beta1.SandboxReasonExpired {
+		return ports.ProviderDeleted, nil
+	}
 	if sandbox.Spec.OperatingMode == sandboxv1beta1.SandboxOperatingModeSuspended {
 		condition := conditionFor(sandbox, sandboxv1beta1.SandboxConditionSuspended)
 		if condition != nil && condition.ObservedGeneration >= sandbox.Generation &&
@@ -1246,7 +1339,6 @@ func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) 
 		}
 		return ports.ProviderPreparing, nil
 	}
-	ready := conditionFor(sandbox, sandboxv1beta1.SandboxConditionReady)
 	if ready == nil || ready.ObservedGeneration < sandbox.Generation ||
 		ready.Status == metav1.ConditionUnknown {
 		return ports.ProviderPreparing, nil
@@ -1258,8 +1350,6 @@ func sandboxState(sandbox *sandboxv1beta1.Sandbox) (ports.ProviderState, error) 
 	case sandboxv1beta1.SandboxReasonDependenciesNotReady,
 		sandboxv1beta1.SandboxReasonSuspended:
 		return ports.ProviderPreparing, nil
-	case sandboxv1beta1.SandboxReasonExpired:
-		return ports.ProviderDeleted, nil
 	default:
 		return "", fmt.Errorf("Sandbox failed readiness: %s", safeReason(ready.Reason))
 	}
@@ -1478,3 +1568,4 @@ var _ ports.CapsuleProvider = (*Provider)(nil)
 var _ ports.CapsuleRuntime = (*Provider)(nil)
 var _ ports.WorkspaceSnapshotter = (*Provider)(nil)
 var _ ports.PreviewRuntime = (*Provider)(nil)
+var _ ports.RuntimeLifetime = (*Provider)(nil)

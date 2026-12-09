@@ -176,3 +176,23 @@ func singleCertificatePool(value []byte) (*x509.CertPool, error) {
 	pool.AddCert(certificate)
 	return pool, nil
 }
+
+// PodTLSEarliestNotAfter returns the earlier expiry of material's server and
+// client certificates. A Capsule is reachable over pod mTLS only until then.
+func PodTLSEarliestNotAfter(material map[string][]byte) (time.Time, error) {
+	var earliest time.Time
+	for _, key := range []string{PodTLSServerCert, PodTLSClientCert} {
+		block, _ := pem.Decode(material[key])
+		if block == nil || block.Type != "CERTIFICATE" {
+			return time.Time{}, fmt.Errorf("pod TLS %s is not a PEM certificate", key)
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("parse pod TLS %s: %w", key, err)
+		}
+		if earliest.IsZero() || certificate.NotAfter.Before(earliest) {
+			earliest = certificate.NotAfter
+		}
+	}
+	return earliest.UTC(), nil
+}

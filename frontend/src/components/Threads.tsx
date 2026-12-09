@@ -15,6 +15,7 @@ import {
   type ThreadStreamStatus,
 } from "../api/threadEvents";
 import {
+  formatExpiry,
   harnessName,
   relativeTime,
   sessionPath,
@@ -24,8 +25,9 @@ import {
 import { startFresh } from "../shell/startFresh";
 import { EarlierSessions } from "./EarlierSessions";
 import { RepositoryAccessNotice } from "./RepositoryAccess";
+import { RuntimeGoneNotice } from "./RuntimeGoneNotice";
 import { SessionEnded } from "./SessionEnded";
-import { isRepositoryAccessFailure } from "./startup";
+import { isRepositoryAccessFailure, isRuntimeGoneFailure } from "./startup";
 import {
   endedSessionState,
   isActiveRunState,
@@ -597,7 +599,8 @@ export function ThreadDetail({
     },
     onSuccess: (result) => refreshMetadata(result.thread),
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
+      const code = normalizeAPIError(error).code;
+      if (code === "conflict" || code === "illegal_transition") await refreshMetadata();
     },
   });
   const capsuleThreads = useQuery(queries.threads(threadQuery.data?.capsuleId ?? ""));
@@ -614,7 +617,8 @@ export function ThreadDetail({
       return refreshMetadata();
     },
     onError: async (error) => {
-      if (normalizeAPIError(error).code === "conflict") await refreshMetadata();
+      const code = normalizeAPIError(error).code;
+      if (code === "conflict" || code === "illegal_transition") await refreshMetadata();
     },
   });
   const fresh = useMutation({
@@ -713,6 +717,12 @@ export function ThreadDetail({
   const capsuleUnavailable =
     capsuleState !== undefined &&
     ["Failed", "Sealed", "Deleting", "Deleted"].includes(capsuleState);
+  const capsuleForStatus = home.data ?? owner.data;
+  const runtimeGone = capsuleForStatus ? isRuntimeGoneFailure(capsuleForStatus) : false;
+  const runtimeExpiry =
+    capsuleForStatus && (capsuleForStatus.state === "Ready" || capsuleForStatus.state === "Paused")
+      ? formatExpiry(capsuleForStatus.expiresAt)
+      : undefined;
   const threadPaused = thread.state === "paused";
   const isAsleep = (threadPaused || capsuleAsleep) && !capsuleUnavailable;
   const isWaking = session.isPending || wakeCapsule.isPending || capsuleWaking || composerWaking;
@@ -727,6 +737,7 @@ export function ThreadDetail({
   const newSession =
     !coordinated &&
     threadCapsule &&
+    !capsuleUnavailable &&
     thread.state !== "deleted" &&
     thread.state !== "archived" &&
     profiles.data?.items.some((item) => item.structured)
@@ -825,7 +836,10 @@ export function ThreadDetail({
           </div>
         </header>
       )}
-      {!embedded && owner.data && isRepositoryAccessFailure(owner.data) && (
+      {!embedded && capsuleForStatus && runtimeGone && (
+        <RuntimeGoneNotice capsule={capsuleForStatus} />
+      )}
+      {!embedded && owner.data && !runtimeGone && isRepositoryAccessFailure(owner.data) && (
         <RepositoryAccessNotice message={owner.data.failure} capsule={owner.data} />
       )}
       <div className="thread-toolbar">
@@ -861,6 +875,14 @@ export function ThreadDetail({
               {streamProblems[status].label}
             </span>
           )
+        )}
+        {!embedded && runtimeExpiry && (
+          <span
+            className={`pill expiry-pill expiry-pill-${runtimeExpiry.tone}`}
+            title={runtimeExpiry.title}
+          >
+            {runtimeExpiry.label}
+          </span>
         )}
         <label className="thread-raw-toggle">
           <input
@@ -912,6 +934,9 @@ export function ThreadDetail({
           <div><dt>Session</dt><dd>{safeInline(thread.currentRunState ?? "Idle")}</dd></div>
           <div><dt>Messages</dt><dd>{thread.messageCount}</dd></div>
           {contextFill && <div><dt>Context</dt><dd>{contextDetail(contextFill)}</dd></div>}
+          {runtimeExpiry && (
+            <div><dt>Runtime expiry</dt><dd title={runtimeExpiry.title}>{runtimeExpiry.label}</dd></div>
+          )}
           <div><dt>Encryption</dt><dd>{thread.encryptedAtRest ? "Encrypted at rest" : "Unavailable"}</dd></div>
           <div><dt>Thread ID</dt><dd className="mono">{safeInline(thread.id)}</dd></div>
         </dl>
@@ -1042,7 +1067,7 @@ export function ThreadDetail({
           />
         }
         endedNotice={
-          ended && (
+          ended && !runtimeGone && (
             <SessionEnded
               state={ended}
               resume={thread.state === "paused"}
@@ -1050,7 +1075,7 @@ export function ThreadDetail({
               lastPrompt={lastPrompt}
               restartPending={session.isPending}
               onRestart={
-                thread.structuredSupported !== false
+                !capsuleUnavailable && thread.structuredSupported !== false
                   ? () => session.mutate(thread.state === "paused" ? "resume" : "start")
                   : undefined
               }

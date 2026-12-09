@@ -162,7 +162,10 @@ func (s *Service) StartRun(
 	}
 	if err != nil {
 		failure := "Capsule runtime rejected Run start"
-		if errors.Is(err, domain.ErrRuntimeStopped) {
+		if errors.Is(err, domain.ErrRuntimeDeleted) {
+			failure = domain.RuntimeGoneRunFailure(s.providerIdleTTL())
+			s.recheckStoppedRuntime(ctx, capsule.ID, err)
+		} else if errors.Is(err, domain.ErrRuntimeStopped) {
 			failure = runtimeStoppedStartFailure
 			s.recheckStoppedRuntime(ctx, capsule.ID, err)
 		} else if errors.Is(err, domain.ErrHarnessDependencies) {
@@ -398,6 +401,16 @@ func (s *Service) CancelRun(
 	runtimeRun, err := s.runtime.CancelRun(cancelCtx, capsule.ProviderResourceID, id)
 	if s.observer != nil {
 		s.observer.ProviderOperation(s.providerName, "cancel", operationResult(err), time.Since(started))
+	}
+	if errors.Is(err, domain.ErrRuntimeDeleted) {
+		if failErr := s.failRemovedRuntimeRun(ctx, id, ""); failErr != nil {
+			return result, failErr
+		}
+		s.recheckStoppedRuntime(ctx, capsule.ID, err)
+		if fresh, getErr := s.GetRunStored(ctx, id); getErr == nil {
+			return fresh, nil
+		}
+		return result, nil
 	}
 	if errors.Is(err, domain.ErrRuntimeStopped) {
 		// The runtime is gone. Cancelling stays durable so recovery can
@@ -639,6 +652,11 @@ func (s *Service) RecoverRuns(ctx context.Context) error {
 			_, err = s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
 				Failure: "Capsule runtime no longer knows this Run",
 			})
+		case errors.Is(runtimeErr, domain.ErrRuntimeDeleted):
+			_, err = s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
+				Failure: domain.RuntimeGoneRunFailure(s.providerIdleTTL()),
+			})
+			s.recheckStoppedRuntime(ctx, capsule.ID, runtimeErr)
 		case errors.Is(runtimeErr, domain.ErrIllegalTransition):
 			// Meridian persists a Ready Capsule only while its runtime is
 			// active, so an inactive runtime here was stopped outside the
@@ -710,6 +728,7 @@ func (s *Service) transitionRunFrom(
 	var result domain.Run
 	var previousState domain.RunState
 	var changed bool
+	var resourceID string
 	err := s.store.Transact(ctx, func(tx ports.Transaction) error {
 		if allow != nil && !allow() {
 			return errStructuredStartPending
@@ -751,9 +770,10 @@ func (s *Service) transitionRunFrom(
 		); err != nil {
 			return err
 		}
-		if err := s.touchCapsuleActivityTx(
+		resourceID, err = s.touchCapsuleActivityTxResource(
 			ctx, tx, current.CapsuleID, current.UpdatedAt,
-		); err != nil {
+		)
+		if err != nil {
 			return err
 		}
 		result = current
@@ -761,6 +781,11 @@ func (s *Service) transitionRunFrom(
 	})
 	if err == nil && changed && state.Terminal() {
 		s.forgetSessionLease(id)
+	}
+	if err == nil && changed && resourceID != "" &&
+		(state == domain.RunRunning || state.Terminal()) &&
+		(completion == nil || completion.Failure != domain.RuntimeGoneRunFailure(s.providerIdleTTL())) {
+		s.extendRuntimeLifetime(ctx, result.CapsuleID, resourceID)
 	}
 	if err == nil && changed && s.observer != nil {
 		s.observer.RunTransition(string(previousState), string(state))

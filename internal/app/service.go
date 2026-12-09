@@ -107,6 +107,10 @@ type Service struct {
 	ids                   ports.IDSource
 	queue                 ports.ReconcileQueue
 	runtime               ports.CapsuleRuntime
+	lifetime              ports.RuntimeLifetime
+	lifetimeMu            sync.Mutex
+	lifetimeInFlight      map[string]bool
+	lifetimeWG            sync.WaitGroup
 	preview               ports.PreviewRuntime
 	snapshotter           ports.WorkspaceSnapshotter
 	browser               ports.WorkspaceBrowser
@@ -883,6 +887,7 @@ func (s *Service) GetCapsule(ctx context.Context, id domain.CapsuleID) (domain.C
 	if err != nil {
 		return domain.Capsule{}, err
 	}
+	s.attachCapsuleExpiry(&result)
 	return result, nil
 }
 
@@ -924,6 +929,9 @@ func (s *Service) ListCapsules(
 	})
 	if err != nil {
 		return CapsulePage{}, err
+	}
+	for i := range result.Items {
+		s.attachCapsuleExpiry(&result.Items[i])
 	}
 	return result, nil
 }
@@ -1036,17 +1044,22 @@ func (s *Service) mutateCapsule(
 				return fmt.Errorf("%w: cannot %s capsule in %s", domain.ErrIllegalTransition, operation, current.State)
 			}
 		}
+		var recreated bool
+		var previousRuntime string
 		if operation == "retry" {
 			preparation, err := tx.GetPreparation(ctx, id)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return err
 			}
 			hasPreparation := err == nil
-			if hasPreparation && preparation.Stage == "ready" {
-				return fmt.Errorf("%w: only failed preparation can be retried", domain.ErrIllegalTransition)
-			}
-			if !hasPreparation && current.ProviderResourceID != "" {
-				return fmt.Errorf("%w: only failed preparation can be retried", domain.ErrIllegalTransition)
+			runtimeGone := current.IsRuntimeGone()
+			if !runtimeGone {
+				if hasPreparation && preparation.Stage == "ready" {
+					return fmt.Errorf("%w: only failed preparation can be retried", domain.ErrIllegalTransition)
+				}
+				if !hasPreparation && current.ProviderResourceID != "" {
+					return fmt.Errorf("%w: only failed preparation can be retried", domain.ErrIllegalTransition)
+				}
 			}
 			active, err := tx.HasActiveRun(ctx, id)
 			if err != nil {
@@ -1054,6 +1067,48 @@ func (s *Service) mutateCapsule(
 			}
 			if active {
 				return domain.ErrConflict
+			}
+			if runtimeGone {
+				project, projErr := tx.GetProject(ctx, current.ProjectID)
+				if projErr != nil {
+					return projErr
+				}
+				if err := projectAcceptsWork(project); err != nil {
+					return err
+				}
+				if err := requireProjectIsolation(project, s.isolation); err != nil {
+					return err
+				}
+				// The previous runtime and its workspace are gone. Clear the
+				// old resource reference so the reconciler allocates a fresh
+				// runtime and workspace for this Capsule and its Thread(s).
+				recreated = true
+				previousRuntime = current.ProviderResourceID
+				current.ProviderResourceID = ""
+				current.RestoreComplete = current.OriginMomentID == ""
+				if hasPreparation {
+					preparation.Stage = "checkout"
+					preparation.CacheKey = ""
+					preparation.Reused = false
+					preparation.CacheMiss = ""
+					preparation.SourceRevision = ""
+					preparation.Legacy = false
+					preparation.UpdatedAt = s.clock.Now().UTC()
+					if err := tx.PutPreparation(ctx, preparation); err != nil {
+						return err
+					}
+				}
+				if activeThread, threadErr := tx.GetActiveThread(ctx, id); threadErr == nil {
+					now := s.clock.Now().UTC()
+					prevThread := activeThread.ResourceVersion
+					if err := activeThread.Transition(domain.ThreadPaused, now); err == nil {
+						if err := tx.UpdateThread(ctx, activeThread, prevThread); err != nil {
+							return err
+						}
+					}
+				} else if !errors.Is(threadErr, domain.ErrNotFound) {
+					return threadErr
+				}
 			}
 			intent, err := tx.GetProjectThreadIntentByCapsule(ctx, id)
 			if err == nil && intent.State == domain.ProjectThreadFailed &&
@@ -1070,7 +1125,7 @@ func (s *Service) mutateCapsule(
 			} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return err
 			}
-			if current.ProviderResourceID != "" && hasPreparation {
+			if !runtimeGone && current.ProviderResourceID != "" && hasPreparation {
 				preparation.Stage = "reclone"
 				if preparation.Legacy {
 					preparation.Stage = "preparing"
@@ -1094,7 +1149,7 @@ func (s *Service) mutateCapsule(
 		previousVersion := current.ResourceVersion
 		current.DesiredState = intent
 		current.UpdatedAt = s.clock.Now().UTC()
-		if operation == "resume" {
+		if operation == "resume" || recreated {
 			current.LastActivityAt = current.UpdatedAt
 		}
 		current.ResourceVersion++
@@ -1107,6 +1162,18 @@ func (s *Service) mutateCapsule(
 		); err != nil {
 			return err
 		}
+		if recreated {
+			data, err := json.Marshal(runtimeRecreatedData{PreviousResourceID: previousRuntime})
+			if err != nil {
+				return err
+			}
+			if err := s.appendEvent(
+				ctx, tx, "capsule", string(id), runtimeRecreatedEvent,
+				current.ResourceVersion, data,
+			); err != nil {
+				return err
+			}
+		}
 		result = current
 		return putReplay(ctx, tx, scope, key, result, current.UpdatedAt)
 	})
@@ -1115,6 +1182,9 @@ func (s *Service) mutateCapsule(
 		if operation == "pause" || operation == "delete" {
 			s.RevokeCapsuleMCP(id)
 		}
+	}
+	if err == nil {
+		s.attachCapsuleExpiry(&result)
 	}
 	return result, err
 }

@@ -657,7 +657,11 @@ type Capsule struct {
 	LeadThreadID       ThreadID
 	LinkID             ThreadLinkID
 	// PromotedAt is set once a subagent becomes a main Capsule.
-	PromotedAt      time.Time
+	PromotedAt time.Time
+	// ExpiresAt is the estimated idle-deletion deadline reported by a provider
+	// with an idle runtime lifetime (such as Kubernetes Agent Sandbox). It is
+	// computed at read time and never persisted in SQLite.
+	ExpiresAt       time.Time `json:",omitzero"`
 	LastActivityAt  time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -1014,6 +1018,10 @@ var (
 	// ErrIllegalTransition, so callers that only check for that still see an
 	// inactive runtime; a paused runtime is not stopped.
 	ErrRuntimeStopped = fmt.Errorf("%w: Capsule runtime stopped", ErrIllegalTransition)
+	// ErrRuntimeDeleted is a Capsule runtime whose underlying provider resource
+	// was deleted outside Meridian (for example after an idle TTL expired).
+	// Both the runtime and its workspace are gone.
+	ErrRuntimeDeleted = fmt.Errorf("%w: Capsule runtime was removed", ErrIllegalTransition)
 	// ErrHarnessUnresponsive is a stop the harness did not answer. Meridian
 	// ended the session anyway, so the Run is already terminal; the error
 	// tells the caller the harness process may not have exited cleanly.

@@ -1508,6 +1508,8 @@ func (s CapsuleFailureCode) Validate() error {
 		return nil
 	case "repository_access":
 		return nil
+	case "runtime_gone":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}

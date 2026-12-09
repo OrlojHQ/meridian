@@ -1070,6 +1070,10 @@ export type Capsule = {
      * Present only while Meridian cannot refresh the GitHub App installation token in this Capsule (ADR 0061). Absent when the refresh works or the Capsule has no GitHub access.
      */
     githubAccess?: CapsuleGitHubAccess;
+    /**
+     * When the provider will delete an idle Capsule runtime and its workspace if no activity occurs. Present for providers with an idle runtime lifetime (such as Kubernetes Agent Sandbox) while the Capsule is Ready or Paused.
+     */
+    expiresAt?: string;
     createdAt: string;
     updatedAt: string;
     resourceVersion: number;
@@ -1101,10 +1105,10 @@ export type ImagePullProgress = {
 };
 
 /**
- * Image-pull failure, or repository_access when a clone cannot read the repository. Git output is never copied into the failure text.
+ * Image-pull failure, repository_access when a clone cannot read the repository, or runtime_gone when the provider deleted an expired or removed runtime and its workspace. Git and controller output are never copied into the failure text.
  *
  */
-export type CapsuleFailureCode = 'registry_unreachable' | 'auth_required' | 'image_not_found' | 'repository_access';
+export type CapsuleFailureCode = 'registry_unreachable' | 'auth_required' | 'image_not_found' | 'repository_access' | 'runtime_gone';
 
 export type CapsuleState = 'Creating' | 'Preparing' | 'Ready' | 'Paused' | 'Failed' | 'Sealed' | 'Deleting' | 'Deleted';
 

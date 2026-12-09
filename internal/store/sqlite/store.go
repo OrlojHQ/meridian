@@ -41,9 +41,10 @@ type Store struct {
 // Model defaults, 0042 is Match Worker Model fallback, 0043 adds the
 // upgrading Capsule maintenance state (ADR 0064), 0047 adds closed-loop
 // subagent PRs (ADR 0070), 0048 adds standing lead work queues (ADR 0071),
-// 0049 adds remote CI performance indexes, and 0050 allows one GitHub App
-// per GitHub account (ADR 0074).
-const CurrentSchemaVersion = 55
+// 0049 adds remote CI performance indexes, 0050 allows one GitHub App
+// per GitHub account (ADR 0074), and 0056 adds the runtime_gone Capsule
+// failure code (ADR 0079).
+const CurrentSchemaVersion = 56
 
 func Open(ctx context.Context, dataDir string) (*Store, error) {
 	return open(ctx, dataDir, testing.Testing())

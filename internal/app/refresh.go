@@ -122,7 +122,10 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 					}
 				} else if s.runtime != nil {
 					_, err = s.GetRun(ctx, item.run.ID)
-					if errors.Is(err, domain.ErrRuntimeStopped) {
+					if errors.Is(err, domain.ErrRuntimeDeleted) {
+						err = s.failRemovedRuntimeRun(ctx, item.run.ID, "")
+						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeDeleted)
+					} else if errors.Is(err, domain.ErrRuntimeStopped) {
 						err = s.failStoppedRuntimeRun(ctx, item.run.ID, "")
 						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeStopped)
 					}

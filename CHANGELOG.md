@@ -26,6 +26,31 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   starts on the first tool call and stops when idle while the shim keeps
   serving. It is off by default.
 
+### Changed
+
+- Kubernetes Agent Sandbox `agentSandbox.ttl` (`--agentsandbox-ttl`, default
+  `24h`, range `1m` to `30d`) is now an idle lifetime instead of a fixed
+  deadline from Capsule creation (ADR 0079). Meridian extends
+  `spec.lifecycle.shutdownTime` to `now + ttl` on create, resume, and
+  authenticated activity, and a heartbeat extends every Capsule with a started
+  Run, keeping `ShutdownPolicyDelete`. Extensions run in the background, so a
+  slow or unavailable Kubernetes API never delays a request. Pausing and image
+  upgrades do not extend the idle lifetime
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+- New pod-mTLS certificates for Agent Sandbox Capsules are valid for 365 days
+  instead of an hour past the first shutdown time, and a Capsule's lifetime is
+  never extended past an hour before its certificates expire. A Capsule created
+  before this release keeps its original deadline, because its certificates
+  still end an hour after it
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+- Capsule API responses include `expiresAt` for a Ready or Paused Capsule on a
+  provider with an idle runtime lifetime, and `failureCode: "runtime_gone"`
+  when a Capsule's runtime expired or was removed. The code is stored with the
+  Capsule (migration 0056). `POST /capsules/{capsuleId}/retry` also accepts a
+  `runtime_gone` Capsule and starts a fresh runtime and workspace for the same
+  Capsule and Threads
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+
 ### Fixed
 
 - A second OpenCode session in the same Capsule process re-renders the
@@ -41,6 +66,20 @@ Meridian uses [Semantic Versioning](https://semver.org/).
   digest. Secret files are readable by the container user. A crashed
   container is evicted, and one cancelled caller does not fail a coalesced
   cold start.
+- Active Agent Sandbox Capsules and in-flight Runs are no longer deleted 24
+  hours after creation
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+- A Capsule whose runtime expired or was removed fails with a readable reason
+  instead of a raw provider error, and its Capsule page and Thread offer a
+  one-click **Start fresh**. This includes a runtime that disappears while the
+  Capsule is preparing. Capsules that already failed with
+  `provider resource <id> is deleted` get the same reason and Start fresh after
+  the upgrade. The Capsule page, Thread, sidebar, and board show when an idle
+  runtime expires
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
+- Start fresh on a Docker Capsule removes the old workspace and home volumes
+  instead of mounting them into the new container
+  ([#358](https://github.com/OrlojHQ/meridian/pull/358)).
 
 ### Security
 

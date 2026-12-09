@@ -202,7 +202,7 @@ func (p *Provider) Create(
 	id := p.ResourceID(request.CapsuleID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if existing, ok := p.resources[id]; ok {
+	if existing, ok := p.resources[id]; ok && existing.State != ports.ProviderDeleted {
 		return existing, nil
 	}
 	resource := ports.ProviderResource{ID: id, State: ports.ProviderReady}

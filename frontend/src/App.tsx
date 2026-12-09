@@ -46,7 +46,8 @@ import { CapsuleGitHubAccessNotice } from "./components/CapsuleGitHubAccessNotic
 import { CapsuleProfilePanel, SetupChangedNote } from "./components/CapsuleProfilePanel";
 import { ShipPanel } from "./components/CreatePullRequest";
 import { DeliveryDecision } from "./components/DeliveryDecision";
-import { isRepositoryAccessFailure, isStarting } from "./components/startup";
+import { RuntimeGoneNotice } from "./components/RuntimeGoneNotice";
+import { isRepositoryAccessFailure, isRuntimeGoneFailure, isStarting } from "./components/startup";
 import {
   capsuleSearch,
   leadThreadIds,
@@ -81,6 +82,7 @@ import {
   type ActivityGroup,
   defaultSession,
   destinationAfterCapsuleDelete,
+  formatExpiry,
   harnessName,
   headerAttention,
   pinnedSetupText,
@@ -1021,6 +1023,10 @@ export function CapsuleDetail() {
   const cliSelected = selected === TERMINAL_SESSION;
   const selectedSession = sessions.find((session) => session.id === selected);
   const attention = headerAttention(value.state, selectedSession, value.desiredState);
+  const runtimeExpiry =
+    value.state === "Ready" || value.state === "Paused"
+      ? formatExpiry(value.expiresAt)
+      : undefined;
   const deliveryPullRequest = deliveries.data?.items.find((item) => item.resultPullRequestUrl);
   const remoteCI = value.checks?.remoteCI;
   const pullRequestUrl =
@@ -1096,6 +1102,14 @@ export function CapsuleDetail() {
             )}
           </h1>
           <StateBadge state={value.state} />
+          {runtimeExpiry && (
+            <span
+              className={`pill expiry-pill expiry-pill-${runtimeExpiry.tone}`}
+              title={runtimeExpiry.title}
+            >
+              {runtimeExpiry.label}
+            </span>
+          )}
           {value.maintenance === "upgrading" ? (
             <span className="pill pack-release-pill" role="status">
               Upgrading…
@@ -1213,11 +1227,17 @@ export function CapsuleDetail() {
           Upgrade failed: {normalizeAPIError(upgrade.error).message}
         </p>
       )}
-      {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
-        <CapsuleStartup capsule={value} />
-      )}
-      {value.failure && !value.startup && !value.failureCode && (
-        <p className="error-state" role="alert">{value.failure}</p>
+      {isRuntimeGoneFailure(value) ? (
+        <RuntimeGoneNotice capsule={value} />
+      ) : (
+        <>
+          {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
+            <CapsuleStartup capsule={value} />
+          )}
+          {value.failure && !value.startup && !value.failureCode && (
+            <p className="error-state" role="alert">{value.failure}</p>
+          )}
+        </>
       )}
       <CapsuleGitHubAccessNotice capsule={value} />
       {deliveries.data?.items[0]?.state === "proposed" && !value.checks?.proposalWithheld && (

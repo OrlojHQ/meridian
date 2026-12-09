@@ -1040,6 +1040,24 @@ type CapsuleProvider interface {
 	ResourceID(domain.CapsuleID) string
 }
 
+// RuntimeLifetime is optional. Providers whose runtimes expire after an idle
+// lifetime (such as Kubernetes Agent Sandbox) implement it so the application
+// layer can push expiry forward on authenticated activity and active Runs, and
+// report remaining lifetime without provider-specific logic in internal/app.
+type RuntimeLifetime interface {
+	// ExtendLifetime pushes the runtime's idle expiry forward to at least
+	// now + IdleTTL(). Implementations throttle repeated updates for the same
+	// resource unless the resource is nearing expiry, and return
+	// domain.ErrRuntimeDeleted when the resource no longer exists.
+	ExtendLifetime(ctx context.Context, resourceID string) error
+	// IdleTTL reports the configured idle lifetime before the provider deletes
+	// an inactive runtime.
+	IdleTTL() time.Duration
+	// RuntimeExpiresAt returns the provider's last known expiry deadline for
+	// resourceID, if cached in memory.
+	RuntimeExpiresAt(resourceID string) (time.Time, bool)
+}
+
 // ImagePrepuller is optional. Providers that manage host-local OCI images
 // (such as Docker) implement it so the daemon can pre-pull allowlisted
 // official pack images in the background after an upgrade (ADR 0064).

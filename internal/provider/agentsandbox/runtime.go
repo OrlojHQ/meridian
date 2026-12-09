@@ -14,6 +14,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/ports"
 	"github.com/coder/websocket"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 )
@@ -47,6 +48,11 @@ func (p *Provider) runtimeClientChecked(
 	}
 	sandbox, err := p.sandboxes.Get(ctx, resourceID, metav1.GetOptions{})
 	if err != nil {
+		if apierrors.IsNotFound(err) {
+			p.invalidatePodClient(resourceID)
+			p.forgetLifetime(resourceID)
+			return nil, nil, false, domain.ErrRuntimeDeleted
+		}
 		return nil, nil, false, mapKubernetesError("get Sandbox runtime", err)
 	}
 	capsuleID, err := p.verifySandboxIdentity(sandbox, "")
@@ -63,6 +69,11 @@ func (p *Provider) runtimeClientChecked(
 	state, err := sandboxState(sandbox)
 	if err != nil {
 		return nil, nil, false, err
+	}
+	if state == ports.ProviderDeleted {
+		p.invalidatePodClient(resourceID)
+		p.forgetLifetime(resourceID)
+		return nil, nil, false, domain.ErrRuntimeDeleted
 	}
 	if state == ports.ProviderPreparing &&
 		sandbox.Spec.OperatingMode != sandboxv1beta1.SandboxOperatingModeSuspended {
@@ -350,6 +361,9 @@ func (p *Provider) StartRun(ctx context.Context, request ports.RuntimeRunRequest
 		})
 		return callErr
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(request.ResourceID)
+	}
 	return runtimeRun(result), err
 }
 
@@ -372,6 +386,9 @@ func (p *Provider) StartStructured(
 		})
 		return callErr
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(request.ResourceID)
+	}
 	return structuredRuntimeRun(result), err
 }
 
@@ -397,9 +414,13 @@ func (p *Provider) SendStructured(
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	return p.callRuntime(ctx, request.ResourceID, false, func(client *capsuleproto.Client) error {
+	err := p.callRuntime(ctx, request.ResourceID, false, func(client *capsuleproto.Client) error {
 		return client.SendStructured(ctx, string(request.RunID), request.Frame)
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(request.ResourceID)
+	}
+	return err
 }
 
 func (p *Provider) StructuredEvents(
@@ -545,9 +566,13 @@ func (p *Provider) StartShell(ctx context.Context, resourceID string, columns, r
 	if github != nil {
 		defer github.Wipe()
 	}
-	return p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
+	err := p.callRuntime(ctx, resourceID, false, func(client *capsuleproto.Client) error {
 		return client.StartShell(ctx, columns, rows, github)
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(resourceID)
+	}
+	return err
 }
 
 func (p *Provider) RefreshGitHubToken(ctx context.Context, resourceID, token string) error {
@@ -563,6 +588,7 @@ func (p *Provider) AttachShell(ctx context.Context, resourceID string) (ports.Ru
 	if err != nil {
 		return nil, err
 	}
+	p.extendLifetimeBestEffort(resourceID)
 	return &attachment{connection: connection, session: session}, nil
 }
 
@@ -578,6 +604,7 @@ func (p *Provider) AttachRun(
 	if err != nil {
 		return nil, err
 	}
+	p.extendLifetimeBestEffort(resourceID)
 	return &attachment{connection: connection, session: session}, nil
 }
 
@@ -701,6 +728,9 @@ func (p *Provider) CommitDelivery(
 		})
 		return callErr
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(request.ResourceID)
+	}
 	return ports.DeliveryCommitResult{Commit: result.Commit, Tree: result.Tree}, err
 }
 
@@ -715,6 +745,9 @@ func (p *Provider) PushDelivery(
 		result, callErr = client.DeliveryPush(ctx, push)
 		return callErr
 	})
+	if err == nil {
+		p.extendLifetimeBestEffort(request.ResourceID)
+	}
 	return ports.DeliveryPushResult{
 		Commit: result.Commit, DestinationRef: result.DestinationRef,
 	}, err

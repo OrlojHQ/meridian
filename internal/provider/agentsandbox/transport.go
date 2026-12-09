@@ -31,6 +31,15 @@ const (
 
 	transportPodMTLS     = "pod-mtls"
 	transportPortForward = "port-forward"
+
+	// podTLSCertLifetime is the validity of a new Sandbox's pod-mTLS
+	// certificates (ADR 0079). An idle lifetime is extended while the Capsule
+	// is used, so the certificates cannot end with the first ShutdownTime as
+	// they did under ADR 0065. Extensions never pass the certificate expiry
+	// minus podTLSExpiryMargin, so a Capsule used for a year is deleted before
+	// its certificate would fail. The Secret stays immutable, pinned to one
+	// Sandbox, and owner-referenced so it is deleted with the Sandbox.
+	podTLSCertLifetime = 365 * 24 * time.Hour
 )
 
 // newSandboxTransport is the transport a Sandbox created now records.
@@ -95,8 +104,11 @@ func applyPodMTLS(spec *corev1.PodSpec, sandboxName string) {
 }
 
 // ensurePodTLSSecret returns the Sandbox's TLS Secret, creating it with fresh
-// material when it does not exist. The certificates expire an hour after the
-// Sandbox's shutdown time, so none outlives the Capsule it was made for.
+// material when it does not exist. The certificates last podTLSCertLifetime;
+// lifetime extensions stop short of their expiry (ADR 0079). A Secret made
+// before idle lifetimes expires an hour after that Sandbox's first
+// ShutdownTime and is reused as it is, so that Sandbox is never extended
+// past it.
 func (p *Provider) ensurePodTLSSecret(
 	ctx context.Context,
 	sandbox *sandboxv1beta1.Sandbox,
@@ -106,12 +118,8 @@ func (p *Provider) ensurePodTLSSecret(
 	if err == nil || !apierrors.IsNotFound(err) {
 		return existing, err
 	}
-	notAfter := time.Now().UTC().Add(p.config.TTL)
-	if sandbox.Spec.Lifecycle.ShutdownTime != nil {
-		notAfter = sandbox.Spec.Lifecycle.ShutdownTime.Time
-	}
 	material, err := capsuleproto.GeneratePodTLS(
-		capsuleproto.PodTLSServerName(sandbox.Name), notAfter.Add(time.Hour),
+		capsuleproto.PodTLSServerName(sandbox.Name), p.clockNow().Add(podTLSCertLifetime),
 	)
 	if err != nil {
 		return nil, err

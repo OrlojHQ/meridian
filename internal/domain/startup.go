@@ -167,7 +167,7 @@ const (
 
 func (c PullFailureCode) Valid() bool {
 	switch c {
-	case "", PullRegistryUnreachable, PullAuthRequired, PullImageNotFound, RepositoryAccess:
+	case "", PullRegistryUnreachable, PullAuthRequired, PullImageNotFound, RepositoryAccess, RuntimeGone:
 		return true
 	default:
 		return false
@@ -184,6 +184,8 @@ func (c PullFailureCode) Message() string {
 		return "The Capsule image was not found."
 	case RepositoryAccess:
 		return "Meridian couldn't access this repository. It may be private."
+	case RuntimeGone:
+		return "The Capsule runtime is no longer available."
 	default:
 		return "The Capsule image could not be pulled."
 	}

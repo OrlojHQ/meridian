@@ -479,6 +479,10 @@ func run(ctx context.Context, config Config) error {
 	service.ConfigureGitHubRefreshLog(config.Logger)
 	reconciler.ConfigureRepositoryProbe(githubClient)
 	reconciler.ConfigureRuntimeRecovery(service.FailStoppedRuntimeRuns)
+	reconciler.ConfigureRuntimeGone(service.FailRemovedRuntimeRuns)
+	if lifetime, ok := provider.(ports.RuntimeLifetime); ok {
+		service.ConfigureRuntimeLifetime(lifetime)
+	}
 	reconciler.OnCapsuleSettled(func(ctx context.Context, capsule domain.Capsule) {
 		_ = service.AdvanceProjectDeletion(ctx, capsule.ProjectID)
 	})
@@ -871,6 +875,32 @@ func run(ctx context.Context, config Config) error {
 		defer func() {
 			stopRefresh()
 			<-refreshDone
+		}()
+	}
+	if heartbeat := service.RuntimeLifetimeHeartbeat(); heartbeat > 0 {
+		// A provider with an idle lifetime deletes a runtime nobody extends.
+		// Started Runs keep theirs alive on this loop, independent of the
+		// live runtime refresh, and the first pass runs now so a restart
+		// does not leave a long Run unextended (ADR 0079).
+		lifetimeCtx, stopLifetime := context.WithCancel(systemCtx)
+		lifetimeDone := make(chan struct{})
+		go func() {
+			defer close(lifetimeDone)
+			_ = service.ExtendActiveRunLifetimes(lifetimeCtx)
+			ticker := time.NewTicker(heartbeat)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-lifetimeCtx.Done():
+					return
+				case <-ticker.C:
+					_ = service.ExtendActiveRunLifetimes(lifetimeCtx)
+				}
+			}
+		}()
+		defer func() {
+			stopLifetime()
+			<-lifetimeDone
 		}()
 	}
 	if config.AuditRetention > 0 {

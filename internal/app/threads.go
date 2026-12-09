@@ -15,6 +15,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/harnesssetup"
 	"github.com/OrlojHQ/meridian/internal/ports"
+	"github.com/OrlojHQ/meridian/internal/principal"
 	"github.com/OrlojHQ/meridian/internal/transcripts"
 )
 
@@ -1262,6 +1263,20 @@ func (s *Service) finishStructuredCancel(
 	cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessCancelWait)
 	defer stop()
 	runtimeRun, cancelErr := s.structured.CancelStructured(cancelCtx, resourceID, result.Run.ID)
+	if errors.Is(cancelErr, domain.ErrRuntimeDeleted) {
+		if err := s.failRemovedRuntimeRun(ctx, result.Run.ID, id); err != nil {
+			return result, err
+		}
+		s.recheckStoppedRuntime(ctx, result.Thread.CapsuleID, cancelErr)
+		s.notifyThread(id)
+		if fresh, getErr := s.GetRunStored(ctx, result.Run.ID); getErr == nil {
+			result.Run = &fresh
+		}
+		if fresh, getErr := s.GetThread(ctx, id); getErr == nil {
+			result.Thread = fresh
+		}
+		return result, nil
+	}
 	if errors.Is(cancelErr, domain.ErrRuntimeStopped) {
 		return result, nil
 	}
@@ -1524,6 +1539,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	resumeFailed := false
 	changed := false
 	leftStarting := false
+	persisted := false
 	var deltas []attentionDelta
 	var finalMessageCount int64
 	err = s.store.Transact(ctx, func(tx ports.Transaction) error {
@@ -1536,6 +1552,7 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		resumeFailed = false
 		changed = false
 		leftStarting = false
+		persisted = false
 		deltas = deltas[:0]
 		currentThread, err := tx.GetThread(ctx, id)
 		if err != nil {
@@ -1547,7 +1564,6 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 		}
 		cursor := currentRun.EventCursor
 		messageSequence := currentThread.MessageCount
-		persisted := false
 		sawLiveAdapter := false
 		now := s.clock.Now().UTC()
 		appendGap := func(requested, available uint64) error {
@@ -1689,6 +1705,9 @@ func (s *Service) syncThreadWithWait(ctx context.Context, id domain.ThreadID, wa
 	})
 	if err != nil {
 		return false, err
+	}
+	if persisted {
+		s.extendRuntimeLifetime(ctx, capsule.ID, capsule.ProviderResourceID)
 	}
 	if leftStarting {
 		run.State = domain.RunRunning
@@ -2073,6 +2092,14 @@ func (s *Service) reconcileStructuredRunWithSync(
 		}
 		return changed, nil
 	}
+	if errors.Is(getErr, domain.ErrRuntimeDeleted) {
+		if err := s.failRemovedRuntimeRun(ctx, run.ID, thread.ID); err != nil {
+			return false, err
+		}
+		s.recheckStoppedRuntime(ctx, capsule.ID, getErr)
+		s.notifyThread(thread.ID)
+		return true, nil
+	}
 	if errors.Is(getErr, domain.ErrRuntimeStopped) {
 		if err := s.failStoppedRuntimeRun(ctx, run.ID, thread.ID); err != nil {
 			return false, err
@@ -2328,8 +2355,12 @@ func (s *Service) startStructuredRuntime(
 		// must not also treat this as a resume the runtime forgot.
 		s.clearResumeAttempt(run.ID)
 		s.recheckStoppedRuntime(ctx, capsule.ID, err)
+		failure := structuredSessionStartFailure(err)
+		if errors.Is(err, domain.ErrRuntimeDeleted) {
+			failure = domain.RuntimeGoneRunFailure(s.providerIdleTTL())
+		}
 		failed, transitionErr := s.transitionRun(ctx, run.ID, domain.RunFailed, &runCompletion{
-			Failure: structuredSessionStartFailure(err),
+			Failure: failure,
 		})
 		if transitionErr != nil {
 			return run, transitionErr
@@ -2443,6 +2474,7 @@ func (s *Service) deliverThreadFrame(
 	if err := s.structured.SendStructured(ctx, ports.RuntimeStructuredSendRequest{
 		ResourceID: capsule.ProviderResourceID, RunID: run.ID, Frame: frame,
 	}); err != nil {
+		s.recheckStoppedRuntime(ctx, capsule.ID, err)
 		return err
 	}
 	return s.store.Transact(ctx, func(tx ports.Transaction) error {
@@ -2544,8 +2576,44 @@ func (s *Service) findThreadMessage(
 func (s *Service) latestResumeState(
 	ctx context.Context, thread domain.Thread,
 ) (string, string, error) {
-	state, sessionID, _, err := s.latestResumeRecord(ctx, thread)
-	return state, sessionID, err
+	state, sessionID, savedAt, err := s.latestResumeRecord(ctx, thread)
+	if err != nil {
+		return "", "", err
+	}
+	recreated, err := s.runtimeRecreatedSince(ctx, thread.CapsuleID, savedAt)
+	if err != nil {
+		return "", "", err
+	}
+	if recreated {
+		// The previous runtime and its home/workspace volumes were deleted and
+		// replaced with a fresh runtime; start a fresh harness session instead
+		// of pretending the old harness state still exists.
+		return "", "", errNoHarnessSession
+	}
+	return state, sessionID, nil
+}
+
+// runtimeRecreatedSince reports whether the Capsule's runtime was recreated
+// after savedAt, invalidating harness session state saved in the old
+// runtime's home directory.
+func (s *Service) runtimeRecreatedSince(
+	ctx context.Context, capsuleID domain.CapsuleID, savedAt time.Time,
+) (bool, error) {
+	var events []domain.Event
+	system := principal.WithSystem(ctx)
+	if err := s.store.View(system, func(reader ports.Reader) error {
+		var err error
+		events, err = reader.ListEvents(system, "capsule", string(capsuleID))
+		return err
+	}); err != nil {
+		return false, err
+	}
+	for _, event := range events {
+		if event.Type == runtimeRecreatedEvent && event.Timestamp.After(savedAt) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // latestResumeRecord is latestResumeState with the time the harness's resume

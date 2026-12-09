@@ -55,6 +55,12 @@ export function isRepositoryAccessFailure(capsule: {
   );
 }
 
+// The server stores the code; the failure text is only shown, never parsed.
+export function isRuntimeGoneFailure(capsule: { state?: string; failureCode?: string }) {
+  if (capsule.state !== undefined && capsule.state !== "Failed") return false;
+  return capsule.failureCode === "runtime_gone";
+}
+
 export function repositoryAccessCopy(failure?: string) {
   if (failure?.startsWith(repositoryAccessPrefix) && !failure.includes("://") && !failure.includes("@")) {
     return failure;
@@ -66,5 +72,6 @@ export function canRetryStartup(capsule: Capsule) {
   if (capsule.state !== "Failed") return false;
   if (capsule.preparation?.stage === "ready") return false;
   if (isRepositoryAccessFailure(capsule)) return false;
+  if (isRuntimeGoneFailure(capsule)) return false;
   return Boolean(capsule.failureCode || capsule.startup || capsule.preparation);
 }
