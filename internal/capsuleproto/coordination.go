@@ -280,7 +280,11 @@ func (m *Mailbox) wait(ctx context.Context, request coordproto.Request) coordpro
 				m.mu.Unlock()
 				return coordproto.Fail(coordproto.CodeNotFound, "unknown link "+ref)
 			}
-			targets = append(targets, link)
+			// A name and ID can refer to the same report. Preserve the
+			// first occurrence and validate all refs before consuming any.
+			if !slices.Contains(targets, link) {
+				targets = append(targets, link)
+			}
 		}
 		if len(targets) == 0 {
 			targets = m.linkOrder

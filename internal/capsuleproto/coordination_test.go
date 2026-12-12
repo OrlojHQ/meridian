@@ -133,7 +133,8 @@ func TestMailboxWaitConsumesReportsOnce(t *testing.T) {
 	mailbox.Notify(coordproto.Notification{Links: []coordproto.Link{
 		{ID: "link-a", Name: "a", State: "active"}, {ID: "link-b", Name: "b", State: "active"},
 	}})
-	wait := coordproto.Request{Protocol: coordproto.Version, Type: coordproto.KindWait, Links: []string{"link-a", "link-b"}, All: true, TimeoutSeconds: 5}
+	wait := coordproto.Request{Protocol: coordproto.Version, Type: coordproto.KindWait,
+		Links: []string{"b", "link-a", "link-b", "a", "a"}, All: true, TimeoutSeconds: 5}
 	done := make(chan coordproto.Response, 1)
 	go func() { done <- mailbox.Handle(context.Background(), wait) }()
 	mailbox.Notify(coordproto.Notification{Reports: []coordproto.Report{{Link: "link-a", Name: "a", Seq: 1, Status: "turn_ended", Summary: "A"}}})
@@ -144,7 +145,7 @@ func TestMailboxWaitConsumesReportsOnce(t *testing.T) {
 	}
 	mailbox.Notify(coordproto.Notification{Reports: []coordproto.Report{{Link: "link-b", Name: "b", Seq: 1, Status: "turn_ended", Summary: "B"}}})
 	response := <-done
-	if !response.OK || len(response.Reports) != 2 {
+	if !response.OK || len(response.Reports) != 2 || response.Reports[0].Link != "link-b" || response.Reports[1].Link != "link-a" {
 		t.Fatalf("wait: %+v", response)
 	}
 	poll := mailbox.Poll(context.Background(), 0, 0, 10*time.Millisecond)
@@ -156,9 +157,18 @@ func TestMailboxWaitConsumesReportsOnce(t *testing.T) {
 	if response := mailbox.Handle(context.Background(), again); !response.TimedOut || len(response.Reports) != 0 {
 		t.Fatalf("reports delivered twice: %+v", response)
 	}
-	unknown := coordproto.Request{Protocol: coordproto.Version, Type: coordproto.KindWait, Links: []string{"link-z"}}
+	mailbox.Notify(coordproto.Notification{Reports: []coordproto.Report{{Link: "link-a", Name: "a", Seq: 2, Status: "done", Summary: "updated"}}})
+	unknown := coordproto.Request{Protocol: coordproto.Version, Type: coordproto.KindWait, Links: []string{"a", "link-a", "link-z"}}
 	if response := mailbox.Handle(context.Background(), unknown); response.Error == nil || response.Error.Code != coordproto.CodeNotFound {
 		t.Fatalf("unknown link: %+v", response)
+	}
+	again.All = false
+	if r := mailbox.Handle(context.Background(), again); !r.OK || len(r.Reports) != 1 || r.Reports[0].Seq != 2 {
+		t.Fatalf("updated wait: %+v", r)
+	}
+	result := coordproto.Request{Protocol: coordproto.Version, Type: coordproto.KindResult, Link: "a"}
+	if r := mailbox.Handle(context.Background(), result); !r.OK || len(r.Reports) != 1 || r.Reports[0].Summary != "updated" {
+		t.Fatalf("explicit result after wait: %+v", r)
 	}
 }
 

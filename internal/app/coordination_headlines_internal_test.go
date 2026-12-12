@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 	"github.com/OrlojHQ/meridian/internal/domain"
@@ -45,6 +47,65 @@ func TestWakeHeadlineCutsEachSummaryAt2KiB(t *testing.T) {
 	text, _, _ = wakeHeadlines(short, shortReport)
 	if strings.Contains(text, "headline cut") {
 		t.Fatalf("short report marked cut: %q", text)
+	}
+}
+
+func TestReportCompletenessAtHeadlineBoundary(t *testing.T) {
+	links, _ := headlineLinks(1, 0)
+	limit := strings.Repeat("a", coordinationHeadlineBytes)
+	for _, test := range []struct {
+		summary   string
+		truncated bool
+		complete  bool
+	}{
+		{limit, false, true},
+		{limit[:len(limit)-1] + "é BLOCKER", false, false},
+		{"already shortened", true, false},
+	} {
+		text, _, _ := wakeHeadlines(links, func(link domain.ThreadLink) coordproto.Report {
+			return coordproto.Report{Summary: test.summary, Truncated: test.truncated, Seq: 1, Status: "done"}
+		})
+		if !utf8.ValidString(text) || strings.Contains(text, "BLOCKER") || !strings.Contains(text, "Use complete reports directly") ||
+			strings.Contains(text, "[complete]") != test.complete || strings.Contains(text, "read the full report with result") == test.complete {
+			t.Fatalf("incorrect completeness: %q", text)
+		}
+	}
+}
+
+func TestWakeQuietWindowAndDeadlineOnlyConsiderPendingSequences(t *testing.T) {
+	now := time.Unix(100, 0)
+	links, _ := headlineLinks(4, 0)
+	links[0].LastReportStatus, links[0].ReportDeliveredSeq = domain.ReportBlocked, 1
+	links[1].LastReportStatus, links[1].ReportHeadlinedSeq = domain.ReportFailed, 1
+	links[2].LastReportAt, links[2].LastReportStatus = now, domain.ReportDone
+	links[3].LastReportAt, links[3].LastReportStatus = now.Add(3*time.Second), domain.ReportTurnEnded
+	if coordinationWakeDue(links[:2], now) || coordinationWakeDue(links, now.Add(6*time.Second)) ||
+		!coordinationWakeDue(links, now.Add(7*time.Second)) {
+		t.Fatal("wake should wait four seconds after the last pending completion")
+	}
+	links[3].LastReportAt = now.Add(9 * time.Second)
+	if coordinationWakeDue(links, now.Add(9*time.Second)) || !coordinationWakeDue(links, now.Add(10*time.Second)) {
+		t.Fatal("a newer completion must not postpone the oldest past ten seconds")
+	}
+	links[0].ReportSeq++
+	links[0].LastReportAt = now
+	if !coordinationWakeDue(links, now) {
+		t.Fatal("a new blocked report must bypass the quiet window")
+	}
+}
+
+func TestUrgentThenOldestReportsFitFirst(t *testing.T) {
+	links, report := headlineLinks(20, 4<<10)
+	links[19].LastReportStatus = domain.ReportBlocked
+	links[18].LastReportStatus = domain.ReportFailed
+	for i := range links {
+		links[i].LastReportAt = time.Unix(int64(20-i), 0)
+	}
+	links[19].LastReportAt = time.Unix(21, 0)
+	links[18].LastReportAt = time.Unix(22, 0)
+	_, _, ids := wakeHeadlines(links, report)
+	if len(ids) < 3 || ids[0] != "link-19" || ids[1] != "link-18" || ids[2] != "link-17" {
+		t.Fatalf("woke in order %v", ids)
 	}
 }
 

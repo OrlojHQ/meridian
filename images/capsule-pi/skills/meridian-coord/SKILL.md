@@ -39,8 +39,9 @@ true.
    Wherever a command below takes `LINK`, the subagent's name works too.
    Repeating an identical spawn returns the same subagent; reusing a name for a
    different task is rejected.
-3. Wait for reports with `meridian-coord wait --all LINK...`, or
-   `meridian-coord wait` to return on the first report. The default timeout is
+3. Prefer ending your turn for a wake. If you must wait, target outstanding
+   workers with `meridian-coord wait --all LINK...`; an untargeted wait can
+   repeat reports already shown in wakes. The default timeout is
    10 minutes; `--timeout 45m` waits up to an hour. Each entry in `reports`
    has the subagent `name`, a `status` and a `summary`.
 4. As needed:
@@ -74,7 +75,8 @@ Rules:
 - If you end your turn while subagents are still working, Meridian sends you
   their report headlines (the first 2 KiB of each) in a later message. Prefer
   that to `wait`: spawn, tell the operator what you started, and end your turn
-  so the operator can keep talking to you. Read a full report with `result`.
+  so the operator can keep talking to you. Use complete reports directly;
+  use `result` for cut or newer reports.
 
 Keep the conversation light, since a lead may run for weeks:
 

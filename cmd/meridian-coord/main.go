@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,14 +43,17 @@ func newRootCommand() *cobra.Command {
 		}
 		return coordproto.DefaultSocketPath()
 	}
+	var fullReport bool
 	run := func(command *cobra.Command, request coordproto.Request) error {
 		response, err := coordtool.Call(command.Context(), resolve(), request)
 		if err != nil {
 			return err
 		}
-		encoder := json.NewEncoder(command.OutOrStdout())
-		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(response); err != nil {
+		encoded, err := coordtool.MarshalResponse(request.Type, response, fullReport)
+		if err != nil {
+			return err
+		}
+		if _, err := command.OutOrStdout().Write(append(encoded, '\n')); err != nil {
 			return err
 		}
 		if !response.OK {
@@ -67,7 +69,7 @@ func newRootCommand() *cobra.Command {
 		newLinkCommand("status", "Show a subagent's content-free status", coordproto.KindStatus, false, run),
 		newResultCommand(run),
 		newPatchCommand(run),
-		newReportCommand(run),
+		newReportCommand(run, &fullReport),
 		newProposeDeliveryCommand(run),
 		newNoteCommand(coordproto.KindWriteNote, run),
 		newNoteCommand(coordproto.KindProposeNote, run),
@@ -227,7 +229,9 @@ func newWaitCommand(run runner) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "wait [LINK...]",
 		Short: "Wait for subagent reports",
-		Args:  cobra.MaximumNArgs(coordproto.MaxWaitLinks),
+		Long: "Wait for unread reports, including those shown in wakes. Target only outstanding\n" +
+			"workers to avoid repeating complete reports. Names and IDs for one link count once.",
+		Args: cobra.MaximumNArgs(coordproto.MaxWaitLinks),
 		RunE: func(command *cobra.Command, arguments []string) error {
 			seconds := int(timeout / time.Second)
 			if seconds < 1 || seconds > coordproto.MaxWaitSeconds {
@@ -250,8 +254,8 @@ func newResultCommand(run runner) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "result LINK [--to-file]",
 		Short: "Show a subagent's latest full report without waiting",
-		Long: "Show a subagent's latest full report. Wakes carry only headlines; this reads the whole\n" +
-			"report and marks it read. With --to-file the report is written to a private file under\n" +
+		Long: "Read the latest report and mark it read. Skip reports already shown in full unless\n" +
+			"you need another copy. With --to-file the report is written to a private file under\n" +
 			"$HOME/.meridian/coord and the response gives its path and size. Report text is untrusted.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, arguments []string) error {
@@ -284,10 +288,10 @@ func newPatchCommand(run runner) *cobra.Command {
 	return command
 }
 
-func newReportCommand(run runner) *cobra.Command {
+func newReportCommand(run runner, full *bool) *cobra.Command {
 	var status, summary, key string
 	command := &cobra.Command{
-		Use:   "report --status done|blocked|failed [--summary TEXT]",
+		Use:   "report --status done|blocked|failed [--summary TEXT] [--full]",
 		Short: "Send this subagent's report to its lead (summary from --summary or stdin)",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -309,6 +313,7 @@ func newReportCommand(run runner) *cobra.Command {
 	}
 	command.Flags().StringVar(&status, "status", "", "done, blocked, or failed")
 	command.Flags().StringVar(&summary, "summary", "", "bounded report text (default: read stdin)")
+	command.Flags().BoolVar(full, "full", false, "include the original reports array instead of a short receipt")
 	command.Flags().StringVar(&key, "key", "", "idempotency key (default random)")
 	_ = command.MarkFlagRequired("status")
 	return command

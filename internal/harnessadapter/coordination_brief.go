@@ -166,8 +166,8 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 			"when a human merges the PR.",
 		"",
 		"Keep this conversation light; it may run for weeks:",
-		"- Wakes carry report headlines only. Read a full report with "+v.call("result")+
-			" when you need it. Name a subagent by its link ID or by the name you gave it.",
+		"- Use complete wake headlines directly. Use "+v.call("result")+" for cut or newer reports by name or link ID. "+
+			"Target "+v.call("wait")+" only at outstanding workers; it can repeat reports shown in wakes.",
 		"- Read the diffstat ("+v.call("status")+") before you fetch a subagent's changes "+
 			"with "+v.call("patch")+" to review or integrate them. Fetch large "+
 			"patches and reports with "+v.toFile()+": they go to a private file under "+
@@ -261,8 +261,8 @@ func subagentBrief(v coordinationVocabulary) string {
 		"- If you receive follow-up feedback after opening a PR, commit and push updates to " +
 			"the same branch and report again.",
 		"- When you finish, call " + v.call("report") + " with status `done` and a concise " +
-			"summary: what you changed (files), how you checked it, any pull request URL, and " +
-			"anything the lead must know. Use `blocked` when you need a decision, and `failed` " +
+			"summary: put the outcome, blockers, checks and PR URL first (the lead sees 2 KiB), " +
+			"then files changed. Use `blocked` when you need a decision, and `failed` " +
 			"when the task cannot be done.",
 		"- The report is your answer. Put the result only in it: do not write it out as a " +
 			"message before you call " + v.call("report") + ", and afterwards end the turn with " +

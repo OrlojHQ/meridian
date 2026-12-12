@@ -23,7 +23,8 @@ func TestCoordinationBriefFollowsRole(t *testing.T) {
 	} {
 		brief := coordinationBrief(adapterproto.CoordinationMetadata(adapterproto.CoordinationLead), vocabulary)
 		for _, want := range []string{
-			options[0], options[1], "instead of retyping", "headlines", vocabulary.call("result"), vocabulary.call("status"),
+			options[0], options[1], "instead of retyping", "complete wake headlines directly", vocabulary.call("result"), vocabulary.call("status"),
+			vocabulary.call("wait"), "cut or newer reports",
 			"`$HOME/.meridian/coord/`", "`tail`", "reviewer subagent", "`$HOME/.meridian/notes/`",
 		} {
 			if !strings.Contains(brief, want) {

@@ -14,7 +14,7 @@ import (
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 )
 
-// fakeMailbox answers whoami as a lead and echoes spawn requests as links.
+// fakeMailbox answers whoami, spawn and report with mailbox-shaped replies.
 type fakeMailbox struct {
 	mu       sync.Mutex
 	role     string
@@ -65,6 +65,9 @@ func (f *fakeMailbox) serve(t *testing.T) string {
 					response.Self = &coordproto.Self{Role: role, GrantID: "grant", Depth: 1}
 				case coordproto.KindSpawn:
 					response.Link = &coordproto.Link{ID: "link-" + request.Name, Name: request.Name, State: "active"}
+				case coordproto.KindReport:
+					response.Link = &coordproto.Link{ID: "one", ReportSeq: 3, LastReportStatus: request.Status}
+					response.Reports = []coordproto.Report{{Link: "one", Seq: 3, Status: request.Status, Summary: request.Summary}}
 				default:
 					response = coordproto.Fail(coordproto.CodeNotFound, "no such link")
 				}
@@ -180,6 +183,57 @@ func TestMCPServerListsReportToolsForSubagents(t *testing.T) {
 		!names["meridian_write_note"] || !names["meridian_sync_notes"] || !names["meridian_propose_note"] ||
 		names["meridian_spawn"] {
 		t.Fatalf("subagent tools = %v", names)
+	}
+}
+
+func TestMarshalResponsePreservesErrorsAndExplicitReads(t *testing.T) {
+	read := coordproto.OK()
+	read.Reports = []coordproto.Report{{Summary: "full body", Seq: 1}}
+	for _, test := range []struct {
+		kind     coordproto.Kind
+		response coordproto.Response
+		full     bool
+	}{
+		{coordproto.KindReport, coordproto.Fail(coordproto.CodePending, "retry with the same key"), false},
+		{coordproto.KindReport, read, true},
+		{coordproto.KindResult, read, false},
+		{coordproto.KindWait, read, false},
+	} {
+		want, _ := json.MarshalIndent(test.response, "", "  ")
+		got, err := MarshalResponse(test.kind, test.response, test.full)
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("%s full=%v changed original reply: %s, %v", test.kind, test.full, got, err)
+		}
+	}
+}
+
+func TestMCPReportReceiptAndFullRetry(t *testing.T) {
+	mailbox := &fakeMailbox{role: "sub"}
+	socket := mailbox.serve(t)
+	responses := exchange(t, socket,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"meridian_report","arguments":{"status":"blocked","key":"same","summary":"private finding"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"meridian_report","arguments":{"status":"blocked","key":"same","summary":"private finding","full":true}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"meridian_spawn","arguments":{"name":"bad","prompt":"task","full":true}}}`,
+	)
+	for _, id := range []float64{1, 2} {
+		result := byID(responses, id)["result"].(map[string]any)
+		text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		var reply coordproto.Response
+		if err := json.Unmarshal([]byte(text), &reply); err != nil || result["isError"] != false || !reply.OK ||
+			reply.Link == nil || reply.Link.ReportSeq != 3 || reply.Link.LastReportStatus != "blocked" {
+			t.Fatalf("bad report receipt: %s", text)
+		}
+		if strings.Contains(text, "private finding") != (id == 2) {
+			t.Fatalf("unexpected report echo (id %v): %s", id, text)
+		}
+	}
+	if byID(responses, 3)["result"].(map[string]any)["isError"] != true {
+		t.Fatal("full accepted outside report")
+	}
+	mailbox.mu.Lock()
+	defer mailbox.mu.Unlock()
+	if len(mailbox.requests) != 2 || mailbox.requests[0].Digest() != mailbox.requests[1].Digest() {
+		t.Fatal("output option changed the mailbox request")
 	}
 }
 

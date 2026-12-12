@@ -39,6 +39,78 @@ func (f *coordFixture) awaitDelivered(t *testing.T, id domain.ThreadLinkID, seq 
 	}
 }
 
+func (f *coordFixture) submitReport(t *testing.T, link domain.ThreadLink, status, summary string) {
+	t.Helper()
+	child, err := f.service.GetCapsule(f.ctx, link.ChildCapsuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := tool(t, f.runtime.mailbox(child.ProviderResourceID), coordproto.Request{
+		Type: coordproto.KindReport, Key: "report-" + link.Name, Status: status, Summary: summary,
+	}); !r.OK {
+		t.Fatalf("report = %+v", r)
+	}
+}
+
+func TestRoutineWakesBatchStaggeredCompletions(t *testing.T) {
+	f := newCoordFixture(t)
+	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{})
+	one := f.spawnSubagent(t, mailbox, "one")
+	two := f.spawnSubagent(t, mailbox, "two")
+	tick := func() { f.service.CoordinationTick(asSystem(f.ctx)) }
+	tick()
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "waiting")
+	f.submitReport(t, one, coordproto.ReportDone, "first result")
+	f.advance(2 * time.Second)
+	tick()
+	f.submitReport(t, two, coordproto.ReportDone, "second result")
+	f.advance(2 * time.Second)
+	tick()
+	if got := len(f.leadMessages(lead.Intent.RunID)); got != 1 {
+		t.Fatalf("premature wake: %d sends", got)
+	}
+	f.advance(2 * time.Second)
+	tick()
+	sent := f.leadMessages(lead.Intent.RunID)
+	if len(sent) != 2 || !strings.Contains(sent[1].Content, "[complete]\nfirst result") ||
+		!strings.Contains(sent[1].Content, "[complete]\nsecond result") {
+		t.Fatalf("expected one combined wake: %+v", sent)
+	}
+}
+
+func TestUrgentReportBypassesDelayOnlyForIdleLead(t *testing.T) {
+	for _, status := range []string{coordproto.ReportBlocked, coordproto.ReportFailed} {
+		t.Run(status, func(t *testing.T) {
+			f := newCoordFixture(t)
+			lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{})
+			one := f.spawnSubagent(t, mailbox, "one")
+			two := f.spawnSubagent(t, mailbox, "two")
+			tick := func() { f.service.CoordinationTick(asSystem(f.ctx)) }
+			tick()
+			f.submitReport(t, one, coordproto.ReportDone, "finished")
+			long := strings.Repeat("x", 2047) + "é decision needed"
+			f.submitReport(t, two, status, long)
+			tick()
+			if got := len(f.leadMessages(lead.Intent.RunID)); got != 1 {
+				t.Fatalf("busy lead interrupted: %d sends", got)
+			}
+			f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "waiting")
+			tick()
+			sent := f.leadMessages(lead.Intent.RunID)
+			if len(sent) != 2 || !strings.Contains(sent[1].Content, "report 1: "+status) ||
+				!strings.Contains(sent[1].Content, "headline cut") || !strings.Contains(sent[1].Content, "finished") {
+				t.Fatalf("missing immediate combined wake: %+v", sent)
+			}
+			for range 2 {
+				r := tool(t, mailbox, coordproto.Request{Type: coordproto.KindResult, Link: "two"})
+				if !r.OK || len(r.Reports) != 1 || r.Reports[0].Summary != long {
+					t.Fatalf("explicit result lost the tail: %+v", r)
+				}
+			}
+		})
+	}
+}
+
 func TestHeadlinedReportDoesNotWakeTheLeadAgainUntilSomethingNewArrives(t *testing.T) {
 	f := newCoordFixture(t)
 	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{MaxChildren: 2})

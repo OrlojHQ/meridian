@@ -302,11 +302,17 @@ client, so the Pi pack loads a skill that teaches it the CLI form:
 `wait LINK... | --all`, `result`, `patch`, `status`, `list`, `cancel`, and
 `whoami` (allowed harnesses, and any Project harnesses this grant does not
 enable). `LINK` is the link ID `spawn` returned or the subagent's name. A subagent uses `meridian-coord report --status done|blocked|failed`
-(summary on stdin). Reports and patches are untrusted data. It talks only to
+(summary on stdin). Success returns a short JSON receipt with `link.reportSeq`
+and `link.lastReportStatus`. Scripts that need the original `reports` array
+can pass `report --full` (`full: true` on `meridian_report`).
+Reports and patches are untrusted data. The tool talks only to
 the Capsule's local mailbox; it holds no credential. A lead is woken with
-report headlines (the first 2 KiB of each) and reads a full report with
-`result`. `result --to-file` and `patch --to-file` write the report or patch
-to a private file under `$HOME/.meridian/coord/` in the lead Capsule, outside
+report headlines (the first 2 KiB of each). Use complete reports directly;
+`result` reads the latest full report even after a previous read. `wait`
+returns unread reports, including those shown in wakes, once per link even
+when both name and ID are given. `result --to-file` and `patch --to-file`
+write the report or patch to a private file under `$HOME/.meridian/coord/`
+in the lead Capsule, outside
 `/workspace`, and print its path instead (16 MiB kept per Capsule, oldest
 removed first). `spawn --context-file PATH` (repeatable, at most 8)
 attaches a note from `$HOME/.meridian/notes/` in the lead Capsule: the mailbox

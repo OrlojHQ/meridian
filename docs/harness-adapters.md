@@ -115,7 +115,8 @@ subagent brief from `internal/harnessadapter/coordination_brief.go` to the
 harness's own system prompt. The lead brief says to delegate by default, to
 write self-contained tasks, and to end the turn after spawning instead of
 blocking on `wait`. It also says how to keep a long lead conversation light
-(ADR 0059): wakes carry report headlines, so read full reports with `result`;
+(ADR 0059): use complete wake headlines directly; read cut or newer reports
+with `result`; target `wait` only at outstanding workers;
 read diffstats before patches; fetch large patches and reports with `toFile`
 (`--to-file` in CLI wording) and read the file with the shell; spawn a
 reviewer subagent for large diffs; keep running notes in
@@ -127,8 +128,12 @@ another or the task needs that harness's own tooling. The subagent brief
 says that ending a turn stops it until the lead writes, so it keeps working,
 runs long commands in the foreground, and finishes with `report`; since the
 report is its answer, it ends with one short line at most instead of
-repeating it. A subagent whose turn ends without a report gets one fixed
-nudge from meridiand per prompt before the turn is reported (ADR 0029). The brief is trusted adapter text, never repository
+repeating it. Put outcomes and blockers within the first 2 KiB. Successful
+`meridian_report` calls return a short receipt, not a copy of the summary;
+`full: true` (`report --full` on the CLI) restores the legacy response
+without changing the mailbox request. A subagent whose turn ends without a
+report gets one fixed nudge from meridiand per prompt before the turn is
+reported (ADR 0029). The brief is trusted adapter text, never repository
 content, and grants nothing; the mailbox still enforces the grant.
 
 The browser shows a subagent's report in its own thread by reading the

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -38,14 +39,18 @@ func serveMailbox(t *testing.T) (string, <-chan coordproto.Request) {
 			if err != nil {
 				return
 			}
+			response := coordproto.OK()
+			response.Link = &coordproto.Link{ID: "link-a", Name: "a", State: "active"}
 			record, err := coordproto.ReadRecord(bufio.NewReader(conn))
 			if err == nil {
 				if request, err := coordproto.DecodeRequest(record); err == nil {
 					requests <- request
+					if request.Type == coordproto.KindReport {
+						response.Link.ReportSeq, response.Link.LastReportStatus = 1, request.Status
+						response.Reports = []coordproto.Report{{Seq: 1, Status: request.Status, Summary: request.Summary}}
+					}
 				}
 			}
-			response := coordproto.OK()
-			response.Link = &coordproto.Link{ID: "link-a", Name: "a", State: "active"}
 			encoded, _ := coordproto.Encode(response)
 			_, _ = conn.Write(encoded)
 			_ = conn.Close()
@@ -64,6 +69,26 @@ func runCoord(t *testing.T, socket, stdin string, arguments ...string) (string, 
 	command.SetArgs(append([]string{"--socket", socket}, arguments...))
 	err := command.Execute()
 	return output.String(), err
+}
+
+func TestReportReceiptAndFullRetry(t *testing.T) {
+	socket, requests := serveMailbox(t)
+	summary := strings.Repeat("x", coordproto.MaxReportSummaryBytes)
+	args := []string{"report", "--status", "done", "--key", "same"}
+	output, err := runCoord(t, socket, summary, args...)
+	var ack coordproto.Response
+	if err != nil || json.Unmarshal([]byte(output), &ack) != nil || !ack.OK || ack.Link == nil ||
+		ack.Link.ReportSeq != 1 || ack.Link.LastReportStatus != "done" || len(ack.Reports) != 0 || len(output) > 512 {
+		t.Fatalf("report receipt (%d bytes): %v", len(output), err)
+	}
+	full, err := runCoord(t, socket, summary, append(args, "--full")...)
+	if err != nil || !strings.Contains(full, summary) {
+		t.Fatalf("missing original report: %v", err)
+	}
+	first, retry := <-requests, <-requests
+	if first.Summary != summary || first.Digest() != retry.Digest() {
+		t.Fatal("receipt changed the report or retry")
+	}
 }
 
 func TestSpawnSendsRepeatedContextFiles(t *testing.T) {
