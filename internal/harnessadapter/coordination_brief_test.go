@@ -25,11 +25,17 @@ func TestCoordinationBriefFollowsRole(t *testing.T) {
 		for _, want := range []string{
 			options[0], options[1], "instead of retyping", "complete wake headlines directly", vocabulary.call("result"), vocabulary.call("status"),
 			vocabulary.call("wait"), "cut or newer reports",
+			"board tracks routine progress", "explicit status requests", "blockers, failures, approvals and decisions",
+			"one concise update", "Always deliver the final answer",
 			"`$HOME/.meridian/coord/`", "`tail`", "reviewer subagent", "`$HOME/.meridian/notes/`",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("lead brief (%d) lacks %q", vocabulary, want)
 			}
+		}
+		subagent := coordinationBrief(adapterproto.CoordinationMetadata(adapterproto.CoordinationSubagent), vocabulary)
+		if !strings.Contains(subagent, "Don't report routine progress") || !strings.Contains(subagent, vocabulary.call("report")) {
+			t.Fatalf("missing outcome-only reporting guidance: %s", subagent)
 		}
 	}
 	sub := coordinationBrief(adapterproto.CoordinationMetadata(adapterproto.CoordinationSubagent), coordinationMCP)

@@ -629,6 +629,12 @@ func coordinationWakeDue(links []domain.ThreadLink, now time.Time) bool {
 	pending, quiet := false, true
 	for _, link := range links {
 		if !reportNeedsHeadline(link) {
+			// Give the rest of an initial fan-out a chance to finish in
+			// this batch. Don't wait on old reported links or approvals.
+			// Urgency and the oldest pending deadline still win below.
+			if link.State == domain.LinkActive && link.ArchivedAt.IsZero() && link.ReportSeq == 0 {
+				quiet = false
+			}
 			continue
 		}
 		age := now.Sub(link.LastReportAt)
@@ -692,6 +698,9 @@ func (s *Service) wakeLead(ctx context.Context, grant domain.CoordinationGrant) 
 	if len(included) == 0 {
 		return
 	}
+	const guidance = "--- End of Meridian reports ---\nCoordinate follow-ups quietly. Give one concise update for related results, " +
+		"including final outcomes and PR links. Flag blockers, failures and decisions now. Answer explicit status requests; skip routine progress and repeats."
+	const noticeBudget = coordinationWakeBytes - len(guidance)
 	noticed := make(map[domain.ThreadLinkID]int)
 	var notices strings.Builder
 	for _, link := range links {
@@ -706,19 +715,19 @@ func (s *Service) wakeLead(ctx context.Context, grant domain.CoordinationGrant) 
 	}
 	if len(noticed) > 0 {
 		section := notices.String()
-		if len(text)+len(section) > coordinationWakeBytes-256 {
+		if len(text)+len(section)+1 > noticeBudget {
 			section = fmt.Sprintf("Operator activity (no message content is shared): the operator messaged "+
 				"%d subagents directly.\n", len(noticed))
 		}
 		text += section + "\n"
 	}
 	notesSection, notesMark := s.notesWakeSection(ctx, grant)
-	if notesSection != "" && len(text)+len(notesSection) <= coordinationWakeBytes-256 {
+	if notesSection != "" && len(text)+len(notesSection) <= noticeBudget {
 		text += notesSection
 	} else {
 		notesMark = 0
 	}
-	text += "Summarize these results for the user and decide the next step."
+	text += guidance
 	slices.Sort(ids)
 	keyParts := make([]string, 0, len(ids)+len(noticed))
 	for _, id := range ids {

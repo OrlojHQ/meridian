@@ -136,6 +136,11 @@ func TestMCPServerExposesToolsOnlyToLeads(t *testing.T) {
 		t.Fatalf("responses = %d: %v", len(responses), responses)
 	}
 	initialize := byID(responses, 1)["result"].(map[string]any)
+	instructions := initialize["instructions"].(string)
+	if !strings.Contains(instructions, "board tracks progress") || !strings.Contains(instructions, "status requests") ||
+		!strings.Contains(instructions, "blockers, failures and decisions") || !strings.Contains(spawnDescription(nil), "end your turn quietly") {
+		t.Fatalf("MCP guidance contradicts quiet coordination: %s", instructions)
+	}
 	if initialize["protocolVersion"] != "2025-06-18" ||
 		initialize["serverInfo"].(map[string]any)["name"] != "meridian-coord" {
 		t.Fatalf("initialize = %v", initialize)

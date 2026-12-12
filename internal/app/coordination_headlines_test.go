@@ -78,6 +78,48 @@ func TestRoutineWakesBatchStaggeredCompletions(t *testing.T) {
 	}
 }
 
+func TestQuietFanOutUpdatesBoardThenDeliversOneOutcome(t *testing.T) {
+	f := newCoordFixture(t)
+	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{})
+	one := f.spawnSubagent(t, mailbox, "one")
+	two := f.spawnSubagent(t, mailbox, "two")
+	tick := func() { f.service.CoordinationTick(asSystem(f.ctx)) }
+	tick()
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "waiting")
+	f.submitReport(t, one, coordproto.ReportDone, "first result")
+	f.submitReport(t, one, coordproto.ReportDone, "first result") // Same request key.
+	child, _ := f.service.GetThread(f.ctx, one.ChildThreadID)
+	f.runtime.finishTurn(child.CurrentRunID, "one-close", "reported")
+	f.advance(6 * time.Second)
+	tick()
+	row := boardRow(f.board(t, ""), lead.Intent.CapsuleID)
+	if row == nil || row.Rollup == nil || row.Rollup.Idle != 1 || row.Rollup.Working != 1 {
+		t.Fatalf("missing progress on board: %+v", row)
+	}
+	if got := len(f.leadMessages(lead.Intent.RunID)); got != 1 {
+		t.Fatalf("woke for partial progress: %d sends", got)
+	}
+	// An explicit status check sees the same progress without consuming it.
+	status := tool(t, mailbox, coordproto.Request{Type: coordproto.KindStatus, Link: "one"})
+	if !status.OK || status.Link == nil || status.Link.ReportSeq != 1 || status.Link.LastReportStatus != "done" {
+		t.Fatalf("missing status: %+v", status)
+	}
+	f.submitReport(t, two, coordproto.ReportDone, "second result")
+	f.advance(4 * time.Second)
+	tick()
+	sent := f.leadMessages(lead.Intent.RunID)
+	if len(sent) != 2 || strings.Count(sent[1].Content, "first result") != 1 ||
+		strings.Count(sent[1].Content, "second result") != 1 || !strings.Contains(sent[1].Content, "one concise update") ||
+		!strings.Contains(sent[1].Content, "explicit status requests") {
+		t.Fatalf("expected one user-facing outcome instruction: %+v", sent)
+	}
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-2", "both finished")
+	f.settleWakes()
+	if len(f.leadMessages(lead.Intent.RunID)) != 2 {
+		t.Fatal("duplicate outcome wake")
+	}
+}
+
 func TestUrgentReportBypassesDelayOnlyForIdleLead(t *testing.T) {
 	for _, status := range []string{coordproto.ReportBlocked, coordproto.ReportFailed} {
 		t.Run(status, func(t *testing.T) {
@@ -122,6 +164,10 @@ func TestHeadlinedReportDoesNotWakeTheLeadAgainUntilSomethingNewArrives(t *testi
 	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "spawned; waiting")
 	f.runtime.finishTurn(oneThread.CurrentRunID, "one-1", long)
 	f.settleWakes()
+	// The fallback report was recorded on tick two, after the nudge.
+	// With the sibling still working, tick four reaches its 10s cap.
+	f.advance(5 * time.Second)
+	f.service.CoordinationTick(asSystem(f.ctx))
 
 	sent := f.leadMessages(lead.Intent.RunID)
 	if len(sent) != 2 {

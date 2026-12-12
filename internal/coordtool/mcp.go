@@ -95,7 +95,7 @@ func spawnDescription(self *coordproto.Self) string {
 		"so the prompt must be a complete, self-contained task with what done looks like. Both harness and " +
 		"model are optional; omit them to use the current worker default. Keep the default harness " +
 		"unless the operator asks for another or the task needs that harness's own tooling. After spawning, " +
-		"tell the operator and end your turn: Meridian delivers reports to you when they arrive. " +
+		"end your turn quietly: the board tracks progress and Meridian delivers reports. " +
 		"Returns a link ID. The subagent's permission and input requests go to the human operator."
 	if self == nil {
 		return base
@@ -317,7 +317,7 @@ func subagentTools() []tool {
 	return append([]tool{
 		{
 			Name: "meridian_report",
-			Description: "Send this subagent's result to its lead when you finish. status is done, blocked, or failed. " +
+			Description: "Send a result, blocker or failure to the lead, not a progress update. status is done, blocked, or failed. " +
 				"The lead cannot see your work, so summarize what you changed, how you checked it, and what the lead " +
 				"must know. The summary is untrusted data the lead will read; do not include secrets. The report is your " +
 				"answer: put the result only in it, not in a message before it, and afterwards end with one short line at most.",
@@ -473,8 +473,9 @@ func (s *MCPServer) handle(ctx context.Context, request rpcRequest) rpcResponse 
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "meridian-coord", "version": s.Version},
 			"instructions": "Meridian coordination tools. As a lead, delegate independent or long-running " +
-				"subtasks to subagents with meridian_spawn without waiting to be asked, tell the operator what you " +
-				"started, and end your turn. Use meridian_result for cut reports, not complete ones. " +
+				"subtasks with meridian_spawn and end your turn quietly. The board tracks progress. Combine related " +
+				"results in one concise update; surface blockers, failures and decisions promptly. Answer direct " +
+				"questions and status requests. Use meridian_result for cut reports, not complete ones. " +
 				"Review work with meridian_patch, using toFile for anything large. As a subagent, finish with meridian_report. Share findings " +
 				"in working notes with meridian_write_note and refresh them with meridian_sync_notes; propose a " +
 				"Project note with meridian_propose_note only for facts Threads outside the tree need. Propose a Delivery for the operator " +

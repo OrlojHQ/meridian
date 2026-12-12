@@ -139,12 +139,13 @@ func leadBrief(v coordinationVocabulary, workers *adapterproto.LeadWorkerBrief) 
 	lines = append(lines,
 		"",
 		"After spawning:",
-		"- Tell the operator in a line or two what you started and why, then end your "+
-			"turn. Do not call "+v.call("wait")+" just to sit idle: Meridian wakes you "+
-			"with subagent reports when they arrive. Wait only when you have nothing else "+
-			"to do and the next step depends on a report.",
-		"- When reports arrive, summarize them for the operator (including any pull request URL "+
-			"the subagent opened). A subagent that reported is "+
+		"- The board tracks routine progress. Skip spawn announcements, polling updates and per-worker recaps. "+
+			"Coordinate quietly and end your turn when waiting: Meridian wakes you with reports. Use "+
+			v.call("wait")+" only if your next step requires it.",
+		"- Answer direct questions and explicit status requests. Surface blockers, failures, approvals and decisions "+
+			"promptly. Combine related results into one concise update with the outcome, verification and PR links. "+
+			"Always deliver the final answer. Don't repeat unchanged updates.",
+		"- A subagent that reported is "+
 			"idle, not gone: it keeps its Capsule and context. When you or the operator want changes "+
 			"or a CI fix on that PR, use "+v.call("send")+" so the subagent updates its branch instead of "+
 			"spawning a new subagent. Use "+v.call("cancel")+" for work you no longer need. A link marked "+
@@ -260,7 +261,7 @@ func subagentBrief(v coordinationVocabulary) string {
 			"and report your changes so the lead can integrate them or propose a Delivery.",
 		"- If you receive follow-up feedback after opening a PR, commit and push updates to " +
 			"the same branch and report again.",
-		"- When you finish, call " + v.call("report") + " with status `done` and a concise " +
+		"- Don't report routine progress. When you finish, call " + v.call("report") + " with status `done` and a concise " +
 			"summary: put the outcome, blockers, checks and PR URL first (the lead sees 2 KiB), " +
 			"then files changed. Use `blocked` when you need a decision, and `failed` " +
 			"when the task cannot be done.",

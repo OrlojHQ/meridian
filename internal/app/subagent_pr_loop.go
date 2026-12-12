@@ -598,7 +598,7 @@ func (s *Service) handleSubagentPRTerminal(
 			if watch.PullState == domain.PullRequestMerged {
 				content = fmt.Sprintf(
 					"[Meridian PR update] Subagent %q (link %s) pull request #%d (%s) was merged. "+
-						"Its Capsule is eligible for cleanup; continue with any dependent work or summarize for the operator.",
+						"Its Capsule is eligible for cleanup. Continue dependent work quietly; include the merge in one related outcome update.",
 					info.link.Name, info.link.ID, watch.PullNumber, watch.PullURL,
 				)
 			} else {

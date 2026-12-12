@@ -319,6 +319,12 @@ attaches a note from `$HOME/.meridian/notes/` in the lead Capsule: the mailbox
 appends each file to the prompt as a fenced block, and the prompt with its
 notes must still fit 128 KiB or the spawn is refused as `context_too_large`.
 
+See **Board** or **Agents** for progress without asking the lead to narrate
+each step. In web chat, expand **Agent activity** for routine reports, queued
+tasks and coordination actions. Open a worker's Thread for its full output.
+Blocked and failed reports stay visible by name. Ask the lead for a status
+update at any time.
+
 ## Sessions and Capsules
 
 The dashboard is a Project and Capsule launcher, not a wrapper around each

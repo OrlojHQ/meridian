@@ -94,6 +94,31 @@ func TestWakeQuietWindowAndDeadlineOnlyConsiderPendingSequences(t *testing.T) {
 	}
 }
 
+func TestQuietFanOutNeverStarvesResultsOrDelaysBlockers(t *testing.T) {
+	now := time.Unix(100, 0)
+	pending := domain.ThreadLink{State: domain.LinkActive, ReportSeq: 1, LastReportStatus: domain.ReportDone, LastReportAt: now}
+	working := domain.ThreadLink{State: domain.LinkActive}
+	for _, links := range [][]domain.ThreadLink{{pending, working}, {working, pending}} {
+		if coordinationWakeDue(links, now.Add(9*time.Second)) || !coordinationWakeDue(links, now.Add(10*time.Second)) {
+			t.Fatal("a slow sibling must delay the batch only until the existing deadline")
+		}
+	}
+	for _, sibling := range []domain.ThreadLink{
+		{State: domain.LinkClosed}, {State: domain.LinkPendingApproval}, {State: domain.LinkActive, ArchivedAt: now},
+		{State: domain.LinkActive, ReportSeq: 1, ReportHeadlinedSeq: 1},
+	} {
+		if !coordinationWakeDue([]domain.ThreadLink{pending, sibling}, now.Add(4*time.Second)) {
+			t.Fatalf("unrelated link delayed result: %+v", sibling)
+		}
+	}
+	for _, status := range []domain.ReportStatus{domain.ReportBlocked, domain.ReportFailed} {
+		pending.LastReportStatus = status
+		if !coordinationWakeDue([]domain.ThreadLink{working, pending}, now) {
+			t.Fatalf("%s delayed by a sibling", status)
+		}
+	}
+}
+
 func TestUrgentThenOldestReportsFitFirst(t *testing.T) {
 	links, report := headlineLinks(20, 4<<10)
 	links[19].LastReportStatus = domain.ReportBlocked

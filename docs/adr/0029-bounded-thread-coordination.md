@@ -477,12 +477,29 @@ slowly.
   explicit reread is needed. Reports that do not fit are counted and remain
   pending.
 - **Batching.** On the two-second coordination tick, an eligible idle lead
-  wakes after four quiet seconds or when the oldest pending report reaches
-  ten seconds, whichever comes first. A pending `blocked` or `failed` report
+  wakes after four quiet seconds. While another active, unarchived sibling
+  has yet to report for the first time, allow it to join the batch. In either
+  case the oldest pending report makes the batch due at ten seconds. This
+  uses the lead's tree, not prompt similarity; an unrelated first task can
+  add latency up to that cap. A pending `blocked` or `failed` report
   bypasses both delays. Show these first, then routine reports, oldest first
   within each group. The window uses the latest pending sequence per link,
   rechecked after refreshing mailbox reads. Neither urgency nor age overrides
   the grant, operator attention, active-turn or wake-size limits.
+- **Quiet coordination.** The board and Agents panel derive progress from
+  link phase and Thread attention. Progress needs no lead prompt. A report,
+  including a fallback `turn_ended` that may contain the only answer, still
+  reaches the lead. Briefs and wake instructions ask for one concise update
+  for related outcomes, not a narration of the handoff. Work queue dispatch
+  still sends the task; PR failures, closed/merged notifications, direct
+  questions and approval routes remain independent.
+  The browser groups adjacent routine report wakes, queue dispatches and
+  recognized successful coordination receipts under **Agent activity**.
+  Mixed and urgent batches retain a separate marker naming all exceptional
+  statuses. This is presentation only: it neither reads the mailbox nor
+  changes the encrypted transcript. The lead chooses its words; no classifier
+  suppresses assistant prose. Only an exact echo immediately following the
+  original wake is redundant.
 - **Report receipts.** The MCP and CLI tools omit `reports` from successful
   `report` replies by default. `link.reportSeq` and `link.lastReportStatus`
   identify the latest result. `full: true` or `--full` restores the original

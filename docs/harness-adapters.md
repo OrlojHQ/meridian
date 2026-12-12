@@ -114,7 +114,15 @@ driver reads it with `adapterproto.CoordinationRole` and adds the lead or
 subagent brief from `internal/harnessadapter/coordination_brief.go` to the
 harness's own system prompt. The lead brief says to delegate by default, to
 write self-contained tasks, and to end the turn after spawning instead of
-blocking on `wait`. It also says how to keep a long lead conversation light
+blocking on `wait`. The board tracks routine progress. The same guidance in
+the MCP descriptions and Pi CLI skill asks leads to skip announcements and
+combine related outcomes into one update with checks and PR links. Leads
+still answer status requests and direct questions, surface blockers,
+failures, approvals and decisions promptly, and deliver the final answer.
+Subagents report outcomes rather than sending progress pings. These are
+instructions, not a guarantee of silence: assistant prose remains visible.
+
+The brief also says how to keep a long lead conversation light
 (ADR 0059): use complete wake headlines directly; read cut or newer reports
 with `result`; target `wait` only at outstanding workers;
 read diffstats before patches; fetch large patches and reports with `toFile`

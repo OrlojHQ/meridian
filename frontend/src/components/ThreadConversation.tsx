@@ -42,7 +42,7 @@ import {
   composerBusyHint,
   profileAdapterKind,
 } from "./composerDelivery";
-import { SubagentNeedsYouTray, SubagentReportGroup } from "./SubagentReports";
+import { ReportDetails, SubagentNeedsYouTray, SubagentReportGroup } from "./SubagentReports";
 import {
   boundedThreadText,
   buildThreadChat,
@@ -97,6 +97,7 @@ import {
   SendIcon,
   StopIcon,
   TerminalIcon,
+  ThreadIcon,
   ThoughtIcon,
   ToolIcon,
   WarningIcon,
@@ -364,6 +365,65 @@ function WorkingTimer({ startedAt, active }: { startedAt?: string; active: boole
   const text = formatElapsed(seconds);
   if (!text) return null;
   return <span className="chat-elapsed">{text}</span>;
+}
+
+function CoordinationActivity({
+  item,
+  links,
+}: {
+  item: Extract<ChatItem, { kind: "coordination_activity" }>;
+  links: readonly ThreadLink[];
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  let tasks = 0, calls = 0, reports = 0;
+  for (const entry of item.entries) {
+    if (entry.kind === "user") tasks++;
+    if (entry.kind === "tools") calls += entry.calls.length;
+    if (entry.kind === "subagent_reports") reports += entry.count;
+  }
+  const detail = [
+    tasks && `${tasks} queued ${tasks === 1 ? "task" : "tasks"}`,
+    calls && `${calls} ${calls === 1 ? "action" : "actions"}`,
+    reports && `${reports} ${reports === 1 ? "report" : "reports"}`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <li className="chat-subagent-reports">
+      <div className="subagent-wake-line">
+        <button
+          type="button"
+          className="tool-line tool-group-toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="tool-icon"><ThreadIcon /></span>
+          <span className="tool-name">Agent activity</span>
+          <span className="tool-group-detail">{detail}</span>
+          <span className="tool-group-meta"><ChevronIcon className="tool-chevron" /></span>
+        </button>
+        {open && (
+          <div className="subagent-wake-panel" id={panelId}>
+            {item.entries.map((entry) => {
+              if (entry.kind === "subagent_reports") {
+                return <ReportDetails key={entry.key} item={entry} links={links} />;
+              }
+              if (entry.kind === "user") {
+                return <div key={entry.key} className="subagent-report-body">{entry.text}</div>;
+              }
+              return (
+                <ul key={entry.key} className="tool-rows">
+                  {entry.steps.map((step) => step.kind === "thought"
+                    ? <ThoughtRow key={step.key} entry={step} />
+                    : <ToolRow key={step.call.key} call={step.call} />)}
+                </ul>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </li>
+  );
 }
 
 function ToolGroup({
@@ -689,6 +749,8 @@ export const ChatEntry = memo(function ChatEntry({
   onConflict: (updatedThread?: Thread) => Promise<void>;
 }) {
   switch (item.kind) {
+    case "coordination_activity":
+      return <CoordinationActivity item={item} links={links} />;
     case "user":
       return (
         <li className={`chat-user${item.origin ? " chat-coordination" : ""}`}>

@@ -510,6 +510,7 @@ func formatWorkQueueWake(item *domain.WorkQueueItem, content workQueueItemConten
 		}
 	}
 	fmt.Fprintf(&b, "\nStart a subagent for this task using the coordination spawn tool with queueItem=%q so Meridian tracks its pull request and advances the queue automatically when the pull request merges.", item.ID)
+	b.WriteString(" The board tracks dispatch. Skip routine announcements; surface blockers, decisions or a new outcome.")
 	return b.String()
 }
 
