@@ -1737,16 +1737,20 @@ func (s *Server) streamRunEvents(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, domain.ErrUnsupported)
 		return
 	}
+	runID := domain.RunID(request.PathValue("runId"))
+	changes, unsubscribe, err := s.service.SubscribeRun(request.Context(), runID)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	defer unsubscribe()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("Cache-Control", "no-cache")
 	writer.Header().Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	ticker := time.NewTicker(250 * time.Millisecond)
 	heartbeat := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
 	defer heartbeat.Stop()
-	runID := domain.RunID(request.PathValue("runId"))
 	for {
 		page, err := s.service.RunEvents(request.Context(), runID, after, 100)
 		if err != nil {
@@ -1793,7 +1797,10 @@ func (s *Server) streamRunEvents(writer http.ResponseWriter, request *http.Reque
 				return
 			}
 			flusher.Flush()
-		case <-ticker.C:
+		case _, ok := <-changes:
+			if !ok {
+				return
+			}
 		}
 	}
 }

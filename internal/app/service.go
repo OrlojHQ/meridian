@@ -126,6 +126,7 @@ type Service struct {
 	transcriptKey         transcriptKey
 	secretKey             *secrets.InstallationKey
 	runSync               [64]sync.Mutex
+	runHub                runHub
 	threadSync            [64]sync.Mutex
 	deliverySync          [64]sync.Mutex
 	threadHubOnce         sync.Once

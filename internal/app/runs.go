@@ -486,7 +486,13 @@ func (s *Service) RunEventsTail(ctx context.Context, id domain.RunID, limit int)
 }
 
 func (s *Service) runEventPage(ctx context.Context, id domain.RunID, after int64, limit int, tail bool) (RunEventPage, error) {
-	run, err := s.refreshRun(ctx, id, true)
+	var run domain.Run
+	var err error
+	if s.runHub.watched(id) {
+		run, err = s.GetRunStored(ctx, id)
+	} else {
+		run, err = s.refreshRun(ctx, id, true)
+	}
 	if err != nil {
 		return RunEventPage{}, err
 	}
