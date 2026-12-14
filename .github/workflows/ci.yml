@@ -75,7 +75,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -146,7 +146,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       # Each test database is a copy of one migrated template (internal/
       # store/sqlite/test_template.go), so race instrumentation no longer
@@ -168,7 +168,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
 
       - name: Install pinned GoReleaser
         uses: ./.github/actions/install-goreleaser
