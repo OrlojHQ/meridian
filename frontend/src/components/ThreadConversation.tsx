@@ -20,7 +20,7 @@ import {
   useState,
 } from "react";
 
-import { api, normalizeAPIError, type SendMessageOptions } from "../api/client";
+import { api, type MeridianAPIError, normalizeAPIError, ThreadMessageError } from "../api/client";
 import { streamMcpServerEvents } from "../api/generated/sdk.gen";
 import { streamFetch } from "../api/streamFetch";
 import { trackComposerDraft } from "../shell/composerDraft";
@@ -1008,7 +1008,55 @@ function SlashMenu({
   );
 }
 
-type QueuedFollowUp = { id: number; text: string; attachments: PendingAttachment[] };
+type OutgoingMessage = {
+  id: number;
+  text: string;
+  attachments: PendingAttachment[];
+  delivery?: "steer";
+  error?: MeridianAPIError;
+  replay?: ThreadMessageError;
+};
+
+type ComposerDraft = {
+  text: string;
+  attachments: PendingAttachment[];
+  reading?: boolean;
+  original?: OutgoingMessage;
+};
+
+const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [] };
+
+function sendMessage(target: Thread, item: OutgoingMessage) {
+  const { replay } = item;
+  if (!replay && !item.attachments.length) {
+    return item.delivery
+      ? api.sendThreadMessage(target.id, target.resourceVersion, item.text, item.delivery)
+      : api.sendThreadMessage(target.id, target.resourceVersion, item.text);
+  }
+  // Replay an ambiguous POST exactly. Only a conflict calls for a refreshed
+  // version; keep the same key even then so a durable message is never duplicated.
+  const version = replay && replay.code !== "conflict"
+    ? replay.expectedResourceVersion
+    : target.resourceVersion;
+  return api.sendThreadMessage(target.id, version, item.text, {
+    idempotencyKey: replay?.idempotencyKey,
+    delivery: item.delivery,
+    attachments: attachmentPayload(item.attachments),
+  });
+}
+
+function failureLabel(error: MeridianAPIError) {
+  return error.code === "conflict" || (error.status && error.status >= 400 && error.status < 500)
+    ? "Not sent"
+    : "Delivery unconfirmed";
+}
+
+function QueuedError({ error }: { error: MeridianAPIError }) {
+  if (error.code === "transcript_locked" || error.status === 423 || error.code === "transcript_corrupt") {
+    return <ThreadError error={error} />;
+  }
+  return <p className="composer-attachment-error" role="alert">{boundedThreadText(error.message)}</p>;
+}
 
 function ThreadComposer({
   thread,
@@ -1060,36 +1108,43 @@ function ThreadComposer({
   // The thread drop target calls this with files dropped outside the composer.
   addFilesRef?: RefObject<((files: File[]) => void) | null>;
 }) {
-  const [message, setMessage] = useState("");
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [{ draft, queue }, setComposer] = useState<{ draft: ComposerDraft; queue: OutgoingMessage[] }>({
+    draft: EMPTY_DRAFT,
+    queue: [],
+  });
+  const { text: message, attachments, original } = draft;
+  // Attachment changes drop the original even if the names still match.
+  const retry = original?.text === message ? original : undefined;
+  const setMessage = (text: string) =>
+    setComposer((current) => ({ ...current, draft: { ...current.draft, text } }));
   const [attachmentError, setAttachmentError] = useState<string>();
   const [wakingStage, setWakingStage] = useState<string>();
   const [draftToken] = useState(() => Symbol("composer-draft"));
-  const [queue, setQueue] = useState<QueuedFollowUp[]>([]);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string>();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const images = models?.images === true;
-  const nextQueueId = useRef(1);
-  const nextOptimisticId = useRef(1);
-  const peekQueue = useEffectEvent(() => queue[0]);
+  const nextId = useRef(1);
+  const inFlight = useRef<number | undefined>(undefined);
   useEffect(() => {
     // Attached files are part of the draft: a reload loses them too.
     const pending =
+      draft.reading ||
       message.trim() !== "" ||
       attachments.length > 0 ||
       queue.some((item) => item.text.trim() !== "" || item.attachments.length > 0);
     trackComposerDraft(draftToken, pending);
     return () => trackComposerDraft(draftToken, false);
-  }, [draftToken, message, attachments, queue]);
+  }, [draftToken, draft.reading, message, attachments, queue]);
   const runningRef = useRef(false);
-  const flushingRef = useRef(false);
   const wokeOnSendRef = useRef(false);
   const menuId = useId();
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationFn: async (input: { text: string; attachments: PendingAttachment[]; delivery?: "steer" }) => {
+    networkMode: "always",
+    retry: false,
+    mutationFn: async ({ item }: { item: OutgoingMessage; queued: boolean }) => {
       let target = thread;
       wokeOnSendRef.current = false;
       if (target.state === "paused") {
@@ -1103,60 +1158,61 @@ function ThreadComposer({
         onWakingChange?.(true);
         setWakingStage("Waking capsule…");
       }
-      const payload = attachmentPayload(input.attachments);
-      if (payload.length === 0) {
-        return input.delivery
-          ? api.sendThreadMessage(target.id, target.resourceVersion, input.text, input.delivery)
-          : api.sendThreadMessage(target.id, target.resourceVersion, input.text);
-      }
-      const options: SendMessageOptions = {
-        attachments: payload,
-        ...(input.delivery ? { delivery: input.delivery } : {}),
-      };
-      return api.sendThreadMessage(target.id, target.resourceVersion, input.text, options);
+      return sendMessage(target, item);
     },
-    onMutate: (input) => {
-      const tempId = `optimistic-${nextOptimisticId.current++}`;
-      const wasFirstMessage = firstMessage;
-      onOptimisticAdd(tempId, input.text, input.attachments);
-      setMessage("");
-      setAttachments((current) => current.filter((item) => !input.attachments.includes(item)));
-      setAttachmentError(undefined);
-      return { tempId, prevText: input.text, prevAttachments: input.attachments, wasFirstMessage };
+    onMutate: ({ item, queued }) => {
+      // A replay may already be in the streamed transcript.
+      const tempId = queued || item.error ? undefined : `optimistic-${item.id}`;
+      if (tempId) onOptimisticAdd(tempId, item.text, item.attachments);
+      return { tempId, wasFirstMessage: firstMessage };
     },
-    onSuccess: (result, input, context) => {
-      if (context) {
+    onSuccess: (result, { item, queued }, context) => {
+      if (context?.tempId) {
         onOptimisticConfirm(context.tempId, result?.messageId);
       }
-      if ((context?.wasFirstMessage ?? firstMessage) && input.text.trim()) {
+      if (queued) {
+        setComposer((current) => ({
+          ...current, queue: current.queue.filter((entry) => entry.id !== item.id),
+        }));
+      }
+      if ((context?.wasFirstMessage ?? firstMessage) && item.text.trim()) {
         // Naming is cosmetic. The header already shows the same title, so a
         // failed rename leaves nothing wrong on the page.
-        void nameThreadFromFirstMessage(queryClient, thread.capsuleId, input.text).catch(
+        void nameThreadFromFirstMessage(queryClient, thread.capsuleId, item.text).catch(
           () => undefined,
         );
       }
-      revokeAttachments(input.attachments);
+      revokeAttachments(item.attachments);
       onSent(result?.thread);
     },
-    onError: async (error, _input, context) => {
-      if (context) {
-        onOptimisticRemove(context.tempId);
-        setMessage((current) => (current === "" ? context.prevText : current));
-        if (context.prevAttachments.length > 0) {
-          setAttachments((current) => {
-            const combined = [...context.prevAttachments, ...current];
-            if (combined.length > 8) {
-              revokeAttachments(combined.slice(8));
-            }
-            return combined.slice(0, 8);
-          });
+    onError: async (error, { item, queued }, context) => {
+      if (context?.tempId) onOptimisticRemove(context.tempId);
+      const failed = {
+        ...item,
+        error: normalizeAPIError(error),
+        // A failed wake on a later attempt must not erase the original POST identity.
+        replay: error instanceof ThreadMessageError ? error : item.replay,
+      };
+      setComposer((current) => {
+        if (queued) {
+          return {
+            ...current,
+            queue: current.queue.map((entry) => entry.id === item.id ? failed : entry),
+          };
         }
-      }
-      if (wokeOnSendRef.current || normalizeAPIError(error).code === "conflict") {
+        // Preserve inline text recovery only in the untouched, empty editor.
+        // Typing and then deleting, or starting a file read, is a new draft.
+        if (current.draft === EMPTY_DRAFT && !item.attachments.length && !item.delivery) {
+          return { ...current, draft: { text: item.text, attachments: item.attachments, original: failed } };
+        }
+        return { ...current, queue: [...current.queue, failed] };
+      });
+      if (wokeOnSendRef.current || failed.error.code === "conflict") {
         await onConflict();
       }
     },
     onSettled: () => {
+      inFlight.current = undefined;
       setWakingStage(undefined);
       onWakingChange?.(false);
     },
@@ -1209,79 +1265,87 @@ function ThreadComposer({
   const selected = Math.min(active, Math.max(entries.length - 1, 0));
   const addFiles = useCallback(
     (files: File[]) => {
-      void takeAttachments(attachments, files, images).then((result) => {
-        setAttachments(result.items);
-        setAttachmentError(result.error);
-      });
+      if (!files.length) return;
+      if (draft.reading) {
+        setAttachmentError("Wait for the current files to finish loading.");
+        return;
+      }
+      // Reserve this draft before reading. An older send may fail while the
+      // first file is still loading, before there is a chip in the editor.
+      setComposer((current) => ({ ...current, draft: { ...current.draft, reading: true } }));
+      void takeAttachments(attachments, files, images)
+        .catch(() => ({ items: attachments, error: "Could not read the file." }))
+        .then(({ items, error }) => {
+          setComposer((current) => ({
+            ...current,
+            draft: items.length === attachments.length
+              ? { ...current.draft, reading: false }
+              : { text: current.draft.text, attachments: items },
+          }));
+          setAttachmentError(error);
+        });
     },
-    [attachments, images],
+    [attachments, draft.reading, images],
   );
   useImperativeHandle(addFilesRef, () => addFiles, [addFiles]);
-  const enqueue = (text: string, queued: PendingAttachment[]) => {
-    const trimmed = text.trim();
-    if (!trimmed && queued.length === 0) return;
-    const id = nextQueueId.current++;
-    setQueue((current) => [
-      ...current,
-      { id, text: trimmed, attachments: queued },
-    ]);
-  };
-  const takeBack = (item: QueuedFollowUp) => {
-    setQueue((current) => current.filter((entry) => entry.id !== item.id));
-    setMessage((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n${item.text}` : item.text));
-    setAttachments((current) => [...current, ...item.attachments].slice(0, 8));
+  const editorOccupied = Boolean(message || attachments.length || draft.reading);
+  const takeBack = (item: OutgoingMessage) => {
+    if (editorOccupied || inFlight.current === item.id) return;
+    setComposer((current) => ({
+      queue: current.queue.filter((entry) => entry.id !== item.id),
+      draft: { text: item.text, attachments: item.attachments, original: item.error ? item : undefined },
+    }));
+    setAttachmentError(undefined);
     textarea.current?.focus();
   };
-  const removeQueued = (item: QueuedFollowUp) => {
-    setQueue((current) => current.filter((entry) => entry.id !== item.id));
+  const removeQueued = (item: OutgoingMessage) => {
+    if (inFlight.current === item.id) return;
+    setComposer((current) => ({
+      ...current, queue: current.queue.filter((entry) => entry.id !== item.id),
+    }));
+    revokeAttachments(item.attachments);
   };
   const isWaking = waking || Boolean(wakingStage);
+  const sending = mutation.isPending ? mutation.variables.item.id : undefined;
+  const busy = mutation.isPending || ended || isWaking;
+  const send = (item: OutgoingMessage, queued: boolean) => {
+    if (busy || inFlight.current !== undefined) return;
+    inFlight.current = item.id;
+    mutation.mutate({ item, queued });
+  };
   const canSend =
     (message.trim().length > 0 || attachments.length > 0) &&
-    !mutation.isPending &&
-    !ended &&
-    !isWaking;
-  const submit = () => {
-    if (!canSend) return;
-    if (turnRunning) {
-      enqueue(message, attachments);
-      setMessage("");
-      setAttachments([]);
-      setAttachmentError(undefined);
-      return;
-    }
-    mutation.mutate({ text: message, attachments });
+    !draft.reading && !busy && !(retry && turnRunning && !retry.delivery);
+  const submit = (delivery?: "steer") => {
+    if (!canSend || inFlight.current !== undefined) return;
+    const enqueue = turnRunning && !delivery && !retry;
+    const item = retry ?? {
+      id: nextId.current++,
+      text: message,
+      attachments,
+      delivery,
+    };
+    setComposer((current) => ({
+      draft: EMPTY_DRAFT,
+      queue: enqueue ? [...current.queue, item] : current.queue,
+    }));
+    setAttachmentError(undefined);
+    if (!enqueue) send(item, false);
   };
   const steer = () => {
-    if (!canSend || !canSteer) return;
-    mutation.mutate({ text: message, attachments, delivery: "steer" });
+    if (canSteer) submit("steer");
   };
+  const flush = useEffectEvent(() => {
+    const head = queue[0];
+    if (head && !head.error) send(head, true);
+  });
   useEffect(() => {
-    const wasRunning = runningRef.current;
-    runningRef.current = turnRunning;
-    if (!wasRunning || turnRunning || ended || flushingRef.current) return;
-    const head = peekQueue();
-    if (!head) return;
-    flushingRef.current = true;
-    const send =
-      head.attachments.length > 0
-        ? api.sendThreadMessage(thread.id, thread.resourceVersion, head.text, {
-            attachments: attachmentPayload(head.attachments),
-          })
-        : api.sendThreadMessage(thread.id, thread.resourceVersion, head.text);
-    send
-      .then(() => {
-        revokeAttachments(head.attachments);
-        setQueue((current) => current.filter((item) => item.id !== head.id));
-        onSent();
-      })
-      .catch(async (error) => {
-        if (normalizeAPIError(error).code === "conflict") await onConflict();
-      })
-      .finally(() => {
-        flushingRef.current = false;
-      });
-  }, [ended, onConflict, onSent, thread.id, thread.resourceVersion, turnRunning]);
+    if (turnRunning) runningRef.current = true;
+    else if (runningRef.current && !busy) {
+      runningRef.current = false;
+      flush();
+    }
+  }, [busy, turnRunning]);
   const pick = (entry: SlashEntry) => {
     if (entry.type === "control") {
       setMessage("");
@@ -1345,16 +1409,34 @@ function ThreadComposer({
       <div className="composer-frame">
         {queue.length > 0 && (
           <ul className="composer-queue" aria-label="Queued follow-ups">
-            {queue.map((item) => (
+            {queue.map((item, index) => (
               <li key={item.id} className="composer-queue-item">
-                <p className="composer-queue-when">After this turn</p>
+                <p className="composer-queue-when">
+                  {sending === item.id ? "Sending…" : item.error ? failureLabel(item.error)
+                    : turnRunning ? "After this turn" : "Queued"}
+                </p>
                 <p className="composer-queue-text">
                   {safeInline(item.text)}
                   {item.attachments.length > 0 &&
                     ` (${item.attachments.map((file) => file.name).join(", ")})`}
                 </p>
                 <div className="composer-queue-actions">
-                  <button type="button" className="secondary" onClick={() => takeBack(item)}>
+                  {(item.error || (!turnRunning && index === 0 && sending !== item.id)) && (
+                    <button
+                      type="button"
+                      disabled={busy || (turnRunning && !item.delivery)}
+                      onClick={() => send(item, true)}
+                    >
+                      {item.error ? "Retry" : "Send now"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={sending === item.id || editorOccupied}
+                    title={editorOccupied ? "Finish your current draft before editing" : undefined}
+                    onClick={() => takeBack(item)}
+                  >
                     Edit
                   </button>
                   <button
@@ -1362,11 +1444,13 @@ function ThreadComposer({
                     className="composer-queue-remove"
                     aria-label="Remove queued follow-up"
                     title="Remove"
+                    disabled={sending === item.id}
                     onClick={() => removeQueued(item)}
                   >
                     <CloseIcon />
                   </button>
                 </div>
+                {item.error && sending !== item.id && <QueuedError error={item.error} />}
               </li>
             ))}
           </ul>
@@ -1398,9 +1482,16 @@ function ThreadComposer({
                   type="button"
                   className="composer-attachment-remove"
                   aria-label={`Remove ${item.name}`}
+                  disabled={draft.reading}
                   onClick={() => {
                     if (item.preview) URL.revokeObjectURL(item.preview);
-                    setAttachments((current) => current.filter((entry) => entry.id !== item.id));
+                    setComposer((current) => ({
+                      ...current,
+                      draft: {
+                        text: current.draft.text,
+                        attachments: current.draft.attachments.filter((entry) => entry.id !== item.id),
+                      },
+                    }));
                   }}
                 >
                   <CloseIcon />
@@ -1426,7 +1517,7 @@ function ThreadComposer({
             className="composer-attach"
             aria-label="Attach files"
             title="Attach files"
-            disabled={ended}
+            disabled={ended || draft.reading}
             onClick={() => fileInput.current?.click()}
           >
             <PlusIcon />
@@ -1498,7 +1589,11 @@ function ThreadComposer({
                 <StopIcon />
               </button>
             )}
-            {turnRunning ? (
+            {retry ? (
+              <button type="submit" className="composer-queue-send" disabled={!canSend}>
+                Retry
+              </button>
+            ) : turnRunning ? (
               <>
                 <button
                   type="submit"
@@ -1538,11 +1633,15 @@ function ThreadComposer({
             <span>{wakingStage ?? "Waking up…"}</span>
           </p>
         )}
-        {turnRunning && !ended && !isWaking && (
+        {retry?.error ? (
+          <p className="composer-hint">
+            {failureLabel(retry.error)}. Editing creates a new message.
+          </p>
+        ) : turnRunning && !ended && !isWaking && (
           <p className="composer-hint">{composerBusyHint(adapterKind, canSteer)}</p>
         )}
       </div>
-      {mutation.isError && <ThreadError error={mutation.error} />}
+      {retry?.error && <ThreadError error={retry.error} />}
     </section>
   );
 }

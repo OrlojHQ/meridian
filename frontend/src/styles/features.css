@@ -2178,6 +2178,11 @@ button.turn-changes-chip:hover {
   font-size: 0.72rem;
 }
 
+.composer-queue-item > [role="alert"] {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
 .composer-queue-remove {
   display: grid;
   width: 1.6rem;
