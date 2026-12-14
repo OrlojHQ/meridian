@@ -1475,19 +1475,22 @@ describe("Steer and queue composer", () => {
   it.each([
     [400, "invalid", "Not sent"],
     [403, "forbidden", "Not sent"],
-    [413, "too_large", "Not sent"],
+    [413, null, "Not sent"],
     [429, "rate_limited", "Not sent"],
     [503, "unavailable", "Delivery unconfirmed"],
   ] as const)("labels HTTP %i using the actual response status", async (status, code, label) => {
     const t = running();
-    const requests = messageRequests(() =>
-      Response.json({ error: { code, message: "Request rejected" } }, { status }),
+    const requests = messageRequests(() => code === null
+      ? new Response("Proxy rejected the upload", { status })
+      : Response.json({ error: { code, message: "Request rejected" } }, { status }),
     );
     renderThread([...t.blocks]);
     await userEvent.type(await screen.findByLabelText("Message"), "follow up{Enter}");
     act(() => pushBlock(t.status("idle")));
     const queue = within(screen.getByRole("list", { name: "Queued follow-ups" }));
-    await queue.findByRole("alert");
+    expect(await queue.findByRole("alert")).toHaveTextContent(
+      code === null ? "The request could not be completed" : "Request rejected",
+    );
     expect(queue.getByText(/Not sent|Delivery unconfirmed/)).toHaveTextContent(label);
     expect(requests).toHaveLength(1);
   });
