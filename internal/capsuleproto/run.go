@@ -216,37 +216,10 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, existing.status())
 		return
 	}
-	active := 0
-	for _, existing := range s.runs {
-		existing.mu.Lock()
-		terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-			existing.state == RunCancelled
-		existing.mu.Unlock()
-		if !terminal {
-			active++
-		}
-	}
-	if active >= s.config.RunLimit {
+	if s.activeRunsLocked() >= s.config.RunLimit {
 		s.mu.Unlock()
 		writeProtocolError(writer, http.StatusTooManyRequests, "run_limit")
 		return
-	}
-	for len(s.runs) >= maxRunHistory {
-		var oldest *supervisedRun
-		for _, existing := range s.runs {
-			existing.mu.Lock()
-			terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-				existing.state == RunCancelled
-			startedAt := existing.startedAt
-			existing.mu.Unlock()
-			if terminal && (oldest == nil || startedAt.Before(oldest.startedAt)) {
-				oldest = existing
-			}
-		}
-		if oldest == nil {
-			break
-		}
-		delete(s.runs, oldest.id)
 	}
 	s.mu.Unlock()
 
@@ -319,37 +292,10 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, existing.status())
 		return
 	}
-	active = 0
-	for _, existing := range s.runs {
-		existing.mu.Lock()
-		terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-			existing.state == RunCancelled
-		existing.mu.Unlock()
-		if !terminal {
-			active++
-		}
-	}
-	if active >= s.config.RunLimit {
+	if s.activeRunsLocked() >= s.config.RunLimit {
 		s.mu.Unlock()
 		writeProtocolError(writer, http.StatusTooManyRequests, "run_limit")
 		return
-	}
-	for len(s.runs) >= maxRunHistory {
-		var oldest *supervisedRun
-		for _, existing := range s.runs {
-			existing.mu.Lock()
-			terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-				existing.state == RunCancelled
-			startedAt := existing.startedAt
-			existing.mu.Unlock()
-			if terminal && (oldest == nil || startedAt.Before(oldest.startedAt)) {
-				oldest = existing
-			}
-		}
-		if oldest == nil {
-			break
-		}
-		delete(s.runs, oldest.id)
 	}
 	// Create the cancel function before the Run is visible, so a cancel that
 	// arrives before execute is scheduled is never dropped.
@@ -358,6 +304,7 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 	run.cancel = cancel
 	run.mu.Unlock()
 	s.runs[input.RunID] = run
+	s.pruneRunHistoryLocked()
 	s.mu.Unlock()
 	run.addEvent("run.starting", nil, nil)
 	go run.execute(ctx, cancel, directory, input.Prompt, input.Columns, input.Rows)

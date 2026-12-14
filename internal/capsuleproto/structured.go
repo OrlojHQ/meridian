@@ -164,6 +164,12 @@ type frameWrite struct {
 	result chan error
 }
 
+// Cache the wire size so pruning never re-encodes frames under the server lock.
+type replayEvent struct {
+	StructuredEvent
+	bytes int64
+}
+
 type structuredSession struct {
 	setupEnv       map[string]string
 	serviceEnv     map[string]string
@@ -176,7 +182,7 @@ type structuredSession struct {
 	cancel         context.CancelFunc
 	cancelPending  bool
 	writes         chan frameWrite
-	events         []StructuredEvent
+	events         []replayEvent
 	eventBytes     int64
 	next           uint64
 	eventLimit     int
@@ -184,7 +190,8 @@ type structuredSession struct {
 	notify         chan struct{}
 	capabilities   *adapterproto.Capabilities
 	restartCount   uint32
-	controllerIDs  map[string]bool
+	controllerIDs  map[string]uint64
+	controllerSeq  uint64
 	adapterFailure string
 	ready          chan struct{}
 	done           chan struct{}
@@ -251,17 +258,7 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	s.mu.Lock()
-	active := 0
-	for _, existing := range s.runs {
-		existing.mu.Lock()
-		terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-			existing.state == RunCancelled
-		existing.mu.Unlock()
-		if !terminal {
-			active++
-		}
-	}
-	if active >= s.config.RunLimit {
+	if s.activeRunsLocked() >= s.config.RunLimit {
 		s.mu.Unlock()
 		writeProtocolError(writer, http.StatusTooManyRequests, "run_limit")
 		return
@@ -281,18 +278,22 @@ func (s *Server) startStructured(writer http.ResponseWriter, request *http.Reque
 		serviceEnv: s.serviceEnvSnapshot(),
 		writes:     make(chan frameWrite, structuredWriteQueue),
 		eventLimit: s.config.EventLimit, outputLimit: s.config.OutputLimit,
-		controllerIDs: make(map[string]bool),
+		controllerIDs: make(map[string]uint64),
 		notify:        make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{}),
 		secrets: resolved, stationMCP: input.StationMCP, tokens: s.githubTokens,
 	}
-	if strings.TrimSuffix(input.Harness, "-structured") == "agy" {
-		session.onExit = func() {
+	session.onExit = func() {
+		s.mu.Lock()
+		s.pruneRunHistoryLocked()
+		s.mu.Unlock()
+		if strings.TrimSuffix(profile.Name, "-structured") == "agy" {
 			s.scrubAntigravityIfIdle()
 		}
 	}
 	run.cancel = session.requestCancel
 	s.runs[input.RunID] = run
 	s.structured[input.RunID] = session
+	s.pruneRunHistoryLocked()
 	s.mu.Unlock()
 
 	run.addEvent("run.starting", nil, map[string]any{"structured": true})
@@ -430,9 +431,8 @@ func (s *Server) structuredEvents(writer http.ResponseWriter, request *http.Requ
 		writeProtocolError(writer, http.StatusBadRequest, "invalid_wait")
 		return
 	}
-	response := session.eventsAfter(after)
+	response, notify := session.eventsAndNotifyAfter(after)
 	if len(response.Events) == 0 && !response.Gap && waitMillis > 0 {
-		notify := session.waitChannel()
 		timer := time.NewTimer(time.Duration(waitMillis) * time.Millisecond)
 		defer timer.Stop()
 		select {
@@ -481,13 +481,35 @@ func (s *Server) scrubAntigravityIfIdle() {
 	s.scrubAllAntigravityProfiles()
 }
 
-func (s *structuredSession) execute() {
-	defer func() {
-		close(s.done)
-		if s.onExit != nil {
-			s.onExit()
+func (s *structuredSession) release() {
+	// Keep replay and status, not the startup payload or queued writes.
+	s.mu.Lock()
+	s.initial = adapterproto.Frame{}
+	s.setupEnv, s.serviceEnv, s.stationMCP = nil, nil, nil
+	s.writes, s.command = nil, nil
+	// Live sessions deduplicate every controller ID. Keep one window of
+	// recent IDs for late retries without pinning an unbounded map.
+	if len(s.controllerIDs) > s.eventLimit {
+		recent := make(map[string]uint64, s.eventLimit)
+		for id, sequence := range s.controllerIDs {
+			if s.controllerSeq-sequence < uint64(s.eventLimit) {
+				recent[id] = sequence
+			}
 		}
-	}()
+		s.controllerIDs = recent
+	}
+	close(s.done)
+	s.mu.Unlock()
+	s.run.mu.Lock()
+	s.run.command = nil
+	s.run.mu.Unlock()
+	if s.onExit != nil {
+		s.onExit()
+	}
+}
+
+func (s *structuredSession) execute() {
+	defer s.release()
 	ctx, cancel := context.WithTimeout(context.Background(), s.profile.Timeout)
 	s.mu.Lock()
 	s.cancel = cancel
@@ -542,10 +564,10 @@ func (s *structuredSession) execute() {
 	s.run.addEvent("run.running", nil, map[string]any{"structured": true})
 
 	writerDone := make(chan struct{})
-	go func() {
-		s.writerLoop(ctx, stdin)
+	go func(writes <-chan frameWrite) {
+		writerLoop(ctx, stdin, writes)
 		close(writerDone)
-	}()
+	}(s.writes)
 
 	hello := adapterproto.Frame{
 		Protocol: adapterproto.Version, Type: adapterproto.KindHello,
@@ -660,15 +682,15 @@ func (s *structuredSession) execute() {
 	}
 }
 
-func (s *structuredSession) writerLoop(ctx context.Context, stdin io.WriteCloser) {
+func writerLoop(ctx context.Context, stdin io.WriteCloser, writes <-chan frameWrite) {
 	defer stdin.Close()
 	encoder := adapterproto.NewEncoder(stdin)
 	for {
 		select {
 		case <-ctx.Done():
-			s.failPending(ctx.Err())
+			failPending(writes, ctx.Err())
 			return
-		case request := <-s.writes:
+		case request := <-writes:
 			err := request.ctx.Err()
 			if err == nil {
 				err = encoder.Encode(request.frame)
@@ -678,17 +700,17 @@ func (s *structuredSession) writerLoop(ctx context.Context, stdin io.WriteCloser
 			default:
 			}
 			if err != nil && request.ctx.Err() == nil {
-				s.failPending(err)
+				failPending(writes, err)
 				return
 			}
 		}
 	}
 }
 
-func (s *structuredSession) failPending(err error) {
+func failPending(writes <-chan frameWrite, err error) {
 	for {
 		select {
-		case request := <-s.writes:
+		case request := <-writes:
 			select {
 			case request.result <- err:
 			default:
@@ -704,8 +726,11 @@ func (s *structuredSession) writeFrame(ctx context.Context, frame adapterproto.F
 		return err
 	}
 	request := frameWrite{ctx: ctx, frame: frame, result: make(chan error, 1)}
+	s.mu.Lock()
+	writes := s.writes
+	s.mu.Unlock()
 	select {
-	case s.writes <- request:
+	case writes <- request:
 	case <-s.done:
 		return errors.New("structured session ended")
 	case <-ctx.Done():
@@ -735,11 +760,18 @@ func (s *structuredSession) sendFrame(ctx context.Context, frame adapterproto.Fr
 func (s *structuredSession) sendControllerFrame(ctx context.Context, frame adapterproto.Frame) error {
 	if frame.ID != "" {
 		s.mu.Lock()
-		if s.controllerIDs[frame.ID] {
+		if _, duplicate := s.controllerIDs[frame.ID]; duplicate {
 			s.mu.Unlock()
 			return nil
 		}
-		s.controllerIDs[frame.ID] = true
+		select {
+		case <-s.done:
+			s.mu.Unlock()
+			return errors.New("structured session ended")
+		default:
+		}
+		s.controllerSeq++
+		s.controllerIDs[frame.ID] = s.controllerSeq
 		s.mu.Unlock()
 	}
 	err := s.sendFrame(ctx, frame)
@@ -801,6 +833,12 @@ func adapterFrame(kind adapterproto.Kind) bool {
 func (s *structuredSession) addEvent(frame adapterproto.Frame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	select {
+	case <-s.done:
+		// A reader still unwinding after cancellation must not refill history.
+		return
+	default:
+	}
 	if frame.Type == adapterproto.KindError {
 		if text := adapterFailureText(frame.Summary); text != "" {
 			s.adapterFailure = text
@@ -810,28 +848,48 @@ func (s *structuredSession) addEvent(frame adapterproto.Frame) {
 	frame.Cursor = s.next
 	event := StructuredEvent{Sequence: s.next, Frame: frame}
 	encoded, _ := json.Marshal(event)
-	s.events = append(s.events, event)
+	s.events = append(s.events, replayEvent{event, int64(len(encoded))})
 	s.eventBytes += int64(len(encoded))
-	for len(s.events) > 0 &&
-		(len(s.events) > s.eventLimit || s.eventBytes > s.outputLimit) {
-		old, _ := json.Marshal(s.events[0])
-		s.eventBytes -= int64(len(old))
-		s.events = s.events[1:]
-	}
+	s.trimEventsLocked(s.outputLimit)
 	close(s.notify)
 	s.notify = make(chan struct{})
 }
 
+func (s *structuredSession) trimEventsLocked(byteLimit int64) {
+	if byteLimit == 0 {
+		s.events = nil
+		s.eventBytes = 0
+		return
+	}
+	for len(s.events) > 0 &&
+		(len(s.events) > s.eventLimit || s.eventBytes > byteLimit) {
+		s.eventBytes -= s.events[0].bytes
+		s.events[0] = replayEvent{}
+		s.events = s.events[1:]
+	}
+	if len(s.events) == 0 {
+		s.events = nil
+	}
+}
+
 func (s *structuredSession) eventsAfter(after uint64) StructuredEventsResponse {
+	response, _ := s.eventsAndNotifyAfter(after)
+	return response
+}
+
+// Subscribe and read under one lock. An append is either visible in this
+// response or closes this exact channel, even before the poll starts waiting.
+func (s *structuredSession) eventsAndNotifyAfter(after uint64) (StructuredEventsResponse, <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	notify := s.notify
 	response := StructuredEventsResponse{NextCursor: s.next}
 	if len(s.events) == 0 {
 		if s.next > after {
 			response.Gap = true
 			response.AvailableFrom = s.next + 1
 		}
-		return response
+		return response, notify
 	}
 	if s.events[0].Sequence > 0 && after < s.events[0].Sequence-1 {
 		response.Gap = true
@@ -840,16 +898,10 @@ func (s *structuredSession) eventsAfter(after uint64) StructuredEventsResponse {
 	}
 	for _, event := range s.events {
 		if event.Sequence > after {
-			response.Events = append(response.Events, event)
+			response.Events = append(response.Events, event.StructuredEvent)
 		}
 	}
-	return response
-}
-
-func (s *structuredSession) waitChannel() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.notify
+	return response, notify
 }
 
 // negotiatedModels reports whether the adapter accepted models frames. A
