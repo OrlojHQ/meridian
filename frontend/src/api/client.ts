@@ -246,6 +246,15 @@ export function normalizeAPIError(value: unknown): MeridianAPIError {
   return new MeridianAPIError("The request could not be completed");
 }
 
+// With throwOnError the SDK throws only the parsed response body. Preserve
+// the actual status before that happens, including for non-JSON responses
+// and error codes not in the fallback mapping above.
+client.interceptors.error.use((error, response) => {
+  if (!response || response.ok) return error;
+  const normalized = normalizeAPIError(error);
+  return new MeridianAPIError(normalized.message, normalized.code, response.status);
+});
+
 async function call<T>(
   operation: Promise<{ data: T; response: Response }>,
 ): Promise<T> {

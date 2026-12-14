@@ -1472,6 +1472,26 @@ describe("Steer and queue composer", () => {
     return requests;
   }
 
+  it.each([
+    [400, "invalid", "Not sent"],
+    [403, "forbidden", "Not sent"],
+    [413, "too_large", "Not sent"],
+    [429, "rate_limited", "Not sent"],
+    [503, "unavailable", "Delivery unconfirmed"],
+  ] as const)("labels HTTP %i using the actual response status", async (status, code, label) => {
+    const t = running();
+    const requests = messageRequests(() =>
+      Response.json({ error: { code, message: "Request rejected" } }, { status }),
+    );
+    renderThread([...t.blocks]);
+    await userEvent.type(await screen.findByLabelText("Message"), "follow up{Enter}");
+    act(() => pushBlock(t.status("idle")));
+    const queue = within(screen.getByRole("list", { name: "Queued follow-ups" }));
+    await queue.findByRole("alert");
+    expect(queue.getByText(/Not sent|Delivery unconfirmed/)).toHaveTextContent(label);
+    expect(requests).toHaveLength(1);
+  });
+
   it("offers steer and an editable queue while a turn is running", async () => {
     const t = running();
     const send = vi.spyOn(api, "sendThreadMessage").mockResolvedValue({ thread });
@@ -1531,6 +1551,129 @@ describe("Steer and queue composer", () => {
     await waitFor(() =>
       expect(send).toHaveBeenCalledWith(thread.id, thread.resourceVersion, "after the tools"),
     );
+  });
+
+  it("does not spend an idle signal received during Steer on the next queued message", async () => {
+    const t = running();
+    let finishSteer!: (response: Response) => void;
+    const requests = messageRequests((attempt) => attempt === 1
+      ? new Promise((resolve) => { finishSteer = resolve; })
+      : Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "later{Enter}adjust");
+    await user.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({ content: "adjust", delivery: "steer" });
+    act(() => pushBlock(t.status("idle")));
+    const send = await screen.findByRole("button", { name: "Send" });
+    await user.type(composer, "still drafting");
+    expect(send).toBeDisabled();
+    finishSteer(Response.json({ thread }));
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(requests).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Send now" })).toBeEnabled();
+    act(() => pushBlock(t.status("running")));
+    await screen.findByRole("button", { name: "Queue" });
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].body).toMatchObject({ content: "later" });
+    expect(composer).toHaveValue("still drafting");
+  });
+
+  it("keeps both same-tick file additions in order", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({
+      attachments: [{ name: "one.txt", data: "QQ==" }, { name: "two.txt", data: "Qg==" }],
+    });
+  });
+
+  it("blocks same-tick submit until a pasted file belongs to the draft", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "with file");
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.keyDown(composer, { key: "Enter" });
+    });
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    expect(requests).toHaveLength(0);
+    expect(composer).toHaveValue("with file");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({
+      content: "with file", attachments: [{ name: "one.txt", data: "QQ==" }],
+    });
+  });
+
+  it("reserves a same-tick paste before Edit can replace the draft", async () => {
+    const user = userEvent.setup();
+    renderThread(running().blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "queued{Enter}");
+    const edit = screen.getByRole("button", { name: "Edit" });
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.click(edit);
+    });
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    expect(composer).toHaveValue("");
+    expect(screen.getByRole("list", { name: "Queued follow-ups" })).toHaveTextContent("queued");
+  });
+
+  it("keeps the new file when a same-tick removal drops an old one", async () => {
+    const user = userEvent.setup();
+    renderThread(running().blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.upload(screen.getByLabelText("Choose files"), new File(["A"], "one.txt"));
+    const remove = await screen.findByRole("button", { name: "Remove one.txt" });
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+      fireEvent.click(remove);
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    const queue = screen.getByRole("list", { name: "Queued follow-ups" });
+    expect(queue).toHaveTextContent("two.txt");
+    expect(queue).not.toHaveTextContent("one.txt");
+  });
+
+  it("does not restore submitted files into a same-tick paste for the next draft", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.upload(screen.getByLabelText("Choose files"), new File(["A"], "one.txt"));
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    await user.type(composer, "first");
+    act(() => {
+      fireEvent.keyDown(composer, { key: "Enter" });
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    expect(screen.queryByRole("button", { name: "Remove one.txt" })).not.toBeInTheDocument();
+    await user.type(composer, "second{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0].body).toMatchObject({ content: "first", attachments: [{ name: "one.txt" }] });
+    expect(requests[1].body).toMatchObject({ content: "second", attachments: [{ name: "two.txt" }] });
   });
 
   it("locks a flushing follow-up and explicitly replays uncertain delivery only once", async () => {

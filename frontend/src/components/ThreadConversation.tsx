@@ -1285,6 +1285,7 @@ function ThreadComposer({
     [commands, controls, query],
   );
   const selected = Math.min(active, Math.max(entries.length - 1, 0));
+  const pendingFiles = useRef<File[]>([]);
   const addFiles = useCallback(
     (files: File[]) => {
       if (!files.length) return;
@@ -1292,27 +1293,40 @@ function ThreadComposer({
         setAttachmentError("Wait for the current files to finish loading.");
         return;
       }
-      // Reserve this draft before reading. An older send may fail while the
-      // first file is still loading, before there is a chip in the editor.
+      // Reserve synchronously: another paste, Enter, or Edit can run before
+      // React commits the reading flag. Combine those files in selection order.
+      pendingFiles.current = pendingFiles.current.concat(files);
       setComposer((current) => ({ ...current, draft: { ...current.draft, reading: true } }));
-      void takeAttachments(attachments, files, images)
-        .catch(() => ({ items: attachments, error: "Could not read the file." }))
-        .then(({ items, error }) => {
-          setComposer((current) => ({
-            ...current,
-            draft: items.length === attachments.length
-              ? { ...current.draft, reading: false }
-              : { text: current.draft.text, attachments: items },
-          }));
-          setAttachmentError(error);
-        });
     },
-    [attachments, draft.reading, images],
+    [draft.reading],
   );
+  useEffect(() => {
+    if (!draft.reading) return;
+    // Read against the committed draft, not the attachments captured before
+    // a submit earlier in this batch cleared the editor.
+    let cancelled = false;
+    void takeAttachments(attachments, pendingFiles.current, images)
+      .catch(() => ({ items: attachments, error: "Could not read the file." }))
+      .then(({ items, error }) => {
+        if (cancelled) {
+          revokeAttachments(items.slice(attachments.length));
+          return;
+        }
+        pendingFiles.current = [];
+        setComposer((current) => ({
+          ...current,
+          draft: items.length === attachments.length
+            ? { ...current.draft, reading: false }
+            : { text: current.draft.text, attachments: items },
+        }));
+        setAttachmentError(error);
+      });
+    return () => { cancelled = true; };
+  }, [attachments, draft.reading, images]);
   useImperativeHandle(addFilesRef, () => addFiles, [addFiles]);
   const editorOccupied = Boolean(message || attachments.length || draft.reading);
   const takeBack = (item: OutgoingMessage) => {
-    if (editorOccupied || inFlight.current === item.id) return;
+    if (editorOccupied || pendingFiles.current.length || inFlight.current === item.id) return;
     setComposer((current) => ({
       queue: current.queue.filter((entry) => entry.id !== item.id),
       draft: { text: item.text, attachments: item.attachments, original: item.error ? item : undefined },
@@ -1339,7 +1353,7 @@ function ThreadComposer({
     (message.trim().length > 0 || attachments.length > 0) &&
     !draft.reading && !busy && !(retry && turnRunning && !retry.delivery);
   const submit = (delivery?: "steer") => {
-    if (!canSend || inFlight.current !== undefined) return;
+    if (!canSend || pendingFiles.current.length || inFlight.current !== undefined) return;
     const enqueue = turnRunning && !delivery && !retry;
     const item = retry ?? {
       id: nextId.current++,
@@ -1361,13 +1375,16 @@ function ThreadComposer({
     const head = queue[0];
     if (head && !head.error) send(head, true);
   });
+  const steering = mutation.isPending && mutation.variables.item.delivery === "steer";
   useEffect(() => {
-    if (turnRunning) runningRef.current = true;
+    // An idle signal during Steer can precede its next running signal. Do
+    // not treat the POST completing as another opportunity to flush.
+    if (turnRunning || steering) runningRef.current = turnRunning;
     else if (runningRef.current && !busy) {
       runningRef.current = false;
       flush();
     }
-  }, [busy, turnRunning]);
+  }, [busy, steering, turnRunning]);
   const pick = (entry: SlashEntry) => {
     if (entry.type === "control") {
       setMessage("");
@@ -1511,6 +1528,7 @@ function ThreadComposer({
                       ...current,
                       draft: {
                         text: current.draft.text,
+                        reading: current.draft.reading,
                         attachments: current.draft.attachments.filter((entry) => entry.id !== item.id),
                       },
                     }));
