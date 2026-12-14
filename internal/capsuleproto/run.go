@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 	"github.com/OrlojHQ/meridian/internal/harness"
@@ -832,7 +833,23 @@ func (s *Server) git(writer http.ResponseWriter, request *http.Request, argument
 		s.writeGitFailure(writer)
 		return
 	}
-	writeJSON(writer, http.StatusOK, GitResponse{Content: string(output.buf), Truncated: output.truncated})
+	writeJSON(writer, http.StatusOK, GitResponse{Content: output.gitText(), Truncated: output.truncated})
+}
+
+// Avoid manufacturing a replacement character when the byte budget splits
+// the last rune of an otherwise valid UTF-8 file.
+func (w *prefixWriter) gitText() string {
+	if w.truncated {
+		for i := len(w.buf) - 1; i >= 0 && i >= len(w.buf)-utf8.UTFMax; i-- {
+			if utf8.RuneStart(w.buf[i]) {
+				if !utf8.FullRune(w.buf[i:]) {
+					return string(w.buf[:i])
+				}
+				break
+			}
+		}
+	}
+	return string(w.buf)
 }
 
 // writeGitFailure reports a failed workspace git command. A workspace with no
@@ -920,7 +937,7 @@ func (s *Server) gitPatch(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	response.Patch = string(patch.buf)
+	response.Patch = patch.gitText()
 	response.Truncated = patch.truncated
 	writeJSON(writer, http.StatusOK, response)
 }

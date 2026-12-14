@@ -69,6 +69,18 @@ func TestGitLargeEscapedResponsesAndTruncation(t *testing.T) {
 	}
 }
 
+func TestGitPrefixDoesNotSplitUTF8(t *testing.T) {
+	for limit, want := range map[int]string{1: "a", 2: "a", 3: "a", 4: "a", 5: "a🌑", 6: "a🌑b"} {
+		prefix := prefixWriter{max: limit}
+		for _, value := range []byte("a🌑b") {
+			_, _ = prefix.Write([]byte{value})
+		}
+		if got := prefix.gitText(); got != want || prefix.truncated != (limit < 6) {
+			t.Errorf("budget %d: got %q, truncated=%t", limit, got, prefix.truncated)
+		}
+	}
+}
+
 func TestGitFailureAfterTruncation(t *testing.T) {
 	workspace := t.TempDir()
 	runGitFixture(t, workspace)
