@@ -483,6 +483,13 @@ Anyone who can access the unauthenticated loopback API or the daemon process has
 the same practical visibility, so do not expose that API without an
 operator-controlled authentication boundary.
 
+The Run inspector shows the latest 200 activity events. It follows the
+stream from that window's last sequence, catches up on reconnect, and
+drains remaining events at completion. Sequences are shared across Runs:
+skipped numbers do not imply lost output. Only a recorded `run.runtime_gap`
+reports missing runtime events. The older-events notice refers to the display
+window, not loss of stored history.
+
 The terminal requests a fresh 30-second, single-use, Run-scoped attach ticket.
 The daemon keeps only its SHA-256 digest in bounded memory. The browser rejects
 cross-origin and cross-Run WebSocket paths, sends binary-safe PTY input, tracks
