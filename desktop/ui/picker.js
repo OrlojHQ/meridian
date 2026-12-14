@@ -247,7 +247,7 @@ function renderList(status) {
     row.append(radio, copy);
     updateStatusDot(row, station.online);
     const actions = el("span", "row-actions");
-    const rename = el("button", "quiet", renaming === station.id ? "Save" : "Rename");
+    const rename = el("button", "quiet rename", renaming === station.id ? "Save" : "Rename");
     rename.type = "button";
     rename.addEventListener("click", () => {
       if (renaming === station.id) {
@@ -280,10 +280,11 @@ async function saveName(id, input, status) {
   if (busy) return;
   setBusy(true);
   showStatus(status, "Saving Station name…");
+  status.focus();
   try {
     await invoke("gateway_rename", { id, name: input.value });
     renaming = null;
-    await refresh();
+    await refresh(id);
   } catch (error) {
     setBusy(false);
     showStatus(status, errorText(error), true);
@@ -315,6 +316,7 @@ function showAdd(trigger) {
 function showConfirm(station, trigger, status) {
   const stage = trigger.closest(".picker-list");
   if (busy || stage.inert) return;
+  showStatus(status, "");
   const backdrop = el("div", "backdrop");
   const dialog = el("section", "confirm");
   dialog.tabIndex = -1;
@@ -379,7 +381,7 @@ function showConfirm(station, trigger, status) {
   cancel.focus();
 }
 
-function render(message = state?.message, isError = state?.phase === "error") {
+function render({ message = state?.message, isError = state?.phase === "error", renamedId } = {}) {
   const status = el("p", "picker-status");
   status.id = "status";
   const first = !state || state.firstRun;
@@ -391,22 +393,24 @@ function render(message = state?.message, isError = state?.phase === "error") {
     sawAdd = true;
     showAdd(app.querySelector(".add-station"));
   } else if (!first && state.phase !== "starting") {
-    (app.querySelector(".rename-input") || choice)?.focus();
+    const renamed = renamedId && Array.from(app.querySelectorAll(".station"))
+      .find((row) => row.dataset.id === renamedId);
+    (renamed?.querySelector(".rename") || app.querySelector(".rename-input") || choice)?.focus();
   }
 }
 
-async function refresh() {
+async function refresh(renamedId) {
   try {
     state = await invoke("gateway_state");
     const current = (state.stations || []).find((station) => station.current);
     if (!picked && current) selectedId = current.id;
-    render();
+    render({ renamedId });
     setBusy(state.phase === "starting");
     if (state.phase === "starting") window.setTimeout(refresh, 400);
     void loadStatus(state);
   } catch (error) {
     setBusy(false);
-    render(errorText(error), true);
+    render({ message: errorText(error), isError: true });
   }
 }
 

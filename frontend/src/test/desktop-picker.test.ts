@@ -250,6 +250,7 @@ it("reports a rejected removal, restores focus to the same trigger and allows re
   expect(trigger).toBeEnabled();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(screen.queryByText("Station is in use")).toBeNull();
   await user.keyboard("{Escape}");
 });
 
@@ -261,6 +262,7 @@ it("locks pending Rename against a second save or Remove, retaining the draft on
   const input = screen.getByRole("textbox", { name: "Station name" });
   const trigger = stationAction("Station 0", "Remove");
   await user.type(input, " draft{Enter}");
+  expect(screen.getByRole("status")).toHaveFocus();
   status.resolve([{ id: "https://s0.test", online: true }]);
   await status.promise;
   expect(document.querySelector(".dot.online")).toBeInTheDocument();
@@ -274,6 +276,20 @@ it("locks pending Rename against a second save or Remove, retaining the draft on
   expect(input).toHaveFocus();
   expect(input).toHaveValue("Station 0 draft");
   expect(trigger).toBeEnabled();
+});
+
+it("returns to the renamed row without changing the selected Station", async () => {
+  const view = { stations };
+  const { user, rename } = await picker(view);
+  await user.click(stationAction("Station 0", "Rename"));
+  await user.type(screen.getByRole("textbox", { name: "Station name" }), " draft");
+  view.stations = stations.map((station) =>
+    station.name === "Station 0" ? { ...station, name: "Station 0 draft" } : station,
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(rename).toHaveBeenCalledOnce();
+  expect(stationAction("Station 0 draft", "Rename")).toHaveFocus();
+  expect(screen.getByRole("radio", { name: "Station 1" })).toBeChecked();
 });
 
 it("updates availability during Open without unlocking the picker or replacing its message", async () => {
