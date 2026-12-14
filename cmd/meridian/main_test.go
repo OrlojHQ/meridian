@@ -104,6 +104,24 @@ func TestCommandUsageAndFirstRun(t *testing.T) {
 	}
 }
 
+func TestLoginWithoutDeviceSupportDistinguishesStationAndProvider(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"error":{"code":"unsupported","message":"provider capability unsupported"}}`)
+	}))
+	defer server.Close()
+	cmd := newLoginCommand(&cliConfig{server: server.URL})
+	cmd.SetArgs([]string{})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	err := cmd.Execute()
+	for _, hint := range []string{"meridiand", "Account", "harness connect"} {
+		if err == nil || !strings.Contains(err.Error(), hint) {
+			t.Fatalf("missing %q in login guidance: %v", hint, err)
+		}
+	}
+}
+
 func TestCapsuleTextIncludesPublicFailure(t *testing.T) {
 	var out bytes.Buffer
 	c := cliConfig{stdout: &out}
