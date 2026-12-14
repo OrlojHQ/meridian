@@ -69,6 +69,17 @@ func newRootCommand() *cobra.Command {
 func configureUsage(parent *cobra.Command) {
 	for _, child := range parent.Commands() {
 		if !child.Runnable() && child.HasSubCommands() {
+			// RunE below only validates unknown verbs. Render the group's
+			// original usage without advertising a standalone [flags] action.
+			usage := child.UsageFunc()
+			child.SetUsageFunc(func(cmd *cobra.Command) error {
+				if cmd != child { // Leaf commands inherit their parent's usage function.
+					return usage(cmd)
+				}
+				group := *cmd
+				group.RunE = nil
+				return usage(&group)
+			})
 			child.SuggestionsMinimumDistance = 2
 			child.RunE = func(cmd *cobra.Command, args []string) error {
 				if len(args) == 0 {
