@@ -11,11 +11,7 @@ import {
   parsePlanFromToolInput,
   type ThreadPlan,
 } from "./threadPlan";
-import {
-  isCoordinationWakeEcho,
-  parseSubagentReports,
-  type SubagentReport,
-} from "./subagentReportModel";
+import { parseSubagentReports, routineReport, type SubagentReport } from "./subagentReportModel";
 import { boundedThreadText, safeInline } from "./threadText";
 
 export { boundedThreadText, safeInline, sanitizeThreadText } from "./threadText";
@@ -80,6 +76,7 @@ export function notesChangedCount(event: object) {
 }
 
 export type ChatItem =
+  | { kind: "coordination_activity"; key: string; entries: CoordinationEntry[] }
   | {
       kind: "user";
       key: string;
@@ -127,6 +124,71 @@ export type ChatItem =
   // section 4). Content-free: only how many notes changed.
   | { kind: "notes_updated"; key: string; changed: number }
   | { kind: "meridian"; key: string; text: string };
+
+type CoordinationEntry = Extract<ChatItem, { kind: "tools" | "subagent_reports" | "user" }>;
+
+// Require a successful mailbox receipt, not a command substring or a guess
+// about what an assistant sentence means. Unrecognized wrappers stay as tools.
+function routineCoordinationCall(call: ToolCall) {
+  if (call.state !== "done" || !call.output || !call.output.includes("meridian.coord.v1")) return false;
+  try {
+    const output = JSON.parse(call.output);
+    if (output?.isError || output?.error) return false;
+    const text = output?.content?.[0]?.text;
+    const receipt = typeof text === "string" && output.content.length === 1
+      ? JSON.parse(text)
+      : output;
+    if (receipt?.protocol !== "meridian.coord.v1" || receipt.ok !== true || receipt.error) return false;
+    // Never fold approvals, delivery proposals, report reads or failures.
+    const safeLink = (link: Record<string, unknown>) =>
+      link.state === "active" && (link.phase === "working" || link.phase === "idle" || link.phase === "provisioning") &&
+      (!link.lastReportStatus || link.lastReportStatus === "done" || link.lastReportStatus === "turn_ended");
+    if (receipt.reports || receipt.delivery || receipt.proposal || receipt.patch || receipt.file || receipt.truncated) return false;
+    if (receipt.link) return safeLink(receipt.link);
+    if (Array.isArray(receipt.links)) return receipt.links.every(safeLink);
+    return Boolean(receipt.messageId || receipt.self?.role === "lead" || receipt.queueItem?.state === "queued");
+  } catch {
+    return false;
+  }
+}
+
+// Only adjacent routine coordination can share a disclosure. In particular,
+// ordinary assistant messages, requests and mixed/urgent wakes are boundaries.
+function groupCoordination(items: ChatItem[]) {
+  const grouped: ChatItem[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    let entry: CoordinationEntry;
+    if (item.kind === "subagent_reports" && item.reports.length && item.reports.every(routineReport)) {
+      // Replayed or overlapping batches can share a report. Keep any changed
+      // sequence or payload and never deduplicate across an ordinary reply.
+      const reports = item.reports.filter((report) => {
+        if (!report.linkId || !report.sequence) return true;
+        const key = JSON.stringify(report);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (!reports.length && !item.notices.length) continue;
+      entry = { ...item, reports, count: reports.length, wakeText: "" };
+    } else if (item.kind === "user" && item.origin === "from_queue" && !item.attachments) {
+      entry = item;
+    } else if (item.kind === "tools" && !item.active && item.calls.length && item.calls.every(routineCoordinationCall)) {
+      entry = item;
+    } else {
+      seen.clear();
+      grouped.push(item);
+      continue;
+    }
+    const last = grouped.at(-1);
+    if (last?.kind === "coordination_activity") {
+      last.entries.push(entry);
+    } else {
+      grouped.push({ kind: "coordination_activity", key: `activity-${item.key}`, entries: [entry] });
+    }
+  }
+  return grouped;
+}
 
 export type ChatActivity = "idle" | "starting" | "working" | "waiting" | "stopping";
 
@@ -270,6 +332,7 @@ export function buildThreadChat(
   const turnOf = new Map<ToolCall, number>();
   const planToolCalls = new Set<string>();
   const retryNotices = new Set<string>();
+  const wakePrompts = new Map<string, string>();
   // Coalesced plan checklist for the current turn.
   let turnPlan: Extract<ChatItem, { kind: "plan" }> | undefined;
   let turnStartedAt: string | undefined;
@@ -374,12 +437,14 @@ export function buildThreadChat(
       if (block.role === "system" && block.kind === "text") {
         items.push({ kind: "meridian", key: block.id, text: boundedThreadText(block.content) });
       } else if (block.role === "user" && block.kind === "text") {
+        if (block.origin?.kind === "from_subagents" && wakePrompts.has(block.id)) continue;
         turn += 1;
         turnPlan = undefined;
         turnStartedAt = block.createdAt;
         busy = true;
         if (block.origin?.kind === "from_subagents") {
           const parsed = parseSubagentReports(block.content, block.origin.linkIds ?? []);
+          wakePrompts.set(block.id, boundedThreadText(block.content));
           items.push({ kind: "subagent_reports", key: block.id, ...parsed });
         } else {
           items.push({
@@ -649,8 +714,15 @@ export function buildThreadChat(
     livePlan = turnPlan.plan;
     visibleItems = items.filter((item) => item !== turnPlan);
   }
-  if (visibleItems.some((item) => item.kind === "subagent_reports")) {
-    visibleItems = visibleItems.filter((item) => item.kind !== "assistant" || !isCoordinationWakeEcho(item.text));
+  if (wakePrompts.size) {
+    visibleItems = visibleItems.filter((item, index, all) => {
+      // Only an exact echo immediately after its own wake is redundant.
+      // A quoted report, a streamed reply or a later status answer is real.
+      const previous = all[index - 1];
+      if (previous?.kind !== "subagent_reports" || item.kind !== "assistant" || item.streaming) return true;
+      const prompt = wakePrompts.get(previous.key);
+      return !prompt || (item.text !== prompt && item.text !== `mock:${prompt}`);
+    });
   }
   const lastVisible = visibleItems.at(-1);
   for (const item of visibleItems) {
@@ -685,7 +757,7 @@ export function buildThreadChat(
   }
 
   return {
-    items: visibleItems,
+    items: groupCoordination(visibleItems),
     activity,
     ...(livePlan ? { livePlan } : {}),
     ...(activeFocus ? { activeFocus } : {}),

@@ -11,6 +11,7 @@ import type {
   CoordinationGrant,
   Project,
   Thread,
+  ThreadBlock,
   ThreadLink,
 } from "../api/generated/types.gen";
 import { SubagentReportGroup } from "../components/SubagentReports";
@@ -600,6 +601,93 @@ describe("Coordination transcript origin", () => {
     expect(items[0]).not.toMatchObject({ kind: "user" });
   });
 
+  const prompt = (id: string, content: string, origin?: ThreadBlock["origin"]): ThreadBlock => ({
+    id, messageId: id, messageSequence: 1, sequence: 1, role: "user", messageKind: "prompt",
+    kind: "text", content, origin, createdAt: "2026-11-01T00:00:00Z",
+  });
+  const wake = (id: string, sequence: number, summary: string) => prompt(id,
+    `[Meridian coordination]\n--- subagent "parser" (link ${linkId}), report ${sequence}: done ---\n` +
+      `${summary}\n\n--- End of Meridian reports ---\nCoordinate follow-ups quietly.`,
+    { source: "coordination", kind: "from_subagents", linkIds: [linkId] },
+  );
+  const reply = (id: string, content: string): ThreadBlock => ({
+    ...prompt(id, content), role: "assistant", messageKind: "response",
+    event: { type: "assistant_message", messageId: id },
+  });
+  const tools = (name: string, output: string): ThreadBlock[] => [
+    { ...prompt("start", ""), role: "assistant", kind: "json",
+      event: { type: "tool_start", toolCallId: "call", toolName: name, summary: '{"name":"parser"}' } },
+    { ...prompt("end", ""), role: "tool", kind: "json",
+      event: { type: "tool_result", toolCallId: "call", result: output } },
+  ];
+  const receipt = { protocol: "meridian.coord.v1", ok: true, link: { state: "active", phase: "working" } };
+
+  it("groups dispatch, successful calls and outcomes once without losing updated reports or replies", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [{ ...link("parser", "idle", 2), id: linkId }] });
+    const first = wake("wake-1", 1, "First result");
+    const blocks = [
+      prompt("queue", "Task dispatch details", { source: "work_queue", kind: "from_queue" }),
+      ...tools("meridian_spawn", JSON.stringify(receipt)),
+      first, first, reply("echo", `mock:${first.content}`),
+      wake("replayed-1", 1, "First result"),
+      wake("wake-2", 2, "Revised result"),
+      reply("final", "Both checks passed."),
+    ];
+    wrapper(
+      <ThreadConversation thread={leadThread} blocks={blocks} raw={false} canCompose stopPending={false}
+        onRefresh={async () => undefined} />,
+    );
+    const toggle = await screen.findByRole("button", { name: /Agent activity.*1 queued task.*1 action.*2 reports/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Task dispatch details")).toBeNull();
+    expect(screen.queryByText("First result")).toBeNull();
+    expect(await screen.findByText("Both checks passed.")).toBeVisible();
+    await userEvent.click(toggle);
+    expect(screen.getByText("Task dispatch details")).toBeVisible();
+    expect(screen.getByText("meridian_spawn")).toBeVisible();
+    expect(screen.getByText("First result")).toBeVisible();
+    expect(screen.getByText("Revised result")).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "parser" })).toHaveLength(2);
+    expect(screen.queryByText(/Coordinate follow-ups quietly/)).toBeNull();
+    await userEvent.click(toggle);
+    expect(screen.queryByText("Revised result")).toBeNull();
+  });
+
+  it("keeps quoted answers, direct status requests, urgent wakes, permissions and errors out of activity", () => {
+    const first = wake("wake-1", 1, "First result");
+    const quote = `My decision: no.\n${first.content}`;
+    const { items } = buildThreadChat([
+      first, reply("quote", quote), prompt("question", "Status?"), reply("answer", first.content!),
+      prompt("urgent", wakePrompt, { source: "coordination", kind: "from_subagents", linkIds: [linkId, otherId] }),
+      { ...prompt("approve", ""), event: { type: "permission_request", permission: { kind: "shell", summary: "Push?", options: ["deny", "allow"] } } },
+      { ...prompt("input", ""), event: { type: "input_request", input: { prompt: "Which branch?" } } },
+      { ...prompt("failed", ""), event: { type: "status", status: "failed" } },
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "coordination_activity", "assistant", "user", "assistant", "subagent_reports", "request", "request", "error",
+    ]);
+    expect(items[1]).toMatchObject({ text: quote });
+    expect(items[3]).toMatchObject({ text: first.content });
+  });
+
+  it("folds known CLI and MCP receipts, never failed, pending, unknown or interrupted calls", () => {
+    const cli = JSON.stringify(receipt);
+    const mcp = JSON.stringify({ content: [{ type: "text", text: cli }], isError: false });
+    for (const [name, output] of [["bash", cli], ["meridian-coord.meridian_spawn", mcp]]) {
+      expect(buildThreadChat(tools(name, output)).items[0].kind).toBe("coordination_activity");
+    }
+    for (const output of [
+      "failed", JSON.stringify({ ...receipt, ok: false }),
+      JSON.stringify({ ...receipt, link: { state: "pending_approval", phase: "awaiting_operator" } }),
+      JSON.stringify({ ...receipt, link: { ...receipt.link, lastReportStatus: "blocked" } }),
+      JSON.stringify({ ...receipt, reports: [{ summary: "Result" }] }),
+    ]) {
+      expect(buildThreadChat(tools("meridian_spawn", output)).items[0].kind).toBe("tools");
+    }
+    expect(buildThreadChat(tools("meridian_spawn", cli).slice(0, 1)).items[0].kind).toBe("tools");
+  });
+
   it("drops a mock echo of the wake prompt once the wake marker is shown", () => {
     const { items } = buildThreadChat([
       {
@@ -717,6 +805,7 @@ describe("Coordination transcript origin", () => {
     );
     // The disclosure shows formatted report summaries and operator notices without raw wake boilerplate.
     const toggle = within(marker).getByRole("button", { name: /Show subagent reports/ });
+    expect(toggle).toHaveAccessibleName(/Reported by subagent-1, subagent-2 failed: session ended/);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -754,7 +843,7 @@ describe("Wake marker", () => {
     const marker = screen.getByRole("group", {
       name: "Subagent reports delivered by Meridian: alpha, beta blocked, gamma, delta failed, epsilon",
     });
-    expect(marker).toHaveTextContent("Reported by alpha, beta blocked, gamma +2 more");
+    expect(marker).toHaveTextContent("Reported by alpha, beta blocked, delta failed +2 more");
     expect(marker).not.toHaveTextContent("Wake prompt");
     expect(within(marker).getByRole("link", { name: "alpha" })).toHaveAttribute(
       "href",
