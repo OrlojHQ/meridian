@@ -180,6 +180,11 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (domain.Run, erro
 	if err := requirePrincipal(ctx); err != nil {
 		return domain.Run{}, err
 	}
+	// The inspector reads status alongside its event stream. Let that same
+	// poller own runtime I/O; authorization still runs on every stored read.
+	if s.runHub.watched(id) {
+		return s.GetRunStored(ctx, id)
+	}
 	return s.refreshRun(ctx, id, false)
 }
 
@@ -486,19 +491,18 @@ func (s *Service) RunEventsTail(ctx context.Context, id domain.RunID, limit int)
 }
 
 func (s *Service) runEventPage(ctx context.Context, id domain.RunID, after int64, limit int, tail bool) (RunEventPage, error) {
-	var run domain.Run
-	var err error
-	if s.runHub.watched(id) {
-		run, err = s.GetRunStored(ctx, id)
-	} else {
-		run, err = s.refreshRun(ctx, id, true)
+	if !s.runHub.watched(id) {
+		if _, err := s.refreshRun(ctx, id, true); err != nil {
+			return RunEventPage{}, err
+		}
 	}
-	if err != nil {
-		return RunEventPage{}, err
-	}
-	result := RunEventPage{RunState: run.State}
-	err = s.store.View(ctx, func(reader ports.Reader) error {
-		var err error
+	var result RunEventPage
+	err := s.store.View(ctx, func(reader ports.Reader) error {
+		run, err := reader.GetRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		result.RunState = run.State
 		if tail {
 			result.Items, result.More, err = reader.ListRunEventsTail(ctx, id, limit)
 		} else {

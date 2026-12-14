@@ -64,7 +64,10 @@ func TestSharedRunActivity(t *testing.T) {
 	now := time.Now()
 	id := domain.RunID("watched")
 	if err := db.Transact(ctx, func(tx ports.Transaction) error {
-		return tx.InsertRun(ctx, domain.Run{ID: id, CapsuleID: capsule, Harness: "mock", State: domain.RunRunning, CreatedAt: now, StartedAt: now, UpdatedAt: now, ResourceVersion: 1})
+		return tx.InsertRun(ctx, domain.Run{
+			ID: id, CapsuleID: capsule, Harness: "mock", State: domain.RunRunning,
+			CreatedAt: now, StartedAt: now, UpdatedAt: now, ResourceVersion: 1,
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +97,9 @@ func TestSharedRunActivity(t *testing.T) {
 	}
 	pump := poll()
 	for range 40 {
+		if _, err := s.GetRun(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.RunEvents(ctx, id, 0, 100); err != nil {
 			t.Fatal(err)
 		}
@@ -107,9 +113,10 @@ func TestSharedRunActivity(t *testing.T) {
 		t.Fatal("multiple pumps")
 	}
 	for i, ch := range watchers {
+		// Leave one slow consumer unread. It must not block the others.
 		if i == 0 {
 			continue
-		} // One slow consumer must not block the others.
+		}
 		select {
 		case <-ch:
 		default:
