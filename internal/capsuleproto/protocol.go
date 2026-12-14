@@ -233,7 +233,7 @@ func NewServer(config ServerConfig) (*Server, error) {
 	if config.EventLimit <= 0 {
 		config.EventLimit = defaultEventLimit
 	}
-	if config.DiffLimit <= 0 {
+	if config.DiffLimit <= 0 || config.DiffLimit > defaultOutputLimit {
 		config.DiffLimit = defaultOutputLimit
 	}
 	if config.PreviewTimeout <= 0 || config.PreviewTimeout > previewRequestTimeout {

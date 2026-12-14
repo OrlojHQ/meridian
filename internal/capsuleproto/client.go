@@ -325,15 +325,21 @@ func (c *Client) HarnessProfiles(ctx context.Context) (HarnessProfilesResponse, 
 	return response, err
 }
 
+// Git limits apply to the raw prefix. Each byte can expand to a six-byte
+// JSON escape, plus the response envelope (hashes, counters and flags).
+func gitResponseLimit(rawBytes int64) int64 {
+	return 6*rawBytes + 1024
+}
+
 func (c *Client) GitStatus(ctx context.Context) (GitResponse, error) {
 	var response GitResponse
-	err := c.call(ctx, http.MethodGet, GitStatusPath, nil, &response, true)
+	err := c.callLimit(ctx, http.MethodGet, GitStatusPath, nil, &response, true, gitResponseLimit(defaultOutputLimit))
 	return response, err
 }
 
 func (c *Client) GitDiff(ctx context.Context) (GitResponse, error) {
 	var response GitResponse
-	err := c.call(ctx, http.MethodGet, GitDiffPath, nil, &response, true)
+	err := c.callLimit(ctx, http.MethodGet, GitDiffPath, nil, &response, true, gitResponseLimit(defaultOutputLimit))
 	return response, err
 }
 
@@ -353,11 +359,14 @@ func (c *Client) GitPatch(ctx context.Context, request GitPatchRequest) (GitPatc
 		path += "?" + encoded
 	}
 	var response GitPatchResponse
-	limit := int64(coordproto.MaxResponseBytes)
-	if request.MaxBytes > 0 {
-		limit = int64(request.MaxBytes) + 64<<10
+	limit := 0
+	if request.IncludePatch {
+		limit = coordproto.DefaultPatchBytes
+		if request.MaxBytes > 0 {
+			limit = min(request.MaxBytes, coordproto.MaxPatchBytes)
+		}
 	}
-	err := c.callLimit(ctx, http.MethodGet, path, nil, &response, true, limit)
+	err := c.callLimit(ctx, http.MethodGet, path, nil, &response, true, gitResponseLimit(int64(limit)))
 	return response, err
 }
 

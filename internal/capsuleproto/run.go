@@ -820,19 +820,19 @@ func (s *Server) git(writer http.ResponseWriter, request *http.Request, argument
 	ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", arguments...)
-	var output boundedBuffer
-	output.limit = s.config.DiffLimit
+	command.WaitDelay = 2 * time.Second
+	output := prefixWriter{max: int(s.config.DiffLimit)}
 	command.Stdout, command.Stderr = &output, io.Discard
 	err := command.Run()
 	if ctx.Err() != nil {
 		writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
 		return
 	}
-	if err != nil && !errors.Is(err, errOutputTruncated) {
+	if err != nil {
 		s.writeGitFailure(writer)
 		return
 	}
-	writeJSON(writer, http.StatusOK, GitResponse{Content: output.String(), Truncated: output.truncated})
+	writeJSON(writer, http.StatusOK, GitResponse{Content: string(output.buf), Truncated: output.truncated})
 }
 
 // writeGitFailure reports a failed workspace git command. A workspace with no
@@ -905,27 +905,22 @@ func (s *Server) gitPatch(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}
-	var patch boundedBuffer
-	patch.limit = int64(maxBytes)
-	if err := s.gitWrite(ctx, &patch, "format-patch", "--stdout", base); err != nil &&
-		!errors.Is(err, errOutputTruncated) {
+	patch := prefixWriter{max: maxBytes}
+	for _, args := range [][]string{
+		{"format-patch", "--stdout", base},
+		{"diff", "--no-ext-diff", "--no-color", "HEAD", "--"},
+	} {
+		err := s.gitWrite(ctx, &patch, args...)
 		if ctx.Err() != nil {
 			writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
 			return
 		}
-		writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
-		return
-	}
-	if err := s.gitWrite(ctx, &patch, "diff", "--no-ext-diff", "--no-color", "HEAD", "--"); err != nil &&
-		!errors.Is(err, errOutputTruncated) {
-		if ctx.Err() != nil {
-			writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
+		if err != nil {
+			writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
 			return
 		}
-		writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
-		return
 	}
-	response.Patch = patch.String()
+	response.Patch = string(patch.buf)
 	response.Truncated = patch.truncated
 	writeJSON(writer, http.StatusOK, response)
 }
@@ -934,6 +929,7 @@ func (s *Server) gitCommand(ctx context.Context, arguments ...string) *exec.Cmd 
 	command := exec.CommandContext(ctx, "git", append([]string{
 		"-c", "core.hooksPath=/dev/null", "-C", s.config.Workspace,
 	}, arguments...)...)
+	command.WaitDelay = 2 * time.Second
 	command.Env = append(os.Environ(),
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_SYSTEM=/dev/null",
@@ -952,7 +948,7 @@ func (s *Server) gitOutput(ctx context.Context, arguments ...string) (string, er
 	return string(output), nil
 }
 
-func (s *Server) gitWrite(ctx context.Context, output *boundedBuffer, arguments ...string) error {
+func (s *Server) gitWrite(ctx context.Context, output io.Writer, arguments ...string) error {
 	command := s.gitCommand(ctx, arguments...)
 	command.Stdout, command.Stderr = output, io.Discard
 	return command.Run()
@@ -1017,8 +1013,6 @@ func (b *boundedBuffer) Write(value []byte) (int, error) {
 	b.value = append(b.value, value...)
 	return len(value), nil
 }
-
-func (b *boundedBuffer) String() string { return string(b.value) }
 
 func workspacePath(workspace, relative string) (string, error) {
 	if filepath.IsAbs(relative) || filepath.Clean(relative) != relative {

@@ -43,8 +43,9 @@ func wipeBytes(value []byte) {
 }
 
 type prefixWriter struct {
-	buf []byte
-	max int
+	buf       []byte
+	max       int
+	truncated bool
 }
 
 func (w *prefixWriter) Write(value []byte) (int, error) {
@@ -52,13 +53,11 @@ func (w *prefixWriter) Write(value []byte) (int, error) {
 		w.max = 4096
 	}
 	room := w.max - len(w.buf)
-	if room > 0 {
-		if len(value) > room {
-			w.buf = append(w.buf, value[:room]...)
-		} else {
-			w.buf = append(w.buf, value...)
-		}
+	if len(value) > room {
+		w.truncated = true
 	}
+	w.buf = append(w.buf, value[:min(room, len(value))]...)
+	// Keep draining after the prefix fills so Git can report its real exit status.
 	return len(value), nil
 }
 
