@@ -166,6 +166,12 @@ func newThreadLinksCommand(config *cliConfig) *cobra.Command {
 				if link.ArchivedAt.Set {
 					state += "\tarchived"
 				}
+				if report, ok := link.LastReportStatus.Get(); ok {
+					state += "\tlast-report=" + string(report)
+				}
+				if reason, ok := link.LastReportReason.Get(); ok {
+					state += "\treport-reason=" + string(reason)
+				}
 				if _, err := fmt.Fprintf(config.stdout,
 					"%s\t%s\t%s\tphase=%s\treports=%d\tthread=%s\tcapsule=%s\tstate=%s\n",
 					link.ID, link.Name, link.Harness, link.Phase, link.ReportSeq,

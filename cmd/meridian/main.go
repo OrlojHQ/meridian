@@ -35,9 +35,11 @@ func newRootCommand() *cobra.Command {
 	info := buildinfo.Current()
 	config := &cliConfig{stdout: os.Stdout, stdin: os.Stdin}
 	command := &cobra.Command{
-		Use:           "meridian",
-		Short:         "Manage Meridian development environments",
-		Long:          "Manage projects and Capsules through the Meridian API.",
+		Use:   "meridian",
+		Short: "Manage Meridian development environments",
+		Long: "Manage projects and Capsules through the Meridian API.\n\n" +
+			"Local Station: start meridiand, then run meridian tui --harness claude.\n" +
+			"Team Station: use meridian --server URL login. For model accounts use meridian harness connect.",
 		Version:       info.String(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -58,7 +60,36 @@ func newRootCommand() *cobra.Command {
 		newAdminCommand(config), newGrantCommand(config), newApprovalsCommand(config), newBoardCommand(config),
 		newAuditCommand(config), newMemberCommand(config), newLoginCommand(config), newRoutineCommand(config), newNotesCommand(config), newQueueCommand(config), newMCPCommand(config), newScreenCommand(config),
 	)
+	configureUsage(command)
 	return command
+}
+
+// Cobra normally treats an unknown verb below a non-runnable group as
+// successful help. Reserve that behavior for bare groups and explicit help.
+func configureUsage(parent *cobra.Command) {
+	for _, child := range parent.Commands() {
+		if !child.Runnable() && child.HasSubCommands() {
+			child.SuggestionsMinimumDistance = 2
+			child.RunE = func(cmd *cobra.Command, args []string) error {
+				if len(args) == 0 {
+					return cmd.Help()
+				}
+				hint := "try " + cmd.CommandPath() + " --help"
+				if matches := cmd.SuggestionsFor(args[0]); len(matches) > 0 {
+					hint = "did you mean " + cmd.CommandPath() + " " + matches[0] + "?"
+				}
+				return fmt.Errorf("unknown command %q for %q; %s", args[0], cmd.CommandPath(), hint)
+			}
+		} else if validate := child.Args; validate != nil {
+			child.Args = func(cmd *cobra.Command, args []string) error {
+				if err := validate(cmd, args); err != nil {
+					return fmt.Errorf("%w\nUsage: %s", err, cmd.UseLine())
+				}
+				return nil
+			}
+		}
+		configureUsage(child)
+	}
 }
 
 func newTUICommand(config *cliConfig) *cobra.Command {
@@ -983,6 +1014,9 @@ func newAPI(config *cliConfig) (*client.Client, error) {
 
 func newSecuritySource(path string) (client.SecuritySource, error) {
 	token, err := apiauth.ReadTokenFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no Station token at %q: start meridiand locally, or use --token-file PATH. For a team Station run meridian --server URL login", path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read API token file %q: %w", path, err)
 	}
@@ -1071,6 +1105,9 @@ func (c *cliConfig) writeCapsule(capsule client.Capsule) error {
 	}
 	if lead, ok := capsule.LeadThreadId.Get(); ok {
 		preparation += "\tlead=" + lead
+	}
+	if failure := capsule.Failure.Or(""); failure != "" {
+		preparation += fmt.Sprintf("\tfailure=%q", failure)
 	}
 	if checks, ok := capsule.Checks.Get(); ok && checks.Configured {
 		preparation += "\tchecks=" + string(checks.Phase.Value)

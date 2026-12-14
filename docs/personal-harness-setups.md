@@ -203,10 +203,12 @@ the existing installation authentication.
 ### Adding a connection
 
 Add your own OpenAI or Anthropic API key under Provider connections in Harness
-settings. Alternatively, pipe a key from your secret manager into:
+settings. Alternatively, pipe a key from your secret manager or redirect
+a private key file. `--stdin` refuses interactive terminals to avoid echoing
+keys:
 
 ```console
-meridian harness connect openai --stdin
+meridian harness connect openai --stdin < key.txt
 ```
 
 A Claude login is the same kind of stored connection, for the official
@@ -224,7 +226,7 @@ the previous value. Codex, OpenCode, Pi, and DeepSeek Harness credential
 setup is unchanged.
 
 ```console
-meridian harness connect anthropic --stdin
+meridian harness connect anthropic --stdin < key.txt
 printf %s "$CLAUDE_SETUP_TOKEN" | meridian harness connect anthropic --oauth --stdin
 ```
 
@@ -236,6 +238,13 @@ through it and are empty after a daemon restart until the next one. A
 reports usage, and turns amber with the connection's name once a window
 passes 80%. The connection card in Harness settings shows the same windows,
 and a Claude Thread shows a warning beside its context meter near a limit.
+
+`meridian harness connections` lists provider connection IDs, versions and
+sign-in status. `harness list` lists imported setups instead. To replace a key
+or endpoint, repeat the connect command with `--id CONNECTION_ID --expected-version N`.
+Use the current version from `harness connections`. To revoke, use Harness
+settings → Provider connections or `meridian harness revoke CONNECTION_ID
+--expected-version N --yes`. This interrupts active gateway streams.
 
 The key must come from stdin, never a plaintext command-line argument. On first
 launch, choose the connection to authorize it for the Project and harness.

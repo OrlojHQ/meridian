@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/spf13/cobra"
 )
 
@@ -17,6 +19,68 @@ func harnessTestRoot(config *cliConfig) *cobra.Command {
 	root := &cobra.Command{Use: "meridian", SilenceUsage: true, SilenceErrors: true}
 	root.AddCommand(newHarnessCommand(config))
 	return root
+}
+
+func TestHarnessRefusesVisibleKeyEntry(t *testing.T) {
+	master, terminal, err := pty.Open()
+	if err != nil {
+		t.Skipf("PTY unavailable: %v", err)
+	}
+	defer master.Close()
+	defer terminal.Close()
+	config := &cliConfig{server: "https://models.invalid", stdin: terminal, stdout: io.Discard}
+	cmd := harnessTestRoot(config)
+	cmd.SetArgs([]string{"harness", "connect", "openai", "--stdin"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "private file") {
+		t.Fatalf("expected safe redirection advice: %v", err)
+	}
+}
+
+func TestHarnessConnectionDiscoveryAndRevocation(t *testing.T) {
+	const item = `{"id":"c1","provider":"openai","name":"Work","createdAt":"2026-11-07T00:00:00Z","resourceVersion":2,"revoked":false}`
+	var writes int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method + " " + req.URL.Path {
+		case "GET /provider-connections":
+			_, _ = io.WriteString(w, `{"enabled":true,"items":[`+item+`]}`)
+		case "PUT /provider-connections/c1":
+			writes++
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body["revoked"] != true ||
+				body["expectedResourceVersion"] != float64(2) || body["name"] != "Work" || body["apiKey"] != "" {
+				t.Errorf("wrong revoke payload: %v", err)
+			}
+			_, _ = io.WriteString(w, strings.Replace(item, "false", "true", 1))
+		default:
+			t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
+		}
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	cfg := &cliConfig{server: server.URL, tokenFile: testAPITokenFile(t), stdout: &out}
+	for _, tc := range []struct {
+		args, want string
+		fail       bool
+	}{
+		{"connections", "version=2\trevoked=false", false},
+		{"connect openai --stdin --id c1", "--expected-version", true},
+		{"connect openai --stdin --expected-version 2", "--id", true},
+		{"revoke c1 --expected-version 2", "--yes", true},
+		{"revoke c1 --expected-version 1 --yes", "changed", true},
+		{"revoke c1 --expected-version 2 --yes", `"revoked":true`, false},
+	} {
+		out.Reset()
+		cmd := harnessTestRoot(cfg)
+		cmd.SetArgs(strings.Fields("harness " + tc.args))
+		err := cmd.Execute()
+		if (err != nil) != tc.fail || !strings.Contains(out.String()+fmt.Sprint(err), tc.want) {
+			t.Errorf("%s: %v %q", tc.args, err, out.String())
+		}
+	}
+	if writes != 1 {
+		t.Errorf("writes = %d", writes)
+	}
 }
 
 func TestHarnessConnectCustomEndpointReadsKeyFromStdin(t *testing.T) {
