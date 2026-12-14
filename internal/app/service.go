@@ -111,6 +111,7 @@ type Service struct {
 	lifetimeMu            sync.Mutex
 	lifetimeInFlight      map[string]bool
 	lifetimeWG            sync.WaitGroup
+	liveRefresh           liveRefreshCursor
 	preview               ports.PreviewRuntime
 	snapshotter           ports.WorkspaceSnapshotter
 	browser               ports.WorkspaceBrowser

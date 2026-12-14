@@ -80,6 +80,10 @@ type Reader interface {
 	ListRuns(context.Context, domain.CapsuleID, Page) ([]domain.Run, bool, error)
 	LatestRun(context.Context, domain.CapsuleID) (domain.Run, error)
 	ListRecoverableRuns(context.Context) ([]domain.Run, error)
+	// ListLiveRefreshRuns is system-only. It selects up to limit started Runs
+	// in Ready Capsules after (created_at, id), wrapping once, and optionally
+	// returns just their recoverable Threads keyed by current Run.
+	ListLiveRefreshRuns(ctx context.Context, after time.Time, afterID domain.RunID, limit int, withThreads bool) ([]domain.Run, map[domain.RunID]domain.Thread, error)
 	ListRunEvents(context.Context, domain.RunID, int64, int) ([]domain.Event, bool, error)
 	ListRunEventsTail(context.Context, domain.RunID, int) ([]domain.Event, bool, error)
 	ListEvents(context.Context, string, string) ([]domain.Event, error)

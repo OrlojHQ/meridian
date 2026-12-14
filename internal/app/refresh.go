@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/OrlojHQ/meridian/internal/domain"
 	"github.com/OrlojHQ/meridian/internal/ports"
@@ -13,6 +14,37 @@ const (
 	liveRefreshBatchSize   = 100
 	liveRefreshConcurrency = 8
 )
+
+type liveRefreshCursor struct {
+	mu        sync.Mutex
+	createdAt time.Time
+	id        domain.RunID
+}
+
+func (s *Service) nextLiveRefreshBatch(ctx context.Context) ([]domain.Run, map[domain.RunID]domain.Thread, error) {
+	// Serialize selection only. Advance by the last selected key, even if
+	// a runtime fails or a Capsule becomes ineligible before reconciliation.
+	cursor := &s.liveRefresh
+	cursor.mu.Lock()
+	defer cursor.mu.Unlock()
+	var runs []domain.Run
+	var threads map[domain.RunID]domain.Thread
+	if err := s.store.View(ctx, func(reader ports.Reader) error {
+		var err error
+		runs, threads, err = reader.ListLiveRefreshRuns(ctx, cursor.createdAt, cursor.id, liveRefreshBatchSize, s.structured != nil)
+		return err
+	}); err != nil {
+		return nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if len(runs) > 0 {
+		last := runs[len(runs)-1]
+		cursor.createdAt, cursor.id = last.CreatedAt, last.ID
+	}
+	return runs, threads, nil
+}
 
 // RefreshLiveRuntime reconciles started, non-terminal Runs in Ready Capsules
 // with their runtime so Run state and structured Thread transcripts stay
@@ -28,23 +60,9 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 	if s.runtime == nil && s.structured == nil {
 		return nil
 	}
-	var runs []domain.Run
-	var threads []domain.Thread
-	if err := s.store.View(ctx, func(reader ports.Reader) error {
-		var err error
-		if runs, err = reader.ListRecoverableRuns(ctx); err != nil {
-			return err
-		}
-		if s.structured != nil {
-			threads, err = reader.ListRecoverableThreads(ctx)
-		}
+	runs, threadByRun, err := s.nextLiveRefreshBatch(ctx)
+	if err != nil {
 		return err
-	}); err != nil {
-		return err
-	}
-	threadByRun := make(map[domain.RunID]domain.Thread, len(threads))
-	for _, thread := range threads {
-		threadByRun[thread.CurrentRunID] = thread
 	}
 
 	type refreshWork struct {
@@ -68,7 +86,11 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 			continue
 		}
 		thread, hasThread := threadByRun[run.ID]
-		watched := hasThread && s.isThreadWatched(thread.ID)
+		if !hasThread {
+			// GetRun rechecks the Capsule before querying the native runtime.
+			work = append(work, refreshWork{run: run})
+			continue
+		}
 		capsule, err := s.GetCapsule(ctx, run.CapsuleID)
 		if err != nil {
 			failures = append(failures, err)
@@ -84,7 +106,7 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 			capsule:   capsule,
 			thread:    thread,
 			hasThread: hasThread,
-			watched:   watched,
+			watched:   s.isThreadWatched(thread.ID),
 		})
 	}
 	if len(work) == 0 {
@@ -124,10 +146,10 @@ func (s *Service) RefreshLiveRuntime(ctx context.Context) error {
 					_, err = s.GetRun(ctx, item.run.ID)
 					if errors.Is(err, domain.ErrRuntimeDeleted) {
 						err = s.failRemovedRuntimeRun(ctx, item.run.ID, "")
-						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeDeleted)
+						s.recheckStoppedRuntime(ctx, item.run.CapsuleID, domain.ErrRuntimeDeleted)
 					} else if errors.Is(err, domain.ErrRuntimeStopped) {
 						err = s.failStoppedRuntimeRun(ctx, item.run.ID, "")
-						s.recheckStoppedRuntime(ctx, item.capsule.ID, domain.ErrRuntimeStopped)
+						s.recheckStoppedRuntime(ctx, item.run.CapsuleID, domain.ErrRuntimeStopped)
 					}
 				}
 				if err != nil && !errors.Is(err, domain.ErrConflict) &&
