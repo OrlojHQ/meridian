@@ -103,10 +103,10 @@ function Location() {
 
 function renderChanges(
   options: { capsule?: Capsule; capabilities?: Capabilities } = {},
-) {
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   const value = options.capsule ?? capsule;
   const path = `/ui/capsules/${value.id}/diff`;
   return render(
@@ -375,6 +375,71 @@ diff --git a/next b/next
     expect(within(summary()).getByText("Revised")).toBeInTheDocument();
     expect(within(summary()).getByText("Added later")).toBeInTheDocument();
     expect(stationNeedsDraftWarning()).toBe(true);
+  });
+
+  it("cannot send twice through Back or reopening Changes during a pending review", async () => {
+    vi.spyOn(api, "threads").mockResolvedValue({ items: [thread] });
+    let accept!: () => void;
+    const send = vi.spyOn(api, "sendThreadMessage").mockImplementation(
+      () => new Promise((resolve) => { accept = () => resolve({ thread }); }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderChanges({}, client);
+    await addComment("src/example.ts:1", "Only once");
+    const open = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Send to agent…" }));
+      await screen.findByLabelText("Send to");
+    };
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Send to agent" }));
+    await screen.findByRole("button", { name: "Sending…" });
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(back).toBeDisabled();
+    expect(screen.getByLabelText("Send to")).toBeDisabled();
+    await userEvent.click(back);
+    expect(screen.getByLabelText("Message preview")).toBeInTheDocument();
+    expect(send).toHaveBeenCalledTimes(1);
+    view.unmount();
+    renderChanges({}, client);
+    await open();
+    expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    accept();
+    await waitFor(() => expect(screen.queryByText("1 pending")).toBeNull());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("replays only unchanged reviews after an ambiguous response and Back (edited: %s)", async (edited) => {
+    vi.spyOn(api, "threads").mockResolvedValueOnce({ items: [thread] })
+      .mockResolvedValue({ items: [{ ...thread, resourceVersion: 8 }] });
+    const requests: { key: string | null; body: unknown }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (req) => {
+      if (!(req instanceof Request) || !req.url.endsWith(`/threads/${thread.id}/messages`)) {
+        return Response.json({ items: [] });
+      }
+      requests.push({ key: req.headers.get("Idempotency-Key"), body: await req.json() });
+      if (requests.length === 1) throw new TypeError("response lost");
+      return Response.json({ thread });
+    });
+    renderChanges();
+    await addComment("src/example.ts:1", "Check this");
+    const send = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Send to agent…" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+    };
+    await send();
+    await screen.findByRole("alert");
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    if (edited) await addComment("src/example.ts:2", "Check that too");
+    await send();
+    await screen.findByText("Review sent to the agent.");
+    expect(requests).toHaveLength(2);
+    expect(requests[0].key).toBeTruthy();
+    if (edited) {
+      expect(requests[1].key).not.toBe(requests[0].key);
+      expect(requests[1].body).toMatchObject({ expectedResourceVersion: 8 });
+    } else {
+      expect(requests[1]).toEqual(requests[0]);
+    }
   });
 
   it("keeps the batch after a conflict and retries with the refreshed version", async () => {
