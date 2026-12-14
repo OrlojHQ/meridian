@@ -128,8 +128,10 @@ describe("live plan checklist and activity focus in ThreadConversation", () => {
     expect(within(card).getByText("Commit changes")).toBeInTheDocument();
     expect(within(card).getByText("Open PR")).toBeInTheDocument();
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Commit changes");
-    expect(status).toHaveTextContent(/\d+s/);
+    expect(status).toHaveTextContent(/^Agent is working\.$/);
+    const working = document.querySelector(".chat-working");
+    expect(working).toHaveTextContent("Commit changes");
+    expect(working).toHaveTextContent(/\d+s/);
 
     cleanup();
 
@@ -167,7 +169,7 @@ describe("live plan checklist and activity focus in ThreadConversation", () => {
 
     renderConversation(t.blocks);
     expect(await screen.findByRole("region", { name: "Agent steps" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Patching parser");
+    expect(document.querySelector(".chat-working")).toHaveTextContent("Patching parser");
     expect(screen.queryByText(/TodoWrite/)).not.toBeInTheDocument();
   });
 

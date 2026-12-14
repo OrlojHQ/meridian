@@ -117,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -223,8 +224,65 @@ describe("Thread chat view", () => {
     expect(within(list).getByText("Hello World!")).toBeInTheDocument();
     expect(within(list).getByText("prompt").closest(".chat-user")).not.toBeNull();
     expect(list.textContent).not.toMatch(/#\d+\.\d+|Session status|Assistant|idle|running|user ·/);
-    expect(within(list).getByRole("status")).toHaveTextContent("Working…");
+    expect(within(list).getByText("Working…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelectorAll(".chat-assistant")).toHaveLength(1);
+  });
+
+  it("announces work once, without streaming thought headings or elapsed time", async () => {
+    const t = transcript();
+    t.status("idle");
+    const view = renderThread([...t.blocks]);
+    await screen.findByText("No messages yet.");
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(status, { subtree: true, characterData: true, childList: true });
+    vi.useFakeTimers();
+    const emit = (block: ThreadBlock) => act(async () => {
+      pushBlock(block);
+      vi.advanceTimersToNextFrame();
+    });
+    const prompt = t.user("Investigate");
+    prompt.createdAt = new Date(Date.now() - 5_000).toISOString();
+    await emit(prompt);
+    expect(status).toHaveTextContent("Agent is working.");
+    const timer = view.container.querySelector(".chat-elapsed");
+    expect(timer).toHaveAttribute("aria-hidden", "true");
+    expect(timer).toHaveTextContent("5s");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(timer).toHaveTextContent("10s");
+    await emit(t.thoughtDelta("th", "# Inspecting"));
+    await emit(t.thoughtDelta("th", " the project"));
+    expect(screen.getByRole("button", { name: /Inspecting the project/ })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(/^Agent is working\.$/);
+    expect(changed).toHaveBeenCalledTimes(1);
+    observer.disconnect();
+  });
+
+  it("signals only new final replies, once per block, not replay, deltas or idle", async () => {
+    const t = transcript();
+    t.final("answer", "Earlier reply");
+    t.status("idle");
+    const view = renderThread([...t.blocks]);
+    await screen.findByText("Earlier reply");
+    const live = view.container.querySelector('[aria-live="polite"]');
+    expect(live).toBeEmptyDOMElement();
+    act(() => pushBlock(t.user("Continue")));
+    act(() => pushBlock(t.delta("answer", "Partial")));
+    await screen.findByText("Partial");
+    expect(live).toBeEmptyDOMElement();
+    act(() => pushBlock(t.final("answer", "Complete")));
+    const signal = await screen.findByText("New reply from the agent.");
+    expect(live).toContainElement(signal);
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+    expect(screen.getByText("New reply from the agent.")).toBe(signal);
+    act(() => pushBlock(t.final("answer", "Another reply")));
+    await screen.findByText("Another reply");
+    expect(screen.getByText("New reply from the agent.")).not.toBe(signal);
   });
 
   it("streams assistant deltas into one growing message", async () => {
@@ -286,16 +344,15 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "frontend/src/App.tsx" }))));
     const toggle = await screen.findByRole("button", { name: /Reading App\.tsx.*1 tool/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("Reading App.tsx");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
     // When a tool finishes while the turn is still working, the single live row
     // transitions cleanly to Thinking… · 1 tool without duplicating status rows
     // or popping open on the next tool_start.
     act(() => pushBlock(t.result("t1", "export function App() {}")));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Thinking…"));
+    await waitFor(() => expect(toggle).toHaveTextContent("Thinking…"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Thinking…");
     expect(toggle).toHaveTextContent("1 tool");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
@@ -307,7 +364,7 @@ describe("Thread chat view", () => {
     await waitFor(() => expect(toggle).toHaveTextContent("2 tools"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent("Searching tool-group");
-    expect(screen.getByRole("status")).toHaveTextContent("Searching tool-group");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
 
     act(() => pushBlock(t.result("t2", "features.css:833")));
     act(() => pushBlock(t.final("a1", "Found the root cause.")));
@@ -333,7 +390,7 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.thoughtDelta("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
     const toggle = await screen.findByRole("button", { name: /Inspecting tool CSS/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("Inspecting tool CSS");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
     act(() => pushBlock(t.thought("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
@@ -1532,6 +1589,18 @@ describe("Thread markdown", () => {
     expect(screen.getByText("js").tagName).toBe("SPAN");
     expect(screen.getByText("local").tagName).toBe("SPAN");
     expect(view.container.querySelector("pre code")).toHaveTextContent("make test");
+  });
+
+  it("opens the picker by keyboard and tabs straight from Attach files to Message", async () => {
+    const user = userEvent.setup();
+    renderThread([]);
+    const attach = await screen.findByRole("button", { name: "Attach files" });
+    const picker = vi.spyOn(screen.getByLabelText("Choose files"), "click");
+    attach.focus();
+    await user.keyboard("{Enter}");
+    expect(picker).toHaveBeenCalledTimes(1);
+    await user.tab();
+    expect(screen.getByLabelText("Message")).toHaveFocus();
   });
 
   it("attaches a file from the picker, removes the chip, and sends it", async () => {

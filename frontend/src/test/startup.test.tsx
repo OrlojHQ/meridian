@@ -197,6 +197,7 @@ describe("startup progress", () => {
     expect(screen.getAllByRole("listitem")[0]).toHaveClass("is-failed");
     expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("Pulling image");
     expect(screen.getByRole("alert")).toHaveTextContent("The Capsule image was not found.");
+    expect(screen.getByText(/The Capsule image was not found/)).toBe(screen.getByRole("alert"));
     expect(screen.getByRole("heading", { name: "Image not found" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledWith("retry", "capsule-1", 3);
@@ -225,9 +226,8 @@ describe("startup progress", () => {
       />,
     );
     expect(screen.getByRole("heading", { name: "Couldn't access repository" })).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Meridian couldn't access octocat/hidden. It may be private.",
-    );
+    expect(screen.getByText(/Meridian couldn't access octocat\/hidden\. It may be private\./))
+      .toBe(screen.getByRole("alert"));
     const connect = await screen.findByRole("button", { name: "Connect GitHub" });
     expect(screen.queryByRole("link", { name: "Connect GitHub" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();

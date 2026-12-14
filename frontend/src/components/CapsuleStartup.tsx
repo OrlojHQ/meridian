@@ -58,11 +58,7 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
       : undefined;
   const activeLabel = preparationLabel ?? (current ? phaseLabels[current] : "Starting");
   const pull = current === "pulling_image" ? startup?.pull : undefined;
-  const summary = pull
-    ? pullSummary(pull.currentBytes, pull.totalBytes)
-    : failed
-      ? capsule.failure || "The Capsule image could not be pulled."
-      : activeLabel;
+  const summary = pull ? pullSummary(pull.currentBytes, pull.totalBytes) : activeLabel;
   const title = failed
     ? (access
       ? "Couldn't access repository"
@@ -102,9 +98,7 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
       aria-busy={failed ? undefined : true}
       aria-label="Capsule startup"
     >
-      <p className="sr-only" aria-live="polite">
-        {failed ? `${title}. ${capsule.failure || summary}` : summary}
-      </p>
+      {!failed && <p className="sr-only" aria-live="polite">{summary}</p>}
       <div className="startup-heading">
         <h2>{title}</h2>
         {pull && <span className="startup-bytes">{summary}</span>}
