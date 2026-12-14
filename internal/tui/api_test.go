@@ -67,6 +67,28 @@ func TestSnapshotDoesNotQueryDeletedCapsuleRuntime(t *testing.T) {
 	}
 }
 
+func TestExecuteRetryCapsule(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil || req.Method != http.MethodPost || req.URL.Path != "/capsules/c1/retry" ||
+			req.Header.Get("Idempotency-Key") == "" || !strings.Contains(string(body), `"expectedResourceVersion":7`) {
+			t.Errorf("retry request: %s %s %s %v", req.Method, req.URL.Path, body, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"c1","projectId":"p","timelineId":"tl","name":"demo","state":"Creating","desiredState":"Ready","restoreComplete":false,"createdAt":"2026-08-25T00:00:00Z","updatedAt":"2026-08-25T00:00:00Z","resourceVersion":8}`)
+	}))
+	defer server.Close()
+	api, err := NewAPI(server.URL, testSecuritySource{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := api.Execute(t.Context(), ActionRequest{Action: ActionRetry, CapsuleID: "c1", ResourceVersion: 7})
+	if err != nil || got.Message != "retry requested" {
+		t.Fatalf("retry: %+v, %v", got, err)
+	}
+}
+
 func TestExecuteProjectDelete(t *testing.T) {
 	var method, path, key, body string
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
