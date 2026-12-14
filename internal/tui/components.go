@@ -32,7 +32,7 @@ func contractFor(width, height, commandRows int) viewContract {
 		gutter = 4
 	}
 	contentWidth := max(36, width-(gutter*2))
-	showInspector := width >= 100
+	showInspector := width >= 100 && height >= 20
 	fleetWidth := contentWidth
 	inspectorWidth := 0
 	if showInspector {
@@ -44,9 +44,14 @@ func contractFor(width, height, commandRows int) viewContract {
 	reserved := 5 + commandRows
 	return viewContract{
 		width: width, height: height, gutter: gutter, contentWidth: contentWidth,
-		bodyHeight: max(8, height-reserved), showInspector: showInspector,
+		bodyHeight: max(3, height-reserved), showInspector: showInspector,
 		fleetWidth: fleetWidth, inspectorWidth: inspectorWidth,
 	}
+}
+
+// Keep the focused item on screen, including after wraparound or a resize.
+func windowStart(count, selected, capacity int) int {
+	return max(0, min(selected-capacity/2, count-capacity))
 }
 
 func panel(t theme, title, content string, width, height int, focused bool) string {

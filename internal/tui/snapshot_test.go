@@ -208,6 +208,9 @@ func TestSnapshotBoardPagesAndLegacyTruncation(t *testing.T) {
 	if err := json.Unmarshal(fleet.responses["/board"], &board); err != nil {
 		t.Fatal(err)
 	}
+	board.Items[0].Capsule.Role = client.NewOptCapsuleRole(client.CapsuleRoleSub)
+	board.Items[0].NeedsYou = client.NewOptBoardItemNeedsYou("permission")
+	board.Items[10].ChildRollup = client.NewOptChildRollup(client.ChildRollup{Total: 3, NeedsYou: 1})
 	first := &client.BoardPage{Items: board.Items[10:], Truncated: true, NextCursor: client.NewOptString("next")}
 	fleet.put(t, "/board", first)
 	fleet.put(t, "/boardnext", &client.BoardPage{Items: board.Items[:10]})
@@ -215,6 +218,10 @@ func TestSnapshotBoardPagesAndLegacyTruncation(t *testing.T) {
 	if err != nil || len(snapshot.Capsules) != 20 || snapshot.Capsules[0].Capsule.ID != "c0" ||
 		snapshot.Capsules[0].RunningRun() == nil || fleet.requests.Load() != 4 {
 		t.Fatalf("paged board: capsules=%d, requests=%d, err=%v", len(snapshot.Capsules), fleet.requests.Load(), err)
+	}
+	if !snapshot.Capsules[0].waitingThread() || fleetCue(snapshot.Capsules[0]) != "sub · ! permission" ||
+		fleetCue(snapshot.Capsules[2]) != "lead 3 sub · 1 need you" {
+		t.Fatal("paged board lost lead or operator status")
 	}
 	first.NextCursor = client.OptString{}
 	fleet.put(t, "/board", first)

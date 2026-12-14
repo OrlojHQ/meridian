@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -37,16 +38,38 @@ type Snapshot struct {
 	LoadedAt      time.Time
 }
 
+// An absent mode list (older daemon or custom pack) is not a refusal.
+// Use the same catalog identity rules as the Station for pinned releases.
+func (s Snapshot) threadOnly(image client.HarnessImage) bool {
+	if image.InteractionModes != nil {
+		return !slices.Contains(image.InteractionModes, client.HarnessImageInteractionModesItemNative)
+	}
+	for _, pack := range s.HarnessImages {
+		if pack.Name != image.Name || pack.InteractionModes == nil {
+			continue
+		}
+		if _, ok := domain.CatalogPack([]domain.HarnessPack{{HarnessImage: domain.HarnessImage{Name: pack.Name, ImageReference: pack.ImageReference}}},
+			domain.HarnessImage{Name: image.Name, ImageReference: image.ImageReference}); ok {
+			return !slices.Contains(pack.InteractionModes, client.HarnessImageInteractionModesItemNative)
+		}
+	}
+	return false
+}
+
 type CapsuleDetail struct {
-	Project    client.Project
-	Capsule    client.Capsule
-	Profiles   []client.HarnessProfile
-	Threads    []ThreadDetail
-	Runs       []client.Run
-	Events     []client.RunEvent
-	EventError string
-	Moments    []client.Moment
-	Timeline   *client.TimelineView
+	Project         client.Project
+	Capsule         client.Capsule
+	Profiles        []client.HarnessProfile
+	Threads         []ThreadDetail
+	Runs            []client.Run
+	Events          []client.RunEvent
+	EventError      string
+	Moments         []client.Moment
+	Timeline        *client.TimelineView
+	Attention       string
+	PrimaryThreadID string
+	SubagentReport  string
+	ChildRollup     client.OptChildRollup
 
 	summaryOnly bool
 	board       *boardRevision
@@ -111,6 +134,7 @@ type Action string
 const (
 	ActionCreate   Action = "create"
 	ActionPause    Action = "pause"
+	ActionRetry    Action = "retry"
 	ActionResume   Action = "resume"
 	ActionDiff     Action = "diff"
 	ActionMoment   Action = "moment"
@@ -264,10 +288,19 @@ func (a *generatedAPI) Snapshot(ctx context.Context, selection Selection) (Snaps
 func summaryRow(project client.Project, capsule client.Capsule, item *client.BoardItem) CapsuleDetail {
 	row := CapsuleDetail{Project: project, Capsule: capsule, summaryOnly: true}
 	if item != nil {
+		row.Attention = string(item.NeedsYou.Or(""))
+		row.ChildRollup = item.ChildRollup
+		if link, ok := item.Link.Get(); ok {
+			row.SubagentReport = string(link.LastReportStatus.Or(""))
+			if link.ArchivedAt.Set {
+				row.SubagentReport = "archived"
+			}
+		}
 		if run, ok := item.CurrentRun.Get(); ok {
 			row.Runs = []client.Run{run}
 		}
 		if th, ok := item.Thread.Get(); ok {
+			row.PrimaryThreadID = th.ID
 			row.Threads = []ThreadDetail{{Thread: th, summaryOnly: true}}
 		}
 	}
@@ -722,12 +755,16 @@ func (a *generatedAPI) Execute(ctx context.Context, request ActionRequest) (Acti
 			Message: "Native harness starting", RunID: started.Response.ID,
 			CapsuleID: request.CapsuleID,
 		}, nil
-	case ActionPause, ActionResume, ActionDelete:
+	case ActionPause, ActionResume, ActionRetry, ActionDelete:
 		input := &client.LifecycleMutationRequest{ExpectedResourceVersion: request.ResourceVersion}
 		var response any
 		if request.Action == ActionPause {
 			response, err = a.client.PauseCapsule(
 				ctx, input, client.PauseCapsuleParams{CapsuleId: request.CapsuleID, IdempotencyKey: key},
+			)
+		} else if request.Action == ActionRetry {
+			response, err = a.client.RetryCapsule(
+				ctx, input, client.RetryCapsuleParams{CapsuleId: request.CapsuleID, IdempotencyKey: key},
 			)
 		} else if request.Action == ActionResume {
 			response, err = a.client.ResumeCapsule(

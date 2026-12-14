@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/OrlojHQ/meridian/internal/localrepo"
 	"github.com/OrlojHQ/meridian/pkg/client"
 )
 
@@ -16,7 +17,7 @@ func (m Model) View() string {
 	}
 	commandRows := 3
 	if _, ok := m.slashQuery(); ok {
-		commandRows += min(6, max(1, len(m.filteredSlash())))
+		commandRows += min(m.slashCapacity(), max(1, len(m.filteredSlash())))
 	}
 	contract := contractFor(m.width, m.height, commandRows)
 	title := m.titleViewWidth(contract.contentWidth)
@@ -131,8 +132,20 @@ func (m Model) footerViewWidth(width int) string {
 		status += "  ·  " + safeInline(m.lastErr.Error())
 	}
 	open := "open"
+	if m.pendingNew {
+		return theme.footer.Render(truncateWidth(status, width))
+	}
 	if m.place == placeHome {
 		open = "open Project"
+	} else if d := m.selectedDetail(); d != nil {
+		if d.Capsule.State == client.CapsuleStateFailed {
+			open = "failure details"
+		} else if d.waitingThread() {
+			open = "waiting Thread"
+		}
+	}
+	if width < 60 && status == "connected" {
+		return truncateWidth("Enter "+open+"  / cmds  : actions  ? help", width)
 	}
 	hints := keyHint(theme, "Enter", open) + "   " +
 		keyHint(theme, "/", "commands") + "   " +
@@ -147,6 +160,13 @@ func (m Model) homeBody(contract viewContract) string {
 	title := theme.title.Render("Choose a Project")
 	list := m.projectListView()
 	hints := keyHint(theme, "Enter", "open") + "   " + keyHint(theme, "/project", "create")
+	if len(m.snapshot.Projects)+10 > contract.bodyHeight {
+		items := strings.Split(list, "\n")
+		capacity := max(1, contract.bodyHeight-2)
+		start := windowStart(len(items), m.projectPicker, capacity)
+		header := pageLine(title, fmt.Sprintf("%d/%d", m.projectPicker+1, len(items)), contract.contentWidth)
+		return header + "\n\n" + strings.Join(items[start:min(len(items), start+capacity)], "\n")
+	}
 	cardWidth := min(contract.contentWidth, max(
 		24, blockWidth(mark), blockWidth(title), blockWidth(list), blockWidth(hints),
 	))
@@ -297,6 +317,34 @@ func (m Model) mainView(transcriptHeight int) string {
 
 func (m Model) newCapsuleView() string {
 	theme := currentTheme()
+	width := min(60, contractFor(m.width, m.height, 3).contentWidth-2)
+	submit := "Enter creates and opens"
+	if m.threadOnly(m.newHarness) {
+		submit = "Enter shows Thread command"
+	} else if m.newHarness == "" {
+		submit = "Use /harness first"
+	}
+	if width < 60 || m.height > 0 && m.height < 25 || len(m.newHarnesses) > 3 {
+		name := safeInline(m.newName)
+		if m.newNameFocus {
+			name = "> " + name + caret(m.cursorOn)
+		}
+		harness := safeInline(m.newHarness)
+		if harness == "" {
+			harness = "No harness pack is applied · /harness"
+		} else if m.threadOnly(harness) {
+			harness += " (Thread only)"
+		}
+		if !m.newNameFocus {
+			harness = "> " + harness
+		}
+		return strings.Join([]string{
+			truncateWidth("Name: "+name, width),
+			truncateWidth("Harness: "+harness, width),
+			"← → change harness   Tab focus",
+			submit + " · Esc cancel",
+		}, "\n")
+	}
 	lines := []string{theme.title.Render("New Capsule"), ""}
 	lines = append(lines, theme.muted.Render("Name"))
 	name := strings.TrimSpace(m.newName)
@@ -320,9 +368,13 @@ func (m Model) newCapsuleView() string {
 			choices = []string{m.newHarness}
 		}
 		for _, name := range choices {
-			row := "  " + name
+			label := safeInline(name)
+			if m.threadOnly(name) {
+				label += " (Thread only · meridian thread spawn)"
+			}
+			row := "  " + label
 			if name == m.newHarness {
-				row = theme.selected.Render("→ " + name)
+				row = theme.selected.Render("→ " + label)
 			} else {
 				row = theme.muted.Render(row)
 			}
@@ -332,7 +384,7 @@ func (m Model) newCapsuleView() string {
 			lines = append(lines, "", theme.muted.Render("← → change harness"))
 		}
 	}
-	lines = append(lines, "", theme.muted.Render("Tab returns to the name. Enter creates and opens this Capsule."))
+	lines = append(lines, "", theme.muted.Render("Tab changes focus. "+submit+"."))
 	return strings.Join(lines, "\n")
 }
 
@@ -373,6 +425,13 @@ func (m Model) commandSurface(width int) string {
 	return ""
 }
 
+func (m Model) slashCapacity() int {
+	if m.height == 0 {
+		return 6
+	}
+	return max(1, min(6, m.height-11))
+}
+
 func (m Model) slashMenuView(width int) string {
 	if _, ok := m.slashQuery(); !ok {
 		return ""
@@ -386,16 +445,15 @@ func (m Model) slashMenuView(width int) string {
 	if selected >= len(items) {
 		selected = 0
 	}
-	if len(items) > 6 {
-		items = items[:6]
-	}
+	start := windowStart(len(items), selected, m.slashCapacity())
+	items = items[start:min(len(items), start+m.slashCapacity())]
 	lines := make([]string, 0, len(items))
 	for index, item := range items {
-		row := "/" + item.slash + "  " + item.label
-		if index == selected {
-			row = theme.selected.Render(row)
+		row := truncateWidth("/"+item.slash+"  "+item.label, width-2)
+		if index+start == selected {
+			row = theme.selected.Render("> " + row)
 		} else {
-			row = theme.muted.Render(row)
+			row = theme.muted.Render("  " + row)
 		}
 		lines = append(lines, row)
 	}
@@ -563,31 +621,63 @@ func wrapText(value string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+func (m Model) modalSize(maxWidth int) (int, int) {
+	width, height := m.width, m.height
+	if width == 0 {
+		width = 80
+	}
+	if height == 0 {
+		height = 24
+	}
+	return max(24, min(maxWidth, width-4)), max(4, height-2)
+}
+
+// Wrap even unbroken paths and preserve diff indentation. Scroll positions
+// are in rendered lines, not source lines, and are clamped after a resize.
+func (m Model) contentLines() ([]string, int) {
+	width, height := m.modalSize(90)
+	body := strings.ReplaceAll(m.overlay.content, "\t", "    ")
+	wrapped := lipgloss.NewStyle().Width(width - 2).Render(body)
+	return strings.Split(wrapped, "\n"), height - 2
+}
+
+func (m *Model) scrollOverlay(delta int) {
+	lines, count := m.contentLines()
+	last := max(0, len(lines)-count)
+	m.overlay.offset = max(0, min(last, min(m.overlay.offset, last)+delta))
+}
+
 func (m Model) overlayView() string {
 	theme := currentTheme()
 	if m.overlay.kind == overlayPalette {
 		return m.paletteView()
 	}
-	width := max(40, min(72, m.width-4))
+	width, height := m.modalSize(72)
 	if m.overlay.kind == overlayHelp || m.overlay.kind == overlayContent {
-		width = max(40, min(90, m.width-4))
+		width, _ = m.modalSize(90)
 	}
-	if width < 40 {
-		width = 40
-	}
-	contentWidth := width - 6
+	contentWidth := width - 2
 	var lines []string
 	if m.overlay.note != "" {
-		lines = append(lines, theme.muted.Render(wrapText(safeBlock(m.overlay.note), contentWidth)), "")
+		for _, line := range strings.Split(wrapText(safeBlock(m.overlay.note), contentWidth), "\n") {
+			lines = append(lines, theme.muted.Render(truncateWidth(line, contentWidth)))
+		}
+		lines = append(lines, "")
 	}
 	switch m.overlay.kind {
 	case overlayForm:
-		if m.overlay.action.Action == ActionProjectCreate {
+		create := m.overlay.action.Action == ActionProjectCreate
+		if create && height >= 16 {
 			lines = append(lines, theme.section.Render("REPOSITORY"))
 		}
 		for index, item := range m.overlay.fields {
-			if m.overlay.action.Action == ActionProjectCreate && item.label == "Name" {
+			if create && height >= 16 && item.label == "Name" {
 				lines = append(lines, "", theme.section.Render("PROJECT"))
+			}
+			if create && item.label == "Name" {
+				if derived := localrepo.Name(m.overlayField("Repository").value); derived != "" {
+					item.placeholder = derived + " (default)"
+				}
 			}
 			prefix := "  "
 			if index == m.overlay.focus {
@@ -596,6 +686,11 @@ func (m Model) overlayView() string {
 			suffix := ""
 			if len(item.options) > 0 {
 				suffix = "  ←/→"
+				if create && item.label == "Harness" {
+					if pack, ok := m.installationHarness(item.value); ok && m.snapshot.threadOnly(pack) {
+						suffix = " (Thread only) ←/→"
+					}
+				}
 			} else if item.readOnly {
 				suffix = "  detected"
 			}
@@ -622,62 +717,89 @@ func (m Model) overlayView() string {
 			}
 			lines = append(lines, row)
 		}
-		if m.overlay.multiline {
-			lines = append(lines, "", theme.muted.Render("tab next  enter submit  ctrl+j newline  esc cancel"))
-		} else {
-			lines = append(lines, "", theme.muted.Render("tab next  enter submit  esc cancel"))
+		hint := "tab next  enter submit  esc cancel"
+		if create {
+			hint = "Tab next · Enter save · then /new · Esc back"
+		} else if m.overlay.multiline {
+			hint = "Tab next  Enter save  Ctrl+J newline  Esc back"
 		}
+		if m.overlay.saving {
+			hint = "Saving…"
+		}
+		if m.overlay.validation != "" {
+			lines = append(lines, theme.error.Render(truncateWidth(m.overlay.validation, contentWidth)))
+		}
+		lines = append(lines, theme.muted.Render(truncateWidth(hint, contentWidth)))
 	case overlayHarness:
-		lines = append(lines, "")
-		for index, choice := range m.overlay.choices {
+		capacity := max(1, (height-len(lines)-1)/2)
+		start := windowStart(len(m.overlay.choices), m.overlay.focus, capacity)
+		end := min(len(m.overlay.choices), start+capacity)
+		for index := start; index < end; index++ {
+			choice := m.overlay.choices[index]
 			mark := "[ ]"
 			if choice.Applied {
 				mark = "[x]"
 			}
-			row := "  " + mark + "  " + choice.Name
+			label := safeInline(choice.Name)
+			if choice.ThreadOnly {
+				label += " (Thread only)"
+			}
+			row := "  " + mark + "  " + label
 			if index == m.overlay.focus {
-				row = theme.selected.Render("→ " + mark + "  " + choice.Name)
+				row = theme.selected.Render("→ " + mark + "  " + label)
 			} else {
 				row = theme.muted.Render(row)
 			}
-			lines = append(lines, row, "      "+theme.muted.Render(choice.ImageReference))
+			lines = append(lines, truncateWidth(row, contentWidth), "      "+theme.muted.Render(truncateWidth(safeInline(choice.ImageReference), contentWidth-6)))
 		}
-		lines = append(lines, "", theme.muted.Render("↑↓ move  space apply  enter save  esc cancel"))
+		lines = append(lines, theme.muted.Render(fmt.Sprintf("%d/%d ↑↓ move  Space toggle  Enter save  Esc", m.overlay.focus+1, len(m.overlay.choices))))
 	case overlayConfirm:
-		lines = append(lines, "", theme.muted.Render("y/enter confirm  n/esc cancel"))
+		lines = append(lines, theme.muted.Render("y confirm  n/esc cancel"))
 	case overlayHelp, overlayContent:
-		lines = append(lines, "", m.overlay.content, "", theme.muted.Render("enter/esc close"))
+		content, count := m.contentLines()
+		start := max(0, min(m.overlay.offset, len(content)-count))
+		end := min(len(content), start+count)
+		lines = append(lines, content[start:end]...)
+		hint := "Enter/Esc close"
+		if len(content) > count {
+			hint = fmt.Sprintf("%d–%d/%d  ↑↓ PgUp/PgDn  Esc close", start+1, end, len(content))
+		}
+		lines = append(lines, "", theme.muted.Render(truncateWidth(hint, contentWidth)))
 	}
-	return m.placeModal(modal(theme, strings.ToUpper(m.overlay.title), strings.Join(lines, "\n"), width))
+	return m.placeModal(modal(theme, strings.ToUpper(m.overlay.title), clipToHeight(strings.Join(lines, "\n"), height), width))
 }
 
 func (m Model) paletteView() string {
 	theme := currentTheme()
 	items := m.filteredPalette()
+	width, height := m.modalSize(80)
 	var lines []string
 	if m.paletteQuery != "" {
-		lines = append(lines, theme.muted.Render("Filter: "+m.paletteQuery))
+		lines = append(lines, theme.muted.Render(truncateWidth("Filter: "+safeInline(m.paletteQuery), width-2)))
 	} else {
 		lines = append(lines, theme.muted.Render("Type to filter  enter run  esc close"))
 	}
 	if len(items) == 0 {
 		lines = append(lines, theme.muted.Render("No matching actions"))
 	}
-	group := ""
-	for index, item := range items {
-		if next := paletteGroup(item.id); next != group {
-			group = next
-			lines = append(lines, "", theme.section.Render(group))
-		}
-		row := "  " + item.label
+	capacity := max(1, (height-1)/2)
+	start := windowStart(len(items), m.paletteIndex, capacity)
+	for index := start; index < min(len(items), start+capacity); index++ {
+		item := items[index]
+		label := truncateWidth(safeInline(item.label), width-4)
+		row := "  " + label
 		if index == m.paletteIndex {
-			row = "> " + item.label
+			row = "> " + label
 			row = theme.selected.Render(row)
 		}
-		lines = append(lines, row, "    "+theme.muted.Render(item.hint))
+		hint := paletteGroup(item.id) + " · " + safeInline(item.hint)
+		lines = append(lines, row, "    "+theme.muted.Render(truncateWidth(hint, width-6)))
 	}
-	width := max(40, min(80, m.width-4))
-	return m.placeModal(modal(theme, "ACTIONS", strings.Join(lines, "\n"), width))
+	title := "ACTIONS"
+	if len(items) > 0 {
+		title += fmt.Sprintf(" %d/%d", m.paletteIndex+1, len(items))
+	}
+	return m.placeModal(modal(theme, title, strings.Join(lines, "\n"), width))
 }
 
 func paletteGroup(id string) string {
@@ -687,7 +809,7 @@ func paletteGroup(id string) string {
 	case id == "answer" || id == "start" || id == "resume-thread" ||
 		id == "cancel" || id == "archive" || id == "shred":
 		return "STRUCTURED THREAD"
-	case id == "switch-project" || id == "new-project" || id == "apply-harness":
+	case id == "switch-project" || id == "new-project" || id == "delete-project" || id == "apply-harness":
 		return "PROJECT"
 	case id == "show-deleted" || id == "hide-deleted":
 		return "VIEW"
