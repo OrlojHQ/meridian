@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("shiki/core", () => ({
@@ -51,5 +52,36 @@ describe("GitHub-style diff viewer", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelectorAll(".diff-row.addition")).toHaveLength(2);
     expect(container.querySelectorAll(".diff-row.deletion")).toHaveLength(1);
+  });
+
+  it("lets the keyboard reach the named scroller and toggle wrapping without changing source", async () => {
+    const user = userEvent.setup();
+    const source = "x".repeat(300);
+    render(<DiffViewer content={`@@ -0,0 +1 @@\n+${source}\n`} />);
+    const table = screen.getByRole("table", { name: "Changes in changes" });
+    const wrap = screen.getByRole("button", { name: "Wrap lines", pressed: false });
+    await user.tab();
+    expect(wrap).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(wrap).toHaveAttribute("aria-pressed", "true");
+    expect(table).toHaveClass("wrapped");
+    expect(table).toHaveTextContent(source);
+    await user.keyboard("{Enter}");
+    expect(table).not.toHaveClass("wrapped");
+    screen.getByRole("button", { name: "Skip file: changes" }).focus();
+    await user.tab();
+    expect(table).toHaveFocus();
+  });
+
+  it("skips directly to the next file summary or past the final file", async () => {
+    const user = userEvent.setup();
+    render(<DiffViewer content={`${diff}diff --git a/image b/image\nBinary files differ\n`} />);
+    screen.getByRole("button", { name: "Skip file: src/example.ts" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("image").closest("summary")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Skip file: image" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("End of diff")).toHaveFocus();
   });
 });
