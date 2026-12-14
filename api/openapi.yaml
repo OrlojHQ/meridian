@@ -1538,6 +1538,7 @@ paths:
         Thread attention; never transcript text and never Git status.
       tags: [threads]
       parameters:
+        - $ref: "#/components/parameters/Cursor"
         - name: projectId
           in: query
           required: false
@@ -3645,6 +3646,13 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RunId"
         - $ref: "#/components/parameters/After"
+        - name: tail
+          in: query
+          description: >
+            Return the newest limit events in ascending order. Use with after
+            omitted or zero. More indicates older events, and nextCursor is
+            the newest returned sequence for subsequent forward reads.
+          schema: { type: boolean, default: false }
         - name: limit
           in: query
           schema:
@@ -7717,6 +7725,9 @@ components:
         truncated:
           type: boolean
           description: True when the installation has more Capsules than one board read covers (500).
+        nextCursor:
+          type: string
+          description: Opaque continuation for the next page with the same project and expansion.
     BoardItem:
       type: object
       description: Content-free status of one Capsule and its primary Thread.

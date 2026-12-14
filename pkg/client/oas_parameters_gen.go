@@ -321,6 +321,7 @@ type GetAntigravitySignInParams struct {
 
 // GetBoardParams is parameters of getBoard operation.
 type GetBoardParams struct {
+	Cursor    OptString `json:",omitempty,omitzero"`
 	ProjectId OptString `json:",omitempty,omitzero"`
 	// Attention (default) lists main Capsules and subagents that need the operator; all lists every
 	// subagent; none lists main Capsules only. A subagent whose lead is not listed always gets its own
@@ -664,7 +665,10 @@ type ListRoutineFiresParams struct {
 type ListRunEventsParams struct {
 	RunId string
 	After OptInt64 `json:",omitempty,omitzero"`
-	Limit OptInt   `json:",omitempty,omitzero"`
+	// Return the newest limit events in ascending order. Use with after omitted or zero. More indicates
+	// older events, and nextCursor is the newest returned sequence for subsequent forward reads.
+	Tail  OptBool `json:",omitempty,omitzero"`
+	Limit OptInt  `json:",omitempty,omitzero"`
 }
 
 // ListRunsParams is parameters of listRuns operation.
