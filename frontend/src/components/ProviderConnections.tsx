@@ -1,4 +1,4 @@
-import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import { ConnectionPlanUsage } from "./PlanUsageMeters";
@@ -86,9 +86,19 @@ export function connectionStatus(item:ProviderConnection):ConnectionStatus{
 // onDone(true) means the sign-in finished; a cancel calls onDone().
 function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderConnection;autoStart?:boolean;onDone:(signedIn?:boolean)=>void}){
  const cache=useQueryClient();
- const start=useMutation({mutationFn:()=>api.startChatGPTSignIn(connection?.id),networkMode:"always",gcTime:0});
- const started=useRef(false);
- useEffect(()=>{if(autoStart&&!started.current){started.current=true;start.mutate();}},[autoStart,start]);
+ const starting=useRef(false);
+ const start=useMutation({
+  mutationFn:()=>api.startChatGPTSignIn(connection?.id),networkMode:"always",gcTime:0,
+  onSettled:()=>{starting.current=false;},
+ });
+ const {mutate}=start;
+ const begin=useCallback(()=>{
+  // Guard activations before the mutation observer renders its pending state.
+  if(starting.current)return;
+  starting.current=true;
+  mutate();
+ },[mutate]);
+ useEffect(()=>{if(autoStart)begin();},[autoStart,begin]);
  const signIn=start.data;
  const status=useQuery({
   queryKey:["chatgpt-sign-in",signIn?.id],
@@ -103,7 +113,7 @@ function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderC
  useEffect(()=>{if(finished)void cache.invalidateQueries({queryKey:["provider-connections"]});},[finished,cache]);
  if(!signIn){
   return <div className="chatgpt-sign-in">
-   <button type="button" className="primary-button" disabled={start.isPending} onClick={()=>start.mutate()}>{connection?"Sign in to ChatGPT again":"Continue with ChatGPT"}</button>
+   <button type="button" className="primary-button" disabled={start.isPending} onClick={begin}>{connection?"Sign in to ChatGPT again":"Continue with ChatGPT"}</button>
    {start.isError && <p role="alert">{normalizeAPIError(start.error).message}</p>}
   </div>;
  }
@@ -115,22 +125,18 @@ function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderC
   return <div className="chatgpt-sign-in">
    <p role="alert">{expired?"This ChatGPT sign-in expired or is no longer available.":current?.failure||"ChatGPT sign-in did not complete."}</p>
    <div className="connection-form-actions">
-    <button type="button" className="primary-button" onClick={()=>start.mutate()}>Start again</button>
+    <button type="button" className="primary-button" onClick={begin}>Start again</button>
     <button type="button" className="secondary" onClick={()=>onDone()}>Cancel</button>
    </div>
   </div>;
  }
- if(status.isError||status.isPaused){
-  return <div className="chatgpt-sign-in">
-   <p role="alert">{status.isPaused?"You are offline":normalizeAPIError(status.error).message}. Meridian will keep checking this ChatGPT sign-in when connected.</p>
-   <button type="button" onClick={()=>onDone()}>Cancel</button>
-  </div>;
- }
- return <ChatGPTCallback key={signIn.id} signIn={signIn} onCancel={()=>onDone()}/>;
+ const interrupted=status.isPaused?"You are offline":status.isError?normalizeAPIError(status.error).message:undefined;
+ return <ChatGPTCallback key={signIn.id} signIn={signIn} interrupted={interrupted} onCancel={()=>onDone()}/>;
 }
 
-// Keep the pasted address only while this attempt can still accept it.
-function ChatGPTCallback({signIn,onCancel}:{signIn:ChatGptSignIn;onCancel:()=>void}){
+// Keep the draft in this attempt's component while polling recovers. A
+// terminal status, cancellation or new attempt unmounts it and clears it.
+function ChatGPTCallback({signIn,interrupted,onCancel}:{signIn:ChatGptSignIn;interrupted?:string;onCancel:()=>void}){
  const cache=useQueryClient();
  const [callback,setCallback]=useState("");
  const queryKey=["chatgpt-sign-in",signIn.id];
@@ -146,6 +152,12 @@ function ChatGPTCallback({signIn,onCancel}:{signIn:ChatGptSignIn;onCancel:()=>vo
   },
   gcTime:0,
  });
+ if(interrupted){
+  return <div className="chatgpt-sign-in">
+   <p role="alert">{interrupted}. Meridian will keep checking this ChatGPT sign-in when connected.</p>
+   <button type="button" onClick={onCancel}>Cancel</button>
+  </div>;
+ }
  return <div className="chatgpt-sign-in">
   <p><a href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a> and approve Meridian. This page updates when you finish.</p>
   <p>If this page is not on the same computer as <code>meridiand</code>, run <code>meridian harness connect chatgpt</code> there.</p>
@@ -382,7 +394,7 @@ type ConnectionFormAction =
  | { type: "setPrivateHttp"; value: boolean }
  | { type: "setLoginKind"; value: "api_key" | "oauth" }
  | { type: "setFallback"; value: boolean; clearKey?: boolean }
- | { type: "reset" }
+ | { type: "reset"; ifEditing?: string }
  | { type: "startEditing"; item: ProviderConnection }
  | { type: "loadModelsStart"; request: symbol }
  | { type: "loadModelsSuccess"; request: symbol; catalog: { id: string; name: string }[]; model: string }
@@ -410,6 +422,7 @@ function connectionFormReducer(
   case "setFallback":
    return { ...state, fallback: action.value, ...(action.clearKey ? { key: "" } : {}) };
   case "reset":
+   if (action.ifEditing !== undefined && state.editing?.id !== action.ifEditing) return state;
    return { ...initialConnectionFormState, provider: state.provider };
   case "startEditing":
    return {
@@ -564,7 +577,13 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
    dispatchForm({type:"loadModelsSuccess",request,catalog:models,model:suggested});
   }catch(error){dispatchForm({type:"loadModelsError",request,error:normalizeAPIError(error).message});}
  }
- const save=useMutation({mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),onSuccess:()=>cache.invalidateQueries({queryKey:["provider-connections"]})});
+ const save=useMutation({
+  mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),
+  onSuccess:item=>{
+   if(item.revoked)dispatchForm({type:"reset",ifEditing:item.id});
+   return cache.invalidateQueries({queryKey:["provider-connections"]});
+  },
+ });
  const remove=useMutation({mutationFn:(id:string)=>api.deleteProviderConnection(id),onSuccess:()=>{setRemoving(undefined);return cache.invalidateQueries({queryKey:["provider-connections"]});}});
  const keptEfforts=editing?.reasoningEfforts?.length?(editing.defaultModel===model?editing.reasoningEfforts:[]):undefined;
  const body=():ProviderConnectionRequestWritable=>({name:name||(custom?providerLabels[provider]:claude?"Claude":cursor?"Cursor":provider==="xai"?"xAI API":`${provider} API`),provider,apiKey:key,expectedResourceVersion:editing?.resourceVersion??0,...(claude&&loginKind==="oauth"?{credentialKind:"oauth"}:{}),...(custom?{baseUrl,defaultModel:model||undefined,allowPrivateHttp:privateHttp,...(keptEfforts?{reasoningEfforts:keptEfforts}:{})}:{})});

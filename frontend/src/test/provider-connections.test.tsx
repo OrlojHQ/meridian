@@ -57,6 +57,47 @@ it("lists each connection with its mark, what it is, and its status", async () =
   expect(within(old).queryByRole("button", { name: "Revoke" })).toBeNull();
 });
 
+it("clears a connection editor only after revoking that connection succeeds", async () => {
+  const item = connection({ id: "one", provider: "openai", name: "Work" });
+  const revoked = { ...item, resourceVersion: 2, revoked: true };
+  vi.spyOn(api, "providerConnections").mockResolvedValueOnce({ enabled: true, items: [item] })
+    .mockResolvedValue({ enabled: true, items: [revoked] });
+  vi.spyOn(api, "saveProviderConnection").mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(revoked);
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+  await userEvent.type(screen.getByLabelText("API key"), "draft");
+  await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("API key")).toHaveValue("draft");
+  await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await screen.findByText("Revoked");
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Update Work" })).toBeNull());
+  expect(screen.getByLabelText("API key")).toHaveValue("");
+  expect(screen.getByLabelText("Provider")).toBeEnabled();
+});
+
+it("keeps another connection's draft when a revoke finishes", async () => {
+  const work = connection({ id: "one", provider: "openai", name: "Work" });
+  const other = connection({ id: "two", provider: "openai", name: "Other" });
+  const revoked = { ...work, resourceVersion: 2, revoked: true };
+  vi.spyOn(api, "providerConnections").mockResolvedValueOnce({ enabled: true, items: [work, other] })
+    .mockResolvedValue({ enabled: true, items: [revoked, other] });
+  let finish!: () => void;
+  vi.spyOn(api, "saveProviderConnection").mockImplementation(() => new Promise((resolve) => {
+    finish = () => resolve(revoked);
+  }));
+  show();
+  const [first, second] = await screen.findAllByRole("listitem");
+  await userEvent.click(within(first).getByRole("button", { name: "Reconnect" }));
+  await userEvent.click(within(first).getByRole("button", { name: "Revoke" }));
+  await userEvent.click(within(second).getByRole("button", { name: "Reconnect" }));
+  await userEvent.type(screen.getByLabelText("API key"), "other-draft");
+  await act(async () => finish());
+  await screen.findByText("Revoked");
+  expect(screen.getByRole("heading", { name: "Update Other" })).toBeInTheDocument();
+  expect(screen.getByLabelText("API key")).toHaveValue("other-draft");
+});
+
 it("asks before removing a revoked connection", async () => {
   vi.spyOn(api, "providerConnections").mockResolvedValue({
     enabled: true,

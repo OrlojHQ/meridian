@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -99,6 +99,63 @@ it.each(["failed", "expired"])("replaces a %s ChatGPT attempt with a fresh sign-
     expect(complete).not.toHaveBeenCalled();
   }
   expect(await screen.findByText(/Signed in to ChatGPT/)).toBeInTheDocument();
+});
+
+it.each(["double click", "same tick"])("starts only one retry on %s and reports a rejected restart", async (timing) => {
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, chatgptAvailable: true, items: [] });
+  let rejectRestart!: () => void;
+  const start = vi.spyOn(api, "startChatGPTSignIn").mockResolvedValueOnce(signIn)
+    .mockImplementation(() => new Promise((_, reject) => {
+      rejectRestart = () => reject({ error: { code: "unavailable", message: "Could not start another attempt" } });
+    }));
+  vi.spyOn(api, "chatGPTSignIn").mockResolvedValue({ ...signIn, state: "failed", failure: "Old attempt failed" });
+  show();
+  await choose(await screen.findByLabelText("Provider"), "ChatGPT plan");
+  await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  const restart = await screen.findByRole("button", { name: "Start again" });
+  if (timing === "double click") {
+    await userEvent.dblClick(restart);
+  } else {
+    fireEvent.click(restart);
+    fireEvent.click(restart);
+  }
+  expect(await screen.findByRole("button", { name: "Continue with ChatGPT" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(start).toHaveBeenCalledTimes(2);
+  await act(async () => rejectRestart());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not start another attempt");
+  expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeEnabled();
+});
+
+it.each(["resume", "cancel"])("isolates the pasted address across a transient status error: %s", async (action) => {
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, chatgptAvailable: true, items: [] });
+  const fresh = { ...signIn, id: "fresh" };
+  vi.spyOn(api, "startChatGPTSignIn").mockResolvedValueOnce(signIn).mockResolvedValue(fresh);
+  let disconnect!: () => void;
+  vi.spyOn(api, "chatGPTSignIn").mockImplementationOnce(() => new Promise((_, reject) => {
+    disconnect = () => reject(new TypeError("network"));
+  })).mockResolvedValue(action === "cancel" ? fresh : signIn);
+  const complete = vi.spyOn(api, "completeChatGPTSignIn").mockResolvedValue({ ...signIn, state: "completed" });
+  show();
+  await choose(await screen.findByLabelText("Provider"), "ChatGPT plan");
+  await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  await userEvent.type(await screen.findByLabelText(/paste its address/), "draft-address");
+  await act(async () => disconnect());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/keep checking/);
+  expect(screen.queryByRole("button", { name: "Finish sign-in" })).toBeNull();
+  if (action === "cancel") {
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+    expect(await screen.findByLabelText(/paste its address/)).toHaveValue("");
+    expect(complete).not.toHaveBeenCalled();
+    return;
+  }
+  expect(await screen.findByLabelText(/paste its address/, {}, { timeout: 4000 })).toHaveValue("draft-address");
+  expect(complete).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+  expect(complete).toHaveBeenCalledExactlyOnceWith(signIn.id, "draft-address");
+  expect(await screen.findByText(/Signed in to ChatGPT/)).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("draft-address")).toBeNull();
 });
 
 it("rechecks a rejected exchange before offering another paste and cancels a spent attempt", async () => {
