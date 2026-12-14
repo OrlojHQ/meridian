@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,10 +42,20 @@ func (m Model) launcherFleet(width, height int, framed bool) string {
 	if framed {
 		contentWidth = max(1, width-2)
 	}
-	rows := make([]string, 0, len(visible)+2)
-	rows = append(rows, pageLine(theme.section.Render("CAPSULES"), theme.muted.Render(fmt.Sprintf("%d", len(visible))), contentWidth))
+	position := max(0, slices.Index(visible, m.selected))
+	capacity := max(1, height-2)
+	if framed {
+		capacity = max(1, capacity-2)
+	}
+	start := windowStart(len(visible), position, capacity)
+	rows := make([]string, 0, capacity+2)
+	count := fmt.Sprint(len(visible))
+	if len(visible) > capacity {
+		count = fmt.Sprintf("%d/%d", position+1, len(visible))
+	}
+	rows = append(rows, pageLine(theme.section.Render("CAPSULES"), theme.muted.Render(count), contentWidth))
 	rows = append(rows, "")
-	for _, index := range visible {
+	for _, index := range visible[start:min(len(visible), start+capacity)] {
 		rows = append(rows, m.launcherRow(m.snapshot.Capsules[index], contentWidth, index == m.selected))
 	}
 	if len(visible) == 0 {
@@ -62,6 +73,16 @@ func (m Model) launcherRow(detail CapsuleDetail, width int, selected bool) strin
 	marker := "  "
 	if selected {
 		marker = theme.primary.Render("▌ ")
+	}
+	if cue := fleetCue(detail); cue != "" {
+		label, tone := launcherState(detail)
+		if detail.Attention != "" {
+			tone = "waiting"
+		}
+		// Keep the operator request visible even if the name is long.
+		cue = truncateWidth(cue, max(10, width-24))
+		name := truncateWidth(safeInline(detail.Capsule.Name), max(6, width-lipgloss.Width(cue)-16))
+		return pageLine(marker+name, badge(theme, cue, tone)+"  "+badge(theme, label, tone), width)
 	}
 	nameWidth := max(10, width-29)
 	harnessWidth := 12
@@ -81,6 +102,27 @@ func (m Model) launcherRow(detail CapsuleDetail, width int, selected bool) strin
 		row = theme.selected.Render(row)
 	}
 	return truncateWidth(row, width)
+}
+
+func fleetCue(detail CapsuleDetail) string {
+	var parts []string
+	if detail.Capsule.Role.Or("") == client.CapsuleRoleSub {
+		parts = append(parts, "sub")
+	}
+	if detail.Attention != "" && detail.Attention != "failed" {
+		parts = append(parts, "! "+detail.Attention)
+	}
+	if detail.SubagentReport != "" {
+		parts = append(parts, detail.SubagentReport)
+	}
+	if rollup, ok := detail.ChildRollup.Get(); ok {
+		parts = append(parts, fmt.Sprintf("lead %d sub · %d need you", rollup.Total, rollup.NeedsYou))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (d CapsuleDetail) waitingThread() bool {
+	return d.PrimaryThreadID != "" && (d.Attention == "permission" || d.Attention == "input")
 }
 
 func (m Model) launcherInspector(width, height int) string {
@@ -104,6 +146,12 @@ func (m Model) launcherInspector(width, height int) string {
 	if run := detail.ActiveRun(); run != nil {
 		rows = append(rows, inspectorRow(theme, "Run", shortID(run.ID), width-2))
 	}
+	if lead := detail.Capsule.LeadThreadId.Or(""); lead != "" {
+		rows = append(rows, inspectorRow(theme, "Lead", shortID(safeInline(lead)), width-2))
+	}
+	if rollup, ok := detail.ChildRollup.Get(); ok {
+		rows = append(rows, truncateWidth(fmt.Sprintf("%d working · %d failed · %d archived", rollup.Working, rollup.Failed, rollup.Archived), width-2))
+	}
 	if len(detail.Moments) > 0 {
 		rows = append(rows, inspectorRow(theme, "Moments", fmt.Sprintf("%d", len(detail.Moments)), width-2))
 	}
@@ -120,7 +168,11 @@ func (m Model) launcherInspector(width, height int) string {
 		)
 	}
 	rows = append(rows, "", divider(theme, "PRIMARY ACTION", width-2))
-	if detail.RunningRun() != nil {
+	if detail.Capsule.State == client.CapsuleStateFailed {
+		rows = append(rows, keyHint(theme, "Enter", "failure and recovery"))
+	} else if detail.waitingThread() {
+		rows = append(rows, keyHint(theme, "Enter", "open waiting Thread"))
+	} else if detail.RunningRun() != nil {
 		rows = append(rows, keyHint(theme, "Enter", "open harness"))
 	} else {
 		rows = append(rows, keyHint(theme, "Enter", "start harness"))

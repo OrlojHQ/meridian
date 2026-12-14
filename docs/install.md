@@ -117,7 +117,9 @@ Start the daemon, then open the dashboard in a second terminal:
 ./meridian tui --harness claude
 ```
 
-Enter a repository (`owner/repo` or a clone URL) and submit. Meridian pulls
+Enter a repository (`owner/repo` or a clone URL), or review the detected
+Git origin. Press Tab to change the suggested Project name, or Enter to save.
+Type `/new`, press Enter, name your Capsule and press Enter to launch. Meridian pulls
 the Claude Code image, starts a Capsule, and hands you its terminal. Sign in
 there once; Threads in that Capsule use the same login. Swap
 `--harness claude` for `codex`, `opencode`, or `pi`.

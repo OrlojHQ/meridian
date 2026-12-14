@@ -260,8 +260,8 @@ func TestModelFormsValidationRewindWarningAndHelp(t *testing.T) {
 	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	model = updated.(Model)
-	if !strings.Contains(model.status, "required") || model.overlay.kind != overlayForm {
-		t.Fatalf("form validation state = %q / %v", model.status, model.overlay.kind)
+	if !strings.Contains(model.View(), "required") || model.overlay.kind != overlayForm {
+		t.Fatalf("form validation state = %q / %v", model.View(), model.overlay.kind)
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	model = updated.(Model)
@@ -273,6 +273,11 @@ func TestModelFormsValidationRewindWarningAndHelp(t *testing.T) {
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	model = updated.(Model)
+	if !strings.Contains(model.View(), "Launcher") {
+		t.Fatalf("help should open at the beginning: %s", model.View())
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyPgDown})
 	model = updated.(Model)
 	if !strings.Contains(model.View(), "Ctrl-]") {
 		t.Fatalf("help view = %q", model.View())
@@ -1164,8 +1169,6 @@ func TestSlashProjectCreatesProject(t *testing.T) {
 	if model.overlay.kind != overlayForm || model.overlay.action.Action != ActionProjectCreate {
 		t.Fatalf(" /project should open a form: overlay=%v action=%q", model.overlay.kind, model.overlay.action.Action)
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
-	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("https://github.com/you/app.git")})
 	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
@@ -1365,6 +1368,8 @@ func TestCreateProjectPicksHarness(t *testing.T) {
 		model.overlayField("Harness").value != "pi" {
 		t.Fatalf("create form = %#v", model.overlay.fields)
 	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRight})
 	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
@@ -1454,13 +1459,11 @@ func TestSlashNewSpawnsWorkspace(t *testing.T) {
 	}
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("review")})
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	model = updated.(Model)
-	if model.newNameFocus || strings.TrimSpace(model.newName) != "review" {
-		t.Fatalf("name should stick after Enter: name=%q focus=%v", model.newName, model.newNameFocus)
-	}
 	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	model = updated.(Model)
+	if !model.sendInFlight || model.newName != "review" {
+		t.Fatal("one Enter should submit without discarding the draft")
+	}
 	runCmd(t, cmd)
 	if got := api.requests[len(api.requests)-1]; got.Action != ActionCreate ||
 		got.Content != "" || got.Harness != "native" || got.Name != "review" {
