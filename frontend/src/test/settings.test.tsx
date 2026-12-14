@@ -129,14 +129,24 @@ describe("settings window", () => {
     mockShell();
     const user = userEvent.setup();
     renderShell();
-    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const gear = await screen.findByRole("button", { name: "Settings" });
+    await user.click(gear);
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const search = within(dialog).getByRole("textbox", { name: "Search settings" });
+    expect(search).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(search).toHaveFocus();
     expect(within(dialog).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(within(dialog).getByText("Auto-approve in-Capsule tool permissions")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    expect(gear).toHaveFocus();
     await user.keyboard("{Control>},{/Control}");
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(gear).toHaveFocus();
   });
 
   it("filters the open window and keeps a theme change", async () => {

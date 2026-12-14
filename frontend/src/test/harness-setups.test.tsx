@@ -174,10 +174,15 @@ it("opens provider connections from the link and stays closed after Close or Esc
  await userEvent.click(within(drawer).getByRole("button",{name:"Close"}));
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
  // A later render must not reopen it from the hash.
- await userEvent.click(screen.getByRole("button",{name:"Set up Codex"}));
- expect(await screen.findByRole("dialog",{name:"Codex settings"})).toBeInTheDocument();
+ const opener=screen.getByRole("button",{name:"Set up Codex"});
+ await userEvent.click(opener);
+ const setup=await screen.findByRole("dialog",{name:"Codex settings"});
+ expect(within(setup).getByRole("button",{name:"Close"})).toHaveFocus();
+ await userEvent.tab({shift:true});
+ expect(setup.contains(document.activeElement)).toBe(true);
  await userEvent.keyboard("{Escape}");
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(opener).toHaveFocus();
  await new Promise(resolve=>setTimeout(resolve, 50));
  expect(screen.queryByRole("dialog")).toBeNull();
 });

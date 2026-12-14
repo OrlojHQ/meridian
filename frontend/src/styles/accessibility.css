@@ -1,0 +1,191 @@
+/* Use the same contrast as secondary text for essential field boundaries.
+   Style compound fields on their container, not the inner input. */
+:root :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .activity-filter, .composer-box):where(:not([aria-invalid="true"], :disabled)) {
+  border-color: var(--muted);
+}
+
+:root :is(input, select, textarea):focus-visible:not(.xterm-helper-textarea),
+:root :is(.activity-filter, .composer-box, .palette-search):focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+:root :is(.activity-filter, .composer-box, .palette-search) :is(input, textarea):focus-visible:not(.xterm-helper-textarea) {
+  outline: none;
+}
+
+/* Keep focus visible even in the clipped session strip and footer. */
+.workbench :is(.status-bar, .session-tabs, .context-tabs) :focus-visible,
+.workbench .capsule-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.workbench .status-bar {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.workbench .status-bar button {
+  min-height: 1.625rem;
+  max-height: calc(var(--statusbar-height) - 3px);
+  padding-block: 0;
+}
+
+.terminal-focus-hint {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  padding: 0.15rem 0.4rem;
+  font-size: var(--text-xs);
+  color: var(--terminal-text);
+  background: var(--terminal-bar);
+  pointer-events: none;
+}
+
+.terminal-host:focus-within .terminal-focus-hint {
+  display: block;
+}
+
+.terminal-host:focus-within .terminal-frame {
+  top: 1.4rem;
+}
+
+@media (max-width: 720px) {
+  .workbench .activity-sidebar:not(.open),
+  .workbench.has-context .mobile-menu-button,
+  .workbench.has-context .skip-link {
+    visibility: hidden;
+  }
+
+  /* A stacked rail followed the workspace below the fixed footer. Keep
+     just the opener in the header; the full list is in the panel. */
+  .tool-rail {
+    position: fixed;
+    z-index: 10;
+    inset: 0.5rem 0.5rem auto auto;
+    width: auto;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+  }
+
+  .tool-rail > :not(.tool-rail-expand) {
+    display: none;
+  }
+
+  .workbench .tool-rail .tool-rail-expand {
+    width: 2rem;
+    min-height: 2rem;
+  }
+
+  .workbench .context-tabs {
+    margin-right: 3rem;
+  }
+
+  .workbench .context-tabs button {
+    min-width: 2rem;
+  }
+
+  .workbench .context-tabs .tab-stats {
+    display: none;
+  }
+
+  .workbench .capsule-bar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 0;
+    gap: 0.3rem;
+    padding: 0.4rem 0.65rem;
+  }
+
+  .workbench .capsule-bar-title {
+    flex-basis: 10rem;
+    flex-wrap: wrap;
+  }
+
+  .workbench .capsule-bar-title h1 {
+    flex-basis: 8rem;
+  }
+
+  .workbench .capsule-title:focus-visible {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .workbench .capsule-bar-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+
+/* Below the combined minimum height of the chrome, transcript and input,
+   allow the workspace to scroll instead of clipping the composer. */
+@media (max-height: 520px), (max-width: 720px) {
+  .workbench .workspace-main:has(> .capsule-workspace.chat-session) {
+    overflow-y: auto;
+    scroll-padding-top: 3rem;
+  }
+
+  .workbench .workspace-main > .capsule-workspace.chat-session {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .chat-session .capsule-bar {
+    position: static;
+  }
+
+  .chat-session .session-panel {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .chat-session .session-panel > .thread-workspace.thread-chat {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .chat-session .thread-conversation {
+    flex: 1 0 auto;
+  }
+
+  .chat-session .thread-scroll-frame {
+    flex-basis: 0;
+    min-height: 6rem;
+  }
+
+  .chat-session .thread-scroll {
+    overscroll-behavior-y: auto;
+  }
+
+  .chat-session .thread-composer {
+    padding: 0.4rem;
+  }
+}
+
+@media (max-width: 520px) {
+  /* Let Attach share the first row with Message, not take a row of its own. */
+  .chat-session .composer-box textarea {
+    flex-basis: calc(100% - 2.75rem);
+  }
+}
+
+@media (max-height: 360px) {
+  .workbench .chat-session .thread-toolbar,
+  .workbench .chat-session .session-tabs [role="tab"] {
+    min-height: 1.9rem;
+    padding-block: 0.1rem;
+  }
+
+  .chat-session .composer-frame {
+    gap: 0.2rem;
+  }
+
+  .chat-session .composer-hint:not(.composer-waking) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}

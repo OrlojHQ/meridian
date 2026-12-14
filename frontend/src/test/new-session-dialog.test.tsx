@@ -443,6 +443,13 @@ describe("Include Project notes", () => {
     const dialog = await screen.findByRole("dialog", { name: "Choose a project" });
     const options = within(dialog).getAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual(["Newer", "Older"]);
+    expect(within(dialog).getByRole("searchbox")).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(within(dialog).getByRole("button", { name: "Close new Capsule" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(options[1]).toHaveFocus();
+    await userEvent.tab();
+    expect(within(dialog).getByRole("button", { name: "Close new Capsule" })).toHaveFocus();
     await userEvent.type(within(dialog).getByRole("searchbox"), "old");
     expect(within(dialog).getAllByRole("option")).toHaveLength(1);
     await userEvent.keyboard("{Enter}");

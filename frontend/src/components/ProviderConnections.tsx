@@ -176,6 +176,8 @@ function CursorSignInPanel({connection,autoStart,secondaryAction,onDone}:{connec
  const cancel=useMutation({mutationFn:()=>signIn?api.cancelCursorSignIn(signIn.id):Promise.resolve(),onSettled:()=>onDone()});
  const current:CursorSignIn|undefined=status.data??signIn;
  const state=current?.state;
+ const loginLink=useRef<HTMLAnchorElement>(null);
+ useEffect(()=>{if(state==="pending")loginLink.current?.focus();},[state]);
  useEffect(()=>{if(state==="completed")void cache.invalidateQueries({queryKey:["provider-connections"]});},[state,cache]);
  if(!signIn){
   return <div className="cursor-sign-in">
@@ -195,7 +197,7 @@ function CursorSignInPanel({connection,autoStart,secondaryAction,onDone}:{connec
  }
  return <div className="cursor-sign-in">
   <div className="connection-form-actions">
-   <a className="button-link primary-button" href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Cursor sign-in</a>
+   <a ref={loginLink} className="button-link primary-button" href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Cursor sign-in</a>
    <button type="button" className="secondary" disabled={cancel.isPending} onClick={()=>cancel.mutate()}>Cancel</button>
   </div>
   <p className="antigravity-fineprint">Approve Meridian in your browser. This page updates automatically.</p>
@@ -513,7 +515,11 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  // offers another account instead of opening the same sign-in again.
  const [signedIn,setSignedIn]=useState(false);
  const anotherAccount=<div className="connection-form-actions"><button type="button" className="secondary" onClick={()=>setSignedIn(false)}>Sign in with another account</button></div>;
- const completeSignIn=(kind:keyof typeof attempts,done?:boolean)=>{setAttempts(current=>({...current,[kind]:current[kind]+1}));setSignedIn(!!done);};
+ const completeSignIn=(kind:keyof typeof attempts,done?:boolean)=>{
+  setAttempts(current=>({...current,[kind]:current[kind]+1}));
+  setSignedIn(!!done);
+  document.getElementById(providerLabelId)?.parentElement?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+ };
  const polls=useRef(0);
  const popupRef=useRef<Window|null>(null);
  useEffect(()=>()=>{polls.current++;},[]);

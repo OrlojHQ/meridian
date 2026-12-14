@@ -17,15 +17,21 @@ export function useNeedsYouAlerts({
   items,
   viewedCapsuleId,
   ready,
+  page,
 }: {
   items: WorkingSetItem[];
   viewedCapsuleId: string;
   ready: boolean;
+  /** Static navigation labels only; never a Capsule name or transcript. */
+  page?: string;
 }) {
   const count = attentionItems(items).length;
 
   useEffect(() => {
-    document.title = needsYouDocumentTitle(count);
+    document.title = needsYouDocumentTitle(count) + (page ? ` — ${page}` : "");
+  }, [count, page]);
+
+  useEffect(() => {
     applyNeedsYouFavicon(count);
     try {
       desktopBridge()?.setAttention(count);

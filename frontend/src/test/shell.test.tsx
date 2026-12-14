@@ -648,7 +648,7 @@ describe("application shell", () => {
       ),
     );
     expect(screen.getByLabelText("1 need attention")).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe("(1) Meridian"));
+    await waitFor(() => expect(document.title).toBe("(1) Meridian — Home"));
     expect(document.title).not.toContain("Review the launcher");
     expect(blocks).not.toHaveBeenCalled();
   });
@@ -1072,14 +1072,7 @@ describe("application shell", () => {
   });
 
   it("opens the tool chosen from the collapsed rail", async () => {
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query) =>
-        ({
-          matches: query === "(max-width: 720px)",
-          addEventListener: () => undefined,
-          removeEventListener: () => undefined,
-        }) as unknown as MediaQueryList,
-    );
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
@@ -1111,12 +1104,31 @@ describe("application shell", () => {
     );
 
     const rail = await screen.findByRole("navigation", { name: "Capsule tools" });
+    const menu = screen.getByRole("button", { name: "Open activity sidebar" });
+    const drawer = document.getElementById("activity-sidebar")!;
+    expect(drawer).toHaveAttribute("inert");
+    await user.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    expect(drawer).not.toHaveAttribute("inert");
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(menu).toHaveFocus();
+    expect(drawer).toHaveAttribute("inert");
+    expect(document.title).toMatch(/Meridian — Capsule$/);
     await user.click(within(rail).getByRole("button", { name: "Files" }));
     expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "false");
+    screen.getByRole("tab", { name: "Files" }).focus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveFocus();
+    expect(screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toHaveLength(1);
+    expect(document.title).toMatch(/Meridian — Changes · Capsule$/);
 
     await user.click(screen.getByRole("button", { name: "Hide Capsule tools" }));
     const reopened = await screen.findByRole("navigation", { name: "Capsule tools" });
+    expect(within(reopened).getByRole("button", { name: "Show Capsule tools" })).toHaveFocus();
     await user.click(within(reopened).getByRole("button", { name: "Preview" }));
     expect(await screen.findByRole("tab", { name: "Preview" })).toHaveAttribute("aria-selected", "true");
 
@@ -1279,6 +1291,7 @@ describe("application shell", () => {
   });
 
   it("keeps the phone sidebar open until the operator navigates", async () => {
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "board").mockResolvedValue({
       truncated: false,
@@ -1390,8 +1403,20 @@ describe("team mode sign-in", () => {
   });
 });
 
+function phoneLayout() {
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: query === "(max-width: 720px)",
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList,
+  );
+}
+
 describe("shell route-scoped overlays on back navigation", () => {
   it("does not reopen the mobile sidebar or New Capsule dialog when navigating back", async () => {
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "capsules").mockResolvedValue({ items: [] });
     vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
