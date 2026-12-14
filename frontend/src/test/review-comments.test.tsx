@@ -201,11 +201,52 @@ describe("diff review comments", () => {
     expect(screen.queryByRole("region", { name: "Pending review" })).not.toBeInTheDocument();
   });
 
+  it("keeps one gutter stop per file and moves among commentable lines across hunks", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.gitDiff).mockResolvedValue({
+      content: `${diff}\\ No newline at end of file
+@@ -23 +25 @@
+ another line
+diff --git a/next b/next
+@@ -0,0 +1 @@
++new file
+`,
+      truncated: false,
+    });
+    renderChanges();
+    const table = await screen.findByRole("table", { name: "Changes in src/example.ts" });
+    const buttons = within(table).getAllByRole("button", { name: /^Comment on / });
+    expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[0]]);
+    expect(screen.getByRole("button", { name: "Comment on next:1" })).toHaveAttribute("tabindex", "0");
+    table.focus();
+    await user.tab();
+    expect(buttons[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(buttons[1]).toHaveFocus();
+    expect(buttons[1]).toHaveAccessibleDescription("const newValue = false;");
+    await user.keyboard("{End}");
+    expect(buttons.at(-1)).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(buttons.at(-2)).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(buttons[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[2]]);
+    await user.tab();
+    expect(table.contains(document.activeElement)).toBe(false);
+    await user.tab({ shift: true });
+    expect(buttons[2]).toHaveFocus();
+    await user.keyboard("{Enter}Check this.{Control>}{Enter}{/Control}");
+    expect(within(summary()).getByRole("article", { name: "Comment on src/example.ts:2" })).toHaveTextContent("Check this.");
+    expect(buttons[2]).toHaveFocus();
+  });
+
   it("cancels a draft with Escape and returns focus to the line", async () => {
     renderChanges();
     const add = await screen.findByRole("button", { name: "Comment on src/example.ts:3" });
-    add.focus();
-    await userEvent.keyboard("{Enter}");
+    (await screen.findByRole("table", { name: "Changes in src/example.ts" })).focus();
+    await userEvent.tab();
+    await userEvent.keyboard("{End}{ArrowUp}{Enter}");
     const field = screen.getByLabelText("Comment (Markdown)");
     expect(field).toHaveFocus();
     await userEvent.keyboard("draft{Escape}");

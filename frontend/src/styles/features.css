@@ -2425,7 +2425,55 @@ button.turn-changes-chip:hover {
   margin: 0;
 }
 
+.diff-controls,
+.diff-end {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem 0.7rem;
+  color: var(--muted);
+  font: var(--text-xs) / 1.4 var(--font-sans);
+}
+
+.diff-controls button,
+.diff-skip {
+  flex-shrink: 0;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.5rem;
+  font: 590 var(--text-xs) var(--font-sans);
+}
+
+.diff-controls button[aria-pressed="true"] {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
+  background: var(--surface-selected);
+}
+
+.diff-skip {
+  position: absolute;
+  z-index: 3;
+  margin: 0.4rem;
+}
+
+.diff-skip:not(:focus) {
+  clip-path: inset(50%);
+}
+
+.diff-skip,
+.diff-rows,
+.diff-comment-add {
+  scroll-margin-block-start: 3rem;
+}
+
+.diff-file-header:focus-visible,
+.diff-rows:focus-visible,
+.diff-end:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .diff-file {
+  position: relative;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2504,9 +2552,10 @@ button.turn-changes-chip:hover {
 }
 
 .diff-rows {
+  --diff-code-min: max-content;
   max-width: 100%;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   color: var(--text);
   background: var(--surface);
   font-size: 0.68rem;
@@ -2515,9 +2564,19 @@ button.turn-changes-chip:hover {
 
 .diff-row {
   display: grid;
-  grid-template-columns: 3rem 3rem 1.35rem minmax(max-content, 1fr);
+  grid-template-columns: 3rem 3rem 1.35rem minmax(var(--diff-code-min), 1fr);
   width: max-content;
   min-width: 100%;
+}
+
+.diff-rows.wrapped .diff-row {
+  --diff-code-min: 0;
+  width: 100%;
+}
+
+.diff-rows.wrapped .diff-row > code {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
 }
 
 .diff-row > span,
@@ -2591,7 +2650,8 @@ button.turn-changes-chip:hover {
 }
 
 .github-diff.reviewable .diff-row {
-  grid-template-columns: 1.5rem 3rem 3rem 1.35rem minmax(max-content, 1fr);
+  --comment-size: max(24px, 1.5rem);
+  grid-template-columns: var(--comment-size) 3rem 3rem 1.35rem minmax(var(--diff-code-min), 1fr);
 }
 
 .diff-comment-cell {
@@ -2602,10 +2662,10 @@ button.turn-changes-chip:hover {
 .diff-comment-add {
   display: grid;
   place-items: center;
-  width: 1.15rem;
-  height: 1.15rem;
+  width: var(--comment-size);
+  height: var(--comment-size);
   min-height: 0;
-  margin: 0.08rem auto 0;
+  margin: 0;
   border: 0;
   border-radius: var(--radius-sm);
   padding: 0;
@@ -2622,6 +2682,21 @@ button.turn-changes-chip:hover {
 .diff-comment-add:focus-visible,
 .diff-comment-add[aria-expanded="true"] {
   opacity: 1;
+}
+
+.diff-comment-add:focus-visible {
+  outline: 2px solid var(--accent-contrast);
+  outline-offset: -3px;
+}
+
+.diff-comment-add:hover {
+  background: var(--accent-hover);
+}
+
+@media (hover: none) {
+  .diff-comment-add {
+    opacity: 1;
+  }
 }
 
 .diff-comment-add:disabled {
