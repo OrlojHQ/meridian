@@ -364,7 +364,7 @@ function WorkingTimer({ startedAt, active }: { startedAt?: string; active: boole
   const seconds = useElapsedSeconds(startedAt, active);
   const text = formatElapsed(seconds);
   if (!text) return null;
-  return <span className="chat-elapsed">{text}</span>;
+  return <span className="chat-elapsed" aria-hidden="true">{text}</span>;
 }
 
 function CoordinationActivity({
@@ -473,7 +473,7 @@ function ToolGroup({
           <span className="tool-icon">
             <ActivityDot />
           </span>
-          <span className="tool-live-label" role="status">
+          <span className="tool-live-label">
             <span className="shimmer">{liveStatus.label}</span>
           </span>
           {calls.length > 0 && (
@@ -726,6 +726,28 @@ const activityLabels: Partial<Record<ChatActivity, string>> = {
   working: "Working…",
   stopping: "Stopping…",
 };
+
+const activityAnnouncements: Record<ChatActivity, string> = {
+  idle: "",
+  starting: "Agent is starting.",
+  working: "Agent is working.",
+  waiting: "Agent needs your input.",
+  stopping: "Agent is stopping.",
+};
+
+// Only a final message is a reply. Deltas also stop streaming when a run
+// fails or is cancelled, and adapter message IDs can repeat across sessions.
+function latestReplyId(blocks: ThreadBlock[], replayCursor: number) {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index];
+    if (block.messageSequence <= replayCursor || block.role === "user") break;
+    if (
+      block.role === "assistant" &&
+      (block.event?.type === "assistant_message" || (!block.event && block.kind === "text")) &&
+      block.content?.trim()
+    ) return block.id;
+  }
+}
 
 export const ChatEntry = memo(function ChatEntry({
   item,
@@ -1524,7 +1546,7 @@ function ThreadComposer({
           </button>
           <input
             ref={fileInput}
-            className="sr-only"
+            hidden
             type="file"
             multiple
             accept={attachmentAccept(images)}
@@ -1676,6 +1698,7 @@ export function ThreadConversation({
   thread,
   projectId,
   blocks,
+  replayCursor,
   raw,
   banners,
   earlier,
@@ -1693,6 +1716,8 @@ export function ThreadConversation({
   thread: Thread;
   projectId?: string;
   blocks: ThreadBlock[];
+  // Replay can arrive after mount; only announce replies from the live stream.
+  replayCursor?: number;
   raw: boolean;
   banners?: ReactNode;
   // Earlier sessions of this Capsule, shown above this transcript.
@@ -1711,6 +1736,8 @@ export function ThreadConversation({
   onRefresh: (updatedThread?: Thread) => Promise<void>;
 }) {
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
+  const [initialCursor] = useState(() => blocks.at(-1)?.messageSequence ?? 0);
+  const replyId = latestReplyId(blocks, replayCursor ?? initialCursor);
   const blocksRef = useRef(blocks);
   useLayoutEffect(() => {
     blocksRef.current = blocks;
@@ -1920,6 +1947,13 @@ export function ThreadConversation({
         addFilesRef.current?.(filesFromList(event.dataTransfer.files));
       }}
     >
+      {/* Keep live regions mounted and separate from streaming text and timers. */}
+      <span className="sr-only" role="status" aria-atomic="true">
+        {activityAnnouncements[chat.activity]}
+      </span>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {replyId && <span key={replyId}>New reply from the agent.</span>}
+      </span>
       <div className="thread-scroll-frame">
         <div className="thread-scroll" ref={scroll.ref} onScroll={scroll.onScroll}>
           <div className="thread-scroll-content">
@@ -1951,7 +1985,7 @@ export function ThreadConversation({
                   </li>
                 )}
                 {focusLabel && !mergedLiveKey && (
-                  <li className="chat-working" role="status">
+                  <li className="chat-working">
                     <span className="chat-working-label">
                       <ActivityDot />
                       <span className="shimmer">{focusLabel}</span>

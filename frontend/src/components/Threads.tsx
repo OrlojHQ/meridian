@@ -1049,6 +1049,7 @@ export function ThreadDetail({
         thread={thread}
         projectId={home.data?.projectId ?? owner.data?.projectId}
         blocks={blocks}
+        replayCursor={replay.data.nextCursor}
         raw={rawEvents}
         canCompose={canCompose}
         asleep={isAsleep}
