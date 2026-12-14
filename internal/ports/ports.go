@@ -21,6 +21,8 @@ type Page struct {
 }
 
 type Reader interface {
+	ListBoardCapsules(context.Context, domain.UserID, domain.ProjectID, Page) ([]domain.Capsule, bool, error)
+	BoardSummaries(context.Context, []domain.CapsuleID) (map[domain.CapsuleID]*BoardSummary, error)
 	GetPreparationPolicy(context.Context, domain.ProjectID) (domain.PreparationPolicy, error)
 	GetProjectThreadIntentByCapsule(context.Context, domain.CapsuleID) (domain.ProjectThreadIntent, error)
 	GetPreparation(context.Context, domain.CapsuleID) (domain.Preparation, error)

@@ -323,14 +323,26 @@ func TestThreadFollowUntilIdleExitsOnOpenStream(t *testing.T) {
 }
 
 func TestBoardListsRowsAndAsksForEverySubagent(t *testing.T) {
-	var query string
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		query = request.URL.Path + "?" + request.URL.RawQuery
+		query := request.URL.Query()
+		if request.URL.Path != "/board" || query.Get("projectId") != "project-1" || query.Get("expand") != "all" {
+			t.Errorf("board request = %s", request.URL)
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		capsule := func(id, name, role string) string {
 			return `{"id":"` + id + `","projectId":"project-1","timelineId":"timeline-1","name":"` + name +
 				`","harness":"mock","role":"` + role + `","state":"Ready","desiredState":"Ready","restoreComplete":true,` +
 				`"createdAt":"2026-08-24T12:00:00Z","updatedAt":"2026-08-24T12:00:00Z","resourceVersion":1}`
+		}
+		switch query.Get("cursor") {
+		case "":
+			_, _ = io.WriteString(writer, `{"truncated":true,"nextCursor":"more","items":[`+
+				`{"capsule":`+capsule("capsule-1", "lead", "main")+`,"status":"working","since":"2026-08-24T12:00:00Z",`+
+				`"surfaced":false,"childRollup":{"total":2,"working":1,"idle":0,"done":0,"needsYou":1,"failed":0,"archived":0}}]}`)
+			return
+		case "more":
+		default:
+			t.Errorf("board cursor = %s", query.Get("cursor"))
 		}
 		_, _ = io.WriteString(writer, `{"truncated":false,"items":[`+
 			`{"capsule":`+capsule("capsule-2", "subagent-capsule", "sub")+`,"status":"needs_you","needsYou":"permission",`+
@@ -338,9 +350,7 @@ func TestBoardListsRowsAndAsksForEverySubagent(t *testing.T) {
 			`"parentThreadId":"thread-1","parentCapsuleId":"capsule-1","childThreadId":"thread-2",`+
 			`"childCapsuleId":"capsule-2","childIntentId":"intent-2","depth":1,"name":"tests","harness":"mock",`+
 			`"state":"active","phase":"working","reportSeq":0,"reportDeliveredSeq":0,"messagesForwarded":0,`+
-			`"operatorMessages":0,"createdAt":"2026-08-24T12:00:00Z","updatedAt":"2026-08-24T12:00:00Z","resourceVersion":1}},`+
-			`{"capsule":`+capsule("capsule-1", "lead", "main")+`,"status":"working","since":"2026-08-24T12:00:00Z",`+
-			`"surfaced":false,"childRollup":{"total":2,"working":1,"idle":0,"done":0,"needsYou":1,"failed":0,"archived":0}}]}`)
+			`"operatorMessages":0,"createdAt":"2026-08-24T12:00:00Z","updatedAt":"2026-08-24T12:00:00Z","resourceVersion":1}}]}`)
 	}))
 	defer server.Close()
 	var output bytes.Buffer
@@ -350,9 +360,6 @@ func TestBoardListsRowsAndAsksForEverySubagent(t *testing.T) {
 	root.SetArgs([]string{"board", "--all", "--project", "project-1"})
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
-	}
-	if query != "/board?projectId=project-1&expand=all" && query != "/board?expand=all&projectId=project-1" {
-		t.Fatalf("board request = %s", query)
 	}
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "needs_you(permission)\ttests (subagent)\tmock\tcapsule=capsule-2") ||

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -209,13 +210,51 @@ func newBoardCommand(config *cliConfig) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := api.GetBoard(command.Context(), params)
-			if err != nil {
-				return apiCallError(err)
+			var page *client.BoardPage
+			cursors := make(map[string]bool)
+			for {
+				result, err := api.GetBoard(command.Context(), params)
+				if err != nil {
+					return apiCallError(err)
+				}
+				next, ok := result.(*client.BoardPage)
+				if !ok {
+					return responseError(result)
+				}
+				if page == nil {
+					page = next
+				} else {
+					page.Items = append(page.Items, next.Items...)
+					page.NextCursor, page.Truncated = next.NextCursor, next.Truncated
+				}
+				cursor := next.NextCursor.Or("")
+				if cursor == "" {
+					break
+				}
+				if cursors[cursor] {
+					return errors.New("board cursor did not advance")
+				}
+				cursors[cursor] = true
+				params.Cursor = next.NextCursor
 			}
-			page, ok := result.(*client.BoardPage)
-			if !ok {
-				return responseError(result)
+			if len(cursors) > 0 {
+				// A concurrent insertion can shift an offset between reads.
+				seen := make(map[string]bool)
+				page.Items = slices.DeleteFunc(page.Items, func(item client.BoardItem) bool {
+					duplicate := seen[item.Capsule.ID]
+					seen[item.Capsule.ID] = true
+					return duplicate
+				})
+				order := client.BoardItemStatus("").AllValues()
+				slices.SortStableFunc(page.Items, func(a, b client.BoardItem) int {
+					if a.Status != b.Status {
+						return slices.Index(order, a.Status) - slices.Index(order, b.Status)
+					}
+					if a.Status == client.BoardItemStatusNeedsYou {
+						return a.Since.Compare(b.Since)
+					}
+					return b.Since.Compare(a.Since)
+				})
 			}
 			if config.json {
 				return writeJSON(config.stdout, page)
