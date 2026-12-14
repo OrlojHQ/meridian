@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { Capabilities, Profile, Project } from "../api/generated/types.gen";
 import { harnessPreferenceKey } from "../components/NewProjectDialog";
+import { FirstRun } from "../components/WorkstationProfile";
 import { readTheme } from "../components/ui/theme";
 import { AppShell } from "../shell/AppShell";
 import { UPDATE_LATER_KEY, UPDATE_PROGRESS_EVENT, recordUpdateCheck } from "../shell/desktopUpdate";
@@ -54,7 +55,7 @@ const profile: Profile = {
   updatedAt: "2026-08-26T00:00:00Z",
 };
 
-function renderShell(initialEntry = "/ui/") {
+function renderShell(initialEntry = "/ui/", home = <p>Activity home</p>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -63,7 +64,7 @@ function renderShell(initialEntry = "/ui/") {
       <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path="/ui" element={<AppShell />}>
-            <Route index element={<p>Activity home</p>} />
+            <Route index element={home} />
             <Route path="projects/:projectId" element={<p>Project page</p>} />
           </Route>
         </Routes>
@@ -156,6 +157,25 @@ describe("settings window", () => {
     await within(settings).findByLabelText("Provider");
     expect(screen.queryByRole("dialog", { name: "Connect a provider" })).toBeNull();
     expect(screen.getAllByLabelText("Provider")).toHaveLength(1);
+  });
+
+  it("returns focus to each first-run provider link without leaving the page", async () => {
+    mockShell();
+    vi.mocked(api.projects).mockResolvedValue({ items: [] });
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: true });
+    renderShell("/ui/?keep=1", <FirstRun />);
+    const user = userEvent.setup();
+    await screen.findByRole("navigation", { name: "Get started" });
+    const links = screen.getAllByRole("link", { name: "Connect a provider" });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", "/ui/?keep=1&settings=models");
+      await user.click(link);
+      const settings = await screen.findByRole("dialog", { name: "Settings" });
+      await within(settings).findByLabelText("Provider");
+      await user.keyboard("{Escape}");
+      expect(link).toHaveFocus();
+    }
   });
 
   it("handles rejected native alerts and retries with only the approved test payload", async () => {

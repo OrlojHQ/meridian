@@ -231,6 +231,18 @@ afterEach(() => {
 });
 
 describe("Capsule header", () => {
+  it("identifies a failed Thread before its session is available", async () => {
+    ready();
+    vi.mocked(api.capsule).mockResolvedValue({
+      ...capsule, state: "Failed", harness: undefined, failureCode: "image_not_found",
+      failure: "The Capsule image was not found.",
+    });
+    vi.mocked(api.threads).mockResolvedValue({ items: [] });
+    show();
+    expect(await screen.findByText(/The Thread couldn’t start/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Build or load");
+  });
+
   it.each([
     ["Meridian couldn't access octocat/hidden. It may be private.", true],
     ["Workspace preparation failed.", false],

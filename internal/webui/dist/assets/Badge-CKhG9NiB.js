@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-B-hcVAMW.js";var t=e();function n({children:e,tone:n,className:r}){return(0,t.jsx)(`span`,{className:[`ui-badge`,`badge`,n?`state-${n}`:``,r].filter(Boolean).join(` `),children:e})}export{n as t};

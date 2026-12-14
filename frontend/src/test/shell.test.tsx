@@ -326,7 +326,7 @@ describe("application shell", () => {
       truncated: false,
       items: [
         boardItem(capsule, { currentRun: runningRun, status: "working" }),
-        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" }),
+        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed", harness: undefined }),
       ],
     });
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
@@ -345,6 +345,8 @@ describe("application shell", () => {
     expect(
       screen.getByRole("link", { name: /Setup broke/ }),
     ).toHaveTextContent("Capsule failed");
+    expect(screen.getByRole("link", { name: /Setup broke/ })).toHaveTextContent("Thread");
+    expect(working).toHaveTextContent("CLI");
     expect(screen.getByLabelText("1 need attention")).toBeInTheDocument();
 
     await userEvent.type(screen.getByPlaceholderText("Filter work"), "failed");
@@ -1160,7 +1162,7 @@ describe("application shell", () => {
     );
     expect(within(start).getByRole("link", { name: "Connect a provider" })).toHaveAttribute(
       "href",
-      "/ui/settings/harnesses#provider-connections",
+      "/ui/?settings=models",
     );
     await user.click(screen.getByRole("button", { name: "Create your first project" }));
     expect(screen.getByRole("dialog", { name: "Create a Project" })).toBeInTheDocument();

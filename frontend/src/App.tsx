@@ -1394,6 +1394,8 @@ export function CapsuleDetail() {
           <ErrorState error={threads.error} />
         ) : isStarting(value) || awaitingThread ? (
           <WorkspaceSkeleton label="Starting the session" />
+        ) : value.state === "Failed" && !cliCapsule ? (
+          <p className="tool-empty">The Thread couldn’t start because Capsule preparation failed.</p>
         ) : (
           <p className="tool-empty">
             {value.state === "Ready"

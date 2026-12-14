@@ -1136,7 +1136,9 @@ export function AppShell() {
     const live = sessions.filter((session) => !session.archived);
     const primaryThread = live.find((session) => session.kind === "thread");
     const harness = capsule.harness || live[0]?.harness;
-    const kind = live.some((session) => session.kind === "thread") ? "thread" : "cli";
+    // A Thread isn't listed until provisioning succeeds. Only CLI Capsules
+    // have a launcher harness, even when no session has started yet.
+    const kind = primaryThread || !capsule.harness ? "thread" : "cli";
     const project = showProject ? projectName.get(capsule.projectId) : undefined;
     const expiry =
       capsule.state === "Ready" || capsule.state === "Paused"
@@ -1350,7 +1352,10 @@ export function AppShell() {
           ) : grouped.length === 0 ? (
             <nav className="first-run" aria-label="Get started">
               <Link to="/ui/settings/harnesses#import-setup">Import setup</Link>
-              <Link to="/ui/settings/harnesses#provider-connections">
+              <Link
+                to={{ search: openSettingsSearch(location.search, "models") }}
+                onClick={() => dispatch({ type: "closeSidebar" })}
+              >
                 Connect a provider
               </Link>
               <Link to="/ui/settings/account#github">Connect GitHub</Link>

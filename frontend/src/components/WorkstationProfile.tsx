@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, normalizeAPIError } from "../api/client";
 import { queries } from "../api/queries";
 import type { Profile, ProviderConnection } from "../api/generated/types.gen";
+import { openSettingsSearch } from "../settings/settingsNavigation";
 import { harnessName } from "../shell/capsuleActivity";
 import { desktopBridge } from "../shell/desktop";
 import { GitHubConnect, githubConnectionQuery } from "./GitHubConnect";
@@ -119,6 +120,7 @@ export function ImportThisComputer({ profile }: { profile?: Profile }) {
 // The first-run steps. A step is done only from server state, so the
 // page never claims to have found anything on this computer.
 export function FirstRun({ openNewProject }: { openNewProject?: () => void }) {
+  const location = useLocation();
   const profile = useQuery({ ...profileQuery, refetchInterval: (query) => (query.state.data?.setups.length ? false : 5000) });
   const connections = useQuery({ queryKey: ["provider-connections"], queryFn: api.providerConnections });
   const github = useQuery(githubConnectionQuery);
@@ -142,7 +144,7 @@ export function FirstRun({ openNewProject }: { openNewProject?: () => void }) {
             <>
               <p>Threads need a provider connection to use your model. Sign-ins on your computer are not copied.</p>
               <p>
-                <Link to="/ui/settings/harnesses#provider-connections">Connect a provider</Link>
+                <Link to={{ search: openSettingsSearch(location.search, "models") }}>Connect a provider</Link>
               </p>
             </>
           )}
