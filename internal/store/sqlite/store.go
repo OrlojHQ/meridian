@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1285,15 +1286,27 @@ func (r *repository) ListRunEvents(
 	after int64,
 	limit int,
 ) ([]domain.Event, bool, error) {
+	return r.runEventPage(ctx, runID, after, limit, false)
+}
+
+func (r *repository) ListRunEventsTail(ctx context.Context, runID domain.RunID, limit int) ([]domain.Event, bool, error) {
+	return r.runEventPage(ctx, runID, 0, limit, true)
+}
+
+func (r *repository) runEventPage(ctx context.Context, runID domain.RunID, after int64, limit int, tail bool) ([]domain.Event, bool, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
+	}
+	order := "ASC"
+	if tail {
+		order = "DESC"
 	}
 	rows, err := r.q.QueryContext(ctx, `
 		SELECT event_id, sequence, aggregate_type, aggregate_id, event_type,
 			timestamp, resource_version, data
 		FROM events
 		WHERE aggregate_type = 'run' AND aggregate_id = ? AND sequence > ?
-		ORDER BY sequence LIMIT ?`, runID, after, limit+1)
+		ORDER BY sequence `+order+` LIMIT ?`, runID, after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1320,6 +1333,9 @@ func (r *repository) ListRunEvents(
 	more := len(events) > limit
 	if more {
 		events = events[:limit]
+	}
+	if tail {
+		slices.Reverse(events)
 	}
 	return events, more, nil
 }

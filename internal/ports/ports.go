@@ -81,6 +81,7 @@ type Reader interface {
 	LatestRun(context.Context, domain.CapsuleID) (domain.Run, error)
 	ListRecoverableRuns(context.Context) ([]domain.Run, error)
 	ListRunEvents(context.Context, domain.RunID, int64, int) ([]domain.Event, bool, error)
+	ListRunEventsTail(context.Context, domain.RunID, int) ([]domain.Event, bool, error)
 	ListEvents(context.Context, string, string) ([]domain.Event, error)
 	GetIdempotency(context.Context, domain.UserID, string, string) (IdempotencyRecord, error)
 	GetTimeline(context.Context, domain.TimelineID) (domain.Timeline, error)

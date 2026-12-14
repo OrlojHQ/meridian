@@ -473,6 +473,19 @@ func (s *Service) RunEvents(
 	if err := requirePrincipal(ctx); err != nil {
 		return RunEventPage{}, err
 	}
+	return s.runEventPage(ctx, id, after, limit, false)
+}
+
+// RunEventsTail returns the newest events in ascending order. More indicates
+// earlier history, and NextCursor can be used to follow new events.
+func (s *Service) RunEventsTail(ctx context.Context, id domain.RunID, limit int) (RunEventPage, error) {
+	if err := requirePrincipal(ctx); err != nil {
+		return RunEventPage{}, err
+	}
+	return s.runEventPage(ctx, id, 0, limit, true)
+}
+
+func (s *Service) runEventPage(ctx context.Context, id domain.RunID, after int64, limit int, tail bool) (RunEventPage, error) {
 	run, err := s.refreshRun(ctx, id, true)
 	if err != nil {
 		return RunEventPage{}, err
@@ -480,7 +493,11 @@ func (s *Service) RunEvents(
 	result := RunEventPage{RunState: run.State}
 	err = s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
-		result.Items, result.More, err = reader.ListRunEvents(ctx, id, after, limit)
+		if tail {
+			result.Items, result.More, err = reader.ListRunEventsTail(ctx, id, limit)
+		} else {
+			result.Items, result.More, err = reader.ListRunEvents(ctx, id, after, limit)
+		}
 		if len(result.Items) > 0 {
 			result.NextCursor = result.Items[len(result.Items)-1].Sequence
 		} else {

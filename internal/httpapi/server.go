@@ -1690,9 +1690,18 @@ func (s *Server) runEvents(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	page, err := s.service.RunEvents(
-		request.Context(), domain.RunID(request.PathValue("runId")), after, limit,
-	)
+	tail, err := strconv.ParseBool(defaultQuery(request.URL.Query().Get("tail"), "false"))
+	if err != nil || tail && after != 0 {
+		writeError(writer, fmt.Errorf("%w: invalid event tail or cursor", domain.ErrInvalid))
+		return
+	}
+	id := domain.RunID(request.PathValue("runId"))
+	var page app.RunEventPage
+	if tail {
+		page, err = s.service.RunEventsTail(request.Context(), id, limit)
+	} else {
+		page, err = s.service.RunEvents(request.Context(), id, after, limit)
+	}
 	if err != nil {
 		writeError(writer, err)
 		return
