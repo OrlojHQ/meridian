@@ -37,6 +37,7 @@ import {
   reviewAnchor,
   type ReviewComment,
 } from "../components/reviewBatch";
+import { stationNeedsDraftWarning } from "../shell/stationSwitch";
 import { WorkspaceContext } from "../shell/WorkspaceContext";
 
 const diff = `diff --git a/src/example.ts b/src/example.ts
@@ -295,6 +296,44 @@ describe("diff review comments", () => {
     expect(send.mock.calls[0][2]).toBe(preview.textContent);
     expect(screen.getByText("Review sent to the agent.")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Pending comments" })).not.toBeInTheDocument();
+    expect(stationNeedsDraftWarning()).toBe(false);
+  });
+
+  it("clears only the submitted revisions when comments change during a send", async () => {
+    vi.spyOn(api, "threads").mockResolvedValue({ items: [thread] });
+    let accept!: () => void;
+    const send = vi.spyOn(api, "sendThreadMessage").mockImplementation(
+      () => new Promise((resolve) => {
+        accept = () => resolve({ thread });
+      }),
+    );
+    renderChanges();
+    await addComment("src/example.ts:1", "Unchanged");
+    await addComment("src/example.ts:2", "Original");
+    await addComment("src/example.ts:3", "Revised");
+    await userEvent.click(screen.getByRole("button", { name: "Send to agent…" }));
+    const preview = screen.getByLabelText("Message preview").textContent;
+    await userEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+    expect(await screen.findByRole("button", { name: "Sending…" })).toBeDisabled();
+
+    for (const [line, body] of [[2, "Edited"], [3, "Revised"]] as const) {
+      // Re-saving identical text also creates a new revision.
+      await userEvent.click(within(summary()).getByRole("button", { name: `Edit comment on src/example.ts:${line}` }));
+      const field = within(summary()).getByLabelText("Comment (Markdown)");
+      await userEvent.clear(field);
+      await userEvent.type(field, body);
+      await userEvent.click(within(summary()).getByRole("button", { name: "Save" }));
+    }
+    await addComment("src/example.ts:4", "Added later");
+    accept();
+    await waitFor(() => expect(screen.getByLabelText("Location")).toHaveTextContent("?session=thread-1"));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(thread.id, thread.resourceVersion, preview);
+    expect(within(summary()).queryByText("Unchanged")).not.toBeInTheDocument();
+    expect(within(summary()).getByText("Edited")).toBeInTheDocument();
+    expect(within(summary()).getByText("Revised")).toBeInTheDocument();
+    expect(within(summary()).getByText("Added later")).toBeInTheDocument();
+    expect(stationNeedsDraftWarning()).toBe(true);
   });
 
   it("keeps the batch after a conflict and retries with the refreshed version", async () => {

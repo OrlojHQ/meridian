@@ -35,7 +35,7 @@ import {
   type ReviewCommentsController,
   useReviewComments,
 } from "./reviewBatch";
-import { sanitizeThreadText } from "./Threads";
+import { sanitizeThreadText } from "./threadText";
 
 function CommentEditor({
   label,
@@ -209,15 +209,15 @@ const sendableThread = (thread: Thread) =>
 function ReviewComposer({
   capsule,
   structured,
-  message,
+  comments,
   onBack,
   onSent,
 }: {
   capsule: Capsule;
   structured: boolean;
-  message: string;
+  comments: ReviewComment[];
   onBack: () => void;
-  onSent: () => void;
+  onSent: (submitted: ReviewComment[]) => void;
 }) {
   const id = useId();
   const navigate = useNavigate();
@@ -244,25 +244,25 @@ function ReviewComposer({
     "";
   const [copied, setCopied] = useState<"copied" | "failed">();
   const [conflict, setConflict] = useState(false);
+  const message = useMemo(() => composeReviewMessage(comments), [comments]);
   const bytes = messageBytes(message);
   const tooLarge = bytes > MAX_MESSAGE_BYTES;
 
   const send = useMutation({
-    mutationFn: (threadId: string) => {
-      const thread = eligible.find((item) => item.id === threadId);
+    mutationFn: (submission: { threadId: string; message: string; comments: ReviewComment[] }) => {
+      const thread = eligible.find((item) => item.id === submission.threadId);
       if (!thread) throw new Error("Choose a session to receive the review.");
-      return api.sendThreadMessage(thread.id, thread.resourceVersion, message);
+      return api.sendThreadMessage(thread.id, thread.resourceVersion, submission.message);
     },
     onMutate: () => setConflict(false),
-    onSuccess: (_, threadId) => {
-      // The batch is cleared only after the server accepted the message.
-      onSent();
+    onSuccess: (_, { threadId, comments: submitted }) => {
+      onSent(submitted);
       navigate(sessionPath(capsule.id, threadId));
       void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
       void queryClient.invalidateQueries({ queryKey: ["thread-blocks", threadId] });
       void queryClient.invalidateQueries({ queryKey: ["threads", capsule.id] });
     },
-    onError: async (error, threadId) => {
+    onError: async (error, { threadId }) => {
       if (normalizeAPIError(error).code !== "conflict") return;
       setConflict(true);
       await Promise.all([
@@ -333,7 +333,7 @@ function ReviewComposer({
           <button
             type="button"
             disabled={tooLarge || !target || send.isPending}
-            onClick={() => send.mutate(target)}
+            onClick={() => send.mutate({ threadId: target, message, comments })}
           >
             {send.isPending ? "Sending…" : "Send to agent"}
           </button>
@@ -380,10 +380,6 @@ export function ReviewBatch({
   const { placed } = useMemo(
     () => commentsByRow(files, review.comments),
     [files, review.comments],
-  );
-  const message = useMemo(
-    () => composeReviewMessage(review.comments),
-    [review.comments],
   );
   const count = review.comments.length;
 
@@ -451,12 +447,9 @@ export function ReviewBatch({
         <ReviewComposer
           capsule={capsule}
           structured={structured}
-          message={message}
+          comments={review.comments}
           onBack={() => setComposing(false)}
-          onSent={() => {
-            review.clear();
-            setSent(true);
-          }}
+          onSent={(submitted) => setSent(review.clearSubmitted(submitted))}
         />
       )}
     </section>

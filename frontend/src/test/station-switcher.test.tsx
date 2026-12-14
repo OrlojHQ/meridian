@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { Capabilities, Project } from "../api/generated/types.gen";
+import { resetReviewComments, useReviewComments } from "../components/reviewBatch";
 import { SetupChangeCheck } from "../components/WorkstationProfile";
 import { AppShell } from "../shell/AppShell";
 import { clearComposerDrafts, trackComposerDraft } from "../shell/composerDraft";
@@ -42,6 +43,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   delete window.__MERIDIAN_DESKTOP__;
+  resetReviewComments();
   clearComposerDrafts();
 });
 
@@ -118,6 +120,42 @@ describe("saved Stations", () => {
     await userEvent.type(screen.getByRole("combobox"), "station");
     expect(screen.getByRole("option", { name: /Switch or manage Stations/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Add Station/ })).toBeInTheDocument();
+  });
+
+  it("protects pending reviews even after leaving Changes and stops warning after discard", async () => {
+    const switchStation = vi.fn().mockResolvedValue(undefined);
+    window.__MERIDIAN_DESKTOP__ = {
+      notify: vi.fn(),
+      setAttention: vi.fn(),
+      openGatewaySettings: vi.fn(),
+      switchStation,
+      gateway: vi.fn().mockResolvedValue({ label: "Spark", local: false }),
+    };
+    renderShell();
+    await screen.findByRole("button", { name: "Station: Spark" });
+    const review = renderHook(() => useReviewComments("capsule-1"));
+    const other = renderHook(() => useReviewComments("capsule-2"));
+    const anchor = { path: "example.ts", side: "new" as const, startLine: 1, endLine: 1, excerpt: [], omitted: 0 };
+    act(() => {
+      review.result.current.add(anchor, "Private comment");
+      other.result.current.add(anchor, "Another comment");
+      other.result.current.clear();
+    });
+    review.unmount();
+    const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+    const switchAway = () => fireEvent.keyDown(window, { key: "2", metaKey: apple, ctrlKey: !apple });
+    switchAway();
+    const dialog = screen.getByRole("dialog", { name: "Switch Station?" });
+    expect(dialog).toHaveTextContent("pending review comments");
+    expect(dialog).not.toHaveTextContent("Private comment");
+    await userEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(switchStation).not.toHaveBeenCalled();
+    const restored = renderHook(() => useReviewComments("capsule-1"));
+    expect(restored.result.current.comments[0].body).toBe("Private comment");
+    act(() => restored.result.current.clear());
+    switchAway();
+    expect(switchStation).toHaveBeenCalledWith(2);
+    expect(screen.queryByRole("dialog", { name: "Switch Station?" })).not.toBeInTheDocument();
   });
 
   it("does not ask about a draft for ⌘1 on the Station on this computer", async () => {

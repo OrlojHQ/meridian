@@ -291,6 +291,77 @@ describe("Subagents panel", () => {
     expect(screen.queryByRole("region", { name: "Subagents" })).not.toBeInTheDocument();
   });
 
+  it("distinguishes unavailable subagents from a verified empty list and shows retry progress", async () => {
+    vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
+    vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
+    const links = vi.spyOn(api, "threadLinks").mockRejectedValue(new Error("offline"));
+    wrapper(<SubagentsButton thread={leadThread} />);
+    const button = await screen.findByRole("button", { name: /Could not load subagents/ });
+    expect(button).not.toHaveAccessibleName(/0 agents/);
+    expect(button).toHaveTextContent("!");
+    await userEvent.click(button);
+    const panel = within(screen.getByRole("region", { name: "Subagents" }));
+    const retry = await panel.findByRole("button", { name: "Retry subagents" });
+    expect(panel.queryByText("No subagents yet")).not.toBeInTheDocument();
+
+    let finish!: () => void;
+    links.mockImplementation(() => new Promise((resolve) => {
+      finish = () => resolve({ items: [] });
+    }));
+    await userEvent.click(retry);
+    expect(await panel.findByText("Retrying subagents…")).toBeInTheDocument();
+    expect(panel.queryByText("No subagents yet")).not.toBeInTheDocument();
+    finish();
+    expect(await panel.findByText("No subagents yet")).toBeInTheDocument();
+    expect(button).toHaveAccessibleName("0 agents");
+  });
+
+  it("keeps visible subagents and restores approval actions after an independent retry", async () => {
+    const child = { ...link("worker", "provisioning", 0), state: "pending_approval" as const };
+    vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
+    vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [child] });
+    const requests = vi.spyOn(api, "coordinationRequests").mockRejectedValue(new Error("offline"));
+    wrapper(<SubagentsButton thread={leadThread} />);
+    const button = await screen.findByRole("button", { name: /1 agent, .*Could not load pending approvals/ });
+    await userEvent.click(button);
+    const panel = within(screen.getByRole("region", { name: "Subagents" }));
+    const retry = await panel.findByRole("button", { name: "Retry pending approvals" });
+    expect(panel.getByRole("link", { name: "worker" })).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Approve spawn" })).not.toBeInTheDocument();
+    requests.mockResolvedValue({
+      items: [{
+        id: "request-1", grantId: grant.id, capsuleId: leadThread.capsuleId, key: "spawn-worker",
+        kind: "spawn", linkId: child.id, state: "pending_approval",
+        createdAt: child.createdAt, updatedAt: child.updatedAt, resourceVersion: 1,
+      }],
+    });
+    await userEvent.click(retry);
+    expect(await panel.findByRole("button", { name: "Approve spawn" })).toBeEnabled();
+    expect(button).toHaveAccessibleName("1 agent, 1 working, 1 need you");
+    expect(button).not.toHaveTextContent("!");
+  });
+
+  it("marks cached counts and rows as stale until a successful refresh", async () => {
+    vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
+    vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
+    const links = vi.spyOn(api, "threadLinks")
+      .mockResolvedValueOnce({ items: [link("worker", "idle", 1)] })
+      .mockRejectedValue(new Error("offline"));
+    wrapper(<SubagentsButton thread={leadThread} />);
+    const button = await screen.findByRole("button", { name: "1 agent" });
+    // Opening the panel adds a query observer, triggering a background refresh.
+    await userEvent.click(button);
+    const panel = within(screen.getByRole("region", { name: "Subagents" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent("Could not refresh subagents. Showing the last known data.");
+    expect(button).toHaveAccessibleName(/1 agent, Could not refresh subagents/);
+    expect(panel.getByRole("link", { name: "worker" })).toBeInTheDocument();
+    links.mockResolvedValue({ items: [link("worker", "idle", 1), link("new", "working", 0)] });
+    await userEvent.click(panel.getByRole("button", { name: "Retry subagents" }));
+    expect(await panel.findByRole("link", { name: "new" })).toBeInTheDocument();
+    expect(button).toHaveAccessibleName("2 agents, 1 working");
+    expect(panel.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows on the Agents button how many subagents are working", async () => {
     vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
     vi.spyOn(api, "threadLinks").mockResolvedValue({
