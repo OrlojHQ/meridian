@@ -32,12 +32,16 @@ const stations = [
 async function picker(view: object) {
   const status = deferred<{ id: string; online: boolean }[]>();
   const connect = vi.fn<(args: object) => Promise<void>>().mockResolvedValue(undefined);
+  const remove = vi.fn<(args: object) => Promise<void>>().mockResolvedValue(undefined);
+  const rename = vi.fn<(args: object) => Promise<void>>().mockResolvedValue(undefined);
   vi.stubGlobal("__TAURI_INTERNALS__", {
     invoke(command: string, args: object) {
       switch (command) {
         case "gateway_state": return Promise.resolve(structuredClone(view));
         case "gateway_status": return status.promise;
         case "gateway_connect": return connect(args);
+        case "gateway_remove": return remove(args);
+        case "gateway_rename": return rename(args);
         default: throw new Error(`Unexpected command: ${command}`);
       }
     },
@@ -49,7 +53,7 @@ async function picker(view: object) {
   document.body.append(style, app);
   runPicker();
   await screen.findByRole("heading", { name: "Meridian" });
-  return { user: userEvent.setup(), status, connect };
+  return { user: userEvent.setup(), status, connect, remove, rename };
 }
 
 afterEach(() => {
@@ -162,6 +166,114 @@ it("focuses the native Add shortcut and dismisses via Cancel or the backdrop", a
   await user.click(screen.getByRole("dialog").parentElement!);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(trigger).toHaveFocus();
+});
+
+function stationAction(station: string, action: string) {
+  const item = screen.getByRole("radio", { name: station }).closest("li")!;
+  return within(item).getByRole("button", { name: action });
+}
+
+it("makes Remove modal, starts on Cancel, wraps Tab both ways and restores the trigger on Escape", async () => {
+  const { user, remove } = await picker({ stations });
+  const trigger = stationAction("Station 7", "Remove");
+  await user.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Remove Station" });
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  const confirm = within(dialog).getByRole("button", { name: "Remove" });
+  const stage = document.querySelector<HTMLElement>(".picker-list")!;
+  expect(stage.inert).toBe(true);
+  expect(dialog).toHaveAttribute("aria-modal", "true");
+  expect(dialog).toHaveAccessibleDescription(/Remove Station 7\?/);
+  expect(cancel).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(confirm).toHaveFocus();
+  await user.tab();
+  expect(cancel).toHaveFocus();
+  await user.click(dialog.parentElement!);
+  await user.keyboard("{Escape}");
+  expect(dialog).not.toBeInTheDocument();
+  expect(stage.inert).toBe(false);
+  expect(trigger).toHaveFocus();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it("cancels Remove without replacing the triggering row or discarding an unsaved edit", async () => {
+  const { user, remove } = await picker({ stations });
+  await user.click(stationAction("Station 0", "Rename"));
+  const input = screen.getByRole("textbox", { name: "Station name" });
+  await user.type(input, " draft");
+  const trigger = stationAction("Station 0", "Remove");
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+  expect(input).toHaveValue("Station 0 draft");
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it("keeps a pending removal locked through repeated activation, Escape, Cancel and a late probe", async () => {
+  const view = { stations };
+  const { user, remove, status } = await picker(view);
+  const pending = deferred<void>();
+  remove.mockReturnValue(pending.promise);
+  await user.click(stationAction("Station 1", "Remove"));
+  const dialog = screen.getByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Remove" });
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  await user.dblClick(confirm);
+  status.resolve([{ id: "https://s1.test", online: false }]);
+  await status.promise;
+  expect(document.querySelector(".dot.offline")).toBeInTheDocument();
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ id: "https://s1.test" });
+  expect(confirm).toBeDisabled();
+  expect(cancel).toBeDisabled();
+  expect(dialog).toHaveAttribute("aria-busy", "true");
+  await user.keyboard("{Escape}{Tab}");
+  await user.click(cancel);
+  expect(dialog).toHaveFocus();
+  view.stations = stations.filter((station) => station.id !== "https://s1.test");
+  pending.resolve();
+  expect(await screen.findByRole("button", { name: "Open Local" })).toBeEnabled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Station 1" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Local" })).toHaveFocus();
+});
+
+it("reports a rejected removal, restores focus to the same trigger and allows retry", async () => {
+  const { user, remove } = await picker({ stations });
+  remove.mockRejectedValueOnce("Station is in use");
+  const trigger = stationAction("Station 0", "Remove");
+  await user.click(trigger);
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Station is in use");
+  expect(trigger).toHaveFocus();
+  expect(trigger).toBeEnabled();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+});
+
+it("locks pending Rename against a second save or Remove, retaining the draft on probe and failure", async () => {
+  const { user, rename, status } = await picker({ stations });
+  const pending = deferred<void>();
+  rename.mockReturnValue(pending.promise);
+  await user.click(stationAction("Station 0", "Rename"));
+  const input = screen.getByRole("textbox", { name: "Station name" });
+  const trigger = stationAction("Station 0", "Remove");
+  await user.type(input, " draft{Enter}");
+  status.resolve([{ id: "https://s0.test", online: true }]);
+  await status.promise;
+  expect(document.querySelector(".dot.online")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(rename).toHaveBeenCalledExactlyOnceWith({ id: "https://s0.test", name: "Station 0 draft" });
+  expect(trigger).toBeDisabled();
+  await user.click(trigger);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  pending.reject("Name not available");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Name not available");
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("Station 0 draft");
+  expect(trigger).toBeEnabled();
 });
 
 it("updates availability during Open without unlocking the picker or replacing its message", async () => {

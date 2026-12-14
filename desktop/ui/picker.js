@@ -38,7 +38,6 @@ let state = null;
 let selectedId = "local";
 let picked = false;
 let renaming = null;
-let confirmRemove = null;
 let sawAdd = false;
 let busy = false;
 
@@ -223,13 +222,14 @@ function renderList(status) {
       input.setAttribute("aria-label", "Station name");
       input.value = station.name;
       input.addEventListener("keydown", (event) => {
+        if (busy || event.isComposing) return;
         if (event.key === "Escape") {
           renaming = null;
           render();
         }
         if (event.key === "Enter") {
           event.preventDefault();
-          void saveName(station.id, input.value);
+          void saveName(station.id, input, status);
         }
       });
       name.append(input);
@@ -251,8 +251,7 @@ function renderList(status) {
     rename.type = "button";
     rename.addEventListener("click", () => {
       if (renaming === station.id) {
-        const input = row.querySelector(".rename-input");
-        void saveName(station.id, input ? input.value : station.name);
+        void saveName(station.id, row.querySelector(".rename-input"), status);
         return;
       }
       renaming = station.id;
@@ -262,10 +261,7 @@ function renderList(status) {
     if (!station.local) {
       const remove = el("button", "quiet remove", "Remove");
       remove.type = "button";
-      remove.addEventListener("click", () => {
-        confirmRemove = station;
-        render();
-      });
+      remove.addEventListener("click", () => showConfirm(station, remove, status));
       actions.append(remove);
     }
     row.append(actions);
@@ -280,13 +276,18 @@ function renderList(status) {
   return stage;
 }
 
-async function saveName(id, name) {
+async function saveName(id, input, status) {
+  if (busy) return;
+  setBusy(true);
+  showStatus(status, "Saving Station name…");
   try {
-    await invoke("gateway_rename", { id, name });
+    await invoke("gateway_rename", { id, name: input.value });
     renaming = null;
     await refresh();
   } catch (error) {
-    render(errorText(error), true);
+    setBusy(false);
+    showStatus(status, errorText(error), true);
+    input.focus();
   }
 }
 
@@ -311,39 +312,71 @@ function showAdd(trigger) {
   address.focus();
 }
 
-function renderConfirm() {
-  const station = confirmRemove;
+function showConfirm(station, trigger, status) {
+  const stage = trigger.closest(".picker-list");
+  if (busy || stage.inert) return;
   const backdrop = el("div", "backdrop");
   const dialog = el("section", "confirm");
+  dialog.tabIndex = -1;
   dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-label", "Remove Station");
-  dialog.append(el("h1", null, `Remove ${station.name}?`));
-  dialog.append(el("p", null, "Meridian forgets this address. The Station itself is left as it is."));
+  const title = el("h1", null, `Remove ${station.name}?`);
+  title.id = "remove-title";
+  const note = el("p", null, "Meridian forgets this address. The Station itself is left as it is.");
+  note.id = "remove-note";
+  dialog.setAttribute("aria-describedby", "remove-title remove-note");
+  dialog.append(title, note);
+  function dismiss() {
+    if (busy) return;
+    backdrop.remove();
+    stage.inert = false;
+    trigger.focus();
+  }
   const row = el("div", "row");
   const cancel = el("button", "secondary", "Cancel");
   cancel.type = "button";
-  cancel.addEventListener("click", () => {
-    confirmRemove = null;
-    render();
-  });
+  cancel.addEventListener("click", dismiss);
   // Removing is destructive, so it does not get the accent of a primary action.
   const remove = el("button", "danger", "Remove");
   remove.type = "button";
   remove.addEventListener("click", async () => {
+    if (busy) return;
+    setBusy(true);
+    dialog.setAttribute("aria-busy", "true");
+    remove.textContent = "Removing…";
+    // Both buttons are disabled until the native call and refresh finish.
+    dialog.focus();
     try {
       await invoke("gateway_remove", { id: station.id });
-      confirmRemove = null;
+      if (renaming === station.id) renaming = null;
       if (selectedId === station.id) selectedId = "local";
       await refresh();
     } catch (error) {
-      confirmRemove = null;
-      render(errorText(error), true);
+      setBusy(false);
+      dismiss();
+      showStatus(status, errorText(error), true);
     }
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      dismiss();
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      if (!busy) (document.activeElement === cancel ? remove : cancel).focus();
+    }
+  });
+  // Clicking the message or backdrop must not move focus to the document.
+  backdrop.addEventListener("mousedown", (event) => {
+    if (busy || !event.target.closest("button")) event.preventDefault();
   });
   row.append(cancel, remove);
   dialog.append(row);
   backdrop.append(dialog);
-  return backdrop;
+  stage.inert = true;
+  app.append(backdrop);
+  cancel.focus();
 }
 
 function render(message = state?.message, isError = state?.phase === "error") {
@@ -354,8 +387,7 @@ function render(message = state?.message, isError = state?.phase === "error") {
   showStatus(status, message, isError);
   const choice = app.querySelector(".station-choice:checked");
   choice?.scrollIntoView?.({ block: "nearest" });
-  if (!first && confirmRemove) app.append(renderConfirm());
-  else if (!first && state.addSheet && !sawAdd && state.phase !== "starting") {
+  if (!first && state.addSheet && !sawAdd && state.phase !== "starting") {
     sawAdd = true;
     showAdd(app.querySelector(".add-station"));
   } else if (!first && state.phase !== "starting") {
