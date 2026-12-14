@@ -195,6 +195,33 @@ func TestStructuredHistoryByteLimitAndReplayGap(t *testing.T) {
 	}
 }
 
+func TestStructuredHistoryPrioritizesLateTerminalSync(t *testing.T) {
+	server := &Server{runs: make(map[string]*supervisedRun), structured: make(map[string]*structuredSession)}
+	now := time.Now()
+	for i := range defaultRunLimit + 1 {
+		id := fmt.Sprint(i)
+		session := historySession(id, RunSucceeded, now.Add(time.Duration(i-defaultRunLimit)*time.Second))
+		session.events = []replayEvent{{StructuredEvent: StructuredEvent{Sequence: 1}, bytes: defaultOutputLimit}}
+		session.eventBytes, session.next = defaultOutputLimit, 1
+		close(session.done)
+		server.runs[id], server.structured[id] = session.run, session
+		if i == 0 {
+			session.eventsAfter(0) // sent but not yet acknowledged
+		} else {
+			session.eventsAfter(1)
+		}
+	}
+	server.mu.Lock()
+	server.pruneRunHistoryLocked()
+	server.mu.Unlock()
+	if page := server.structured["0"].eventsAfter(0); page.Gap || len(page.Events) != 1 {
+		t.Fatal("trimmed unread terminal output ahead of acknowledged history")
+	}
+	if page := server.structured["1"].eventsAfter(0); !page.Gap || page.NextCursor != 1 {
+		t.Fatal("expected pressure to trim the oldest acknowledged output")
+	}
+}
+
 func TestStructuredPollSnapshotCannotMissAppend(t *testing.T) {
 	session := historySession("poll", RunRunning, time.Time{})
 	response, notify := session.eventsAndNotifyAfter(0)

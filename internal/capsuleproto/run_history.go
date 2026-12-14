@@ -48,7 +48,10 @@ func (s *Server) pruneRunHistoryLocked() {
 	})
 
 	active := len(s.runs) - len(completed)
-	remaining := maxStructuredHistoryBytes
+	// Preserve the most recent status/idempotency records irrespective of
+	// whether a reader has already caught up.
+	var pending, history []*structuredSession
+	cutoff := time.Now().Add(-time.Minute)
 	for i, entry := range completed {
 		if active+i >= maxRunHistory {
 			delete(s.runs, entry.id)
@@ -56,12 +59,24 @@ func (s *Server) pruneRunHistoryLocked() {
 			continue
 		}
 		if session := s.structured[entry.id]; session != nil {
-			// Byte pressure shortens replay, not the idempotency window.
-			// Keep the cursor so late readers see an explicit gap.
 			session.mu.Lock()
-			session.trimEventsLocked(remaining)
-			remaining -= session.eventBytes
+			unread := session.acknowledged < session.next
 			session.mu.Unlock()
+			if unread && entry.ended.After(cutoff) {
+				pending = append(pending, session)
+			} else {
+				history = append(history, session)
+			}
 		}
+	}
+	// Give late sync priority for a minute (more than two long polls).
+	// Both groups are newest-first. Even if all readers disappear, enforce
+	// the hard byte ceiling and preserve explicit gaps for late readers.
+	remaining := maxStructuredHistoryBytes
+	for _, session := range append(pending, history...) {
+		session.mu.Lock()
+		session.trimEventsLocked(remaining)
+		remaining -= session.eventBytes
+		session.mu.Unlock()
 	}
 }

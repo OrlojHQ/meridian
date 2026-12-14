@@ -185,6 +185,7 @@ type structuredSession struct {
 	events         []replayEvent
 	eventBytes     int64
 	next           uint64
+	acknowledged   uint64
 	eventLimit     int
 	outputLimit    int64
 	notify         chan struct{}
@@ -882,6 +883,11 @@ func (s *structuredSession) eventsAfter(after uint64) StructuredEventsResponse {
 func (s *structuredSession) eventsAndNotifyAfter(after uint64) (StructuredEventsResponse, <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The Station sends its durable cursor. Sending a response alone does
+	// not mean it was received, decrypted and persisted.
+	if after > s.acknowledged && after <= s.next {
+		s.acknowledged = after
+	}
 	notify := s.notify
 	response := StructuredEventsResponse{NextCursor: s.next}
 	if len(s.events) == 0 {
