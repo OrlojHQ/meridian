@@ -58,7 +58,8 @@ func (r *repository) liveRefreshThreads(ctx context.Context, runs []domain.Run) 
 	rows, err := r.q.QueryContext(ctx, threadSelect+`
 		WHERE id IN (
 			SELECT (SELECT id FROM threads
-				WHERE current_run_id = runs.id AND state IN ('active', 'paused')
+				WHERE current_run_id = runs.id AND capsule_id = runs.capsule_id
+					AND state IN ('active', 'paused')
 				ORDER BY created_at DESC, id DESC LIMIT 1)
 			FROM runs WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
 		)`, ids...)
