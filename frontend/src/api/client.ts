@@ -941,12 +941,12 @@ export const api = {
     ),
   run: (runId: string, signal?: AbortSignal) =>
     call<Run>(getRun({ ...generatedOptions(signal), path: { runId } })),
-  events: (runId: string, after = 0, signal?: AbortSignal) =>
+  events: (runId: string, after = 0, signal?: AbortSignal, tail?: number) =>
     call<RunEventPage>(
       listRunEvents({
         ...generatedOptions(signal),
         path: { runId },
-        query: { after, limit: 1000 },
+        query: tail === undefined ? { after, limit: 1000 } : { limit: tail, tail: true },
       }),
     ),
   gitStatus: (capsuleId: string, signal?: AbortSignal) =>

@@ -232,12 +232,17 @@ export const queries = {
       refetchOnReconnect: false,
       refetchInterval: false,
     }),
-  events: (runId: string, streaming = false) =>
+  // Seed the inspector once. Its follower owns forward replay and reconnects;
+  // a periodic tail refetch could skip events between snapshots.
+  events: (runId: string, tail: number) =>
     queryOptions({
-      queryKey: ["run-events", runId],
-      queryFn: ({ signal }) => api.events(runId, 0, signal),
+      queryKey: ["run-events", runId, tail],
+      queryFn: ({ signal }) => api.events(runId, 0, signal, tail),
       enabled: Boolean(runId),
-      refetchInterval: streaming ? false : 2_000,
+      gcTime: 0,
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     }),
   gitStatus: (capsuleId: string) =>
     queryOptions({

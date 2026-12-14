@@ -6,7 +6,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Link,
@@ -20,7 +20,7 @@ import {
 } from "react-router-dom";
 
 import { api, normalizeAPIError } from "./api/client";
-import { followRunEvents, type StreamStatus } from "./api/events";
+import { followRunEvents, runEventLimit, type StreamStatus } from "./api/events";
 import type {
   Capabilities,
   Capsule,
@@ -513,66 +513,106 @@ function CapsuleMenu({
 
 export { ShipPanel };
 
-export function EventActivity({ runId }: { runId: string }) {
-  const [live, setLive] = useState<RunEvent[]>([]);
-  const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
-  const [gap, setGap] = useState<{ expected: number; received: number }>();
-  const replay = useQuery(queries.events(runId, streamStatus === "live"));
+type ActivityWindow = {
+  events: RunEvent[];
+  older: boolean;
+  gap?: { missingAfter: number; availableFrom: number };
+};
+
+function appendActivity(current: ActivityWindow, batch: RunEvent[]): ActivityWindow {
+  let gap = current.gap;
+  for (const event of batch) {
+    if (event.type !== "run.runtime_gap" || !event.metadata) continue;
+    const { missingAfter, availableFrom } = event.metadata;
+    if (
+      typeof missingAfter === "number" && Number.isSafeInteger(missingAfter) && missingAfter >= 0 &&
+      typeof availableFrom === "number" && Number.isSafeInteger(availableFrom) &&
+      availableFrom > missingAfter + 1
+    ) {
+      gap = { missingAfter, availableFrom };
+    }
+  }
+  const events = current.events.concat(batch);
+  return {
+    events: events.slice(-runEventLimit),
+    older: current.older || events.length > runEventLimit,
+    gap,
+  };
+}
+
+const EventRow = memo(function EventRow({ event }: { event: RunEvent }) {
+  return (
+    <li>
+      <span className="mono">#{event.sequence}</span>
+      <strong>{event.type}</strong>
+      <time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString()}</time>
+      {event.metadata && <code>{JSON.stringify(event.metadata)}</code>}
+    </li>
+  );
+});
+
+export function EventActivity({ runId, terminal = false }: { runId: string; terminal?: boolean }) {
+  return <RunActivity key={runId} runId={runId} terminal={terminal} />;
+}
+
+function RunActivity({ runId, terminal }: { runId: string; terminal: boolean }) {
+  const [startedTerminal] = useState(terminal);
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>(terminal ? "closed" : "connecting");
+  const [live, setLive] = useState<ActivityWindow>();
+  const [drainError, setDrainError] = useState<unknown>();
+  const replay = useQuery(queries.events(runId, runEventLimit));
+  const seed = useMemo(() => replay.data && appendActivity(
+    { events: [], older: replay.data.more }, replay.data.items,
+  ), [replay.data]);
+  const committed = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!replay.data) return;
-    setLive(replay.data.items);
+    // A tail requested after completion is already drained. If the Run
+    // finishes while mounted, abort SSE and drain from the last *flushed*
+    // batch; the stream may still have events waiting on its batch timer.
+    if (startedTerminal || !seed || !replay.data) return;
     const controller = new AbortController();
-    let cursor = replay.data.nextCursor;
     void followRunEvents(
       runId,
-      cursor,
+      committed.current ?? replay.data.nextCursor,
       controller.signal,
-      (event) => {
-        if (event.sequence > cursor + 1) {
-          setGap({ expected: cursor + 1, received: event.sequence });
-        }
-        cursor = Math.max(cursor, event.sequence);
-        setLive((current) => {
-          const bySequence = new Map(current.map((item) => [item.sequence, item]));
-          bySequence.set(event.sequence, event);
-          return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
-        });
+      (batch) => {
+        committed.current = batch.at(-1)?.sequence;
+        setLive((current) => appendActivity(current ?? seed, batch));
       },
       setStreamStatus,
-    ).catch(() => {
-      if (!controller.signal.aborted) setStreamStatus("reconnecting");
+      terminal,
+    ).catch((error) => {
+      if (!controller.signal.aborted) setDrainError(error);
     });
     return () => controller.abort();
-  }, [replay.isSuccess, runId]);
+  }, [replay.data, runId, seed, startedTerminal, terminal]);
 
-  if (replay.isPending) return <p role="status">Loading activity…</p>;
   if (replay.isError) return <ErrorState error={replay.error} />;
+  const activity = live ?? seed;
+  if (!activity) return <p role="status">Loading activity…</p>;
+  const { events, older, gap } = activity;
   return (
     <section className="panel">
       <div className="section-heading">
         <h2>Activity</h2>
         <span className="connection" role="status">
-          {streamStatus} · cursor {live.at(-1)?.sequence ?? replay.data.nextCursor}
+          {drainError ? "incomplete" : terminal && streamStatus !== "closed" ? "finishing" : streamStatus}
+          {" · "}cursor {events.at(-1)?.sequence ?? 0}
         </span>
       </div>
+      {drainError != null && <ErrorState error={drainError} />}
       {gap && (
         <p className="warning" role="alert">
-          Replay gap: expected sequence {gap.expected}, received {gap.received}.
+          Runtime event gap: missing after {gap.missingAfter}, available from {gap.availableFrom}.
         </p>
       )}
-      {live.length === 0 ? (
+      {older && <p className="notice">Showing the latest {events.length} events. Older events are hidden.</p>}
+      {events.length === 0 ? (
         <p className="empty-inline">No Run events yet.</p>
       ) : (
         <ol className="event-list">
-          {live.map((event) => (
-            <li key={event.sequence}>
-              <span className="mono">#{event.sequence}</span>
-              <strong>{event.type}</strong>
-              <time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString()}</time>
-              {event.metadata && <code>{JSON.stringify(event.metadata)}</code>}
-            </li>
-          ))}
+          {events.map((event) => <EventRow key={event.sequence} event={event} />)}
         </ol>
       )}
     </section>
@@ -1494,7 +1534,10 @@ export function RunDetail() {
       </div>
       {value.failure && <p className="error-state" role="alert">{value.failure}</p>}
       {cancellation.isError && <ErrorState error={cancellation.error} />}
-      <EventActivity runId={value.id} />
+      <EventActivity
+        runId={value.id}
+        terminal={value.state === "Succeeded" || value.state === "Failed" || value.state === "Cancelled"}
+      />
     </article>
   );
 }
