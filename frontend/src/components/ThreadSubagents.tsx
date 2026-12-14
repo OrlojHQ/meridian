@@ -298,9 +298,13 @@ function AgentQueryNotice({ query, subject }: { query: UseQueryResult; subject: 
   const status = agentQueryStatus(query, subject);
   if (!status) return null;
   const failed = query.isError && !query.isFetching;
+  const updated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : undefined;
   return (
     <p role={failed ? "alert" : "status"} className={failed ? "inline-error" : "tool-loading"}>
       {status}{query.data !== undefined && " Showing the last known data."}{" "}
+      {updated && (
+        <>Last updated <time dateTime={updated.toISOString()}>{updated.toLocaleString()}</time>.{" "}</>
+      )}
       {failed && (
         <button type="button" className="text-button" aria-label={`Retry ${subject}`} onClick={() => void query.refetch()}>
           Retry

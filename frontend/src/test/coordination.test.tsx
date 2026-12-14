@@ -353,6 +353,7 @@ describe("Subagents panel", () => {
     await userEvent.click(button);
     const panel = within(screen.getByRole("region", { name: "Subagents" }));
     expect(await panel.findByRole("alert")).toHaveTextContent("Could not refresh subagents. Showing the last known data.");
+    expect(panel.getByRole("alert").querySelector("time")).toHaveAttribute("datetime");
     expect(button).toHaveAccessibleName(/1 agent, Could not refresh subagents/);
     expect(panel.getByRole("link", { name: "worker" })).toBeInTheDocument();
     links.mockResolvedValue({ items: [link("worker", "idle", 1), link("new", "working", 0)] });
