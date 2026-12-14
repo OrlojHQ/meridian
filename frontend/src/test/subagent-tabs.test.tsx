@@ -289,7 +289,12 @@ describe("Subagent tabs on the lead Capsule's page", () => {
     mockDaemon();
     show(`?session=${lead.id}&open=${sub.id}`);
     const tab = await screen.findByRole("tab", { name: "docs-writer, subagent" });
-    tab.focus();
+    const selected = screen.getAllByRole("tab").filter((item) => item.tabIndex === 0);
+    expect(selected).toHaveLength(1);
+    selected[0].focus();
+    await userEvent.keyboard("{End}");
+    expect(tab).toHaveFocus();
+    expect(tab).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{Delete}");
     await waitFor(() => expect(screen.queryByRole("tab", { name: "docs-writer, subagent" })).not.toBeInTheDocument());
     expect(where().open).toEqual([]);

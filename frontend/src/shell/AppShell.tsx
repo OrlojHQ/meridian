@@ -5,9 +5,11 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
@@ -38,6 +40,7 @@ import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
+import { containTab } from "../components/ui/focus";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
 import { MeridianMark } from "../components/ui/MeridianMark";
@@ -610,6 +613,11 @@ function shellReducer(state: ShellState, action: ShellAction): ShellState {
   }
 }
 
+const toolTitles: Record<ContextTab, string> = {
+  changes: "Changes", preview: "Preview", screen: "Screen", files: "Files",
+  terminal: "Terminal", queue: "Queue", prs: "Pull requests", activity: "Activity",
+};
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -639,6 +647,28 @@ export function AppShell() {
     pendingStation,
     recentCommands,
   } = state;
+  const [mobileQuery] = useState(() => window.matchMedia("(max-width: 720px)"));
+  const [mobile, setMobile] = useState(mobileQuery.matches);
+  const menu = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  const [activeTool, setActiveTool] = useState<ContextTab>("changes");
+  const drawerOpen = mobile && sidebarOpen;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const resize = () => {
+      setMobile(mobileQuery.matches);
+      dispatch({ type: "closeSidebar" });
+      if (mobileQuery.matches && sidebar.current?.contains(document.activeElement)) menu.current?.focus();
+    };
+    mobileQuery.addEventListener("change", resize);
+    return () => mobileQuery.removeEventListener("change", resize);
+  }, [mobileQuery]);
+  useLayoutEffect(() => {
+    if (drawerOpen) sidebar.current?.querySelector<HTMLElement>("a,button")?.focus();
+    else if (mobile && wasOpen.current && !document.querySelector('[aria-modal="true"]')) menu.current?.focus();
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen, mobile]);
   const openSettings = useCallback((section: SettingsSectionId) => {
     dispatch({ type: "closeSidebar" });
     navigate({
@@ -759,7 +789,10 @@ export function AppShell() {
   const attentionCount = items.filter(
     (item) => item.activity.group === "attention",
   ).length;
-  useNeedsYouAlerts({ items, ready });
+  const page = settingsSection ? "Settings"
+    : capsuleId ? (contextOpen ? `${toolTitles[activeTool]} · Capsule` : "Capsule")
+      : pathID(location.pathname, "projects") ? "Project" : "Home";
+  useNeedsYouAlerts({ items, ready, page });
   const goPrefix = useRef(false);
   const goPrefixTimer = useRef(0);
 
@@ -874,7 +907,8 @@ export function AppShell() {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
+    if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') ||
+        isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
       goPrefix.current = false;
       window.clearTimeout(goPrefixTimer.current);
       return;
@@ -910,7 +944,8 @@ export function AppShell() {
     }
     if (event.key === "/") {
       event.preventDefault();
-      document.querySelector<HTMLInputElement>("#activity-filter")?.focus();
+      if (mobile) dispatch({ type: "openSidebar" });
+      window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#activity-filter")?.focus());
       return;
     }
     if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -1036,7 +1071,9 @@ export function AppShell() {
   };
 
   const onSidebarKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") dispatch({ type: "closeSidebar" });
+    if (!drawerOpen) return;
+    containTab(event);
+    if (!event.defaultPrevented && event.key === "Escape") dispatch({ type: "closeSidebar" });
   };
 
   const grouped = projectItems.map((project) => ({
@@ -1045,6 +1082,14 @@ export function AppShell() {
   }));
   const hasContext = Boolean(capsuleId);
   const showRail = hasContext && !contextOpen;
+  const previousContext = useRef(contextOpen);
+  useLayoutEffect(() => {
+    const changed = previousContext.current !== contextOpen;
+    previousContext.current = contextOpen;
+    if (!changed || !hasContext) return;
+    const tab = document.querySelector<HTMLElement>('.context-tabs [aria-selected="true"]');
+    (contextOpen && tab ? tab : toolsToggle.current)?.focus();
+  }, [contextOpen, hasContext]);
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
   const byTime = (value: WorkingSetItem) => Date.parse(value.activity.since ?? value.capsule.updatedAt);
   const attentionItems = visibleItems
@@ -1207,22 +1252,29 @@ export function AppShell() {
       </a>
       <button
         type="button"
+        ref={menu}
         className="mobile-menu-button icon-button"
         aria-label="Open activity sidebar"
+        aria-controls="activity-sidebar"
+        aria-expanded={drawerOpen}
         onClick={() => dispatch({ type: "openSidebar" })}
       >
         <MenuIcon />
       </button>
-      {sidebarOpen && (
+      {drawerOpen && (
         <button
           type="button"
           className="sidebar-scrim"
+          tabIndex={-1}
           aria-label="Close activity sidebar"
           onClick={() => dispatch({ type: "closeSidebar" })}
         />
       )}
       <aside
-        className={`activity-sidebar ${sidebarOpen ? "open" : ""}`}
+        ref={sidebar}
+        id="activity-sidebar"
+        inert={mobile && !drawerOpen}
+        className={`activity-sidebar ${drawerOpen ? "open" : ""}`}
         aria-label="Activity"
         onKeyDown={onSidebarKeyDown}
       >
@@ -1358,7 +1410,7 @@ export function AppShell() {
         </footer>
       </aside>
 
-      <main id="content" className="workspace-main" tabIndex={-1}>
+      <main id="content" className="workspace-main" tabIndex={-1} inert={mobile && hasContext && contextOpen}>
         {!signInRequired && <GitHubReconnectBanner />}
         {signInRequired && !location.pathname.startsWith("/ui/settings/account") ? (
           <AuthenticationState />
@@ -1394,7 +1446,7 @@ export function AppShell() {
 
       {showRail && (
         <nav className="tool-rail" aria-label="Capsule tools">
-          <button type="button" className="tool-rail-expand" aria-label="Show Capsule tools" title="Show Capsule tools" onClick={() => openContext()}>
+          <button ref={toolsToggle} type="button" className="tool-rail-expand" aria-label="Show Capsule tools" title="Show Capsule tools" onClick={() => openContext()}>
             <ChevronIcon />
           </button>
           {leadThreadId && (
@@ -1435,6 +1487,7 @@ export function AppShell() {
           {contextOpen && (
           <button
             type="button"
+            ref={toolsToggle}
             className="context-toggle open"
             aria-label="Hide Capsule tools"
             onClick={hideContext}
@@ -1460,6 +1513,7 @@ export function AppShell() {
                 initialTab={contextTab}
                 requestedTab={requestedTab}
                 requestedFile={requestedFile}
+                onTabChange={setActiveTool}
                 leadThreadId={leadThreadId}
               />
             </ErrorBoundary>

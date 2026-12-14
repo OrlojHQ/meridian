@@ -90,8 +90,15 @@ Capsule was selected. Desktop users can send a test alert from General settings
 and check system notification permissions if it does not appear. In both cases
 the payload is a count plus "Meridian needs you", never a Thread title, prompt,
 permission details, or transcript text. The document title shows `(N) Meridian`
-for the same count. The permission lives in the browser; Meridian does not
+for the same count followed by a fixed page or tool label, such as
+`Changes · Capsule`. It never includes a Capsule name. The permission lives in the browser; Meridian does not
 write it, or any prompt draft, to browser storage, and there is no phone push.
+
+Use Left/Right or Home/End to switch session and tool tabs. In a terminal,
+Tab still goes to the shell; Ctrl+Shift+Space returns focus to the tab or
+workspace. In Changes, Tab into a file to pan with the keyboard or enable
+Wrap lines. On a comment button, Up/Down choose a line and Enter opens the
+comment. Skip file moves to the next file or the end of the diff.
 
 When a Project has checks, the Capsule header and the Inbox use that result
 instead of treating every idle agent as ready for review. A retry stays in

@@ -1,13 +1,13 @@
-import type { ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 
 import { CloseIcon } from "./Icons";
+import { containTab, useModalFocus } from "./focus";
 
 export function Dialog({
   labelledBy,
   eyebrow,
   title,
   closeLabel,
-  closeRef,
   onClose,
   busy = false,
   className,
@@ -17,12 +17,12 @@ export function Dialog({
   eyebrow?: string;
   title: string;
   closeLabel: string;
-  closeRef?: Ref<HTMLButtonElement>;
   onClose: () => void;
   busy?: boolean;
   className?: string;
   children: ReactNode;
 }) {
+  const dialog = useModalFocus();
   return (
     <div
       className="dialog-backdrop"
@@ -31,6 +31,16 @@ export function Dialog({
       }}
     >
       <section
+        ref={dialog}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          containTab(event);
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!busy) onClose();
+          }
+        }}
         className={["launch-dialog", "ui-dialog", className].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
@@ -43,7 +53,6 @@ export function Dialog({
             <h1 id={labelledBy}>{title}</h1>
           </div>
           <button
-            ref={closeRef}
             type="button"
             className="icon-button"
             aria-label={closeLabel}

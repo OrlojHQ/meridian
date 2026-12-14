@@ -5,6 +5,7 @@ import { useLocation } from "react-router-dom";
 import { queries } from "../api/queries";
 import { CloseIcon, SearchIcon } from "../components/ui/Icons";
 import { Select } from "../components/ui/Field";
+import { containTab, useModalFocus } from "../components/ui/focus";
 import { AgentsLeadBanner } from "./controls";
 import { SettingsNavContext, SettingsProjectContext } from "./projectContext";
 import {
@@ -51,6 +52,7 @@ export function SettingsDialog({
   const [projectId, setProjectId] = useState(routeProjectId);
   const project = items.find((item) => item.id === projectId) ?? items[0];
   const titleId = useId();
+  const dialog = useModalFocus();
   const backdropRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const trimmed = query.trim();
@@ -91,6 +93,9 @@ export function SettingsDialog({
       <SettingsProjectContext.Provider value={project}>
         <div ref={backdropRef} className="dialog-backdrop" onMouseDown={onClose}>
           <section
+            ref={dialog}
+            tabIndex={-1}
+            onKeyDown={containTab}
             className="settings-window"
             role="dialog"
             aria-modal="true"
@@ -113,6 +118,17 @@ export function SettingsDialog({
               </button>
             </header>
             <div className="settings-window-body">
+              <select
+                aria-label="Settings section"
+                className="settings-compact-nav"
+                value={trimmed ? "" : section}
+                onChange={(event) => navigateSection(event.target.value as SettingsSectionId)}
+              >
+                {trimmed && <option disabled value="">Search results</option>}
+                {settingsSections.map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </select>
               <nav className="settings-window-nav" aria-label="Settings sections">
                 {visibleSections.map((item) => {
                   const Icon = item.icon;

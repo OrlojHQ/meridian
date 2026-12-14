@@ -1,4 +1,5 @@
 import { SettingsRedirect } from "./settings/settingsNavigation";
+import { moveTab } from "./components/ui/focus";
 import { AuthenticationState } from "./components/Authentication";
 import {
   useMutation,
@@ -801,6 +802,7 @@ function SubagentTab({
         role="tab"
         id={`session-tab-${link.childThreadId}`}
         aria-selected={selected}
+        tabIndex={selected ? 0 : -1}
         aria-controls="session-panel"
         aria-label={`${name}, subagent`}
         aria-keyshortcuts="Delete"
@@ -822,6 +824,7 @@ function SubagentTab({
       <button
         type="button"
         className="session-tab-close"
+        tabIndex={-1}
         aria-label={closeLabel}
         title={closeLabel}
         onClick={onClose}
@@ -1137,7 +1140,7 @@ export function CapsuleDetail() {
                 }}
               />
             ) : (
-              <button type="button" className="capsule-title" onClick={startTitleEdit}>
+              <button type="button" className="capsule-title" title={title} onClick={startTitleEdit}>
                 {title}
               </button>
             )}
@@ -1321,7 +1324,7 @@ export function CapsuleDetail() {
         document.body,
       )}
       {(sessions.length > 0 || subagentTabs.length > 0) && (
-        <div className="session-tabs" role="tablist" aria-label="Sessions">
+        <div className="session-tabs" role="tablist" aria-label="Sessions" onKeyDown={moveTab}>
           {sessions.map((session) => (
             <button
               key={session.id}
@@ -1330,6 +1333,7 @@ export function CapsuleDetail() {
               title={`${sessionName(session)} · ${harnessName(session.harness)}`}
               id={`session-tab-${session.id}`}
               aria-selected={selected === session.id}
+              tabIndex={selected === session.id ? 0 : -1}
               aria-controls="session-panel"
               className={session.archived ? "archived" : undefined}
               onClick={() => selectSession(session.id)}

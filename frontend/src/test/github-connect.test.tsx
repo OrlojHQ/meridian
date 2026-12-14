@@ -66,6 +66,10 @@ it("names a GitHub CLI that is installed but not signed in", async () => {
     "https://github.com/login/device",
   );
   expect(begin).toHaveBeenCalledWith(0);
+  expect(screen.getByRole("group", { name: "Enter this code on GitHub" })).toHaveFocus();
+  vi.spyOn(api, "cancelGitHubDevice").mockResolvedValue(undefined);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Connect with a device code" })).toHaveFocus();
 });
 
 it("names the paths searched when the GitHub CLI is missing and hides a disabled device code", async () => {

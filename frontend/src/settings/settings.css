@@ -44,6 +44,10 @@
   flex: 1;
 }
 
+.settings-compact-nav {
+  display: none;
+}
+
 .settings-window-nav {
   display: flex;
   flex-direction: column;
@@ -243,15 +247,16 @@
   gap: 0.35rem;
 }
 
-.settings-switch {
+input.settings-switch[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
   width: 2.4rem;
   height: 1.35rem;
+  padding: 0;
   margin: 0;
   flex: none;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--muted);
   border-radius: var(--radius-full);
   background: var(--surface-subtle);
   cursor: pointer;
@@ -278,7 +283,7 @@
   border-color: var(--accent);
 }
 
-.settings-switch:checked {
+input.settings-switch[type="checkbox"]:checked {
   border-color: var(--accent);
   background: var(--accent);
 }
@@ -1177,5 +1182,61 @@
   .settings-palette-row .ui-select,
   .settings-color-field {
     max-width: 55%;
+  }
+}
+
+@media (max-width: 600px) {
+  .settings-window {
+    width: 100%;
+    min-width: 0;
+    height: calc(100dvh - 2rem);
+  }
+
+  .settings-window-top {
+    gap: 0.5rem;
+    padding: 0.5rem;
+  }
+
+  .settings-window-top h1 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .settings-window-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .settings-window-nav {
+    display: none;
+  }
+
+  .settings-window .settings-compact-nav {
+    display: block;
+    margin: 0.5rem;
+    width: calc(100% - 1rem);
+  }
+
+  .settings-window-content {
+    padding: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-window-inner, .settings-section-group, .settings-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-window-row, .settings-window-control, .settings-window-copy,
+  .settings-embedded, .settings-window-content :is(input, select, button) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .settings-window-content :is(.harness-list li, .connection-row, .connection-form-actions) {
+    flex-wrap: wrap;
+  }
+
+  .settings-window-save {
+    padding: 0.4rem 0.75rem;
   }
 }

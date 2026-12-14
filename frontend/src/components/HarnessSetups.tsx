@@ -2,14 +2,34 @@ import { HarnessSetupEditor } from "./HarnessSetupEditor";
 import { HarnessSetupImport } from "./HarnessSetupImport";
 import { connectableHarnesses, connectionSupports, ProviderConnections } from "./ProviderConnections";
 import { HarnessMark } from "./ui/HarnessMark";
+import { containTab, useModalFocus } from "./ui/focus";
 import { SetupChangeCheck, WhatCapsulesInherit } from "./WorkstationProfile";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import type { HarnessSetup, MutateHarnessSetupRequest, ProviderConnection } from "../api/generated/types.gen";
 import { harnessName } from "../shell/capsuleActivity";
 import type { Harness } from "../import/localSetup";
+
+function HarnessDrawer({ label, close, children }: { label: string; close: () => void; children: ReactNode }) {
+  const dialog = useModalFocus();
+  return (
+    <div>
+      <button type="button" tabIndex={-1} className="wb-scrim" aria-label="Close settings" onClick={close} />
+      <aside className="wb-drawer" role="dialog" aria-modal="true" aria-label={label}
+        ref={dialog} tabIndex={-1} onKeyDown={(event) => {
+          containTab(event);
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.stopPropagation();
+            close();
+          }
+        }}>
+        {children}
+      </aside>
+    </div>
+  );
+}
 
 // Scroll the drawer, not the page, to the import steps and focus the folder
 // picker. Re-importing creates a new revision of the default setup.
@@ -91,12 +111,6 @@ export function HarnessSetups({ embedded = false }: { embedded?: boolean }){
   // Drop the hash so following the same link again reopens the drawer.
   if(location.hash) navigate({pathname:location.pathname,search:location.search},{replace:true});
  },[location.hash, location.pathname, location.search, navigate]);
- useEffect(()=>{
-  if(!open) return;
-  const onKey=(event:KeyboardEvent)=>{ if(event.key==="Escape") close(); };
-  window.addEventListener("keydown", onKey);
-  return ()=>window.removeEventListener("keydown", onKey);
- },[open, close]);
  const title=open?.kind==="harness"?harnessName(open.harness):"Connect a provider";
  return <article className={embedded ? "settings-embedded harness-settings" : "workspace-detail harness-settings"}>
   {embedded ? null : <header className="workspace-view-header">
@@ -129,9 +143,7 @@ export function HarnessSetups({ embedded = false }: { embedded?: boolean }){
     </li>;
    })}
   </ul>
-  {open && <>
-   <button type="button" className="wb-scrim" aria-label="Close settings" onClick={close} />
-   <aside className="wb-drawer" role="dialog" aria-label={open.kind==="harness"?`${title} settings`:title}>
+  {open && <HarnessDrawer close={close} label={open.kind==="harness"?`${title} settings`:title}>
     <header>
      <h2>{title}</h2>
      <button type="button" onClick={close}>Close</button>
@@ -139,8 +151,7 @@ export function HarnessSetups({ embedded = false }: { embedded?: boolean }){
     {open.kind==="harness" && saved.filter(item=>item.harness===open.harness).map(item=><SetupCard key={item.id} setup={item}/>)}
     {open.kind==="harness" && setups.data && <HarnessSetupImport title="Import from this computer" initialHarness={open.harness as Harness} setups={setups.data.items} />}
     <ProviderConnections />
-   </aside>
-  </>}
+  </HarnessDrawer>}
  </article>;
 }
 

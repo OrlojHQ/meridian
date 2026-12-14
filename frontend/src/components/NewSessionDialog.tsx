@@ -25,6 +25,7 @@ import {
 import { profileQuery } from "./WorkstationProfile";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { moveTab } from "./ui/focus";
 import { HarnessMark } from "./ui/HarnessMark";
 import { CheckIcon, ChevronIcon, TerminalIcon, ThreadIcon } from "./ui/Icons";
 import type { HarnessImage } from "../api/generated/types.gen";
@@ -240,6 +241,7 @@ function HarnessPicker({
       <button
         type="button"
         className="harness-select-value"
+        autoFocus
         role="combobox"
         aria-label="Harness"
         aria-haspopup="listbox"
@@ -266,6 +268,7 @@ function HarnessPicker({
                   type="button"
                   id={`harness-option-${item.name}`}
                   role="option"
+                  tabIndex={-1}
                   aria-selected={chosen}
                   className={index === highlight ? "active" : undefined}
                   onMouseEnter={() => setHighlight(index)}
@@ -304,7 +307,6 @@ export function NewSessionDialog({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const closeRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const { projectItems, projects, items } = useWorkingSet();
   const capabilities = useQuery(queries.capabilities());
@@ -504,14 +506,6 @@ export function NewSessionDialog({
   });
   const busy = start.isPending || send.isPending;
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, busy]);
-
   function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -531,7 +525,6 @@ export function NewSessionDialog({
       eyebrow={chosenProject ? chosenProject.name : undefined}
       title={picking ? "Choose a project" : "New Capsule"}
       closeLabel="Close new Capsule"
-      closeRef={closeRef}
       onClose={onClose}
       busy={busy}
       className="new-session-dialog"
@@ -607,12 +600,13 @@ export function NewSessionDialog({
             setConnection(undefined);
           }}
         />
-        <div className="session-mode" role="tablist" aria-label="How to start">
+        <div className="session-mode" role="tablist" aria-label="How to start" onKeyDown={moveTab}>
           <span title={structured ? undefined : "This harness has no structured session"}>
             <button
               type="button"
               role="tab"
               aria-selected={activeMode === "thread"}
+              tabIndex={activeMode === "thread" ? 0 : -1}
               disabled={!structured}
               onClick={() => setMode("thread")}
             >
@@ -625,6 +619,7 @@ export function NewSessionDialog({
               type="button"
               role="tab"
               aria-selected={activeMode === "cli"}
+              tabIndex={activeMode === "cli" ? 0 : -1}
               disabled={!native}
               onClick={() => setMode("cli")}
             >

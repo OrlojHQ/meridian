@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -13,6 +13,7 @@ import { queries } from "../api/queries";
 import { isStarting } from "../components/startup";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { WorkspaceSkeleton } from "../components/ui/loading";
+import { moveTab } from "../components/ui/focus";
 import {
   type DiffStats,
   diffStats,
@@ -444,6 +445,7 @@ export function WorkspaceContext({
   requestedFile,
   scope,
   leadThreadId,
+  onTabChange,
 }: {
   capsuleId: string;
   pathname: string;
@@ -459,6 +461,7 @@ export function WorkspaceContext({
   scope?: string;
   /** Present only when viewing a standing lead Thread; enables the Queue tab. */
   leadThreadId?: string;
+  onTabChange?: (tab: ContextTab) => void;
 }) {
   // A route change picks the tab for that route. Adjusting state during
   // render, rather than in an effect, keeps initialTab on the first render.
@@ -479,6 +482,7 @@ export function WorkspaceContext({
         ? selection.tab
         : tabFromPath(pathname);
   const tab = (rawTab === "queue" || rawTab === "prs") && !leadThreadId ? "changes" : rawTab;
+  useEffect(() => onTabChange?.(tab), [tab, onTabChange]);
   const setTab = (next: ContextTab) =>
     setSelection((current) => ({ pathname, tab: next, nonce: current.nonce }));
   const capsule = useQuery(queries.capsule(capsuleId));
@@ -553,7 +557,7 @@ export function WorkspaceContext({
   return (
     <aside className={`context-panel${scope ? " has-scope" : ""}`} aria-label="Capsule tools">
       {scope && <p className="context-scope">{scope}</p>}
-      <div className="context-tabs" role="tablist" aria-label="Capsule tools">
+      <div className="context-tabs" role="tablist" aria-label="Capsule tools" onKeyDown={moveTab}>
         {tabs.map(({ id, label, icon: TabIcon }) => {
           const counts = id === "changes" ? changes : undefined;
           const prOpenCount = id === "prs" && prCounts.open > 0 ? prCounts.open : undefined;
@@ -567,8 +571,9 @@ export function WorkspaceContext({
               key={id}
               type="button"
               role="tab"
+              tabIndex={tab === id ? 0 : -1}
               aria-selected={tab === id}
-              aria-controls={`context-${id}`}
+              aria-controls="context-panel"
               aria-label={name}
               title={name}
               onClick={() => setTab(id)}
@@ -604,7 +609,7 @@ export function WorkspaceContext({
         })}
       </div>
       <section
-        id={`context-${tab}`}
+        id="context-panel"
         className="context-tool"
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}

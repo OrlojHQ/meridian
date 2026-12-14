@@ -16,14 +16,20 @@ import type { WorkingSetItem } from "./useWorkingSet";
 export function useNeedsYouAlerts({
   items,
   ready,
+  page,
 }: {
   items: WorkingSetItem[];
   ready: boolean;
+  /** Static navigation labels only; never a Capsule name or transcript. */
+  page?: string;
 }) {
   const count = attentionItems(items).length;
 
   useEffect(() => {
-    document.title = needsYouDocumentTitle(count);
+    document.title = needsYouDocumentTitle(count) + (page ? ` — ${page}` : "");
+  }, [count, page]);
+
+  useEffect(() => {
     applyNeedsYouFavicon(count);
     void setDesktopAttention(count);
   }, [count]);

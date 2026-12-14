@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,7 +19,8 @@ import {
 // Modal surfaces return focus to wherever it was when they opened.
 function useRestoreFocus() {
   const [previous] = useState(() => document.activeElement);
-  useEffect(
+  // Restore before a command's replacement dialog takes focus.
+  useLayoutEffect(
     () => () => {
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     },

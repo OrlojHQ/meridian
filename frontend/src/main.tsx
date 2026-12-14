@@ -26,6 +26,7 @@ import "./styles/loading.css";
 import "./styles/workbench.css";
 import "./styles/notes.css";
 import "./styles/depth.css";
+import "./styles/accessibility.css";
 
 const root = document.getElementById("root");
 if (!root) {
