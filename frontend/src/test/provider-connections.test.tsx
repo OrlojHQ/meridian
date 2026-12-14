@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { ProviderConnection } from "../api/generated/types.gen";
 import { ProviderConnections, connectionKind, connectionStatus, defaultConnectionOptions, preferredConnectionId } from "../components/ProviderConnections";
+import { choose } from "./richSelect";
 
 const createdAt = "2026-11-09T00:00:00Z";
 const connection = (patch: Partial<ProviderConnection> & Pick<ProviderConnection, "id" | "provider" | "name">): ProviderConnection => ({
@@ -121,6 +122,8 @@ it("uses a profile default when several connections can serve the harness", () =
   const available = [cursor, key, expired];
   // A Project grant wins over the profile default.
   expect(preferredConnectionId(undefined, true, "cursor", available, "key")).toBe("cursor");
+  expect(preferredConnectionId(undefined, true, "old", available, "key")).toBe("old");
+  expect(preferredConnectionId(undefined, true, "missing", [key])).toBe("missing");
   // The default is used when it can still serve a turn.
   expect(preferredConnectionId(undefined, true, "", available, "key")).toBe("key");
   expect(preferredConnectionId(undefined, true, "", available, "cursor")).toBe("cursor");
@@ -146,6 +149,88 @@ it("offers default connections with what each one is", () => {
   ]);
   expect(options[0].icon).toBeUndefined();
   expect(options[1].icon).toBeDefined();
+});
+
+it("forgets endpoint settings and ignores a late catalog after switching providers twice", async () => {
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [], privateHttpAllowed: true });
+  let respond!: () => void;
+  vi.spyOn(api, "listEndpointModels").mockImplementation(() => new Promise((resolve) => {
+    respond = () => resolve({ models: [{ id: "old", name: "Old model" }] });
+  }));
+  show();
+  const provider = await screen.findByLabelText("Provider");
+  await choose(provider, "OpenAI-compatible endpoint");
+  await userEvent.type(screen.getByLabelText("Connection name"), "Old endpoint");
+  await userEvent.type(screen.getByLabelText("Base URL"), "https://models.test");
+  await userEvent.type(screen.getByLabelText("API key (optional)"), "example");
+  await userEvent.click(screen.getByLabelText(/Use plain HTTP/));
+  await userEvent.click(screen.getByRole("button", { name: "Load models" }));
+  await choose(provider, "Anthropic-compatible endpoint");
+  expect(screen.getByLabelText("Connection name")).toHaveValue("");
+  expect(screen.getByLabelText("Base URL")).toHaveValue("");
+  expect(screen.getByLabelText("API key (optional)")).toHaveValue("");
+  expect(screen.getByLabelText(/Use plain HTTP/)).not.toBeChecked();
+  await userEvent.type(screen.getByLabelText("Default model"), "another");
+  await choose(provider, "OpenAI-compatible endpoint");
+  await act(async () => respond());
+  expect(screen.queryByLabelText("Default model")).toBeNull();
+  await userEvent.type(screen.getByLabelText("Base URL"), "https://new.test");
+  expect(screen.getByRole("button", { name: "Save connection" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Load models" })).toBeEnabled();
+});
+
+it("discards a blocked Claude popup, pasted code and late poll result on provider change", async () => {
+  const list = vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });
+  vi.spyOn(window, "open").mockReturnValue(null);
+  vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "old", authorizeUrl: "https://example.test/old", expiresAt: createdAt, manual: false,
+  });
+  let finishPoll!: () => void;
+  const poll = vi.spyOn(api, "getClaudeLogin").mockImplementation(() => new Promise((resolve) => {
+    finishPoll = () => resolve({ status: "complete" });
+  }));
+  show();
+  const provider = await screen.findByLabelText("Provider");
+  await choose(provider, "Claude");
+  expect(screen.queryByLabelText("Connection name")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Enter the code from Claude" }));
+  await userEvent.type(screen.getByLabelText("Authorization code"), "old-code");
+  expect(screen.getByRole("link", { name: "Continue to Claude" })).toBeInTheDocument();
+  await choose(provider, "OpenAI");
+  expect(screen.getByLabelText("API key")).toHaveValue("");
+  await choose(provider, "Claude");
+  expect(screen.queryByRole("link", { name: "Continue to Claude" })).toBeNull();
+  expect(screen.queryByLabelText("Authorization code")).toBeNull();
+  await act(async () => finishPoll());
+  expect(screen.queryByText(/Signed in/)).toBeNull();
+  expect(poll).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("keeps Claude browser, API key and setup token inputs mutually exclusive", async () => {
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, items: [] });
+  const popup = { close: vi.fn(), location: { href: "" } } as unknown as Window;
+  vi.spyOn(window, "open").mockReturnValue(popup);
+  vi.spyOn(api, "beginClaudeLogin").mockResolvedValue({
+    loginId: "manual", authorizeUrl: "https://example.test/manual", expiresAt: createdAt, manual: true,
+  });
+  show();
+  await choose(await screen.findByLabelText("Provider"), "Claude");
+  await userEvent.click(screen.getByRole("button", { name: "Sign in with Claude" }));
+  await userEvent.type(await screen.findByLabelText("Authorization code"), "example");
+  await userEvent.click(screen.getByRole("button", { name: /Use an API key/ }));
+  expect(popup.close).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Sign in with Claude" })).toBeNull();
+  expect(screen.queryByLabelText("Authorization code")).toBeNull();
+  await userEvent.type(screen.getByLabelText("Connection name"), "Key name");
+  await userEvent.type(screen.getByLabelText("API key", { selector: "[type=password]" }), "example");
+  await userEvent.click(screen.getByRole("radio", { name: "Setup token" }));
+  expect(screen.getByLabelText("Setup token", { selector: "[type=password]" })).toHaveValue("");
+  await userEvent.click(screen.getByRole("button", { name: "Back to browser sign-in" }));
+  expect(screen.queryByLabelText("Connection name")).toBeNull();
+  expect(screen.queryByLabelText("Authorization code")).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign in with Claude" })).toBeEnabled();
 });
 
 it("lets the user finish manual Claude sign-in with an authorization code", async () => {

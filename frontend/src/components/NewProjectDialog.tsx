@@ -227,7 +227,7 @@ export function NewProjectDialog({
           />
         </label>
         <label htmlFor="project-repository">
-          Repository <span className="optional-label">Optional</span>
+          <span>Repository <span className="optional-label">Optional</span></span>
           <Input
             id="project-repository"
             role="combobox"

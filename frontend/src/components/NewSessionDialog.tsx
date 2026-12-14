@@ -18,6 +18,7 @@ import {
 import { includeNotesDefault, includeNotesRequest } from "./notesText";
 import {
   connectableHarnesses,
+  connectionKind,
   connectionSupports,
   preferredConnectionId,
 } from "./ProviderConnections";
@@ -309,7 +310,9 @@ export function NewSessionDialog({
   const capabilities = useQuery(queries.capabilities());
   const [harness, setHarness] = useState("");
   const [mode, setMode] = useState<"thread" | "cli">("thread");
-  const [connection, setConnection] = useState<string>();
+  const [connection, setConnection] = useState<{
+    projectId: string; harness: string; grantedId?: string; id: string;
+  }>();
   // New Threads lead by default: the agent decides when to delegate.
   const [lead, setLead] = useState(true);
   const [approveSpawns, setApproveSpawns] = useState(false);
@@ -381,36 +384,40 @@ export function NewSessionDialog({
       (item) => !item.revoked && connectionSupports(harnessId, item),
     ) ?? [];
   const usable = available.filter((item) => !item.needsSignIn);
-  const grantLoaded = grant.isSuccess || grant.isError;
   const grantedId = grant.data?.connectionId;
-  const grantMatches = Boolean(grantedId && available.some((item) => item.id === grantedId));
-  // With several usable connections and no Project grant, the profile
-  // default is what makes Thread mode eligible. One connection, or an
-  // existing grant, does not need it.
-  const needsDefault =
-    activeMode === "thread" && connectable && grantLoaded && !grantMatches && usable.length > 1;
+  const granted = available.find((item) => item.id === grantedId);
+  const hasUsableGrant = !!granted && !granted.needsSignIn;
+  const needsConnection = activeMode === "thread" && connectable;
+  // A default is a suggestion for a first grant, never a replacement for
+  // an expired or unavailable Project connection.
+  const needsDefault = needsConnection && grant.isSuccess && !grantedId && usable.length > 1;
   const profile = useQuery({ ...profileQuery, enabled: needsDefault });
-  const waitingForDefault = needsDefault && !profile.isSuccess && !profile.isError;
-  const fallback = profile.isSuccess ? profile.data.defaultConnections[harnessId] : undefined;
+  const waitingForDefault = needsDefault && profile.isPending;
+  const choice = needsConnection && !hasUsableGrant && connection?.projectId === projectId &&
+    connection.harness === harnessId && connection.grantedId === grantedId
+    ? connection.id : undefined;
   const selectedConnection = preferredConnectionId(
-    connection,
-    grantLoaded,
+    choice,
+    grant.isSuccess,
     grantedId,
     available,
-    waitingForDefault ? undefined : fallback,
+    profile.isSuccess ? profile.data.defaultConnections[harnessId] : undefined,
   );
-  const blocked = activeMode === "thread" && connectable && !waitingForDefault &&
-    !usable.some((item) => item.id === selectedConnection);
+  const selected = usable.find((item) => item.id === selectedConnection);
+  const lookupFailed = activeMode === "thread" && connectableHarnesses.includes(harnessId) &&
+    (connections.isError || (connectable && grant.isError));
+  const readyToChoose = needsConnection && grant.isSuccess && !waitingForDefault && !lookupFailed;
+  const canChoose = readyToChoose && !hasUsableGrant && usable.length > 0 &&
+    (usable.length > 1 || !!grantedId || !selected);
+  const blocked = lookupFailed || (readyToChoose && !selected);
+  const canStart = !!harnessId && !blocked && !connections.isPending && !grant.isPending && !waitingForDefault;
 
   const start = useMutation({
     mutationFn: async () => {
       if (!chosenProject || !harnessId) throw new Error("Choose a project and a harness");
-      if (
-        connectable &&
-        selectedConnection &&
-        selectedConnection !== (grant.data?.connectionId ?? "")
-      ) {
-        await api.grantConnection(chosenProject.id, harnessId, selectedConnection);
+      if (connectable && grant.isSuccess && selected && selected.id !== grantedId) {
+        const updated = await api.grantConnection(chosenProject.id, harnessId, selected.id);
+        queryClient.setQueryData(["project-connection", chosenProject.id, harnessId], updated);
       }
       if (activeMode === "thread") {
         const allowedHarnesses = narrowedHarnessAllowlist(
@@ -507,11 +514,12 @@ export function NewSessionDialog({
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (target) {
       if (message.trim()) send.mutate({ to: target, text: message });
       return;
     }
-    if (blocked || !chosenProject) return;
+    if (!canStart || !chosenProject) return;
     start.mutate();
   }
 
@@ -540,7 +548,7 @@ export function NewSessionDialog({
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
           const target = event.target;
-          if (target instanceof HTMLTextAreaElement) return;
+          if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
           if (target instanceof HTMLButtonElement && target.type === "button" && target.getAttribute("aria-expanded") !== "false") return;
           event.preventDefault();
           formRef.current?.requestSubmit();
@@ -735,13 +743,62 @@ export function NewSessionDialog({
             ))}
           </fieldset>
         )}
-        {blocked && (
+        {canChoose && (
+          <label htmlFor="new-session-connection">
+            Provider connection
+            <select
+              id="new-session-connection"
+              value={selected?.id ?? ""}
+              disabled={busy}
+              aria-describedby="new-session-provider-required"
+              onChange={(event) => {
+                setConnection({ projectId, harness: harnessId, grantedId, id: event.target.value });
+                setError("");
+              }}
+            >
+              <option value="" disabled>Choose a connection</option>
+              {usable.map((item) => {
+                const kind = connectionKind(item);
+                const duplicate = usable.some((other) =>
+                  item.id !== other.id && item.name === other.name && kind === connectionKind(other),
+                );
+                return (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {kind}{duplicate && ` · ${item.id}`}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        )}
+        {lookupFailed ? (
+          <p className="field-hint" id="new-session-provider-required" role="alert">
+            Could not check this Project’s provider connection.{" "}
+            <button type="button" onClick={() => void (connections.isError ? connections : grant).refetch()}>
+              Try again
+            </button>
+          </p>
+        ) : connectable && grant.isSuccess && selected ? (
           <p className="field-hint" id="new-session-provider-required">
-            Thread mode needs a provider connection.{" "}
-            <Link to="/ui/settings/harnesses" onClick={onClose}>
-              Connect a provider
-            </Link>
-            {native && <> or switch to CLI to sign in inside {harnessName(harnessId)}</>}.
+            {selected.id === grantedId
+              ? `${chosenProject?.name} already uses ${selected.name} for ${harnessName(harnessId)}.`
+              : `Start will authorize ${selected.name} for ${harnessName(harnessId)} in ${chosenProject?.name}${grantedId ? `, replacing ${granted?.name ?? "the current connection"}` : ""}.`}
+          </p>
+        ) : blocked && (
+          <p className="field-hint" id="new-session-provider-required">
+            {granted?.needsSignIn && `Sign-in expired for ${granted.name}. `}
+            {grantedId && !granted && "This Project’s connection is unavailable. "}
+            {canChoose
+              ? `Choose a connection for ${chosenProject?.name}.`
+              : !grantedId && (available.length
+                ? "Sign-in expired for all compatible connections."
+                : "Thread mode needs a provider connection.")}
+            {(!canChoose || granted?.needsSignIn) && (
+              <>{" "}<Link to="/ui/settings/harnesses#provider-connections" onClick={onClose}>
+                {available.some((item) => item.needsSignIn) ? "Sign in again" : "Connect a provider"}
+              </Link>
+              {native && !canChoose && <> or switch to CLI to sign in inside {harnessName(harnessId)}</>}.</>
+            )}
           </p>
         )}
         </>
@@ -763,15 +820,8 @@ export function NewSessionDialog({
           <Button
             type="submit"
             variant="primary"
-            aria-describedby={blocked ? "new-session-provider-required" : undefined}
-            disabled={
-              start.isPending ||
-              !harnessId ||
-              blocked ||
-              connections.isPending ||
-              grant.isPending ||
-              waitingForDefault
-            }
+            aria-describedby={blocked || (connectable && grant.isSuccess && selected) ? "new-session-provider-required" : undefined}
+            disabled={busy || !canStart}
           >
             {start.isPending ? "Starting…" : "Start"}
           </Button>

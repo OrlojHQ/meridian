@@ -523,19 +523,33 @@ describe("Include Project notes", () => {
     expect(grant).toHaveBeenCalledWith(project.id, "grok", "cursor-account");
   });
 
-  it("keeps Grok Build Thread mode closed when several connections have no default or grant", async () => {
+  it.each([
+    ["cursor-account", "Cursor"],
+    ["xai-key", "xAI"],
+  ])("authorizes the chosen Grok Build connection %s before starting, keeping launch options", async (id, name) => {
     const grok = { name: "grok", imageReference: "example.test/grok:v1" };
     vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [grok] }] });
-    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [grok] });
+    vi.mocked(api.capabilities).mockResolvedValue({
+      ...capabilities, harnessImages: [grok],
+      coordination: { supported: true, maxDepth: 1, maxDescendants: 8 },
+    });
     vi.mocked(api.providerConnections).mockResolvedValue({
       enabled: true,
       items: [
         {
           id: "cursor-account", name: "Cursor", provider: "cursor", credentialKind: "oauth",
-          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+          account: "work@example.test", revoked: false, createdAt: project.createdAt, resourceVersion: 1,
         },
         {
           id: "xai-key", name: "xAI", provider: "xai",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "revoked", name: "Revoked", provider: "xai",
+          revoked: true, createdAt: project.createdAt, resourceVersion: 1,
+        },
+        {
+          id: "unrelated", name: "Unrelated", provider: "openai",
           revoked: false, createdAt: project.createdAt, resourceVersion: 1,
         },
       ],
@@ -544,11 +558,107 @@ describe("Include Project notes", () => {
       gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
       defaultConnections: {}, setups: [], resourceVersion: 0,
     });
+    const grant = vi.spyOn(api, "grantConnection").mockResolvedValue({ connectionId: id });
+    const spawn = vi.spyOn(api, "createProjectThread").mockResolvedValue({
+      id: "intent-1", projectId: project.id, capsuleId: capsule.id, capsuleName: "new-task", threadId: "thread-1",
+      runId: "run-1", messageId: "message-1", harness: "grok", state: "provisioning",
+      createdAt: project.createdAt, updatedAt: project.updatedAt, resourceVersion: 1,
+    });
     renderDialog();
 
-    const start = await screen.findByRole("button", { name: "Start" });
-    await waitFor(() => expect(start).toHaveAccessibleDescription(/Thread mode needs a provider connection/));
+    const picker = await screen.findByRole("combobox", { name: "Provider connection" });
+    const start = screen.getByRole("button", { name: "Start" });
+    expect(start).toHaveAccessibleDescription(/Choose a connection for testing/);
     expect(start).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "Connect a provider" })).toBeNull();
+    expect(within(picker).getAllByRole("option")).toHaveLength(3);
+    expect(picker).toHaveTextContent("work@example.test");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Approve each subagent spawn" }));
+    await userEvent.selectOptions(picker, id);
+    expect(picker).toHaveAccessibleDescription(`Start will authorize ${name} for Grok Build in testing.`);
+    expect(start).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
+    expect(grant).not.toHaveBeenCalled();
+    await userEvent.click(start);
+    expect(await screen.findByText("Capsule opened")).toBeInTheDocument();
+    expect(grant).toHaveBeenCalledExactlyOnceWith(project.id, "grok", id);
+    expect(grant).toHaveBeenCalledBefore(spawn);
+    expect(spawn).toHaveBeenCalledWith(project.id, "grok", "", undefined, {
+      maxChildren: 16, maxDescendants: 16, spawnApproval: "operator",
+    });
+  });
+
+  it("distinguishes Claude connections with identical display names", async () => {
+    const claude = { name: "claude", imageReference: "example.test/claude:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [claude] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [claude] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: ["first", "second"].map((id) => ({
+        id, name: "Claude", provider: "anthropic" as const, credentialKind: "oauth" as const,
+        revoked: false, createdAt: project.createdAt, resourceVersion: 1,
+      })),
+    });
+    vi.spyOn(api, "profile").mockResolvedValue({
+      gitName: "", gitEmail: "", capsuleGitHubAccess: true, capsuleAutoApproveTools: true,
+      defaultConnections: {}, setups: [], resourceVersion: 0,
+    });
+    renderDialog();
+    const picker = await screen.findByRole("combobox", { name: "Provider connection" });
+    expect(within(picker).getByRole("option", { name: /Claude account · first/ })).toHaveValue("first");
+    expect(within(picker).getByRole("option", { name: /Claude account · second/ })).toHaveValue("second");
+  });
+
+  it("requires an explicit replacement for an expired Codex grant, even with only one alternative", async () => {
+    const codex = { name: "codex", imageReference: "example.test/codex:v1" };
+    vi.mocked(api.projects).mockResolvedValue({ items: [{ ...project, harnessImages: [codex] }] });
+    vi.mocked(api.capabilities).mockResolvedValue({ ...capabilities, harnessImages: [codex] });
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true,
+      items: [
+        { id: "old", name: "My plan", provider: "chatgpt", needsSignIn: true,
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1 },
+        { id: "new", name: "Work", provider: "openai",
+          revoked: false, createdAt: project.createdAt, resourceVersion: 1 },
+      ],
+    });
+    vi.mocked(api.projectConnection).mockResolvedValue({ connectionId: "old" });
+    const grant = vi.spyOn(api, "grantConnection").mockRejectedValue(new Error("offline"));
+    const spawn = vi.spyOn(api, "createProjectThread");
+    renderDialog();
+
+    const picker = await screen.findByRole("combobox", { name: "Provider connection" });
+    const start = screen.getByRole("button", { name: "Start" });
+    expect(picker).toHaveValue("");
+    expect(picker).toHaveAccessibleDescription(/Sign-in expired for My plan/);
+    expect(within(picker).queryByRole("option", { name: /My plan/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Sign in again" })).toBeInTheDocument();
+    expect(start).toBeDisabled();
+    expect(grant).not.toHaveBeenCalled();
+    await userEvent.selectOptions(picker, "new");
+    expect(picker).toHaveAccessibleDescription(/authorize Work.*replacing My plan/);
+    await userEvent.click(start);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(picker).toHaveValue("new");
+    expect(grant).toHaveBeenCalledExactlyOnceWith(project.id, "codex", "new");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("does not replace an unknown Project grant on a lookup error", async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue({
+      enabled: true, items: [{ id: "one", name: "Work", provider: "openai",
+        revoked: false, createdAt: project.createdAt, resourceVersion: 1 }],
+    });
+    vi.mocked(api.projectConnection).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ connectionId: "one" });
+    const grant = vi.spyOn(api, "grantConnection");
+    renderDialog();
+    await screen.findByText(/Could not check this Project/);
+    const start = screen.getByRole("button", { name: "Start" });
+    expect(start).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/testing already uses Work/)).toBeInTheDocument();
+    expect(start).toBeEnabled();
+    expect(grant).not.toHaveBeenCalled();
   });
 
   it("does not treat a Cursor connection as a provider for another harness", async () => {
