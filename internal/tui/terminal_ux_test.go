@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -256,5 +258,192 @@ func TestBoardCuesAndWaitingThread(t *testing.T) {
 	uxKey(&m, tea.KeyEnter)
 	if m.mode != modeHistory || m.selectedThreadID != "thread-1" {
 		t.Fatal("Enter did not route to the waiting Thread")
+	}
+}
+
+func TestCreateIgnoresPreLaunchPoll(t *testing.T) {
+	api := &fakeAPI{snapshot: threadTestSnapshot()}
+	var attached string
+	m := NewModel(Options{API: api, Attach: func(req AttachRequest) tea.Cmd {
+		attached = req.RunID
+		return nil
+	}})
+	uxUpdate(&m, m.Init()())
+	m = enterSelectedProject(t, m)
+	m.beginNewCapsule()
+	uxType(&m, "new")
+	stale := runCmd(t, m.loadCmd())
+	created := runCmd(t, uxKey(&m, tea.KeyEnter)).(actionMsg)
+	created.result.CapsuleID = "new"
+	fresh := uxUpdate(&m, created)
+	uxUpdate(&m, stale)
+	if m.pendingAttachID != "new" || m.selectedID != "new" || !m.loading {
+		t.Fatalf("old poll aborted launch: %q %q %q", m.pendingAttachID, m.selectedID, m.status)
+	}
+	row := api.snapshot.Capsules[0]
+	row.Capsule.ID = "new"
+	row.Runs = []client.Run{{ID: "fresh-run", CapsuleId: "new", Harness: "native", State: client.RunStateRunning}}
+	api.snapshot.Capsules = append(api.snapshot.Capsules, row)
+	uxUpdate(&m, runCmd(t, fresh))
+	uxUpdate(&m, stale)
+	if attached != "fresh-run" || m.selectedID != "new" || m.pendingAttachID != "" {
+		t.Fatalf("late poll replaced current selection: %q %q", attached, m.selectedID)
+	}
+}
+
+func TestStaleStartErrorDoesNotAbortNextLaunch(t *testing.T) {
+	s := threadTestSnapshot()
+	s.Capsules[0].Runs = nil
+	s.Capsules[1] = s.Capsules[0]
+	s.Capsules[1].Capsule.ID = "two"
+	m := NewModel(Options{API: &fakeAPI{snapshot: s, actionErr: errors.New("start failed")}})
+	uxUpdate(&m, m.Init()())
+	m = enterSelectedProject(t, m)
+	first := uxKey(&m, tea.KeyEnter)
+	uxKey(&m, tea.KeyDown)
+	second := uxKey(&m, tea.KeyEnter)
+	uxUpdate(&m, runCmd(t, first))
+	if m.pendingAttachID != "two" || !m.loading || strings.Contains(m.status, "failed") {
+		t.Fatalf("stale start cleared the next launch: %q %q", m.pendingAttachID, m.status)
+	}
+	uxUpdate(&m, runCmd(t, second))
+	if m.pendingAttachID != "" || !strings.Contains(m.status, "start failed") {
+		t.Fatal("error was not applied to the matching request")
+	}
+}
+
+func TestWaitingThreadEnterDuringCapsuleLoad(t *testing.T) {
+	api, fleet := newFleet(t)
+	var board client.BoardPage
+	if err := json.Unmarshal(fleet.responses["/board"], &board); err != nil {
+		t.Fatal(err)
+	}
+	board.Items[0].NeedsYou = client.NewOptBoardItemNeedsYou("permission")
+	fleet.put(t, "/board", &board)
+	fleet.put(t, "/threads/t0/blocks", &client.ThreadBlockPage{
+		NextCursor: 3, Items: threadTestSnapshot().Capsules[0].Threads[0].Blocks,
+	})
+	m := NewModel(Options{API: api})
+	uxUpdate(&m, m.Init()())
+	uxUpdate(&m, tea.WindowSizeMsg{Width: 50, Height: 14})
+	open := runCmd(t, uxKey(&m, tea.KeyEnter)).(tea.BatchMsg)
+	uxKey(&m, tea.KeyEnter)
+	var transcript tea.Cmd
+	for _, cmd := range open {
+		if msg, ok := cmd().(loadMsg); ok {
+			transcript = uxUpdate(&m, msg)
+		}
+	}
+	if m.selectedThreadID != "t0" || transcript == nil {
+		t.Fatal("replayed Enter must fetch the selected transcript without another tick")
+	}
+	uxType(&m, ":")
+	uxUpdate(&m, runCmd(t, transcript))
+	assertScreen(t, m, "Answer permission or input")
+	uxKey(&m, tea.KeyEsc)
+	assertScreen(t, m, "STRUCTURED HISTORY", "Esc Capsules", "Allow write?")
+}
+
+func TestShortHistoryAndNarrowControls(t *testing.T) {
+	s := threadTestSnapshot()
+	m := NewModel(Options{API: &fakeAPI{snapshot: s}})
+	uxUpdate(&m, m.Init()())
+	uxUpdate(&m, tea.WindowSizeMsg{Width: 50, Height: 14})
+	m = enterSelectedProject(t, m)
+	m.openHistoryThread("thread-1")
+	assertScreen(t, m, "STRUCTURED HISTORY", "Esc Capsules", "Allow write?", "Enter send")
+	m.selectedThread().TranscriptError = strings.Repeat("a long diagnostic ", 8)
+	assertScreen(t, m, "STRUCTURED HISTORY", "Esc Capsules")
+	uxKey(&m, tea.KeyEsc)
+	uxUpdate(&m, tea.WindowSizeMsg{Width: 40, Height: 14})
+	uxType(&m, ":")
+	assertScreen(t, m, "Type to filter", "Enter run", "Esc")
+	uxKey(&m, tea.KeyEsc)
+	m.snapshot.HarnessImages = []client.HarnessImage{{Name: "native", ImageReference: "test"}}
+	m.openApplyHarness()
+	assertScreen(t, m, "Space", "Enter", "Esc")
+	uxKey(&m, tea.KeyEsc)
+	m.snapshot.Projects[0].HarnessImages = []client.HarnessImage{{Name: "dsh", InteractionModes: []client.HarnessImageInteractionModesItem{"structured"}}}
+	m.beginNewCapsule()
+	assertScreen(t, m, "Enter shows Thread command", "Esc")
+}
+
+func TestIncompleteProjectFormRendersValidation(t *testing.T) {
+	m := NewModel(Options{})
+	m.width, m.height = 50, 14
+	m.overlay = overlay{
+		kind: overlayForm, action: ActionRequest{Action: ActionProjectCreate},
+		fields: []field{{label: "Name", value: "test"}},
+	}
+	uxKey(&m, tea.KeyEnter)
+	assertScreen(t, m, "Project form is unavailable")
+}
+
+func TestColoredLauncherAndHarnessSelection(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	renderer := lipgloss.NewRenderer(&bytes.Buffer{})
+	renderer.SetColorProfile(0) // TrueColor
+	original := lipgloss.DefaultRenderer()
+	lipgloss.SetDefaultRenderer(renderer)
+	t.Cleanup(func() { lipgloss.SetDefaultRenderer(original) })
+	theme := currentTheme()
+	m := NewModel(Options{})
+	d := testSnapshot().Capsules[0]
+	d.Runs = nil
+	d.Capsule.Role = client.NewOptCapsuleRole("sub")
+	d.Capsule.State = client.CapsuleStateFailed
+	d.Attention = "failed"
+	row := m.launcherRow(d, 48, true)
+	if !strings.Contains(row, theme.failed.Render("FAILED")) || !strings.Contains(row, theme.selected.Render("alpha")) {
+		t.Errorf("lost failure color or selection: %q", row)
+	}
+	m.width, m.height = 50, 14
+	m.overlay = overlay{kind: overlayHarness, choices: []harnessChoice{{Name: strings.Repeat("a", 70)}}}
+	if view := m.View(); !strings.Contains(view, theme.selected.Render("→ [ ]  "+strings.Repeat("a", 36)+"…")) {
+		t.Fatalf("truncated harness did not reset its style: %q", view)
+	}
+}
+
+func TestHarnessFocusAndSelectionStatus(t *testing.T) {
+	m := NewModel(Options{API: &fakeAPI{snapshot: threadTestSnapshot()}})
+	uxUpdate(&m, m.Init()())
+	m.status = "Selection changed · press : to review actions"
+	uxKey(&m, tea.KeyDown)
+	if m.status != "" {
+		t.Error("Project move retained stale selection status")
+	}
+	m.status = "Selection changed · press : to review actions"
+	uxType(&m, ":")
+	uxKey(&m, tea.KeyEsc)
+	if m.status != "" {
+		t.Error("palette retained stale selection status")
+	}
+	m.beginNewCapsule()
+	uxKey(&m, tea.KeyTab)
+	uxKey(&m, tea.KeyCtrlJ)
+	if m.composer != "" {
+		t.Error("harness added a hidden newline")
+	}
+	uxType(&m, "/harness")
+	if m.pendingNew || m.mode != modeCommand || m.composer != "/harness" {
+		t.Fatal("harness focus swallowed slash command")
+	}
+}
+
+func TestMaintenanceAllowsFailureDetailsOnly(t *testing.T) {
+	s := testSnapshot()
+	s.Capsules[0].Runs = nil
+	s.Capsules[0].Capsule.State = client.CapsuleStateFailed
+	s.Capsules[0].Capsule.Maintenance = client.NewOptString("rewind")
+	m := NewModel(Options{API: &fakeAPI{snapshot: s}})
+	uxUpdate(&m, m.Init()())
+	m = enterSelectedProject(t, m)
+	uxType(&m, ":")
+	if !strings.Contains(m.View(), "Show failure") || strings.Contains(m.View(), "Retry Capsule") {
+		t.Fatalf("maintenance actions: %s", m.View())
+	}
+	uxKey(&m, tea.KeyEnter)
+	if m.overlay.kind != overlayContent || strings.Contains(m.overlay.content, "capsule retry") {
+		t.Fatalf("maintenance guidance: %s", m.overlay.content)
 	}
 }

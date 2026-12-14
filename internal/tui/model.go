@@ -21,24 +21,28 @@ import (
 )
 
 const (
-	pollCadence  = 3 * time.Second
-	callTimeout  = 5 * time.Second
-	blinkCadence = 530 * time.Millisecond
+	pollCadence      = 3 * time.Second
+	callTimeout      = 5 * time.Second
+	blinkCadence     = 530 * time.Millisecond
+	selectionChanged = "Selection changed · press : to review actions"
 )
 
 type loadMsg struct {
 	snapshot    Snapshot
 	err         error
 	showDeleted bool
+	launchEpoch uint64
 }
 
 type tickMsg time.Time
 type blinkMsg time.Time
 
 type actionMsg struct {
-	result ActionResult
-	err    error
-	action Action
+	result      ActionResult
+	err         error
+	action      Action
+	capsuleID   string
+	launchEpoch uint64
 }
 
 type attachFinishedMsg struct{ err error }
@@ -173,6 +177,7 @@ type Model struct {
 	newHarness       string
 	newHarnesses     []string
 	pendingAttachID  string
+	launchEpoch      uint64
 	sendInFlight     bool
 	sendRetries      int
 	paletteQuery     string
@@ -260,6 +265,11 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = value.Width, value.Height
 		return m, nil
 	case loadMsg:
+		// A poll already in flight when /new was submitted cannot know about
+		// its Capsule. Do not let it replace the post-launch snapshot either.
+		if value.launchEpoch != m.launchEpoch {
+			return m, nil
+		}
 		m.loading = false
 		if value.err != nil {
 			m.waitingKey = nil
@@ -297,7 +307,7 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 			index := slices.IndexFunc(items, func(item paletteItem) bool { return item.id == selectedAction })
 			if index < 0 || projectID != m.currentProjectID() || capsuleID != m.selectedID || threadID != m.selectedThreadID {
 				m.overlay = overlay{}
-				m.status = "Selection changed · press : to review actions"
+				m.status = selectionChanged
 			} else {
 				m.paletteIndex = index
 			}
@@ -316,7 +326,9 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key := m.waitingKey; key != nil {
 			m.waitingKey = nil
-			return m.updateKey(*key)
+			// Replayed Enter may select a summary-only Thread. Run the normal
+			// key path so its transcript is requested immediately.
+			return m.Update(*key)
 		}
 		if m.pendingAttachID != "" {
 			return m.advancePendingAttach()
@@ -340,6 +352,17 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = true
 		return m, tea.Batch(m.refreshCmd(m.selectedDetail()), m.tickCmd())
 	case actionMsg:
+		if value.action == ActionRunStart {
+			if value.launchEpoch != m.launchEpoch {
+				return m, nil
+			}
+			if value.capsuleID != m.pendingAttachID {
+				// Navigation canceled this handoff. Still service any detail
+				// request deferred while the old Run was starting.
+				m.loading = true
+				return m, m.loadCmd()
+			}
+		}
 		m.loading = false
 		m.sendInFlight = false
 		if m.overlay.saving && m.overlay.action.Action == value.action {
@@ -446,6 +469,11 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.overlay.kind != overlayNone {
 			return m.updateOverlay(value)
+		}
+		if m.mode == modeHistory && value.String() == ":" && m.composer == "" && m.needsDetail() {
+			// The answer action depends on the selected Thread's blocks.
+			m.waitingKey = &value
+			return m, nil
 		}
 		if !m.composing() && m.needsDetail() {
 			switch value.String() {
@@ -554,12 +582,8 @@ func (m Model) updateKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.pendingNew && m.newNameFocus {
-		return m.updateNewName(key)
-	}
-	if m.pendingNew && len(key.Runes) > 0 {
-		// Only the name field accepts text; don't create an invisible draft.
-		return m, nil
+	if m.pendingNew {
+		return m.updateNewCapsule(key)
 	}
 	switch key.String() {
 	case "ctrl+c":
@@ -582,10 +606,6 @@ func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.composerFocus = false
 		return m.goBack()
 	case "tab":
-		if m.pendingNew {
-			m.newNameFocus = true
-			return m, nil
-		}
 		if m.place == placeProject {
 			m.composer = ""
 			m.paletteIndex = 0
@@ -594,22 +614,9 @@ func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.composerFocus = false
 		m.focus = focusCapsules
 		return m, nil
-	case "left":
-		if m.pendingNew {
-			m.cycleNewHarness(-1)
-			return m, nil
-		}
-	case "right":
-		if m.pendingNew {
-			m.cycleNewHarness(1)
-			return m, nil
-		}
 	case "enter":
 		if _, slash := m.slashQuery(); slash {
 			return m.applySlash()
-		}
-		if m.pendingNew {
-			return m.sendComposer()
 		}
 		if m.place == placeHome || m.place == placeProject {
 			if strings.TrimSpace(m.composer) == "" {
@@ -690,17 +697,16 @@ func composerTyped(key tea.KeyMsg) string {
 	return ""
 }
 
-func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.newName == "" {
-		if key.String() == "/" || strings.HasPrefix(composerTyped(key), "/") {
-			m.pendingNew = false
-			m.newNameFocus = false
-			m.mode = modeCommand
-			m.composerFocus = true
-			m.composer = "/"
-			m.paletteIndex = 0
-			return m, nil
-		}
+func (m Model) updateNewCapsule(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.newName == "" && strings.HasPrefix(composerTyped(key), "/") {
+		m.pendingNew = false
+		m.newNameFocus = false
+		m.status = ""
+		m.mode = modeCommand
+		m.composerFocus = true
+		m.composer = composerTyped(key)
+		m.paletteIndex = 0
+		return m, nil
 	}
 	switch key.String() {
 	case "ctrl+c":
@@ -709,8 +715,8 @@ func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openHelp()
 	case "esc":
 		return m.goBack()
-	case "tab":
-		m.newNameFocus = false
+	case "tab", "shift+tab":
+		m.newNameFocus = !m.newNameFocus
 		return m, nil
 	case "enter":
 		return m.startFreshWorkspace("")
@@ -721,13 +727,13 @@ func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cycleNewHarness(1)
 		return m, nil
 	case "backspace":
-		if m.newName != "" {
+		if m.newNameFocus && m.newName != "" {
 			_, size := utf8.DecodeLastRuneInString(m.newName)
 			m.newName = m.newName[:len(m.newName)-size]
 		}
 		return m, nil
 	}
-	if text := composerTyped(key); text != "" && !strings.ContainsAny(text, "\n\r") {
+	if text := composerTyped(key); m.newNameFocus && text != "" && !strings.ContainsAny(text, "\n\r") {
 		if utf8.RuneCountInString(m.newName)+utf8.RuneCountInString(text) > 128 {
 			m.status = "Capsule name exceeds 128 characters"
 			return m, nil
@@ -934,7 +940,7 @@ func keepStatusAfterRefresh(status string) bool {
 	if status == "" {
 		return false
 	}
-	if strings.HasPrefix(status, "Selection changed") || strings.HasPrefix(status, "Action failed") || strings.HasPrefix(status, "Attach failed") ||
+	if status == selectionChanged || strings.HasPrefix(status, "Action failed") || strings.HasPrefix(status, "Attach failed") ||
 		strings.HasPrefix(status, "Launch failed") {
 		return true
 	}
@@ -1219,6 +1225,9 @@ func (m *Model) restoreSelection() {
 }
 
 func (m *Model) move(delta int) {
+	if m.status == selectionChanged {
+		m.status = ""
+	}
 	if m.place == placeHome {
 		if n := len(m.snapshot.Projects); n > 0 {
 			m.projectPicker = (m.projectPicker + delta + n) % n
@@ -1433,10 +1442,14 @@ func (m Model) enterSelection() (tea.Model, tea.Cmd) {
 
 func (m *Model) openFailure(detail CapsuleDetail) {
 	c := detail.Capsule
+	recovery := "Retry is unavailable while maintenance or a Run is active."
+	if detail.canRetry() {
+		recovery = fmt.Sprintf("After fixing the cause, use : Retry Capsule or\nmeridian capsule retry %s --expected-version %d",
+			safeInline(c.ID), c.ResourceVersion)
+	}
 	m.overlay = overlay{kind: overlayContent, title: "Capsule failed", content: fmt.Sprintf(
-		"%s / %s\n%s\n\nAfter fixing the cause, use : Retry Capsule or\nmeridian capsule retry %s --expected-version %d",
-		safeInline(detail.Project.Name), safeInline(c.Name), safeBlock(c.Failure.Or("Capsule provisioning failed")),
-		safeInline(c.ID), c.ResourceVersion)}
+		"%s / %s\n%s\n\n%s", safeInline(detail.Project.Name), safeInline(c.Name),
+		safeBlock(c.Failure.Or("Capsule provisioning failed")), recovery)}
 }
 
 func (m *Model) showCapsuleSession() {
@@ -2926,11 +2939,14 @@ func boundedText(value string, limit int) string {
 
 func (m Model) execute(request ActionRequest) (tea.Model, tea.Cmd) {
 	m.loading = true
+	if request.Action == ActionCreate || request.Action == ActionRunStart {
+		m.launchEpoch++
+	}
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 		defer cancel()
 		result, err := m.api.Execute(ctx, request)
-		return actionMsg{result: result, err: err, action: request.Action}
+		return actionMsg{result: result, err: err, action: request.Action, capsuleID: request.CapsuleID, launchEpoch: m.launchEpoch}
 	}
 }
 
@@ -2953,12 +2969,12 @@ func (m Model) refreshCmd(previous *CapsuleDetail) tea.Cmd {
 	}
 	return func() tea.Msg {
 		if m.api == nil {
-			return loadMsg{err: errors.New("dashboard API is not configured")}
+			return loadMsg{err: errors.New("dashboard API is not configured"), launchEpoch: m.launchEpoch}
 		}
 		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 		defer cancel()
 		snapshot, err := m.api.Snapshot(ctx, selection)
-		return loadMsg{snapshot: snapshot, err: err, showDeleted: selection.ShowDeleted}
+		return loadMsg{snapshot: snapshot, err: err, showDeleted: selection.ShowDeleted, launchEpoch: m.launchEpoch}
 	}
 }
 

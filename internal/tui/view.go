@@ -135,6 +135,9 @@ func (m Model) footerViewWidth(width int) string {
 	if m.pendingNew {
 		return theme.footer.Render(truncateWidth(status, width))
 	}
+	if m.mode == modeHistory && status == "connected" {
+		return truncateWidth("Enter send  : actions  Esc Capsules", width)
+	}
 	if m.place == placeHome {
 		open = "open Project"
 	} else if d := m.selectedDetail(); d != nil {
@@ -145,7 +148,11 @@ func (m Model) footerViewWidth(width int) string {
 		}
 	}
 	if width < 60 && status == "connected" {
-		return truncateWidth("Enter "+open+"  / cmds  : actions  ? help", width)
+		hint := "Enter " + open + "  / cmds  : actions  ? help"
+		if lipgloss.Width(hint) > width {
+			hint = "Enter open  / cmds  : actions  ?"
+		}
+		return truncateWidth(hint, width)
 	}
 	hints := keyHint(theme, "Enter", open) + "   " +
 		keyHint(theme, "/", "commands") + "   " +
@@ -338,11 +345,15 @@ func (m Model) newCapsuleView() string {
 		if !m.newNameFocus {
 			harness = "> " + harness
 		}
+		hint := submit + " · Esc cancel"
+		if lipgloss.Width(hint) > width {
+			hint = submit + " · Esc"
+		}
 		return strings.Join([]string{
 			truncateWidth("Name: "+name, width),
 			truncateWidth("Harness: "+harness, width),
 			"← → change harness   Tab focus",
-			submit + " · Esc cancel",
+			hint,
 		}, "\n")
 	}
 	lines := []string{theme.title.Render("New Capsule"), ""}
@@ -667,6 +678,7 @@ func (m Model) overlayView() string {
 	switch m.overlay.kind {
 	case overlayForm:
 		create := m.overlay.action.Action == ActionProjectCreate
+		repository := m.overlayField("Repository")
 		if create && height >= 16 {
 			lines = append(lines, theme.section.Render("REPOSITORY"))
 		}
@@ -674,8 +686,8 @@ func (m Model) overlayView() string {
 			if create && height >= 16 && item.label == "Name" {
 				lines = append(lines, "", theme.section.Render("PROJECT"))
 			}
-			if create && item.label == "Name" {
-				if derived := localrepo.Name(m.overlayField("Repository").value); derived != "" {
+			if create && item.label == "Name" && repository != nil {
+				if derived := localrepo.Name(repository.value); derived != "" {
 					item.placeholder = derived + " (default)"
 				}
 			}
@@ -720,6 +732,9 @@ func (m Model) overlayView() string {
 		hint := "tab next  enter submit  esc cancel"
 		if create {
 			hint = "Tab next · Enter save · then /new · Esc back"
+			if lipgloss.Width(hint) > contentWidth {
+				hint = "Tab next · Enter save · /new · Esc"
+			}
 		} else if m.overlay.multiline {
 			hint = "Tab next  Enter save  Ctrl+J newline  Esc back"
 		}
@@ -744,15 +759,19 @@ func (m Model) overlayView() string {
 			if choice.ThreadOnly {
 				label += " (Thread only)"
 			}
-			row := "  " + mark + "  " + label
+			prefix, style := "  ", theme.muted
 			if index == m.overlay.focus {
-				row = theme.selected.Render("→ " + mark + "  " + label)
-			} else {
-				row = theme.muted.Render(row)
+				prefix, style = "→ ", theme.selected
 			}
-			lines = append(lines, truncateWidth(row, contentWidth), "      "+theme.muted.Render(truncateWidth(safeInline(choice.ImageReference), contentWidth-6)))
+			row := truncateWidth(prefix+mark+"  "+label, contentWidth)
+			lines = append(lines, style.Render(row), "      "+theme.muted.Render(truncateWidth(safeInline(choice.ImageReference), contentWidth-6)))
 		}
-		lines = append(lines, theme.muted.Render(fmt.Sprintf("%d/%d ↑↓ move  Space toggle  Enter save  Esc", m.overlay.focus+1, len(m.overlay.choices))))
+		position := fmt.Sprintf("%d/%d", m.overlay.focus+1, len(m.overlay.choices))
+		hint := position + " ↑↓ move  Space toggle  Enter save  Esc"
+		if lipgloss.Width(hint) > contentWidth {
+			hint = position + " ↑↓ Space toggle Enter Esc"
+		}
+		lines = append(lines, theme.muted.Render(truncateWidth(hint, contentWidth)))
 	case overlayConfirm:
 		lines = append(lines, theme.muted.Render("y confirm  n/esc cancel"))
 	case overlayHelp, overlayContent:
@@ -777,7 +796,11 @@ func (m Model) paletteView() string {
 	if m.paletteQuery != "" {
 		lines = append(lines, theme.muted.Render(truncateWidth("Filter: "+safeInline(m.paletteQuery), width-2)))
 	} else {
-		lines = append(lines, theme.muted.Render("Type to filter  enter run  esc close"))
+		hint := "Type to filter  enter run  esc close"
+		if lipgloss.Width(hint) > width-2 {
+			hint = "Type to filter  Enter run  Esc"
+		}
+		lines = append(lines, theme.muted.Render(hint))
 	}
 	if len(items) == 0 {
 		lines = append(lines, theme.muted.Render("No matching actions"))

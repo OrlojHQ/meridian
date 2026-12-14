@@ -76,13 +76,19 @@ func (m Model) launcherRow(detail CapsuleDetail, width int, selected bool) strin
 	}
 	if cue := fleetCue(detail); cue != "" {
 		label, tone := launcherState(detail)
-		if detail.Attention != "" {
-			tone = "waiting"
+		cueTone := tone
+		if detail.Attention == "failed" {
+			cueTone = "failed"
+		} else if detail.Attention != "" {
+			cueTone = "waiting"
 		}
 		// Keep the operator request visible even if the name is long.
 		cue = truncateWidth(cue, max(10, width-24))
 		name := truncateWidth(safeInline(detail.Capsule.Name), max(6, width-lipgloss.Width(cue)-16))
-		return pageLine(marker+name, badge(theme, cue, tone)+"  "+badge(theme, label, tone), width)
+		if selected {
+			name = theme.selected.Render(name)
+		}
+		return pageLine(marker+name, badge(theme, cue, cueTone)+"  "+badge(theme, label, tone), width)
 	}
 	nameWidth := max(10, width-29)
 	harnessWidth := 12
