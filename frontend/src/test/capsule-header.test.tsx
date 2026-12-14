@@ -231,6 +231,19 @@ afterEach(() => {
 });
 
 describe("Capsule header", () => {
+  it.each([
+    ["Meridian couldn't access octocat/hidden. It may be private.", true],
+    ["Workspace preparation failed.", false],
+  ] as const)("announces an uncoded failure once: %s", async (failure, access) => {
+    ready();
+    vi.mocked(api.capsule).mockResolvedValue({ ...capsule, state: "Failed", failure });
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: true });
+    show();
+    await screen.findByText(failure);
+    expect(screen.getByRole("alert")).toHaveTextContent(failure);
+    expect(Boolean(screen.queryByRole("button", { name: "Connect GitHub" }))).toBe(access);
+  });
+
   it("titles the thread from the first message and shows attention without an idle pill", async () => {
     ready({ turn: "working", runState: "Running" });
     show();

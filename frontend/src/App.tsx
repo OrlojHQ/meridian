@@ -1277,7 +1277,7 @@ export function CapsuleDetail() {
           {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
             <CapsuleStartup capsule={value} />
           )}
-          {value.failure && !value.startup && !value.failureCode && (
+          {value.failure && !value.startup && !value.failureCode && !isRepositoryAccessFailure(value) && (
             <p className="error-state" role="alert">{value.failure}</p>
           )}
         </>
