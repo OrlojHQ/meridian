@@ -82,6 +82,20 @@ type RunEventsResponse struct {
 	Gap        bool       `json:"gap,omitempty"`
 }
 
+// RunEventSummary is all the Station persists. Decoding into this type also
+// skips data and metadata from older supervisors that ignore summary=1.
+type RunEventSummary struct {
+	Sequence uint64 `json:"sequence"`
+	Type     string `json:"type"`
+}
+
+type RunEventSummariesResponse struct {
+	Events     []RunEventSummary `json:"events"`
+	NextCursor uint64            `json:"nextCursor"`
+	Gap        bool              `json:"gap,omitempty"`
+	More       bool              `json:"more,omitempty"`
+}
+
 func resolveProfileSecrets(references []string, supplied map[string]string) (map[string]string, bool) {
 	if len(references) == 0 {
 		return nil, true
@@ -345,6 +359,10 @@ func (s *Server) runEvents(writer http.ResponseWriter, request *http.Request) {
 	after, err := strconv.ParseUint(defaultString(request.URL.Query().Get("after"), "0"), 10, 64)
 	if err != nil {
 		writeProtocolError(writer, http.StatusBadRequest, "invalid_cursor")
+		return
+	}
+	if request.URL.Query().Get("summary") == "1" {
+		writeJSON(writer, http.StatusOK, run.summariesAfter(after))
 		return
 	}
 	writeJSON(writer, http.StatusOK, run.eventsAfter(after))
@@ -617,6 +635,40 @@ func (r *supervisedRun) status() RunStatusResponse {
 		RunID: r.id, State: r.state, ExitCode: r.exitCode, Failure: r.failure,
 		StartedAt: r.startedAt, EndedAt: r.endedAt, PTY: r.pty, Cursor: r.next,
 	}
+}
+
+func (r *supervisedRun) summariesAfter(after uint64) RunEventSummariesResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	page := RunEventSummariesResponse{NextCursor: after}
+	if after >= r.next {
+		return page
+	}
+	if len(r.events) == 0 {
+		// Output eviction can leave nothing to replay. Account for the
+		// entire missing range, as there is no first event to mark it.
+		page.Gap, page.NextCursor = true, r.next
+		return page
+	}
+	// Reserve the envelope (including cursor and newline), and per item
+	// the field names, a 20-digit sequence, comma and worst-case JSON escapes.
+	remaining := defaultBodyLimit - 128
+	for _, event := range r.events {
+		if event.Sequence <= after {
+			continue
+		}
+		remaining -= 48 + 6*int64(len(event.Type))
+		if remaining < 0 {
+			page.More = true
+			break
+		}
+		if len(page.Events) == 0 {
+			page.Gap = event.Sequence-1 > after
+		}
+		page.Events = append(page.Events, RunEventSummary{Sequence: event.Sequence, Type: event.Type})
+		page.NextCursor = event.Sequence
+	}
+	return page
 }
 
 func (r *supervisedRun) eventsAfter(after uint64) RunEventsResponse {

@@ -223,10 +223,10 @@ func (p *Provider) RunEvents(
 	runID domain.RunID,
 	after uint64,
 ) (ports.RuntimeEvents, error) {
-	var result capsuleproto.RunEventsResponse
+	var result capsuleproto.RunEventSummariesResponse
 	err := p.callRuntime(ctx, resourceID, true, func(supervisor *capsuleproto.Client) error {
 		var callErr error
-		result, callErr = supervisor.RunEvents(ctx, string(runID), after)
+		result, callErr = supervisor.RunEventSummaries(ctx, string(runID), after)
 		return callErr
 	})
 	if err != nil {

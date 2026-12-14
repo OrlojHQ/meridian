@@ -45,6 +45,7 @@ const (
 	defaultBodyLimit   = int64(64 << 10)
 	defaultOutputLimit = int64(1 << 20)
 	defaultRunLimit    = 8
+	defaultEventLimit  = 2048
 )
 
 type PreparationState string
@@ -230,7 +231,7 @@ func NewServer(config ServerConfig) (*Server, error) {
 		config.RunLimit = defaultRunLimit
 	}
 	if config.EventLimit <= 0 {
-		config.EventLimit = 2048
+		config.EventLimit = defaultEventLimit
 	}
 	if config.DiffLimit <= 0 {
 		config.DiffLimit = defaultOutputLimit

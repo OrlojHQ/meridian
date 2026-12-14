@@ -544,10 +544,10 @@ func (p *Provider) RunEvents(
 ) (ports.RuntimeEvents, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.config.OperationTimeout)
 	defer cancel()
-	var result capsuleproto.RunEventsResponse
+	var result capsuleproto.RunEventSummariesResponse
 	err := p.callRuntime(ctx, resourceID, true, func(client *capsuleproto.Client) error {
 		var callErr error
-		result, callErr = client.RunEvents(ctx, string(runID), after)
+		result, callErr = client.RunEventSummaries(ctx, string(runID), after)
 		return callErr
 	})
 	if err != nil {
