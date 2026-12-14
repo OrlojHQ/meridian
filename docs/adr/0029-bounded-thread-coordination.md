@@ -472,14 +472,48 @@ slowly.
 - **Headline wakes.** A wake lists each new report's subagent name, link,
   status, reason, content-free diffstat, and the first 2 KiB of its summary,
   at most 16 reports and 16 KiB in all (formerly 8 full reports and 64 KiB).
-  It tells the lead to read full reports with `result`. Reports that do not
-  fit are counted and come in the next wake.
+  A complete summary is labeled `[complete]`; cut summaries point to
+  `result`. Use a complete summary directly unless a newer sequence or an
+  explicit reread is needed. Reports that do not fit are counted and remain
+  pending.
+- **Batching.** On the two-second coordination tick, an eligible idle lead
+  wakes after four quiet seconds. While another active, unarchived sibling
+  has yet to report for the first time, allow it to join the batch. In either
+  case the oldest pending report makes the batch due at ten seconds. This
+  uses the lead's tree, not prompt similarity; an unrelated first task can
+  add latency up to that cap. A pending `blocked` or `failed` report
+  bypasses both delays. Show these first, then routine reports, oldest first
+  within each group. The window uses the latest pending sequence per link,
+  rechecked after refreshing mailbox reads. Neither urgency nor age overrides
+  the grant, operator attention, active-turn or wake-size limits.
+- **Quiet coordination.** The board and Agents panel derive progress from
+  link phase and Thread attention. Progress needs no lead prompt. A report,
+  including a fallback `turn_ended` that may contain the only answer, still
+  reaches the lead. Briefs and wake instructions ask for one concise update
+  for related outcomes, not a narration of the handoff. Work queue dispatch
+  still sends the task; PR failures, closed/merged notifications, direct
+  questions and approval routes remain independent.
+  The browser groups adjacent routine report wakes, queue dispatches and
+  recognized successful coordination receipts under **Agent activity**.
+  Mixed and urgent batches retain a separate marker naming all exceptional
+  statuses. This is presentation only: it neither reads the mailbox nor
+  changes the encrypted transcript. The lead chooses its words; no classifier
+  suppresses assistant prose. Only an exact echo immediately following the
+  original wake is redundant.
+- **Report receipts.** The MCP and CLI tools omit `reports` from successful
+  `report` replies by default. `link.reportSeq` and `link.lastReportStatus`
+  identify the latest result. `full: true` or `--full` restores the original
+  reply. This is local formatting, not a change to `meridian.coord.v1`, the
+  request key or digest, the stored report, or error handling.
 - **Delivery.** A report is marked delivered only when `wait` or `result`
   returns it, never by a wake. Migration 0037 adds a content-free
   `report_headlined_seq` that a wake moves in the same transaction as its
   message. A report that was headlined and not yet read does not wake the
   lead again; the next wake for something new lists it as still unread (since "a report
   settles its turn" below, only if its headline was cut).
+  `wait` resolves aliases and returns each matching unread link once in
+  first-requested order, even if both name and ID were passed. `result`
+  always returns the latest report, even if already read.
   Operator notices are unchanged and still never wake a lead on their own.
 - **`toFile`.** `patch` and `result` accept `toFile: true` in
   `meridian.coord.v1`, `meridian_patch` and `meridian_result`, and

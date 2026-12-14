@@ -6,22 +6,14 @@ import type { ChatItem } from "./threadChat";
 import { ChevronIcon, ThreadIcon } from "./ui/Icons";
 import {
   resolveSubagentReport,
+  routineReport,
   subagentHref,
   subagentPhaseLabels,
   subagentsNeedingYou,
 } from "./subagentReportModel";
 
-// At most this many subagents are named on the line; the rest are counted.
+// Cap routine names only. Always name every worker with an exceptional status.
 const MAX_NAMED_REPORTS = 3;
-
-// A report that ended its turn or said it was done is a normal finish and
-// shows only the subagent's name. Anything else, such as failed or blocked,
-// is said on the line.
-const NORMAL_FINISH = new Set(["turn ended", "done"]);
-
-function reportStatusSuffix(status: string) {
-  return NORMAL_FINISH.has(status) ? "" : status;
-}
 
 // SubagentReportGroup is the quiet line where Meridian woke the lead with
 // subagent report headlines. The lead's next reply summarizes them, each
@@ -40,11 +32,15 @@ export function SubagentReportGroup({
   const [open, setOpen] = useState(false);
   const wakeId = useId();
   const reports = item.reports.map((report) => resolveSubagentReport(report, links));
-  const named = reports.slice(0, MAX_NAMED_REPORTS);
+  // Don't bury a blocker or failure in "+N more", even for older wakes
+  // written before the daemon began ordering urgent outcomes first.
+  const urgent = reports.filter((report) => !routineReport(report));
+  const routine = reports.filter(routineReport).slice(0, Math.max(0, MAX_NAMED_REPORTS - urgent.length));
+  const named = reports.filter((report) => !routineReport(report) || routine.includes(report));
   const more = reports.length - named.length;
   const count = item.count || reports.length;
   const described = reports.map((report) => {
-    const suffix = reportStatusSuffix(report.status);
+    const suffix = routineReport(report) ? "" : report.status;
     return suffix ? `${report.name} ${suffix}` : report.name;
   });
   const label = described.length > 0
@@ -79,7 +75,7 @@ export function SubagentReportGroup({
             <>
               <span className="tool-name">Reported by</span>{" "}
               {named.map((report, index) => {
-                const suffix = reportStatusSuffix(report.status);
+                const suffix = routineReport(report) ? "" : report.status;
                 return (
                   <span key={`${report.linkId ?? report.name}-${index}`} className="subagent-wake-name">
                     {index > 0 && ", "}
@@ -96,7 +92,7 @@ export function SubagentReportGroup({
           <button
             type="button"
             className="subagent-wake-toggle"
-            aria-label={open ? "Hide subagent reports" : "Show subagent reports"}
+            aria-label={`${open ? "Hide" : "Show"} subagent reports · ${described.length ? `Reported by ${described.join(", ")}` : label}`}
             aria-expanded={open}
             aria-controls={wakeId}
             onClick={() => setOpen((value) => !value)}
@@ -107,36 +103,45 @@ export function SubagentReportGroup({
       </div>
       {hasDetails && open && (
         <div id={wakeId} className="subagent-wake-panel">
-          {reports.length > 0 ? (
-            <ul className="subagent-report-list">
-              {reports.map((report, index) => {
-                const suffix = reportStatusSuffix(report.status);
-                return (
-                  <li key={`${report.linkId ?? report.name}-${index}`} className="subagent-report-item">
-                    <div className="subagent-report-item-head">
-                      <span className="tool-name">
-                        {report.href ? <Link to={report.href}>{report.name}</Link> : report.name}
-                      </span>
-                      {suffix && <span className="subagent-wake-status">{suffix}</span>}
-                    </div>
-                    {report.summary && (
-                      <div className="subagent-report-body">{report.summary}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            item.wakeText && <div className="subagent-report-body">{item.wakeText}</div>
-          )}
-          {item.notices.map((notice, index) => (
-            <p key={index} className="subagent-wake-notice">
-              {notice}
-            </p>
-          ))}
+          <ReportDetails item={item} links={links} />
         </div>
       )}
     </div>
+  );
+}
+
+export function ReportDetails({
+  item,
+  links,
+}: {
+  item: Extract<ChatItem, { kind: "subagent_reports" }>;
+  links: readonly ThreadLink[];
+}) {
+  const reports = item.reports.map((report) => resolveSubagentReport(report, links));
+  return (
+    <>
+      {reports.length > 0 ? (
+        <ul className="subagent-report-list">
+          {reports.map((report, index) => (
+            <li key={`${report.linkId ?? report.name}-${index}`} className="subagent-report-item">
+              <div className="subagent-report-item-head">
+                <span className="tool-name">
+                  {report.href ? <Link to={report.href}>{report.name}</Link> : report.name}
+                </span>
+                {report.sequence && <span>Report {report.sequence}</span>}
+                {!routineReport(report) && <span className="subagent-wake-status">{report.status}</span>}
+              </div>
+              {report.summary && <div className="subagent-report-body">{report.summary}</div>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        item.wakeText && <div className="subagent-report-body">{item.wakeText}</div>
+      )}
+      {item.notices.map((notice, index) => (
+        <p key={index} className="subagent-wake-notice">{notice}</p>
+      ))}
+    </>
   );
 }
 

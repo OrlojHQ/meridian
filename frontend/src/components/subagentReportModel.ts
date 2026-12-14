@@ -10,8 +10,6 @@ const REPORT_HEADER =
 const OPERATOR_NOTICE =
   /^- The operator messaged (?:subagent|helper) "([^"\n]{1,64})" directly \((\d+) new\)\.$/gm;
 const LINK_MARKER = / \(link [^\s)]{1,128}\)/g;
-const WAKE_INTRO = /\[Meridian coordination\]/;
-const REPORT_MARK = /--- (?:subagent|helper) "/;
 
 const statusLabels: Record<string, string> = {
   turn_ended: "turn ended",
@@ -45,6 +43,7 @@ export type SubagentReport = {
   status: string;
   summary: string;
   linkId?: string;
+  sequence?: string;
 };
 
 export type ParsedSubagentReports = {
@@ -78,11 +77,8 @@ export function boundedReportText(value = "") {
     : safe;
 }
 
-// Mock (and some real harnesses) echo the wake prompt as assistant text.
-// Drop that duplicate once the wake marker already stands for the same payload.
-export function isCoordinationWakeEcho(text = "") {
-  const body = sanitizeThreadText(text).replace(/^mock:/i, "").trim();
-  return WAKE_INTRO.test(body) && REPORT_MARK.test(body);
+export function routineReport(report: SubagentReport) {
+  return report.status === "done" || report.status === "turn ended";
 }
 
 export function hideLinkIds(text: string, linkIds: readonly string[] = []) {
@@ -121,20 +117,24 @@ export function parseSubagentReports(
   linkIds: readonly string[] = [],
 ): ParsedSubagentReports {
   const reports: SubagentReport[] = [];
-  const headers = [...content.matchAll(REPORT_HEADER)];
+  // The daemon appends instructions after the reports, not as part of the
+  // last worker's summary. Keep the legacy trailer readable on old threads.
+  const trailer = content.lastIndexOf("\n--- End of Meridian reports ---\n");
+  const reportText = trailer < 0 ? content : content.slice(0, trailer);
+  const headers = [...reportText.matchAll(REPORT_HEADER)];
   for (const [index, match] of headers.entries()) {
     const start = (match.index ?? 0) + match[0].length;
-    const end = headers[index + 1]?.index ?? content.length;
-    let body = content.slice(start, end);
+    const end = headers[index + 1]?.index ?? reportText.length;
+    let body = reportText.slice(start, end);
     const operatorAt = body.search(/^Operator activity \(no message content is shared\):/m);
     if (operatorAt >= 0) body = body.slice(0, operatorAt);
-    const summarizeAt = body.search(/^Summarize these results for the user and decide the next step\./m);
-    if (summarizeAt >= 0) body = body.slice(0, summarizeAt);
+    if (trailer < 0) body = body.replace(/\nSummarize these results for the user and decide the next step\.\s*$/, "");
     reports.push({
       name: reportName(match[1]),
       status: reportStatus(match[4]),
       summary: boundedReportText(body.trim()),
       linkId: match[2],
+      sequence: match[3],
     });
   }
   const notices = [...content.matchAll(OPERATOR_NOTICE)].map((match) =>

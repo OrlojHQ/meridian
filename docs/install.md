@@ -137,7 +137,7 @@ finds before you save. See
 
 ## From source
 
-You need Go 1.26.11, Bun 1.3.0, Git, Make, and Docker with BuildKit.
+You need Go 1.26.12, Bun 1.3.0, Git, Make, and Docker with BuildKit.
 
 ```console
 make bootstrap

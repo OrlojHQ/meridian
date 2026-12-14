@@ -6,12 +6,24 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 )
 
 const callAttempts = 5
+
+// MarshalResponse formats the tool output, not the mailbox protocol. Keep
+// link.reportSeq and lastReportStatus as the receipt without feeding the
+// worker its own summary. The full option never changes a retry's digest.
+func MarshalResponse(kind coordproto.Kind, response coordproto.Response, full bool) ([]byte, error) {
+	if kind == coordproto.KindReport && response.OK && !full {
+		response.Reports = nil
+		return json.Marshal(response)
+	}
+	return json.MarshalIndent(response, "", "  ")
+}
 
 // Call fills a default idempotency key and retries with the same key while
 // the mailbox reports the request as still pending or briefly unreachable.

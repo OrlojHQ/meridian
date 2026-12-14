@@ -418,8 +418,28 @@ const blocks: Record<string, unknown[]> = {
     block("b-lead-user", "m-lead-user", 1, "user", "text", {
       content: "Overhaul the docs. Split the API reference and the examples between two subagents.",
     }),
-    block("b-lead-agent", "m-lead-agent", 2, "assistant", "text", {
-      content: "I started api-reference and examples. I'll merge their reports into one pass over the guide.",
+    block("b-lead-spawn", "m-lead-spawn", 2, "assistant", "json", {
+      event: { type: "tool_start", toolCallId: "spawn", toolName: "meridian_spawn", summary: '{"name":"api-reference"}' },
+    }),
+    block("b-lead-receipt", "m-lead-receipt", 3, "tool", "json", {
+      event: { type: "tool_result", toolCallId: "spawn", result: JSON.stringify({
+        protocol: "meridian.coord.v1", ok: true, link: { name: "api-reference", state: "active", phase: "working" },
+      }) },
+    }),
+    block("b-lead-wake", "m-lead-wake", 4, "user", "text", {
+      origin: { source: "coordination", kind: "from_subagents", linkIds: ["link-examples", "link-cleanup"] },
+      content: '[Meridian coordination]\n\n--- subagent "sandbox-idle-ttl" (link link-examples), report 1: done ---\n[complete]\nBoth examples pass against the mock harness.\n\n' +
+        '--- subagent "header-cleanup" (link link-cleanup), report 1: done ---\n[complete]\nRemoved the obsolete header from the guide.',
+    }),
+    block("b-lead-blocker", "m-lead-blocker", 5, "user", "text", {
+      origin: { source: "coordination", kind: "from_subagents", linkIds: ["link-docs"] },
+      content: '[Meridian coordination]\n\n--- subagent "api-reference" (link link-docs), report 1: blocked ---\n[complete]\nThe API reference check found two links to retired endpoints.',
+    }),
+    block("b-lead-agent", "m-lead-agent", 6, "assistant", "text", {
+      content: "Both examples pass and the guide cleanup is merged. The API reference check found two links to retired endpoints.\n\nShould I remove those links or point them to the migration guide?",
+    }),
+    block("b-lead-idle", "m-lead-idle", 7, "system", "json", {
+      event: { type: "status", status: "idle" },
     }),
   ],
   "thread-sub-docs": [
