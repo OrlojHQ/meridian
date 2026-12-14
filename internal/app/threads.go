@@ -2059,7 +2059,7 @@ func (s *Service) reconcileStructuredRunWithSync(
 				return false, stepErr
 			}
 		}
-		updated, err := s.applyRuntimeState(ctx, run.ID, runtimeRun)
+		updated, err := s.applyObservedRunState(ctx, run, runtimeRun)
 		if err != nil && !errors.Is(err, domain.ErrConflict) {
 			return false, err
 		}

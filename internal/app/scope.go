@@ -699,6 +699,13 @@ func (r *scopedReader) GetThread(ctx context.Context, id domain.ThreadID) (domai
 	return item, nil
 }
 
+func (r *scopedReader) GetThreadForRun(ctx context.Context, capsuleID domain.CapsuleID, id domain.RunID) (domain.Thread, error) {
+	if err := r.capsule(ctx, capsuleID); err != nil {
+		return domain.Thread{}, err
+	}
+	return r.inner.GetThreadForRun(ctx, capsuleID, id)
+}
+
 func (r *scopedReader) GetActiveThread(ctx context.Context, id domain.CapsuleID) (domain.Thread, error) {
 	if err := r.capsule(ctx, id); err != nil {
 		return domain.Thread{}, err

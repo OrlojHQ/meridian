@@ -1420,6 +1420,13 @@ func (r *repository) GetThread(ctx context.Context, id domain.ThreadID) (domain.
 	return scanThread(r.q.QueryRowContext(ctx, threadSelect+" WHERE id = ?", id))
 }
 
+func (r *repository) GetThreadForRun(
+	ctx context.Context, capsuleID domain.CapsuleID, id domain.RunID,
+) (domain.Thread, error) {
+	return scanThread(r.q.QueryRowContext(ctx, threadSelect+`
+		WHERE current_run_id = ? AND capsule_id = ?`, id, capsuleID))
+}
+
 func (r *repository) GetActiveThread(
 	ctx context.Context,
 	capsuleID domain.CapsuleID,

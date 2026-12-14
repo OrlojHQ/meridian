@@ -180,10 +180,24 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (domain.Run, erro
 	if err := requirePrincipal(ctx); err != nil {
 		return domain.Run{}, err
 	}
+	return s.refreshRun(ctx, id, false)
+}
+
+func (s *Service) refreshRun(ctx context.Context, id domain.RunID, activity bool) (domain.Run, error) {
 	var run domain.Run
+	var thread domain.Thread
 	err := s.store.View(ctx, func(reader ports.Reader) error {
 		var err error
 		run, err = reader.GetRun(ctx, id)
+		if err != nil || s.runtime == nil || run.State.Terminal() {
+			return err
+		}
+		// The supervisor numbers Run lifecycle events and structured frames
+		// independently. Only SyncThread may advance a Thread's Run cursor.
+		thread, err = reader.GetThreadForRun(ctx, run.CapsuleID, id)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
 		return err
 	})
 	if err != nil || s.runtime == nil || run.State.Terminal() {
@@ -198,11 +212,28 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (domain.Run, erro
 		capsule.Maintenance != "" {
 		return run, fmt.Errorf("%w: Capsule must be Ready", domain.ErrIllegalTransition)
 	}
+	if thread.ID != "" {
+		if s.structured == nil {
+			return run, nil
+		}
+		if _, err := s.reconcileStructuredRunState(ctx, capsule, thread, run); err != nil {
+			return domain.Run{}, err
+		}
+		return s.GetRunStored(ctx, id)
+	}
 	runtimeRun, err := s.runtime.GetRun(ctx, capsule.ProviderResourceID, id)
 	if err != nil {
 		return domain.Run{}, err
 	}
-	return s.applyRuntimeState(ctx, id, runtimeRun)
+	// Drain the last native events before publishing a terminal state.
+	// An unavailable replay buffer must not prevent a Run from finishing.
+	if activity || runtimeRun.State.Terminal() {
+		err = s.syncRuntimeEvents(ctx, capsule, run)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) && !runtimeRun.State.Terminal() {
+			return domain.Run{}, err
+		}
+	}
+	return s.applyObservedRunState(ctx, run, runtimeRun)
 }
 
 // ForceDeleteCapsule ends the Capsule's sessions, then deletes it. A stale
@@ -442,14 +473,9 @@ func (s *Service) RunEvents(
 	if err := requirePrincipal(ctx); err != nil {
 		return RunEventPage{}, err
 	}
-	run, err := s.GetRun(ctx, id)
+	run, err := s.refreshRun(ctx, id, true)
 	if err != nil {
 		return RunEventPage{}, err
-	}
-	if s.runtime != nil && !run.State.Terminal() {
-		if err := s.syncRuntimeEvents(ctx, run); err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return RunEventPage{}, err
-		}
 	}
 	result := RunEventPage{RunState: run.State}
 	err = s.store.View(ctx, func(reader ports.Reader) error {
@@ -459,9 +485,6 @@ func (s *Service) RunEvents(
 			result.NextCursor = result.Items[len(result.Items)-1].Sequence
 		} else {
 			result.NextCursor = after
-		}
-		if latest, runErr := reader.GetRun(ctx, id); runErr == nil {
-			result.RunState = latest.State
 		}
 		return err
 	})
@@ -684,6 +707,15 @@ type runCompletion struct {
 	Failure    string
 }
 
+// An unchanged observation needs no writer lock. Re-read the durable row
+// because cancellation or event sync may have advanced it during the RPC.
+func (s *Service) applyObservedRunState(ctx context.Context, run domain.Run, observed ports.RuntimeRun) (domain.Run, error) {
+	if observed.State == run.State {
+		return s.GetRunStored(ctx, run.ID)
+	}
+	return s.applyRuntimeState(ctx, run.ID, observed)
+}
+
 func (s *Service) applyRuntimeState(
 	ctx context.Context,
 	id domain.RunID,
@@ -793,11 +825,7 @@ func (s *Service) transitionRunFrom(
 	return result, changed, err
 }
 
-func (s *Service) syncRuntimeEvents(ctx context.Context, run domain.Run) error {
-	capsule, err := s.GetCapsule(ctx, run.CapsuleID)
-	if err != nil {
-		return err
-	}
+func (s *Service) syncRuntimeEvents(ctx context.Context, capsule domain.Capsule, run domain.Run) error {
 	events, err := s.runtime.RunEvents(ctx, capsule.ProviderResourceID, run.ID, run.EventCursor)
 	if err != nil {
 		return err

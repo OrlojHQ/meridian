@@ -92,6 +92,7 @@ type Reader interface {
 	HasValidSetupMomentCache(context.Context, domain.ProjectID, time.Time) (bool, error)
 	HasActiveRun(context.Context, domain.CapsuleID) (bool, error)
 	GetThread(context.Context, domain.ThreadID) (domain.Thread, error)
+	GetThreadForRun(context.Context, domain.CapsuleID, domain.RunID) (domain.Thread, error)
 	GetActiveThread(context.Context, domain.CapsuleID) (domain.Thread, error)
 	ListThreads(context.Context, domain.CapsuleID, Page) ([]domain.Thread, bool, error)
 	ListRecoverableThreads(context.Context) ([]domain.Thread, error)
