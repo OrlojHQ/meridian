@@ -710,8 +710,9 @@ function TerminalSession({
           <WorkspaceSkeleton label="Starting the terminal" />
         ) : (
           <p className="tool-empty">
-            {harnessName(harness)} is not running yet. Start it to open its
-            interactive terminal.
+            {canStartNative
+              ? `Start ${harnessName(harness)} to open its interactive terminal.`
+              : `${harnessName(harness)} is not running. The terminal is unavailable.`}
           </p>
         )
       ) : !reconnect ? (
