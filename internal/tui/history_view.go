@@ -77,7 +77,9 @@ func (m Model) threadView(capsule CapsuleDetail, detail ThreadDetail, transcript
 	header := len(lines)
 	lines = append(lines, "")
 	rendered := renderThreadBlocks(detail.Blocks)
-	if len(rendered) == 0 && detail.TranscriptError == "" && m.pendingSend == "" {
+	if detail.summaryOnly && thread.State != client.ThreadStateDeleted {
+		lines = append(lines, theme.muted.Render("Loading transcript…"))
+	} else if len(rendered) == 0 && detail.TranscriptError == "" && m.pendingSend == "" {
 		lines = append(lines, theme.muted.Render("No messages yet. Type below and press Enter."))
 	} else {
 		for _, line := range rendered {

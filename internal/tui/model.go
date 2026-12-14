@@ -26,8 +26,9 @@ const (
 )
 
 type loadMsg struct {
-	snapshot Snapshot
-	err      error
+	snapshot    Snapshot
+	err         error
+	showDeleted bool
 }
 
 type tickMsg time.Time
@@ -173,9 +174,10 @@ type Model struct {
 	paletteIndex     int
 	scroll           int
 	unread           map[string]int64
-	seenCursor       map[string]int64
+	seenMessages     map[string]int64
 	snapshot         Snapshot
 	loading          bool
+	waitingKey       *tea.KeyMsg
 	connected        bool
 	reconnect        bool
 	lastErr          error
@@ -200,7 +202,7 @@ func NewModel(options Options) Model {
 		suggestedRepositoryURL: options.SuggestedRepositoryURL,
 		preferredHarness:       strings.TrimSpace(options.PreferredHarness),
 		focus:                  focusMain, mode: modeLauncher, place: placeHome, stayOnList: true, cursorOn: true,
-		unread: make(map[string]int64), seenCursor: make(map[string]int64),
+		unread: make(map[string]int64), seenMessages: make(map[string]int64),
 	}
 	if options.Attach != nil {
 		model.attach = options.Attach
@@ -218,12 +220,30 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return next, cmd
 	}
+	if _, key := message.(tea.KeyMsg); key && !model.loading &&
+		(model.showDeleted != m.showDeleted || model.needsDetail()) {
+		model.loading = true
+		cmd = tea.Batch(cmd, model.refreshCmd(model.selectedDetail()))
+	}
 	if _, blink := message.(blinkMsg); blink || model.blinkStarted {
 		return model, cmd
 	}
 	model.blinkStarted = true
 	model.cursorOn = true
-	return model, tea.Batch(cmd, model.blinkCmd())
+	// Navigation and actions can trigger many loads. Keep just one poll
+	// timer independent of their completions.
+	return model, tea.Batch(cmd, model.blinkCmd(), model.tickCmd())
+}
+
+func (m Model) needsDetail() bool {
+	if m.pendingNew || m.pendingAttachID != "" {
+		return false
+	}
+	if row := m.selectedDetail(); row != nil && row.summaryOnly {
+		return true
+	}
+	th := m.selectedThread()
+	return th != nil && th.summaryOnly && th.Thread.State != client.ThreadStateDeleted
 }
 
 func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
@@ -237,9 +257,10 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 	case loadMsg:
 		m.loading = false
 		if value.err != nil {
+			m.waitingKey = nil
 			m.lastErr = value.err
 			m.reconnect = m.connected
-			return m, m.tickCmd()
+			return m, nil
 		}
 		firstConnection := !m.connected
 		m.connected = true
@@ -247,12 +268,26 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastErr = nil
 		m.trackUnread(value.snapshot)
 		m.snapshot = value.snapshot
+		capsuleID, threadID := m.selectedID, m.selectedThreadID
 		m.restoreSelection()
+		// Coalesce navigation while a poll is in flight. Never replay a
+		// waiting launch against a different Capsule after a reorder/removal.
+		if capsuleID != m.selectedID || threadID != m.selectedThreadID {
+			m.waitingKey = nil
+		}
+		if m.needsDetail() || value.showDeleted != m.showDeleted {
+			m.loading = true
+			return m, m.refreshCmd(m.selectedDetail())
+		}
+		if key := m.waitingKey; key != nil {
+			m.waitingKey = nil
+			return m.updateKey(*key)
+		}
 		if next, cmd, ok := m.advancePendingAttach(); ok {
 			return next, cmd
 		}
 		if m.sendInFlight {
-			return m, m.tickCmd()
+			return m, nil
 		}
 		if next, cmd, ok := m.flushPendingSend(); ok {
 			return next, cmd
@@ -260,15 +295,15 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.settleStatus()
 		if firstConnection {
 			m.applyPreferredHarnessOnConnect()
-			return m, tea.Batch(m.tickCmd(), tea.SetWindowTitle("Meridian"))
+			return m, tea.SetWindowTitle("Meridian")
 		}
-		return m, m.tickCmd()
+		return m, nil
 	case tickMsg:
 		if m.loading {
-			return m, nil
+			return m, m.tickCmd()
 		}
 		m.loading = true
-		return m, m.loadCmd()
+		return m, tea.Batch(m.refreshCmd(m.selectedDetail()), m.tickCmd())
 	case actionMsg:
 		m.loading = false
 		m.sendInFlight = false
@@ -352,8 +387,16 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadCmd()
 	case tea.KeyMsg:
 		m.cursorOn = true
+		m.waitingKey = nil
 		if m.overlay.kind != overlayNone {
 			return m.updateOverlay(value)
+		}
+		if !m.composing() && m.needsDetail() {
+			switch value.String() {
+			case "enter", "a", "t", "m", "S", "s", "w", "P":
+				m.waitingKey = &value
+				return m, nil
+			}
 		}
 		return m.updateKey(value)
 	}
@@ -1162,25 +1205,18 @@ func (m *Model) selectedThread() *ThreadDetail {
 
 func (m Model) visibleCapsules() []int {
 	var output []int
-	for index, detail := range m.snapshot.Capsules {
-		if m.projectID != "" && detail.Project.ID != m.projectID {
-			continue
+	for index := range m.snapshot.Capsules {
+		if m.capsuleVisible(index) {
+			output = append(output, index)
 		}
-		if !m.showDeleted && detail.Capsule.State == client.CapsuleStateDeleted {
-			continue
-		}
-		output = append(output, index)
 	}
 	return output
 }
 
 func (m Model) capsuleVisible(index int) bool {
-	for _, visible := range m.visibleCapsules() {
-		if visible == index {
-			return true
-		}
-	}
-	return false
+	row := &m.snapshot.Capsules[index]
+	return (m.projectID == "" || row.Project.ID == m.projectID) &&
+		(m.showDeleted || row.Capsule.State != client.CapsuleStateDeleted)
 }
 
 func (m Model) visibleThreads(detail CapsuleDetail) []ThreadDetail {
@@ -2205,18 +2241,24 @@ func (m *Model) openProjectDelete() {
 		return
 	}
 	capsules, threads := 0, 0
+	complete := true
 	for _, detail := range m.snapshot.Capsules {
 		if detail.Project.ID != project.ID || detail.Capsule.State == client.CapsuleStateDeleted {
 			continue
 		}
 		capsules++
+		complete = complete && !detail.summaryOnly
 		threads += len(detail.Threads)
+	}
+	threadCount := "all their threads"
+	if complete {
+		threadCount = fmt.Sprintf("%d threads", threads)
 	}
 	m.overlay = overlay{
 		kind: overlayForm, title: "Delete Project",
 		note: fmt.Sprintf(
-			"Delete %s? This removes %d Capsules, %d threads, and %d secrets. Transcripts and artifacts are deleted. Type the project name to confirm.",
-			safeInline(project.Name), capsules, threads, projectSecretCount(*project),
+			"Delete %s? This removes %d Capsules, %s, and %d secrets. Transcripts and artifacts are deleted. Type the project name to confirm.",
+			safeInline(project.Name), capsules, threadCount, projectSecretCount(*project),
 		),
 		action: ActionRequest{
 			Action: ActionProjectDelete, ProjectID: project.ID,
@@ -2698,22 +2740,22 @@ func pendingRequest(blocks []client.ThreadBlock) (*client.ThreadBlock, *client.T
 func (m *Model) trackUnread(snapshot Snapshot) {
 	for _, capsule := range snapshot.Capsules {
 		for _, thread := range capsule.Threads {
-			previous := m.seenCursor[thread.Thread.ID]
-			if previous > 0 && thread.Cursor > previous && thread.Thread.ID != m.selectedThreadID {
-				m.unread[thread.Thread.ID] += thread.Cursor - previous
+			// Board summaries have message counts, not block cursors.
+			count := thread.Thread.MessageCount
+			previous, seen := m.seenMessages[thread.Thread.ID]
+			if seen && count > previous && thread.Thread.ID != m.selectedThreadID {
+				m.unread[thread.Thread.ID] += count - previous
 			}
+			m.seenMessages[thread.Thread.ID] = count
 			if thread.Thread.ID == m.selectedThreadID {
-				m.seenCursor[thread.Thread.ID] = thread.Cursor
 				m.unread[thread.Thread.ID] = 0
-			} else if previous == 0 {
-				m.seenCursor[thread.Thread.ID] = thread.Cursor
 			}
 		}
 	}
 }
 
 func (m *Model) markThreadRead(thread ThreadDetail) {
-	m.seenCursor[thread.Thread.ID] = thread.Cursor
+	m.seenMessages[thread.Thread.ID] = thread.Thread.MessageCount
 	m.unread[thread.Thread.ID] = 0
 }
 
@@ -2761,14 +2803,30 @@ func (m Model) execute(request ActionRequest) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) loadCmd() tea.Cmd {
+	// Explicit refresh, reconnect after attach and mutations bypass the cache.
+	return m.refreshCmd(nil)
+}
+
+func (m Model) refreshCmd(previous *CapsuleDetail) tea.Cmd {
+	if m.reconnect {
+		previous = nil
+	}
+	selection := Selection{
+		CapsuleID: m.selectedID, ThreadID: m.selectedThreadID, ShowDeleted: m.showDeleted, Previous: previous,
+	}
+	if m.pendingAttachID != "" {
+		selection.CapsuleID, selection.ThreadID = m.pendingAttachID, ""
+	} else if m.pendingNew {
+		selection.CapsuleID, selection.ThreadID = "", ""
+	}
 	return func() tea.Msg {
 		if m.api == nil {
 			return loadMsg{err: errors.New("dashboard API is not configured")}
 		}
 		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 		defer cancel()
-		snapshot, err := m.api.Snapshot(ctx)
-		return loadMsg{snapshot: snapshot, err: err}
+		snapshot, err := m.api.Snapshot(ctx, selection)
+		return loadMsg{snapshot: snapshot, err: err, showDeleted: selection.ShowDeleted}
 	}
 }
 

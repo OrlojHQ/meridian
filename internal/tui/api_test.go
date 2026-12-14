@@ -52,7 +52,7 @@ func TestSnapshotDoesNotQueryDeletedCapsuleRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := api.Snapshot(context.Background())
+	snapshot, err := api.Snapshot(t.Context(), Selection{CapsuleID: "capsule-1", ShowDeleted: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestSnapshotUsesTailBlocksAndSkipsProfilesForNonReadyCapsules(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := api.Snapshot(context.Background())
+	snapshot, err := api.Snapshot(t.Context(), Selection{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +158,15 @@ func TestSnapshotUsesTailBlocksAndSkipsProfilesForNonReadyCapsules(t *testing.T)
 	}
 	if snapshot.Capsules[0].Capsule.ID != "capsule-ready" || snapshot.Capsules[1].Capsule.ID != "capsule-paused" {
 		t.Fatalf("order mismatch: %s, %s", snapshot.Capsules[0].Capsule.ID, snapshot.Capsules[1].Capsule.ID)
+	}
+	if readyProfiles.Load() != 0 || blockCalls.Load() != 0 {
+		t.Fatal("legacy overview fetched runtime or transcript details")
+	}
+	if _, err := api.Snapshot(t.Context(), Selection{CapsuleID: "capsule-paused"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Snapshot(t.Context(), Selection{CapsuleID: "capsule-ready", ThreadID: "thread-1"}); err != nil {
+		t.Fatal(err)
 	}
 	if readyProfiles.Load() != 1 || pausedProfiles.Load() != 0 {
 		t.Fatalf("profiles ready=%d paused=%d, want ready=1 paused=0", readyProfiles.Load(), pausedProfiles.Load())
