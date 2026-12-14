@@ -70,6 +70,7 @@ const boardMaxCapsules = 500
 type BoardQuery struct {
 	ProjectID domain.ProjectID
 	Expand    BoardExpand
+	Offset    int
 }
 
 // ChildRollup counts a lead's subagents by state. Subagents whose Capsule the
@@ -103,8 +104,9 @@ type BoardItem struct {
 }
 
 type Board struct {
-	Items     []BoardItem
-	Truncated bool
+	Items      []BoardItem
+	Truncated  bool
+	NextOffset int
 }
 
 func (s *Service) Board(ctx context.Context, query BoardQuery) (Board, error) {
@@ -119,26 +121,37 @@ func (s *Service) Board(ctx context.Context, query BoardQuery) (Board, error) {
 		return Board{}, fmt.Errorf("%w: expand must be attention, all or none", domain.ErrInvalid)
 	}
 	var items []BoardItem
-	var truncated bool
-	byThread := make(map[domain.ThreadID]int)
+	var nextOffset int
+	var summaries map[domain.CapsuleID]*ports.BoardSummary
 	scope, err := scopeOf(ctx)
 	if err != nil {
 		return Board{}, err
 	}
 	err = s.store.View(ctx, func(reader ports.Reader) error {
-		capsules, cut, err := s.boardCapsulesIn(ctx, reader, scope.keyOwner(), query.ProjectID)
+		page := ports.Page{Offset: query.Offset, Limit: boardMaxCapsules}
+		capsules, more, err := reader.ListBoardCapsules(ctx, scope.keyOwner(), query.ProjectID, page)
 		if err != nil {
 			return err
 		}
-		truncated = cut
+		// The cursor counts scanned Capsules, not visible rows. A page may
+		// contain only quiet children folded under leads on other pages.
+		if more {
+			nextOffset = query.Offset + len(capsules)
+		}
+		ids := make([]domain.CapsuleID, len(capsules))
+		for i := range capsules {
+			ids[i] = capsules[i].ID
+		}
+		summaries, err = reader.BoardSummaries(ctx, ids)
+		if err != nil {
+			return err
+		}
+		checks := &boardChecksReader{Reader: reader, summaries: summaries}
 		items = make([]BoardItem, 0, len(capsules))
 		for _, capsule := range capsules {
-			item, err := s.boardItemIn(ctx, reader, capsule)
+			item, err := s.boardItemIn(ctx, checks, capsule)
 			if err != nil {
 				return err
-			}
-			if item.Thread != nil {
-				byThread[item.Thread.ID] = len(items)
 			}
 			items = append(items, item)
 		}
@@ -149,33 +162,15 @@ func (s *Service) Board(ctx context.Context, query BoardQuery) (Board, error) {
 	}
 	for index := range items {
 		item := &items[index]
-		if item.Thread != nil {
-			if item.Attention, err = s.ThreadAttention(ctx, *item.Thread); err != nil &&
-				!errors.Is(err, domain.ErrTranscriptCorrupt) && !errors.Is(err, domain.ErrNotFound) {
-				return Board{}, err
-			}
-		}
-		item.Status, item.Since, item.NeedsYou = boardStatus(*item)
-	}
-	for index := range items {
-		item := &items[index]
-		if item.Thread == nil {
-			continue
-		}
-		links, err := s.ListThreadLinks(ctx, item.Thread.ID)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		if err := s.setBoardStatus(ctx, item); err != nil {
 			return Board{}, err
 		}
-		if len(links) == 0 {
+		summary := summaries[item.Capsule.ID]
+		if !summary.HasChildren {
 			continue
 		}
-		// A subagent the operator removed no longer belongs to the lead, so
-		// it is left out of the counts.
 		rollup := ChildRollup{}
-		for _, link := range links {
-			if s.ThreadLinkCapsuleRemoved(ctx, link) {
-				continue
-			}
+		for _, link := range summary.Children {
 			rollup.Total++
 			if !link.ArchivedAt.IsZero() {
 				rollup.Archived++
@@ -198,13 +193,12 @@ func (s *Service) Board(ctx context.Context, query BoardQuery) (Board, error) {
 		item.Rollup = &rollup
 	}
 
-	visible := make([]BoardItem, 0, len(items))
+	visible := items[:0]
 	for _, item := range items {
 		if item.Capsule.Role == domain.CapsuleSub {
-			_, leadListed := byThread[item.Capsule.LeadThreadID]
 			item.Surfaced = item.Status == BoardNeedsYou
 			switch {
-			case !leadListed:
+			case !summaries[item.Capsule.ID].LeadListed:
 				// A subagent whose lead is gone is never hidden.
 			case query.Expand == BoardExpandAll:
 			case query.Expand == BoardExpandAttention && item.Surfaced:
@@ -223,121 +217,54 @@ func (s *Service) Board(ctx context.Context, query BoardQuery) (Board, error) {
 		}
 		return b.Since.Compare(a.Since)
 	})
-	return Board{Items: visible, Truncated: truncated}, nil
-}
-
-func (s *Service) boardCapsulesIn(
-	ctx context.Context, reader ports.Reader, keyOwner domain.UserID, projectID domain.ProjectID,
-) ([]domain.Capsule, bool, error) {
-	var capsules []domain.Capsule
-	truncated := false
-	var projects []domain.ProjectID
-	if projectID != "" {
-		if _, err := reader.GetProject(ctx, projectID); err != nil {
-			return nil, false, err
-		}
-		projects = []domain.ProjectID{projectID}
-	} else {
-		for offset := 0; ; {
-			page, more, err := reader.ListProjects(ctx, keyOwner, ports.Page{Offset: offset, Limit: 100})
-			if err != nil {
-				return nil, false, err
-			}
-			for _, project := range page {
-				projects = append(projects, project.ID)
-			}
-			if !more {
-				break
-			}
-			offset += len(page)
-		}
-	}
-	for _, id := range projects {
-		for offset := 0; ; {
-			page, more, err := reader.ListCapsules(ctx, id, "", ports.Page{Offset: offset, Limit: 100})
-			if err != nil {
-				return nil, false, err
-			}
-			for _, capsule := range page {
-				if capsule.State == domain.CapsuleDeleted {
-					continue
-				}
-				if len(capsules) == boardMaxCapsules {
-					truncated = true
-					return capsules, truncated, nil
-				}
-				capsules = append(capsules, capsule)
-			}
-			if !more {
-				break
-			}
-			offset += len(page)
-		}
-	}
-	return capsules, truncated, nil
+	return Board{Items: visible, Truncated: nextOffset != 0, NextOffset: nextOffset}, nil
 }
 
 func (s *Service) boardItem(ctx context.Context, capsule domain.Capsule) (BoardItem, error) {
 	var item BoardItem
 	err := s.store.View(ctx, func(reader ports.Reader) error {
-		var err error
-		item, err = s.boardItemIn(ctx, reader, capsule)
+		summaries, err := reader.BoardSummaries(ctx, []domain.CapsuleID{capsule.ID})
+		if err != nil {
+			return err
+		}
+		item, err = s.boardItemIn(ctx, &boardChecksReader{Reader: reader, summaries: summaries}, capsule)
 		return err
 	})
 	if err != nil {
 		return BoardItem{}, err
 	}
-	if item.Thread != nil {
-		if item.Attention, err = s.ThreadAttention(ctx, *item.Thread); err != nil &&
-			!errors.Is(err, domain.ErrTranscriptCorrupt) && !errors.Is(err, domain.ErrNotFound) {
-			return BoardItem{}, err
-		}
+	if err := s.setBoardStatus(ctx, &item); err != nil {
+		return BoardItem{}, err
 	}
-	item.Status, item.Since, item.NeedsYou = boardStatus(item)
 	return item, nil
 }
 
-func (s *Service) boardItemIn(ctx context.Context, reader ports.Reader, capsule domain.Capsule) (BoardItem, error) {
+func (s *Service) setBoardStatus(ctx context.Context, item *BoardItem) error {
+	if item.Thread != nil {
+		attention, err := s.ThreadAttention(ctx, *item.Thread)
+		if err != nil &&
+			!errors.Is(err, domain.ErrTranscriptCorrupt) && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		item.Attention = attention
+	}
+	item.Status, item.Since, item.NeedsYou = boardStatus(*item)
+	return nil
+}
+
+func (s *Service) boardItemIn(ctx context.Context, reader *boardChecksReader, capsule domain.Capsule) (BoardItem, error) {
+	row := reader.summaries[capsule.ID]
+	if row == nil {
+		return BoardItem{}, domain.ErrNotFound
+	}
 	s.attachCapsuleExpiry(&capsule)
-	item := BoardItem{Capsule: capsule}
-	if err := loadStartup(ctx, reader, &item.Capsule); err != nil {
-		return BoardItem{}, err
+	capsule.Startup = row.Startup
+	item := BoardItem{
+		Capsule: capsule, Thread: row.Thread, Run: row.Run, LatestDelivery: row.LatestDelivery,
+		Link: row.Link, WorkQueue: row.WorkQueue,
 	}
-	threads, _, err := reader.ListThreads(ctx, capsule.ID, ports.Page{Limit: 100})
-	if err != nil {
-		return BoardItem{}, err
-	}
-	item.Thread = primaryThread(threads)
-	if item.Thread != nil && item.Thread.CurrentRunID != "" {
-		run, err := reader.GetRun(ctx, item.Thread.CurrentRunID)
-		if err == nil {
-			item.Run = &run
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return BoardItem{}, err
-		}
-	}
-	if item.Run == nil {
-		run, err := reader.LatestRun(ctx, capsule.ID)
-		if err == nil {
-			item.Run = &run
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return BoardItem{}, err
-		}
-	}
-	deliveries, _, err := reader.ListDeliveries(ctx, capsule.ID, ports.Page{Limit: 1})
-	if err != nil {
-		return BoardItem{}, err
-	}
-	if len(deliveries) > 0 {
-		item.LatestDelivery = &deliveries[0]
-	}
-	if capsule.LinkID != "" {
-		link, err := reader.GetThreadLink(ctx, capsule.LinkID)
-		if err == nil {
-			item.Link = &link
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return BoardItem{}, err
-		}
+	if !row.HasProjectChecks && row.RemoteCI == nil {
+		return item, nil
 	}
 	summary, ok, err := s.summaryIn(ctx, reader, capsule)
 	if err != nil {
@@ -346,42 +273,7 @@ func (s *Service) boardItemIn(ctx context.Context, reader ports.Reader, capsule 
 	if ok {
 		item.Checks = &summary
 	}
-	if item.Thread != nil {
-		if grant, err := reader.GetCoordinationGrantByRootThread(ctx, item.Thread.ID); err == nil {
-			if queue, err := reader.GetWorkQueue(ctx, grant.ID); err == nil {
-				item.WorkQueue = &queue
-			} else if !errors.Is(err, domain.ErrNotFound) {
-				return BoardItem{}, err
-			}
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return BoardItem{}, err
-		}
-	}
 	return item, nil
-}
-
-// primaryThread is the Thread a Capsule's row stands for: its most recently
-// updated active Thread, or else its most recent retained one.
-func primaryThread(threads []domain.Thread) *domain.Thread {
-	var active, retained *domain.Thread
-	for index := range threads {
-		thread := &threads[index]
-		switch thread.State {
-		case domain.ThreadDeleted:
-			continue
-		case domain.ThreadActive:
-			if active == nil || thread.UpdatedAt.After(active.UpdatedAt) {
-				active = thread
-			}
-		}
-		if retained == nil || thread.UpdatedAt.After(retained.UpdatedAt) {
-			retained = thread
-		}
-	}
-	if active != nil {
-		return active
-	}
-	return retained
 }
 
 func remoteCIBoard(item BoardItem) (BoardStatus, time.Time, BoardAttention, bool) {

@@ -529,11 +529,23 @@ func TestAdoptionOwnershipAndRetryablePartialCleanup(t *testing.T) {
 	}
 }
 
-func TestStructuredRuntimeUsesProtectedLoopbackTransport(t *testing.T) {
+func TestRuntimeUsesProtectedLoopbackTransport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set(capsuleproto.VersionHeader, capsuleproto.Version)
 		switch request.URL.Path {
+		case "/v1/runs/native/events":
+			query := request.URL.Query()
+			switch {
+			case query.Get("summary") != "1":
+				http.Error(writer, "expected summary", http.StatusBadRequest)
+			case query.Get("after") == "0":
+				_, _ = writer.Write([]byte(`{"events":[{"sequence":2,"type":"output"}],"nextCursor":2,"gap":true,"more":true}`))
+			case query.Get("after") == "2":
+				_, _ = writer.Write([]byte(`{"events":[{"sequence":3,"type":"run.succeeded"}],"nextCursor":3}`))
+			default:
+				http.Error(writer, "invalid cursor", http.StatusBadRequest)
+			}
 		case "/v1/structured/sessions":
 			_, _ = writer.Write([]byte(`{"runId":"structured-run","state":"Running","startedAt":"2026-01-01T00:00:00Z","pty":false,"cursor":0,"protocol":"meridian.adapter.v1","restartCount":0}`))
 		case "/v1/structured/sessions/structured-run/events":
@@ -569,6 +581,11 @@ func TestStructuredRuntimeUsesProtectedLoopbackTransport(t *testing.T) {
 	}
 	if capabilities.Isolation != domain.IsolationContainer {
 		t.Fatalf("Docker isolation class = %q, want container", capabilities.Isolation)
+	}
+	native, err := provider.RunEvents(t.Context(), names.container, "native", 0)
+	if err != nil || !native.Gap || native.NextCursor != 3 || len(native.Items) != 2 ||
+		native.Items[0].Sequence != 2 || native.Items[1].Type != "run.succeeded" {
+		t.Fatalf("native events = %#v, %v", native, err)
 	}
 	run, err := provider.StartStructured(context.Background(), ports.RuntimeStructuredStartRequest{
 		ResourceID: names.container, RunID: "structured-run", Harness: "structured",

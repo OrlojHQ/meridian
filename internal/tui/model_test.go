@@ -85,7 +85,7 @@ type fakeAPI struct {
 	requests  []ActionRequest
 }
 
-func (a *fakeAPI) Snapshot(context.Context) (Snapshot, error) {
+func (a *fakeAPI) Snapshot(context.Context, Selection) (Snapshot, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.snapshot, a.loadErr

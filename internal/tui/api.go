@@ -17,8 +17,17 @@ import (
 
 // API is the narrow transport boundary used by the dashboard model.
 type API interface {
-	Snapshot(context.Context) (Snapshot, error)
+	Snapshot(context.Context, Selection) (Snapshot, error)
 	Execute(context.Context, ActionRequest) (ActionResult, error)
+}
+
+// A zero Selection requests only the content-free overview. Previous is the
+// last selected row, never a cache of other Capsules' decrypted history.
+type Selection struct {
+	CapsuleID   string
+	ThreadID    string
+	ShowDeleted bool
+	Previous    *CapsuleDetail
 }
 
 type Snapshot struct {
@@ -38,6 +47,16 @@ type CapsuleDetail struct {
 	EventError string
 	Moments    []client.Moment
 	Timeline   *client.TimelineView
+
+	summaryOnly bool
+	board       *boardRevision
+}
+
+// Preserve the board's revision separately: the primary Thread's current
+// Run need not be the newest Run in the selected Capsule's full list.
+type boardRevision struct {
+	run    client.OptRun
+	thread client.OptThread
 }
 
 // ThreadDetail keeps decrypted transcript content at the generated API
@@ -51,6 +70,7 @@ type ThreadDetail struct {
 	Gap             *client.ThreadAdapterEvent
 	TranscriptCode  string
 	TranscriptError string
+	summaryOnly     bool
 }
 
 func (d CapsuleDetail) LatestRun() *client.Run {
@@ -154,7 +174,7 @@ func NewAPI(server string, security client.SecuritySource) (API, error) {
 	return &generatedAPI{client: value}, nil
 }
 
-func (a *generatedAPI) Snapshot(ctx context.Context) (Snapshot, error) {
+func (a *generatedAPI) Snapshot(ctx context.Context, selection Selection) (Snapshot, error) {
 	var (
 		projects      []client.Project
 		projectsErr   error
@@ -183,65 +203,104 @@ func (a *generatedAPI) Snapshot(ctx context.Context) (Snapshot, error) {
 		HarnessImages: harnessImages,
 		LoadedAt:      time.Now(),
 	}
-	type capsuleWork struct {
-		project client.Project
-		capsule client.Capsule
-	}
-	var work []capsuleWork
-	for _, project := range projects {
-		capsules, err := a.capsules(ctx, project)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		for index := range capsules {
-			work = append(work, capsuleWork{project: project, capsule: capsules[index]})
-		}
-	}
-	if len(work) == 0 {
+	if len(projects) == 0 {
 		return result, nil
 	}
-	details := make([]CapsuleDetail, len(work))
-	snapCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	const maxConcurrentCapsules = 6
-	sem := make(chan struct{}, maxConcurrentCapsules)
-	var (
-		wg       sync.WaitGroup
-		errOnce  sync.Once
-		firstErr error
-	)
-	for idx, item := range work {
-		if snapCtx.Err() != nil {
-			break
-		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(i int, target capsuleWork) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if snapCtx.Err() != nil {
-				return
-			}
-			detail, err := a.detail(snapCtx, target.project, target.capsule)
-			if err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("load Capsule %q: %w", safeInline(target.capsule.Name), err)
-					cancel()
-				})
-				return
-			}
-			details[i] = detail
-		}(idx, item)
+	// The board excludes deleted Capsules. Use the canonical lists when
+	// showing them, or if an older daemon has no (complete) board.
+	board, complete := a.board(ctx)
+	count := 0
+	for _, items := range board {
+		count += len(items)
 	}
-	wg.Wait()
-	if firstErr != nil {
-		return Snapshot{}, firstErr
+	result.Capsules = make([]CapsuleDetail, 0, count)
+	for _, project := range projects {
+		items := board[project.ID]
+		if !complete || selection.ShowDeleted {
+			capsules, err := a.capsules(ctx, project)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			for _, capsule := range capsules {
+				result.Capsules = append(result.Capsules, summaryRow(project, capsule, items[capsule.ID]))
+			}
+			continue
+		}
+		// Keep launcher order stable when activity changes the board order.
+		start := len(result.Capsules)
+		for _, item := range items {
+			result.Capsules = append(result.Capsules, summaryRow(project, item.Capsule, item))
+		}
+		rows := result.Capsules[start:]
+		sort.Slice(rows, func(i, j int) bool {
+			left, right := rows[i].Capsule, rows[j].Capsule
+			if left.CreatedAt.Equal(right.CreatedAt) {
+				return left.ID < right.ID
+			}
+			return left.CreatedAt.Before(right.CreatedAt)
+		})
+	}
+	for i := range result.Capsules {
+		row := &result.Capsules[i]
+		if row.Capsule.ID != selection.CapsuleID {
+			continue
+		}
+		if item := board[row.Project.ID][row.Capsule.ID]; item != nil {
+			row.board = &boardRevision{run: item.CurrentRun, thread: item.Thread}
+		}
+		detail, err := a.detail(ctx, *row, selection)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("load Capsule %q: %w", safeInline(row.Capsule.Name), err)
+		}
+		result.Capsules[i] = detail
+		break
 	}
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	result.Capsules = details
 	return result, nil
+}
+
+func summaryRow(project client.Project, capsule client.Capsule, item *client.BoardItem) CapsuleDetail {
+	row := CapsuleDetail{Project: project, Capsule: capsule, summaryOnly: true}
+	if item != nil {
+		if run, ok := item.CurrentRun.Get(); ok {
+			row.Runs = []client.Run{run}
+		}
+		if th, ok := item.Thread.Get(); ok {
+			row.Threads = []ThreadDetail{{Thread: th, summaryOnly: true}}
+		}
+	}
+	return row
+}
+
+func (a *generatedAPI) board(ctx context.Context) (map[string]map[string]*client.BoardItem, bool) {
+	rows := make(map[string]map[string]*client.BoardItem)
+	params := client.GetBoardParams{Expand: client.NewOptGetBoardExpand(client.GetBoardExpandAll)}
+	for range 100 {
+		response, err := a.client.GetBoard(ctx, params)
+		page, ok := response.(*client.BoardPage)
+		if err != nil || !ok {
+			return rows, false
+		}
+		for i := range page.Items {
+			item := &page.Items[i]
+			c := item.Capsule
+			if rows[c.ProjectId] == nil {
+				rows[c.ProjectId] = make(map[string]*client.BoardItem)
+			}
+			rows[c.ProjectId][c.ID] = item
+		}
+		next, _ := page.NextCursor.Get()
+		if next == "" {
+			return rows, !page.Truncated
+		}
+		if params.Cursor == page.NextCursor {
+			return rows, false
+		}
+		params.Cursor = page.NextCursor
+	}
+	return rows, false
 }
 
 func (a *generatedAPI) projects(ctx context.Context) ([]client.Project, error) {
@@ -298,41 +357,91 @@ func (a *generatedAPI) capsules(ctx context.Context, project client.Project) ([]
 
 func (a *generatedAPI) detail(
 	ctx context.Context,
-	project client.Project,
-	capsule client.Capsule,
+	detail CapsuleDetail,
+	selection Selection,
 ) (CapsuleDetail, error) {
-	detail := CapsuleDetail{Project: project, Capsule: capsule}
-	runs, err := a.runs(ctx, capsule.ID)
-	if err != nil {
-		return detail, fmt.Errorf("load Runs: %w", err)
+	c := detail.Capsule
+	detail.summaryOnly = false
+	prev := selection.Previous
+	if prev == nil || prev.summaryOnly || prev.Capsule.ID != c.ID || prev.Capsule.ProjectId != c.ProjectId {
+		prev = &CapsuleDetail{}
 	}
-	detail.Runs = runs
-	if latest := detail.LatestRun(); latest != nil {
-		events, err := a.events(ctx, latest.ID)
+	sameCapsule := prev.Capsule.ID == c.ID && prev.Capsule.ResourceVersion == c.ResourceVersion &&
+		prev.Capsule.State == c.State && prev.Capsule.TimelineId == c.TimelineId
+	if sameCapsule {
+		detail.Moments, detail.Timeline, detail.Profiles = prev.Moments, prev.Timeline, prev.Profiles
+	} else if err := a.loadCapsuleDetails(ctx, &detail); err != nil {
+		return detail, err
+	}
+	sameRun := sameCapsule && detail.board != nil && prev.board != nil && detail.board.run == prev.board.run
+	if sameRun {
+		detail.Runs = prev.Runs
+	} else {
+		runs, err := a.runs(ctx, c.ID)
 		if err != nil {
+			return detail, fmt.Errorf("load Runs: %w", err)
+		}
+		detail.Runs = runs
+	}
+	if latest := detail.LatestRun(); latest != nil {
+		if old := prev.LatestRun(); old != nil && *old == *latest && prev.EventError == "" {
+			detail.Events = prev.Events
+		} else if events, err := a.events(ctx, latest.ID); err != nil {
 			detail.EventError = err.Error()
 		} else {
-			if len(events) > 8 {
-				detail.Events = events[len(events)-8:]
-			} else {
-				detail.Events = events
-			}
+			detail.Events = events
 		}
 	}
+
+	// A non-primary Thread can change (including crypto-shredding) without
+	// affecting the board. Revalidate its metadata before reusing blocks.
+	if sameRun && detail.board.thread == prev.board.thread &&
+		(selection.ThreadID == "" || selection.ThreadID == detail.board.thread.Value.ID) {
+		detail.Threads = make([]ThreadDetail, len(prev.Threads))
+		for i, old := range prev.Threads {
+			detail.Threads[i] = ThreadDetail{Thread: old.Thread, summaryOnly: true}
+		}
+	} else {
+		threads, err := a.threads(ctx, c.ID)
+		if err != nil {
+			return detail, fmt.Errorf("load Threads: %w", err)
+		}
+		detail.Threads = threads
+	}
+	for i := range detail.Threads {
+		th := &detail.Threads[i]
+		if th.Thread.ID != selection.ThreadID || th.Thread.State == client.ThreadStateDeleted {
+			continue
+		}
+		for _, old := range prev.Threads {
+			if !old.summaryOnly && old.TranscriptError == "" && old.Thread == th.Thread {
+				*th = old
+				return detail, nil
+			}
+		}
+		th.summaryOnly = false
+		a.loadThreadBlocks(ctx, th)
+		break
+	}
+	return detail, nil
+}
+
+func (a *generatedAPI) loadCapsuleDetails(ctx context.Context, detail *CapsuleDetail) error {
+	capsule := detail.Capsule
 	moments, err := a.moments(ctx, capsule.ID)
 	if err != nil {
-		return detail, fmt.Errorf("load Moments: %w", err)
+		return fmt.Errorf("load Moments: %w", err)
 	}
 	detail.Moments = moments
 	timelineResponse, err := a.client.GetTimeline(ctx, client.GetTimelineParams{
 		TimelineId: capsule.TimelineId,
 	})
 	if err != nil {
-		return detail, fmt.Errorf("load Timeline: %w", transportError(err))
+		return fmt.Errorf("load Timeline: %w", transportError(err))
 	}
 	timeline, ok := timelineResponse.(*client.TimelineView)
 	if !ok {
-		return detail, responseError(timelineResponse)
+		return responseError(timelineResponse)
 	}
 	detail.Timeline = timeline
 	// Only Ready Capsules have a live runtime resource to discover harness profiles from.
@@ -341,23 +450,18 @@ func (a *generatedAPI) detail(
 			ctx, client.ListHarnessProfilesParams{CapsuleId: capsule.ID},
 		)
 		if err != nil {
-			return detail, fmt.Errorf("load harness profiles: %w", transportError(err))
+			return fmt.Errorf("load harness profiles: %w", transportError(err))
 		}
 		profiles, ok := profileResponse.(*client.HarnessProfilePage)
 		if !ok {
 			if _, unsupported := profileResponse.(*client.ListHarnessProfilesUnprocessableEntity); !unsupported {
-				return detail, responseError(profileResponse)
+				return responseError(profileResponse)
 			}
 		} else {
 			detail.Profiles = profiles.Items
 		}
 	}
-	threads, err := a.threads(ctx, capsule.ID)
-	if err != nil {
-		return detail, fmt.Errorf("load Threads: %w", err)
-	}
-	detail.Threads = threads
-	return detail, nil
+	return nil
 }
 
 func (a *generatedAPI) threads(ctx context.Context, capsuleID string) ([]ThreadDetail, error) {
@@ -377,11 +481,7 @@ func (a *generatedAPI) threads(ctx context.Context, capsuleID string) ([]ThreadD
 			return nil, responseError(response)
 		}
 		for index := range page.Items {
-			detail := ThreadDetail{Thread: page.Items[index]}
-			if detail.Thread.State != client.ThreadStateDeleted {
-				a.loadThreadBlocks(ctx, &detail)
-			}
-			output = append(output, detail)
+			output = append(output, ThreadDetail{Thread: page.Items[index], summaryOnly: true})
 		}
 		next, more := page.NextCursor.Get()
 		if !more || next == "" {
@@ -470,31 +570,22 @@ func (a *generatedAPI) runs(ctx context.Context, capsuleID string) ([]client.Run
 }
 
 func (a *generatedAPI) events(ctx context.Context, runID string) ([]client.RunEvent, error) {
-	var output []client.RunEvent
-	var after int64
-	for pageNumber := 0; pageNumber < 100; pageNumber++ {
-		response, err := a.client.ListRunEvents(ctx, client.ListRunEventsParams{
-			RunId: runID,
-			After: client.NewOptInt64(after),
-			Limit: client.NewOptInt(1000),
-		})
-		if err != nil {
-			return nil, transportError(err)
-		}
-		page, ok := response.(*client.RunEventPage)
-		if !ok {
-			return nil, responseError(response)
-		}
-		output = append(output, page.Items...)
-		if !page.More {
-			return output, nil
-		}
-		if page.NextCursor <= after {
-			return nil, errors.New("Run event cursor did not advance")
-		}
-		after = page.NextCursor
+	const limit = 8
+	response, err := a.client.ListRunEvents(ctx, client.ListRunEventsParams{
+		RunId: runID, Tail: client.NewOptBool(true), Limit: client.NewOptInt(limit),
+	})
+	if err != nil {
+		return nil, transportError(err)
 	}
-	return nil, errors.New("Run event pagination limit exceeded")
+	page, ok := response.(*client.RunEventPage)
+	if !ok {
+		return nil, responseError(response)
+	}
+	// More on a tail page means *older* events. Never replay the Run here.
+	if len(page.Items) > limit {
+		return append([]client.RunEvent(nil), page.Items[len(page.Items)-limit:]...), nil
+	}
+	return page.Items, nil
 }
 
 func (a *generatedAPI) moments(ctx context.Context, capsuleID string) ([]client.Moment, error) {

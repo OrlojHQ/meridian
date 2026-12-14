@@ -1325,6 +1325,8 @@ type BoardPage struct {
 	Items []BoardItem `json:"items"`
 	// True when the installation has more Capsules than one board read covers (500).
 	Truncated bool `json:"truncated"`
+	// Opaque continuation for the next page with the same project and expansion.
+	NextCursor OptString `json:"nextCursor"`
 }
 
 // GetItems returns the value of Items.
@@ -1337,6 +1339,11 @@ func (s *BoardPage) GetTruncated() bool {
 	return s.Truncated
 }
 
+// GetNextCursor returns the value of NextCursor.
+func (s *BoardPage) GetNextCursor() OptString {
+	return s.NextCursor
+}
+
 // SetItems sets the value of Items.
 func (s *BoardPage) SetItems(val []BoardItem) {
 	s.Items = val
@@ -1345,6 +1352,11 @@ func (s *BoardPage) SetItems(val []BoardItem) {
 // SetTruncated sets the value of Truncated.
 func (s *BoardPage) SetTruncated(val bool) {
 	s.Truncated = val
+}
+
+// SetNextCursor sets the value of NextCursor.
+func (s *BoardPage) SetNextCursor(val OptString) {
+	s.NextCursor = val
 }
 
 func (*BoardPage) getBoardRes() {}

@@ -129,6 +129,18 @@ func runtimeHandler() http.Handler {
 			_ = json.NewEncoder(writer).Encode(map[string]any{"content": "clean", "truncated": false})
 		case "/v1/git/diff":
 			_, _ = writer.Write([]byte("{"))
+		case "/v1/runs/native/events":
+			query := request.URL.Query()
+			switch {
+			case query.Get("summary") != "1":
+				http.Error(writer, "expected summary", http.StatusBadRequest)
+			case query.Get("after") == "0":
+				_, _ = writer.Write([]byte(`{"events":[{"sequence":1,"type":"output"}],"nextCursor":1,"more":true}`))
+			case query.Get("after") == "1":
+				_, _ = writer.Write([]byte(`{"events":[{"sequence":2,"type":"run.succeeded"}],"nextCursor":2}`))
+			default:
+				http.Error(writer, "invalid cursor", http.StatusBadRequest)
+			}
 		case "/v1/workspace/capture":
 			writer.Header().Set(
 				"Meridian-Git-Branch",
@@ -644,6 +656,14 @@ func TestRuntimeTransportClosesOnSuccessAndProtocolFailure(t *testing.T) {
 	}
 	if len(forwarder.sessions) != 3 || !forwarder.sessions[2].closed {
 		t.Fatalf("failed runtime transport was not closed: %#v", forwarder.sessions)
+	}
+	events, err := provider.RunEvents(t.Context(), resource.ID, "native", 0)
+	if err != nil || events.Gap || events.NextCursor != 2 || len(events.Items) != 2 ||
+		events.Items[0].Sequence != 1 || events.Items[1].Type != "run.succeeded" {
+		t.Fatalf("native events = %#v, %v", events, err)
+	}
+	if len(forwarder.sessions) != 4 || !forwarder.sessions[3].closed {
+		t.Fatalf("expected a single closed session across pages: %#v", forwarder.sessions)
 	}
 }
 

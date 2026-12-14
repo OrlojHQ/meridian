@@ -111,6 +111,7 @@ type Service struct {
 	lifetimeMu            sync.Mutex
 	lifetimeInFlight      map[string]bool
 	lifetimeWG            sync.WaitGroup
+	liveRefresh           liveRefreshCursor
 	preview               ports.PreviewRuntime
 	snapshotter           ports.WorkspaceSnapshotter
 	browser               ports.WorkspaceBrowser
@@ -126,6 +127,7 @@ type Service struct {
 	transcriptKey         transcriptKey
 	secretKey             *secrets.InstallationKey
 	runSync               [64]sync.Mutex
+	runHub                runHub
 	threadSync            [64]sync.Mutex
 	deliverySync          [64]sync.Mutex
 	threadHubOnce         sync.Once

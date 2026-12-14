@@ -288,6 +288,171 @@ harnesses:
 	}
 }
 
+func TestRunEventSummariesPreserveFullReplayAndLegacyReplies(t *testing.T) {
+	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &supervisedRun{pty: true, eventLimit: defaultEventLimit, outputLimit: defaultOutputLimit}
+	server.runs["native"] = run
+	chunk := strings.Repeat("a", 16<<10)
+	for range 3 {
+		run.addEvent("output", []byte(chunk), nil)
+	}
+	run.addEvent("record", nil, map[string]any{"value": "private"})
+	httpServer := newAuthenticatedTestServer(t, server)
+	client, _ := NewClient(httpServer.URL, testToken, httpServer.Client())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// Decode the wire reply as full events, so a client ignoring bodies
+	// cannot hide a server still sending them.
+	var wire RunEventsResponse
+	if err := client.call(ctx, http.MethodGet, "/v1/runs/native/events?summary=1", nil, &wire, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Events) != 4 || wire.NextCursor != 4 || wire.Gap {
+		t.Fatalf("summary = %#v", wire)
+	}
+	for _, event := range wire.Events {
+		if event.Data != "" || event.Metadata != nil {
+			t.Fatal("summary included event payload")
+		}
+	}
+	full, err := client.RunEvents(ctx, "native", 0)
+	if err != nil || len(full.Events) != 4 || full.Events[3].Metadata["value"] != "private" {
+		t.Fatalf("full events: count=%d err=%v", len(full.Events), err)
+	}
+	conn, err := client.Attach(ctx, "native", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	for i := range 3 {
+		if full.Events[i].Data != base64.StdEncoding.EncodeToString([]byte(chunk)) ||
+			readPTYOutput(t, conn, chunk) != uint64(i+1) {
+			t.Fatalf("lost output %d during replay", i+1)
+		}
+	}
+
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/runs/oversize/events" {
+			writeJSON(w, http.StatusOK, RunEventsResponse{NextCursor: 1, Events: []RunEvent{{
+				Sequence: 1, Type: "output", Data: strings.Repeat("A", int(fullRunEventsLimit)),
+			}}})
+			return
+		}
+		writeJSON(w, http.StatusOK, full)
+	}))
+	defer legacy.Close()
+	oldClient, _ := NewClient(legacy.URL, testToken, legacy.Client())
+	result, err := oldClient.RunEventSummaries(ctx, "native", 0)
+	if err != nil || len(result.Events) != 4 || result.NextCursor != 4 || result.Events[3].Type != "record" {
+		t.Fatalf("legacy summary = %#v, %v", result, err)
+	}
+	if _, err := oldClient.RunEventSummaries(ctx, "oversize", 0); err == nil {
+		t.Fatal("accepted oversized legacy replay")
+	}
+}
+
+func TestRunEventSummariesAcrossOutputLimit(t *testing.T) {
+	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &supervisedRun{eventLimit: defaultEventLimit, outputLimit: defaultOutputLimit}
+	server.runs["native"] = run
+	httpServer := newAuthenticatedTestServer(t, server)
+	client, err := NewClient(httpServer.URL, testToken, httpServer.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 16<<10)
+	capacity := int(defaultOutputLimit) / base64.StdEncoding.EncodedLen(len(chunk))
+	for n := 1; n <= 64; n++ {
+		run.addEvent("output", chunk, nil)
+		if n != 2 && n != 3 && n != 64 {
+			continue
+		}
+		page, err := client.RunEventSummaries(t.Context(), "native", 0)
+		if err != nil || len(page.Events) != min(n, capacity) || page.Gap != (n > capacity) ||
+			page.More || page.NextCursor != uint64(n) {
+			t.Fatalf("%d chunks: %d events, gap=%v cursor=%d err=%v", n, len(page.Events), page.Gap, page.NextCursor, err)
+		}
+		for i, event := range page.Events {
+			if event.Sequence != uint64(n-len(page.Events)+i+1) || event.Type != "output" {
+				t.Fatalf("%d chunks: summary %d = %+v", n, i, event)
+			}
+		}
+	}
+}
+
+func TestRunEventSummariesDrainFullRingAndReportOnlyEvictionGaps(t *testing.T) {
+	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &supervisedRun{eventLimit: server.config.EventLimit, outputLimit: defaultOutputLimit}
+	server.runs["native"] = run
+	evicted := &supervisedRun{eventLimit: server.config.EventLimit, outputLimit: 1}
+	evicted.addEvent("output", []byte("too large"), nil)
+	server.runs["evicted"] = evicted
+	for range defaultEventLimit + 1 {
+		run.addEvent("record", nil, map[string]any{"value": "private"})
+	}
+	httpServer := newAuthenticatedTestServer(t, server)
+	client, _ := NewClient(httpServer.URL, testToken, httpServer.Client())
+	var first RunEventSummariesResponse
+	if err := client.call(t.Context(), http.MethodGet, "/v1/runs/native/events?summary=1", nil, &first, true); err != nil {
+		t.Fatal(err)
+	}
+	if !first.Gap || !first.More || len(first.Events) == 0 || first.NextCursor != first.Events[len(first.Events)-1].Sequence {
+		t.Fatalf("first page: count=%d gap=%t more=%t next=%d", len(first.Events), first.Gap, first.More, first.NextCursor)
+	}
+	for _, after := range []uint64{0, 1} {
+		result, err := client.RunEventSummaries(t.Context(), "native", after)
+		if err != nil || len(result.Events) != 2048 || result.NextCursor != 2049 || result.Gap != (after == 0) || result.More {
+			t.Fatalf("after %d: count=%d gap=%t more=%t next=%d err=%v",
+				after, len(result.Events), result.Gap, result.More, result.NextCursor, err)
+		}
+		for i, event := range result.Events {
+			if event.Sequence != uint64(i+2) || event.Type != "record" {
+				t.Fatalf("event %d = %#v", i, event)
+			}
+		}
+		empty, err := client.RunEventSummaries(t.Context(), "evicted", after)
+		if err != nil || len(empty.Events) != 0 || empty.NextCursor != 1 || empty.Gap != (after == 0) || empty.More {
+			t.Fatalf("evicted after %d: %#v, %v", after, empty, err)
+		}
+	}
+}
+
+func TestRunEventSummariesDoNotSkipAcrossPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("after") {
+		case "0":
+			_, _ = w.Write([]byte(`{"events":[{"sequence":1,"type":"output"}],"nextCursor":1,"more":true}`))
+		case "1":
+			_, _ = w.Write([]byte(`{"events":[{"sequence":3,"type":"output"}],"nextCursor":3,"gap":true}`))
+		default:
+			_, _ = w.Write([]byte(`{"events":[{"sequence":4,"type":"output"}],"nextCursor":9,"more":true}`))
+		}
+	}))
+	defer server.Close()
+	client, _ := NewClient(server.URL, testToken, server.Client())
+	first, err := client.RunEventSummaries(t.Context(), "native", 0)
+	if err != nil || first.Gap || first.NextCursor != 1 || !first.More {
+		t.Fatalf("first = %#v, %v", first, err)
+	}
+	next, err := client.RunEventSummaries(t.Context(), "native", first.NextCursor)
+	if err != nil || !next.Gap || next.NextCursor != 3 {
+		t.Fatalf("after rollover = %#v, %v", next, err)
+	}
+	if _, err := client.RunEventSummaries(t.Context(), "native", next.NextCursor); err == nil {
+		t.Fatal("accepted a cursor beyond the last delivered event")
+	}
+}
+
 func TestRunEventGapAndMalformedJSONL(t *testing.T) {
 	workspace := runWorkspace(t, `
 version: v1

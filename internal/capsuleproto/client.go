@@ -169,11 +169,76 @@ func (c *Client) CancelRun(ctx context.Context, runID string) (RunStatusResponse
 	return response, err
 }
 
+const (
+	// Full v1 replies include the base64 output ring plus event envelopes and
+	// metadata. Allow headroom for those without raising the general body limit.
+	fullRunEventsLimit = 2 * defaultOutputLimit
+	// Even 64-byte types with worst-case escaping fit at least 150 per page.
+	maxSummaryPages = 16
+)
+
 func (c *Client) RunEvents(ctx context.Context, runID string, after uint64) (RunEventsResponse, error) {
 	var response RunEventsResponse
 	path := "/v1/runs/" + url.PathEscape(runID) + "/events?after=" + strconv.FormatUint(after, 10)
-	err := c.call(ctx, http.MethodGet, path, nil, &response, true)
+	err := c.callLimit(ctx, http.MethodGet, path, nil, &response, true, fullRunEventsLimit)
 	return response, err
+}
+
+// RunEventSummaries drains a default ring in one provider operation. Bound
+// both requests and items so a busy or misbehaving peer can't keep us polling.
+func (c *Client) RunEventSummaries(ctx context.Context, runID string, after uint64) (RunEventSummariesResponse, error) {
+	result := RunEventSummariesResponse{NextCursor: after}
+	path := "/v1/runs/" + url.PathEscape(runID) + "/events?summary=1&after="
+	limit := fullRunEventsLimit // Older v1 supervisors ignore summary and never send more.
+	for range maxSummaryPages {
+		var page RunEventSummariesResponse
+		target := path + strconv.FormatUint(result.NextCursor, 10)
+		if err := c.callLimit(ctx, http.MethodGet, target, nil, &page, true, limit); err != nil {
+			return RunEventSummariesResponse{}, err
+		}
+		limit = defaultBodyLimit
+		if err := page.validate(result.NextCursor); err != nil {
+			return RunEventSummariesResponse{}, err
+		}
+		if page.Gap && len(result.Events) > 0 {
+			// The ring rolled between requests. The Station can represent
+			// only a leading gap; leave this gap for its next sync.
+			break
+		}
+		result.Gap = result.Gap || page.Gap
+		room := defaultEventLimit - len(result.Events)
+		if len(page.Events) > room {
+			result.Events = append(result.Events, page.Events[:room]...)
+			result.NextCursor = result.Events[len(result.Events)-1].Sequence
+			result.More = true
+			break
+		}
+		result.Events = append(result.Events, page.Events...)
+		result.NextCursor, result.More = page.NextCursor, page.More
+		if !page.More || len(result.Events) == defaultEventLimit {
+			break
+		}
+	}
+	return result, nil
+}
+
+func (page RunEventSummariesResponse) validate(after uint64) error {
+	cursor := after
+	for i, event := range page.Events {
+		gap := i == 0 && page.Gap
+		if event.Sequence <= cursor || (event.Sequence-cursor > 1) != gap ||
+			event.Type == "" || len(event.Type) > 64 {
+			return errors.New("capsuled returned an invalid run event summary")
+		}
+		cursor = event.Sequence
+	}
+	if len(page.Events) == 0 && page.Gap && !page.More && page.NextCursor > after {
+		return nil // Entire range evicted.
+	}
+	if page.NextCursor != cursor || (len(page.Events) == 0 && (page.More || page.Gap)) {
+		return errors.New("capsuled returned an invalid run event cursor")
+	}
+	return nil
 }
 
 func (c *Client) StartStructured(
@@ -260,15 +325,21 @@ func (c *Client) HarnessProfiles(ctx context.Context) (HarnessProfilesResponse, 
 	return response, err
 }
 
+// Git limits apply to the raw prefix. Each byte can expand to a six-byte
+// JSON escape, plus the response envelope (hashes, counters and flags).
+func gitResponseLimit(rawBytes int64) int64 {
+	return 6*rawBytes + 1024
+}
+
 func (c *Client) GitStatus(ctx context.Context) (GitResponse, error) {
 	var response GitResponse
-	err := c.call(ctx, http.MethodGet, GitStatusPath, nil, &response, true)
+	err := c.callLimit(ctx, http.MethodGet, GitStatusPath, nil, &response, true, gitResponseLimit(defaultOutputLimit))
 	return response, err
 }
 
 func (c *Client) GitDiff(ctx context.Context) (GitResponse, error) {
 	var response GitResponse
-	err := c.call(ctx, http.MethodGet, GitDiffPath, nil, &response, true)
+	err := c.callLimit(ctx, http.MethodGet, GitDiffPath, nil, &response, true, gitResponseLimit(defaultOutputLimit))
 	return response, err
 }
 
@@ -288,11 +359,14 @@ func (c *Client) GitPatch(ctx context.Context, request GitPatchRequest) (GitPatc
 		path += "?" + encoded
 	}
 	var response GitPatchResponse
-	limit := int64(coordproto.MaxResponseBytes)
-	if request.MaxBytes > 0 {
-		limit = int64(request.MaxBytes) + 64<<10
+	limit := 0
+	if request.IncludePatch {
+		limit = coordproto.DefaultPatchBytes
+		if request.MaxBytes > 0 {
+			limit = min(request.MaxBytes, coordproto.MaxPatchBytes)
+		}
 	}
-	err := c.callLimit(ctx, http.MethodGet, path, nil, &response, true, limit)
+	err := c.callLimit(ctx, http.MethodGet, path, nil, &response, true, gitResponseLimit(int64(limit)))
 	return response, err
 }
 

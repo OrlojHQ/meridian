@@ -3202,11 +3202,18 @@ func (s *BoardPage) encodeFields(e *jx.Encoder) {
 		e.FieldStart("truncated")
 		e.Bool(s.Truncated)
 	}
+	{
+		if s.NextCursor.Set {
+			e.FieldStart("nextCursor")
+			s.NextCursor.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfBoardPage = [2]string{
+var jsonFieldsNameOfBoardPage = [3]string{
 	0: "items",
 	1: "truncated",
+	2: "nextCursor",
 }
 
 // Decode decodes BoardPage from json.
@@ -3247,6 +3254,16 @@ func (s *BoardPage) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"truncated\"")
+			}
+		case "nextCursor":
+			if err := func() error {
+				s.NextCursor.Reset()
+				if err := s.NextCursor.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"nextCursor\"")
 			}
 		default:
 			return d.Skip()

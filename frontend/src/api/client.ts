@@ -576,8 +576,31 @@ export const api = {
     call<Project>(getProject({ ...generatedOptions(signal), path: { projectId } })),
   setProjectLazyNpx: (projectId: string, enabled: boolean, expectedResourceVersion: number) =>
     call<Project>(setProjectLazyNpx({ ...generatedOptions(), path: { projectId }, body: { enabled, expectedResourceVersion } })),
-  board: (expand: BoardExpand, signal?: AbortSignal) =>
-    call<BoardPage>(getBoard({ ...generatedOptions(signal), query: { expand } })),
+  board: async (expand: BoardExpand, signal?: AbortSignal): Promise<BoardPage> => {
+    const read = (cursor?: string) =>
+      call<BoardPage>(getBoard({ ...generatedOptions(signal), query: { expand, cursor } }));
+    let page = await read();
+    if (!page.nextCursor) return page;
+
+    // A whole page may fold under leads on another page. Only the cursor,
+    // never the visible row count, tells us whether to keep going.
+    const cursors = new Set<string>();
+    const rows = new Map(page.items.map((item) => [item.capsule.id, item]));
+    while (page.nextCursor) {
+      if (cursors.has(page.nextCursor)) {
+        throw new MeridianAPIError("Board cursor did not advance", "invalid_cursor");
+      }
+      cursors.add(page.nextCursor);
+      page = await read(page.nextCursor);
+      for (const item of page.items) rows.set(item.capsule.id, item);
+    }
+    const order = ["needs_you", "working", "pr_open", "ready_for_review", "idle", "paused", "sealed"];
+    const items = [...rows.values()].sort((a, b) =>
+      order.indexOf(a.status) - order.indexOf(b.status) ||
+      (Date.parse(a.since) - Date.parse(b.since)) * (a.status === "needs_you" ? 1 : -1),
+    );
+    return { items, truncated: page.truncated };
+  },
   threadLinks: (threadId: string, signal?: AbortSignal) =>
     call<ThreadLinkPage>(
       listThreadLinks({ ...generatedOptions(signal), path: { threadId } }),
@@ -941,12 +964,12 @@ export const api = {
     ),
   run: (runId: string, signal?: AbortSignal) =>
     call<Run>(getRun({ ...generatedOptions(signal), path: { runId } })),
-  events: (runId: string, after = 0, signal?: AbortSignal) =>
+  events: (runId: string, after = 0, signal?: AbortSignal, tail?: number) =>
     call<RunEventPage>(
       listRunEvents({
         ...generatedOptions(signal),
         path: { runId },
-        query: { after, limit: 1000 },
+        query: tail === undefined ? { after, limit: 1000 } : { limit: tail, tail: true },
       }),
     ),
   gitStatus: (capsuleId: string, signal?: AbortSignal) =>

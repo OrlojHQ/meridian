@@ -40,6 +40,7 @@ build:
 	go build -ldflags "$(LDFLAGS)" -o bin/meridian-screend ./cmd/meridian-screend
 
 test:
+	bash scripts/check-generated-test.sh
 	go test ./... -count=1
 
 # The OpenCode binary pinned by images/capsule-opencode/pack.env. CI caches
@@ -87,7 +88,8 @@ generate:
 	cd frontend && bun run generate:api
 
 check-generated:
-	@tmp="$$(mktemp -d)"; \
+	@set -euo pipefail; \
+	tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	go tool ogen --clean --config api/ogen.yaml --target "$$tmp/go" --package client api/openapi.yaml; \
 	(cd frontend && bun run openapi-ts -i ../api/openapi.yaml -o "$$tmp/ts"); \

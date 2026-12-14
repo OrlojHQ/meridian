@@ -40,15 +40,22 @@ type deliverySummaryJSON struct {
 }
 
 type boardPageJSON struct {
-	Items     []boardItemJSON `json:"items"`
-	Truncated bool            `json:"truncated"`
+	Items      []boardItemJSON `json:"items"`
+	Truncated  bool            `json:"truncated"`
+	NextCursor string          `json:"nextCursor,omitempty"`
 }
 
 func (s *Server) getBoard(writer http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
+	offset, _, err := pagination(request)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
 	board, err := s.service.Board(request.Context(), app.BoardQuery{
 		ProjectID: domain.ProjectID(query.Get("projectId")),
 		Expand:    app.BoardExpand(query.Get("expand")),
+		Offset:    offset,
 	})
 	if err != nil {
 		writeError(writer, err)
@@ -68,6 +75,9 @@ func (s *Server) getBoard(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	response := boardPageJSON{Items: make([]boardItemJSON, 0, len(board.Items)), Truncated: board.Truncated}
+	if board.NextOffset > 0 {
+		response.NextCursor = encodeCursor(board.NextOffset)
+	}
 	for i, item := range board.Items {
 		row := boardItemJSON{
 			Capsule: encoded[i], Status: string(item.Status),

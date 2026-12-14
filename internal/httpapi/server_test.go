@@ -637,6 +637,24 @@ func TestGeneratedClientLifecycle(t *testing.T) {
 	if !ok || len(events.Items) == 0 {
 		t.Fatalf("Run events = %#v (%T)", eventResult, eventResult)
 	}
+	tailResult, err := api.ListRunEvents(ctx, client.ListRunEventsParams{
+		RunId: started.Response.ID, Tail: client.NewOptBool(true), Limit: client.NewOptInt(2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, ok := tailResult.(*client.RunEventPage)
+	if !ok || len(events.Items) < 3 || len(tail.Items) != 2 || !tail.More ||
+		tail.Items[0].Sequence != events.Items[len(events.Items)-2].Sequence ||
+		tail.Items[1].Sequence != events.NextCursor || tail.NextCursor != events.NextCursor {
+		t.Fatalf("Run event tail = %#v (%T)", tailResult, tailResult)
+	}
+	invalidTail, err := api.ListRunEvents(ctx, client.ListRunEventsParams{
+		RunId: started.Response.ID, Tail: client.NewOptBool(true), After: client.NewOptInt64(1),
+	})
+	if _, ok := invalidTail.(*client.ListRunEventsBadRequest); err != nil || !ok {
+		t.Fatalf("tail with after = %T, %v", invalidTail, err)
+	}
 	streamContext, stopStream := context.WithCancel(ctx)
 	streamRequest, _ := http.NewRequestWithContext(
 		streamContext, http.MethodGet,

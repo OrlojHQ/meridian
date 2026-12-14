@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OrlojHQ/meridian/internal/coordproto"
 	"github.com/OrlojHQ/meridian/internal/harness"
@@ -80,6 +81,20 @@ type RunEventsResponse struct {
 	Events     []RunEvent `json:"events"`
 	NextCursor uint64     `json:"nextCursor"`
 	Gap        bool       `json:"gap,omitempty"`
+}
+
+// RunEventSummary is all the Station persists. Decoding into this type also
+// skips data and metadata from older supervisors that ignore summary=1.
+type RunEventSummary struct {
+	Sequence uint64 `json:"sequence"`
+	Type     string `json:"type"`
+}
+
+type RunEventSummariesResponse struct {
+	Events     []RunEventSummary `json:"events"`
+	NextCursor uint64            `json:"nextCursor"`
+	Gap        bool              `json:"gap,omitempty"`
+	More       bool              `json:"more,omitempty"`
 }
 
 func resolveProfileSecrets(references []string, supplied map[string]string) (map[string]string, bool) {
@@ -216,37 +231,10 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, existing.status())
 		return
 	}
-	active := 0
-	for _, existing := range s.runs {
-		existing.mu.Lock()
-		terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-			existing.state == RunCancelled
-		existing.mu.Unlock()
-		if !terminal {
-			active++
-		}
-	}
-	if active >= s.config.RunLimit {
+	if s.activeRunsLocked() >= s.config.RunLimit {
 		s.mu.Unlock()
 		writeProtocolError(writer, http.StatusTooManyRequests, "run_limit")
 		return
-	}
-	for len(s.runs) >= maxRunHistory {
-		var oldest *supervisedRun
-		for _, existing := range s.runs {
-			existing.mu.Lock()
-			terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-				existing.state == RunCancelled
-			startedAt := existing.startedAt
-			existing.mu.Unlock()
-			if terminal && (oldest == nil || startedAt.Before(oldest.startedAt)) {
-				oldest = existing
-			}
-		}
-		if oldest == nil {
-			break
-		}
-		delete(s.runs, oldest.id)
 	}
 	s.mu.Unlock()
 
@@ -319,37 +307,10 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, existing.status())
 		return
 	}
-	active = 0
-	for _, existing := range s.runs {
-		existing.mu.Lock()
-		terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-			existing.state == RunCancelled
-		existing.mu.Unlock()
-		if !terminal {
-			active++
-		}
-	}
-	if active >= s.config.RunLimit {
+	if s.activeRunsLocked() >= s.config.RunLimit {
 		s.mu.Unlock()
 		writeProtocolError(writer, http.StatusTooManyRequests, "run_limit")
 		return
-	}
-	for len(s.runs) >= maxRunHistory {
-		var oldest *supervisedRun
-		for _, existing := range s.runs {
-			existing.mu.Lock()
-			terminal := existing.state == RunSucceeded || existing.state == RunFailed ||
-				existing.state == RunCancelled
-			startedAt := existing.startedAt
-			existing.mu.Unlock()
-			if terminal && (oldest == nil || startedAt.Before(oldest.startedAt)) {
-				oldest = existing
-			}
-		}
-		if oldest == nil {
-			break
-		}
-		delete(s.runs, oldest.id)
 	}
 	// Create the cancel function before the Run is visible, so a cancel that
 	// arrives before execute is scheduled is never dropped.
@@ -358,6 +319,7 @@ func (s *Server) startRun(writer http.ResponseWriter, request *http.Request) {
 	run.cancel = cancel
 	run.mu.Unlock()
 	s.runs[input.RunID] = run
+	s.pruneRunHistoryLocked()
 	s.mu.Unlock()
 	run.addEvent("run.starting", nil, nil)
 	go run.execute(ctx, cancel, directory, input.Prompt, input.Columns, input.Rows)
@@ -398,6 +360,10 @@ func (s *Server) runEvents(writer http.ResponseWriter, request *http.Request) {
 	after, err := strconv.ParseUint(defaultString(request.URL.Query().Get("after"), "0"), 10, 64)
 	if err != nil {
 		writeProtocolError(writer, http.StatusBadRequest, "invalid_cursor")
+		return
+	}
+	if request.URL.Query().Get("summary") == "1" {
+		writeJSON(writer, http.StatusOK, run.summariesAfter(after))
 		return
 	}
 	writeJSON(writer, http.StatusOK, run.eventsAfter(after))
@@ -672,6 +638,40 @@ func (r *supervisedRun) status() RunStatusResponse {
 	}
 }
 
+func (r *supervisedRun) summariesAfter(after uint64) RunEventSummariesResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	page := RunEventSummariesResponse{NextCursor: after}
+	if after >= r.next {
+		return page
+	}
+	if len(r.events) == 0 {
+		// Output eviction can leave nothing to replay. Account for the
+		// entire missing range, as there is no first event to mark it.
+		page.Gap, page.NextCursor = true, r.next
+		return page
+	}
+	// Reserve the envelope (including cursor and newline), and per item
+	// the field names, a 20-digit sequence, comma and worst-case JSON escapes.
+	remaining := defaultBodyLimit - 128
+	for _, event := range r.events {
+		if event.Sequence <= after {
+			continue
+		}
+		remaining -= 48 + 6*int64(len(event.Type))
+		if remaining < 0 {
+			page.More = true
+			break
+		}
+		if len(page.Events) == 0 {
+			page.Gap = event.Sequence-1 > after
+		}
+		page.Events = append(page.Events, RunEventSummary{Sequence: event.Sequence, Type: event.Type})
+		page.NextCursor = event.Sequence
+	}
+	return page
+}
+
 func (r *supervisedRun) eventsAfter(after uint64) RunEventsResponse {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -821,19 +821,35 @@ func (s *Server) git(writer http.ResponseWriter, request *http.Request, argument
 	ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", arguments...)
-	var output boundedBuffer
-	output.limit = s.config.DiffLimit
+	command.WaitDelay = 2 * time.Second
+	output := prefixWriter{max: int(s.config.DiffLimit)}
 	command.Stdout, command.Stderr = &output, io.Discard
 	err := command.Run()
 	if ctx.Err() != nil {
 		writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
 		return
 	}
-	if err != nil && !errors.Is(err, errOutputTruncated) {
+	if err != nil {
 		s.writeGitFailure(writer)
 		return
 	}
-	writeJSON(writer, http.StatusOK, GitResponse{Content: output.String(), Truncated: output.truncated})
+	writeJSON(writer, http.StatusOK, GitResponse{Content: output.gitText(), Truncated: output.truncated})
+}
+
+// Avoid manufacturing a replacement character when the byte budget splits
+// the last rune of an otherwise valid UTF-8 file.
+func (w *prefixWriter) gitText() string {
+	if w.truncated {
+		for i := len(w.buf) - 1; i >= 0 && i >= len(w.buf)-utf8.UTFMax; i-- {
+			if utf8.RuneStart(w.buf[i]) {
+				if !utf8.FullRune(w.buf[i:]) {
+					return string(w.buf[:i])
+				}
+				break
+			}
+		}
+	}
+	return string(w.buf)
 }
 
 // writeGitFailure reports a failed workspace git command. A workspace with no
@@ -906,27 +922,22 @@ func (s *Server) gitPatch(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}
-	var patch boundedBuffer
-	patch.limit = int64(maxBytes)
-	if err := s.gitWrite(ctx, &patch, "format-patch", "--stdout", base); err != nil &&
-		!errors.Is(err, errOutputTruncated) {
+	patch := prefixWriter{max: maxBytes}
+	for _, args := range [][]string{
+		{"format-patch", "--stdout", base},
+		{"diff", "--no-ext-diff", "--no-color", "HEAD", "--"},
+	} {
+		err := s.gitWrite(ctx, &patch, args...)
 		if ctx.Err() != nil {
 			writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
 			return
 		}
-		writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
-		return
-	}
-	if err := s.gitWrite(ctx, &patch, "diff", "--no-ext-diff", "--no-color", "HEAD", "--"); err != nil &&
-		!errors.Is(err, errOutputTruncated) {
-		if ctx.Err() != nil {
-			writeProtocolError(writer, http.StatusGatewayTimeout, "git_timeout")
+		if err != nil {
+			writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
 			return
 		}
-		writeProtocolError(writer, http.StatusUnprocessableEntity, "git_failed")
-		return
 	}
-	response.Patch = patch.String()
+	response.Patch = patch.gitText()
 	response.Truncated = patch.truncated
 	writeJSON(writer, http.StatusOK, response)
 }
@@ -935,6 +946,7 @@ func (s *Server) gitCommand(ctx context.Context, arguments ...string) *exec.Cmd 
 	command := exec.CommandContext(ctx, "git", append([]string{
 		"-c", "core.hooksPath=/dev/null", "-C", s.config.Workspace,
 	}, arguments...)...)
+	command.WaitDelay = 2 * time.Second
 	command.Env = append(os.Environ(),
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_SYSTEM=/dev/null",
@@ -953,7 +965,7 @@ func (s *Server) gitOutput(ctx context.Context, arguments ...string) (string, er
 	return string(output), nil
 }
 
-func (s *Server) gitWrite(ctx context.Context, output *boundedBuffer, arguments ...string) error {
+func (s *Server) gitWrite(ctx context.Context, output io.Writer, arguments ...string) error {
 	command := s.gitCommand(ctx, arguments...)
 	command.Stdout, command.Stderr = output, io.Discard
 	return command.Run()
@@ -1018,8 +1030,6 @@ func (b *boundedBuffer) Write(value []byte) (int, error) {
 	b.value = append(b.value, value...)
 	return len(value), nil
 }
-
-func (b *boundedBuffer) String() string { return string(b.value) }
 
 func workspacePath(workspace, relative string) (string, error) {
 	if filepath.IsAbs(relative) || filepath.Clean(relative) != relative {

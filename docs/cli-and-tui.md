@@ -295,6 +295,12 @@ that need you nested under their lead. A subagent's Thread view and its
 needs-you board row offer "Promote to main"; a promoted subagent that kept its
 link offers "Detach from lead".
 
+The CLI and browser follow `GET /board` continuations automatically. API
+clients should reuse the same filters and send `nextCursor` as `cursor` until
+it is absent. Each page scans up to 500 Capsules before folding subagents,
+so even an empty page can have a continuation. Pages are not a frozen
+snapshot; refresh from the beginning after a fleet change.
+
 Inside a lead Capsule the agent uses `meridian-coord`, which official packs
 register as an MCP server for Claude Code, Codex, and OpenCode. Pi has no MCP
 client, so the Pi pack loads a skill that teaches it the CLI form:
@@ -424,8 +430,10 @@ Capsule resource version shown by the latest dashboard refresh. A conflict
 means the resource changed; refresh and review its current state before
 retrying. Rewind creates a new Timeline and does not delete later history.
 
-The dashboard polls at a bounded cadence, preserves selection where possible,
-and keeps the last snapshot visible while reconnecting. Provider identity and
+The dashboard polls fleet summaries, preserves selection where possible,
+and keeps the last snapshot visible while reconnecting. It fetches details for
+the selected Capsule and transcript blocks only for the selected Thread.
+Unchanged polls reuse those details; `r` forces a fresh read. Provider identity and
 resource usage are displayed as unavailable because the current public API
 does not expose them; no values are inferred.
 

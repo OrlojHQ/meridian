@@ -1408,6 +1408,10 @@ export type BoardPage = {
      * True when the installation has more Capsules than one board read covers (500).
      */
     truncated: boolean;
+    /**
+     * Opaque continuation for the next page with the same project and expansion.
+     */
+    nextCursor?: string;
 };
 
 /**
@@ -5369,6 +5373,7 @@ export type GetBoardData = {
     body?: never;
     path?: never;
     query?: {
+        cursor?: string;
         projectId?: string;
         /**
          * attention (default) lists main Capsules and subagents that need the operator; all lists every subagent; none lists main Capsules only. A subagent whose lead is not listed always gets its own row.
@@ -8969,6 +8974,11 @@ export type ListRunEventsData = {
     };
     query?: {
         after?: number;
+        /**
+         * Return the newest limit events in ascending order. Use with after omitted or zero. More indicates older events, and nextCursor is the newest returned sequence for subsequent forward reads.
+         *
+         */
+        tail?: boolean;
         limit?: number;
     };
     url: '/runs/{runId}/events';

@@ -607,6 +607,13 @@ func (r *scopedReader) ListRunEvents(ctx context.Context, id domain.RunID, after
 	return r.inner.ListRunEvents(ctx, id, after, limit)
 }
 
+func (r *scopedReader) ListRunEventsTail(ctx context.Context, id domain.RunID, limit int) ([]domain.Event, bool, error) {
+	if err := r.run(ctx, id); err != nil {
+		return nil, false, err
+	}
+	return r.inner.ListRunEventsTail(ctx, id, limit)
+}
+
 // ListEvents reads an aggregate's events by type and id, which carry no
 // owner; only daemon-internal work may read them unscoped.
 func (r *scopedReader) ListEvents(context.Context, string, string) ([]domain.Event, error) {
@@ -697,6 +704,13 @@ func (r *scopedReader) GetThread(ctx context.Context, id domain.ThreadID) (domai
 		return domain.Thread{}, err
 	}
 	return item, nil
+}
+
+func (r *scopedReader) GetThreadForRun(ctx context.Context, capsuleID domain.CapsuleID, id domain.RunID) (domain.Thread, error) {
+	if err := r.capsule(ctx, capsuleID); err != nil {
+		return domain.Thread{}, err
+	}
+	return r.inner.GetThreadForRun(ctx, capsuleID, id)
 }
 
 func (r *scopedReader) GetActiveThread(ctx context.Context, id domain.CapsuleID) (domain.Thread, error) {
