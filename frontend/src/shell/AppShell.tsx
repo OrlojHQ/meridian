@@ -40,7 +40,7 @@ import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
-import { containTab } from "../components/ui/focus";
+import { containTab, topModal, useInert } from "../components/ui/focus";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
 import { MeridianMark } from "../components/ui/MeridianMark";
@@ -651,9 +651,11 @@ export function AppShell() {
   const [mobile, setMobile] = useState(mobileQuery.matches);
   const menu = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  const workspace = useRef<HTMLElement>(null);
   const toolsToggle = useRef<HTMLButtonElement>(null);
   const [activeTool, setActiveTool] = useState<ContextTab>("changes");
   const drawerOpen = mobile && sidebarOpen;
+  useInert(sidebar, mobile && !drawerOpen);
   const wasOpen = useRef(false);
   useEffect(() => {
     const resize = () => {
@@ -871,28 +873,27 @@ export function AppShell() {
   }, []);
 
   const handleCaptureKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (stationSwitcher && stationShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    if (event.defaultPrevented || event.isComposing) return;
+    if (!event.ctrlKey && !event.metaKey) return;
+    const station = stationSwitcher && stationShortcut(event);
+    const palette = isPaletteShortcut(event);
+    const settings = isSettingsShortcut(event);
+    if (!station && !palette && !settings && !isNewCapsuleShortcut(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Settings allows the palette above itself. Never launch another dialog
+    // under a portal or close Settings from a nested drawer.
+    const modal = topModal();
+    if (modal && !(palette && modal.matches(".command-palette, .settings-window")) &&
+        !(settings && modal.matches(".settings-window"))) return;
+    if (station) {
       requestStation({ kind: "slot", slot: Number(event.key) });
-      return;
-    }
-    if (isPaletteShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (palette) {
       dispatch({ type: "togglePalette" });
-      return;
-    }
-    if (isSettingsShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (settings) {
       if (settingsSection) closeSettings();
       else openSettings("general");
-      return;
-    }
-    if (isNewCapsuleShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else {
       if (newSessionOpen || newProjectOpen || paletteOpen) return;
       const routeProjectId = pathID(location.pathname, "projects");
       const capsuleProjectId =
@@ -908,6 +909,7 @@ export function AppShell() {
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') ||
+        (event.target instanceof Element && event.target.closest(".diff-rows")) ||
         isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
       goPrefix.current = false;
       window.clearTimeout(goPrefixTimer.current);
@@ -1082,14 +1084,16 @@ export function AppShell() {
   }));
   const hasContext = Boolean(capsuleId);
   const showRail = hasContext && !contextOpen;
+  useInert(workspace, mobile && hasContext && contextOpen);
   const previousContext = useRef(contextOpen);
   useLayoutEffect(() => {
     const changed = previousContext.current !== contextOpen;
     previousContext.current = contextOpen;
-    if (!changed || !hasContext) return;
+    if (!changed || !hasContext || toolsChoice.current?.route !== toolsRouteKey ||
+        toolsChoice.current.open !== contextOpen || topModal()) return;
     const tab = document.querySelector<HTMLElement>('.context-tabs [aria-selected="true"]');
     (contextOpen && tab ? tab : toolsToggle.current)?.focus();
-  }, [contextOpen, hasContext]);
+  }, [contextOpen, hasContext, toolsRouteKey]);
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
   const byTime = (value: WorkingSetItem) => Date.parse(value.activity.since ?? value.capsule.updatedAt);
   const attentionItems = visibleItems
@@ -1275,7 +1279,6 @@ export function AppShell() {
       <aside
         ref={sidebar}
         id="activity-sidebar"
-        inert={mobile && !drawerOpen}
         className={`activity-sidebar ${drawerOpen ? "open" : ""}`}
         aria-label="Activity"
         onKeyDown={onSidebarKeyDown}
@@ -1415,7 +1418,7 @@ export function AppShell() {
         </footer>
       </aside>
 
-      <main id="content" className="workspace-main" tabIndex={-1} inert={mobile && hasContext && contextOpen}>
+      <main ref={workspace} id="content" className="workspace-main" tabIndex={-1}>
         {!signInRequired && <GitHubReconnectBanner />}
         {signInRequired && !location.pathname.startsWith("/ui/settings/account") ? (
           <AuthenticationState />

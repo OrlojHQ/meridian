@@ -1,7 +1,11 @@
 /* Use the same contrast as secondary text for essential field boundaries.
    Style compound fields on their container, not the inner input. */
-:root :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .activity-filter, .composer-box):where(:not([aria-invalid="true"], :disabled)) {
+:root :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .activity-filter, .composer-box):where(:not([aria-invalid="true"], :disabled, :focus-within)) {
   border-color: var(--muted);
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--muted));
+  }
 }
 
 :root :is(input, select, textarea):focus-visible:not(.xterm-helper-textarea),
@@ -49,7 +53,9 @@
   display: block;
 }
 
-.terminal-host:focus-within .terminal-frame {
+/* The fit observer translates frame size changes into PTY resizes. Reserve
+   the hint's line whether or not the terminal currently owns focus. */
+.terminal-host .terminal-frame {
   top: 1.4rem;
 }
 
@@ -186,6 +192,13 @@
 
   .chat-session .composer-hint:not(.composer-waking) {
     position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    white-space: nowrap;
+    border: 0;
     clip-path: inset(50%);
   }
 }

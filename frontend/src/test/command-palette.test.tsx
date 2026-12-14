@@ -317,8 +317,9 @@ describe("command palette", () => {
     const next = screen.getByRole("option", { name: /Next item needing me/ });
     expect(next).toHaveTextContent("Fix flaky tests");
     expect(next).toHaveAttribute("aria-keyshortcuts", "G+N");
+    expect(screen.getByRole("combobox")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    expect(screen.getByTestId("location")).toHaveTextContent("/ui/capsules/capsule-2");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/ui/capsules/capsule-2"));
   });
 
   it("jumps with G then N and cycles to the next Capsule that needs the operator", async () => {

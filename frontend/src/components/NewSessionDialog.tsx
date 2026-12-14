@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -147,12 +147,23 @@ function HarnessPicker({
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const typed = useRef("");
   const typedTimer = useRef(0);
   const listId = "new-session-harness-list";
   const selected = Math.max(0, packs.findIndex((item) => item.name === value));
   const active = open ? highlight : selected;
   const current = packs[selected];
+
+  useLayoutEffect(() => {
+    if (open) rootRef.current?.querySelector(".active")?.scrollIntoView?.({ block: "nearest" });
+  }, [open, active]);
+
+  function closePicker() {
+    setOpen(false);
+    trigger.current?.focus();
+    trigger.current?.scrollIntoView?.({ block: "nearest" });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -168,7 +179,7 @@ function HarnessPicker({
     if (!pack) return;
     onChange(pack.name);
     setHighlight(index);
-    setOpen(false);
+    closePicker();
   }
 
   function typeAhead(key: string) {
@@ -189,6 +200,12 @@ function HarnessPicker({
 
   function onKeyDown(event: { key: string; preventDefault: () => void; stopPropagation: () => void }) {
     if (disabled || packs.length === 0) return;
+    if (open && (event.key === "Home" || event.key === "End")) {
+      event.preventDefault();
+      event.stopPropagation();
+      setHighlight(event.key === "Home" ? 0 : packs.length - 1);
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       event.stopPropagation();
@@ -212,8 +229,10 @@ function HarnessPicker({
     if (event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
-      if (!open) setOpen(true);
-      else choose(highlight);
+      if (!open) {
+        setHighlight(selected);
+        setOpen(true);
+      } else choose(highlight);
       return;
     }
     if (event.key === "Escape") {
@@ -221,7 +240,7 @@ function HarnessPicker({
       event.preventDefault();
       event.stopPropagation();
       setHighlight(selected);
-      setOpen(false);
+      closePicker();
       return;
     }
     if (event.key === "Tab") {
@@ -239,6 +258,7 @@ function HarnessPicker({
   return (
     <div className={`harness-select${open ? " open" : ""}`} ref={rootRef} onKeyDown={onKeyDown}>
       <button
+        ref={trigger}
         type="button"
         className="harness-select-value"
         autoFocus
@@ -271,7 +291,7 @@ function HarnessPicker({
                   tabIndex={-1}
                   aria-selected={chosen}
                   className={index === highlight ? "active" : undefined}
-                  onMouseEnter={() => setHighlight(index)}
+                  onMouseMove={() => setHighlight(index)}
                   onClick={() => choose(index)}
                 >
                   <HarnessMark harness={item.name} size="md" />

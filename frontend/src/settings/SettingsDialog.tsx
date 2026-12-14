@@ -52,8 +52,7 @@ export function SettingsDialog({
   const [projectId, setProjectId] = useState(routeProjectId);
   const project = items.find((item) => item.id === projectId) ?? items[0];
   const titleId = useId();
-  const dialog = useModalFocus();
-  const backdropRef = useRef<HTMLDivElement>(null);
+  const dialog = useModalFocus(onClose);
   const contentRef = useRef<HTMLDivElement>(null);
   const trimmed = query.trim();
   const filtered = trimmed ? filterSettings(query) : null;
@@ -73,25 +72,12 @@ export function SettingsDialog({
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [section]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector(".wb-drawer")) return;
-      const backdrops = document.querySelectorAll(".dialog-backdrop");
-      if (backdrops.length > 0 && backdrops[backdrops.length - 1] !== backdropRef.current) return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const showSaveNote = Boolean(trimmed) || sectionsWithSaveNote.has(section);
 
   return (
     <SettingsNavContext.Provider value={navigateSection}>
       <SettingsProjectContext.Provider value={project}>
-        <div ref={backdropRef} className="dialog-backdrop" onMouseDown={onClose}>
+        <div className="dialog-backdrop" onMouseDown={onClose}>
           <section
             ref={dialog}
             tabIndex={-1}
