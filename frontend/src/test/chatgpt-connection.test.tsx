@@ -43,6 +43,7 @@ it("signs in with ChatGPT through the daemon and never offers it as a key form",
   await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
   expect(start).toHaveBeenCalledWith(undefined);
   expect(await screen.findByRole("link", { name: "Open ChatGPT sign-in" })).toHaveAttribute("href", signIn.authorizationUrl);
+  expect(screen.getByRole("link", { name: "Open ChatGPT sign-in" })).toHaveFocus();
   expect(screen.getByRole("link", { name: "Open ChatGPT sign-in" })).toHaveAttribute("rel", "noopener noreferrer");
   expect(await screen.findByText(/Signed in to ChatGPT/, {}, { timeout: 4000 })).toBeInTheDocument();
 });
@@ -113,18 +114,37 @@ it.each(["double click", "same tick"])("starts only one retry on %s and reports 
   await choose(await screen.findByLabelText("Provider"), "ChatGPT plan");
   await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
   const restart = await screen.findByRole("button", { name: "Start again" });
+  expect(restart).toHaveFocus();
   if (timing === "double click") {
     await userEvent.dblClick(restart);
   } else {
     fireEvent.click(restart);
     fireEvent.click(restart);
   }
-  expect(await screen.findByRole("button", { name: "Continue with ChatGPT" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Starting…" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
   expect(start).toHaveBeenCalledTimes(2);
   await act(async () => rejectRestart());
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not start another attempt");
-  expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start again" })).toHaveFocus();
+});
+
+it("does not steal focus when the user moved on before sign-in started", async () => {
+  vi.spyOn(api, "providerConnections").mockResolvedValue({ enabled: true, chatgptAvailable: true, items: [] });
+  let finish!: () => void;
+  vi.spyOn(api, "startChatGPTSignIn").mockImplementation(() => new Promise((resolve) => {
+    finish = () => resolve(signIn);
+  }));
+  vi.spyOn(api, "chatGPTSignIn").mockResolvedValue(signIn);
+  show();
+  const provider = await screen.findByLabelText("Provider");
+  await choose(provider, "ChatGPT plan");
+  await userEvent.click(screen.getByRole("button", { name: "Continue with ChatGPT" }));
+  provider.focus();
+  await act(async () => finish());
+  await screen.findByRole("link", { name: "Open ChatGPT sign-in" });
+  expect(provider).toHaveFocus();
 });
 
 it.each(["resume", "cancel"])("isolates the pasted address across a transient status error: %s", async (action) => {

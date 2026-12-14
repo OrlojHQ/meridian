@@ -78,6 +78,12 @@ export function connectionStatus(item:ProviderConnection):ConnectionStatus{
  return {label:"Saved",tone:"ok"};
 }
 
+// Async sign-in steps can remove or disable the focused control. Only hand
+// off to the next step if the user hasn't moved to another control.
+function focusIfLost(element: HTMLElement | null) {
+ if (document.activeElement === document.body) element?.focus();
+}
+
 // ChatGPTSignInPanel runs one Sign in with ChatGPT attempt. The daemon holds
 // the PKCE verifier and receives the token; this page only shows OpenAI's
 // authorization link and relays the redirected address when the daemon
@@ -112,20 +118,23 @@ function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderC
  const finished=current?.state==="completed";
  useEffect(()=>{if(finished)void cache.invalidateQueries({queryKey:["provider-connections"]});},[finished,cache]);
  if(!signIn){
+  const label=connection?"Sign in to ChatGPT again":"Continue with ChatGPT";
   return <div className="chatgpt-sign-in">
-   <button type="button" className="primary-button" disabled={start.isPending} onClick={begin}>{connection?"Sign in to ChatGPT again":"Continue with ChatGPT"}</button>
+   <button type="button" className="primary-button" disabled={start.isPending} ref={start.isError?focusIfLost:undefined} onClick={begin}>
+    {start.isPending?"Starting…":start.isError?"Start again":label}
+   </button>
    {start.isError && <p role="alert">{normalizeAPIError(start.error).message}</p>}
   </div>;
  }
  if(finished){
-  return <div className="chatgpt-sign-in" role="status"><p>Signed in to ChatGPT. Codex Capsules in Projects you authorize now use your plan without signing in.</p><button type="button" onClick={()=>onDone(true)}>Done</button></div>;
+  return <div className="chatgpt-sign-in" role="status"><p>Signed in to ChatGPT. Codex Capsules in Projects you authorize now use your plan without signing in.</p><button type="button" ref={focusIfLost} onClick={()=>onDone(true)}>Done</button></div>;
  }
  const expired=status.isError&&normalizeAPIError(status.error).status===404;
  if(current?.state==="failed"||expired){
   return <div className="chatgpt-sign-in">
    <p role="alert">{expired?"This ChatGPT sign-in expired or is no longer available.":current?.failure||"ChatGPT sign-in did not complete."}</p>
    <div className="connection-form-actions">
-    <button type="button" className="primary-button" onClick={begin}>Start again</button>
+    <button type="button" className="primary-button" ref={focusIfLost} onClick={begin}>Start again</button>
     <button type="button" className="secondary" onClick={()=>onDone()}>Cancel</button>
    </div>
   </div>;
@@ -159,7 +168,7 @@ function ChatGPTCallback({signIn,interrupted,onCancel}:{signIn:ChatGptSignIn;int
   </div>;
  }
  return <div className="chatgpt-sign-in">
-  <p><a href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a> and approve Meridian. This page updates when you finish.</p>
+  <p><a ref={focusIfLost} href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a> and approve Meridian. This page updates when you finish.</p>
   <p>If this page is not on the same computer as <code>meridiand</code>, run <code>meridian harness connect chatgpt</code> there.</p>
   <label>{signIn.listening?"If the page after approving doesn't load, paste its address":"After approving, paste the address of the page that doesn't load"}<input value={callback} maxLength={8192} autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:1455/auth/callback?code=…" onChange={event=>setCallback(event.target.value)}/></label>
   <button type="button" disabled={!callback.trim()||complete.isPending} onClick={()=>complete.mutate()}>Finish sign-in</button> <button type="button" onClick={onCancel}>Cancel</button>
