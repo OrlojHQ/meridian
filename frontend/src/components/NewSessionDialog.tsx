@@ -769,7 +769,13 @@ export function NewSessionDialog({
         {lookupFailed ? (
           <p className="field-hint" id="new-session-provider-required" role="alert">
             Could not check this Project’s provider connection.{" "}
-            <button type="button" onClick={() => void (connections.isError ? connections : grant).refetch()}>
+            <button
+              type="button"
+              onClick={() => {
+                if (connections.isError) void connections.refetch();
+                if (grant.isError) void grant.refetch();
+              }}
+            >
               Try again
             </button>
           </p>

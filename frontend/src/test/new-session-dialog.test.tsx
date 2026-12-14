@@ -665,6 +665,27 @@ describe("Include Project notes", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/testing already uses Work/)).toBeInTheDocument();
     expect(start).toBeEnabled();
+    expect(api.providerConnections).toHaveBeenCalledTimes(1);
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it("retries both failed provider lookups with one click", async () => {
+    vi.mocked(api.providerConnections).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
+      enabled: true, items: [{ id: "one", name: "Work", provider: "openai",
+        revoked: false, createdAt: project.createdAt, resourceVersion: 1 }],
+    });
+    vi.mocked(api.projectConnection).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ connectionId: "one" });
+    const grant = vi.spyOn(api, "grantConnection");
+    renderDialog();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    const start = screen.getByRole("button", { name: "Start" });
+    expect(start).toBeDisabled();
+    expect(api.projectConnection).toHaveBeenCalledTimes(1);
+    await userEvent.click(retry);
+    expect(api.providerConnections).toHaveBeenCalledTimes(2);
+    expect(api.projectConnection).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(/testing already uses Work/)).toBeInTheDocument();
+    expect(start).toBeEnabled();
     expect(grant).not.toHaveBeenCalled();
   });
 

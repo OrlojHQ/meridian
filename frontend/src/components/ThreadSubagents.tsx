@@ -359,7 +359,9 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
   const linkStatus = agentQueryStatus(links, "subagents");
   const status = [linkStatus, agentQueryStatus(pending, "pending approvals")].filter(Boolean).join(" ");
   const label = [
-    linkStatus && !current.length ? "Agents" : `${current.length} ${current.length === 1 ? "agent" : "agents"}`,
+    !current.length && (linkStatus || requests.length > 0)
+      ? "Agents"
+      : `${current.length} ${current.length === 1 ? "agent" : "agents"}`,
     working > 0 ? `${working} working` : "",
     waiting > 0 ? `${waiting} need you` : "",
     status,
@@ -632,6 +634,11 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
     atOnce.isPending;
   const items = links.data?.items ?? [];
   const current = items.filter((link) => !link.archivedAt && !link.capsuleRemoved);
+  // Approvals and links poll independently. Keep a decision visible until
+  // its current row can host it, even if the links lookup failed.
+  const unmatched = Array.from(pendingByLink.values()).filter(
+    (request) => !current.some((link) => link.id === request.linkId),
+  );
   const archived = items.filter((link) => link.archivedAt && !link.capsuleRemoved);
   const removed = items.filter((link) => link.capsuleRemoved);
   // A lapsed lead is paused, not ended: its settings stay editable, and
@@ -686,6 +693,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
           </span>
         </div>
       </header>
+      <AgentQueryNotice query={grant} subject="coordination grant" />
       {tab === "notes" ? (
         <WorkingNotes grantId={grantId} grant={grant.data} />
       ) : (
@@ -859,7 +867,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
       {harnesses.isError && (
         <p role="alert" className="inline-error">{normalizeAPIError(harnesses.error).message}</p>
       )}
-      {items.length === 0 && links.isSuccess && pending.isSuccess && (
+      {items.length === 0 && unmatched.length === 0 && links.isSuccess && pending.isSuccess && grant.isSuccess && (
         <div className="subagents-empty">
           <p className="subagents-empty-title">No subagents yet</p>
           <p>
@@ -869,8 +877,16 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
           </p>
         </div>
       )}
-      {items.length > 0 && (
+      {(items.length > 0 || unmatched.length > 0) && (
         <ul className="subagent-list">
+          {unmatched.map((request) => (
+            <li key={request.id} className="subagent-row">
+              <div className="subagent-main">
+                <p>Pending spawn request <bdi>{safeInline(request.id)}</bdi>. Subagent details unavailable.</p>
+                <SpawnDecision request={request} />
+              </div>
+            </li>
+          ))}
           {current.map((link) => (
             <SubagentRow key={link.id} link={link} request={pendingByLink.get(link.id)} />
           ))}
