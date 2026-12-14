@@ -94,7 +94,8 @@ func TestCommandUsageAndFirstRun(t *testing.T) {
 			root.SetArgs(strings.Fields(tc.args))
 			err := root.Execute()
 			if tc.want == "" {
-				if err != nil || !strings.Contains(out.String(), "Usage:") {
+				if err != nil || !strings.Contains(out.String(), "Usage:") ||
+					!strings.Contains(out.String(), "[command]") || strings.Contains(out.String(), " [flags]\n") {
 					t.Fatalf("help: %v %q", err, out.String())
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
