@@ -6,7 +6,6 @@ import { api } from "../api/client";
 import { nestSubagents, useWorkingSet } from "../shell/useWorkingSet";
 
 const { getBoard } = vi.hoisted(() => ({ getBoard: vi.fn() }));
-vi.mock("../api/generated/client.gen", () => ({ client: { setConfig: vi.fn() } }));
 vi.mock("../api/generated/sdk.gen", () => ({ getBoard }));
 
 afterEach(() => {
