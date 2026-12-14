@@ -481,8 +481,6 @@ export function WorkspaceContext({
       : selection.pathname === pathname
         ? selection.tab
         : tabFromPath(pathname);
-  const tab = (rawTab === "queue" || rawTab === "prs") && !leadThreadId ? "changes" : rawTab;
-  useEffect(() => onTabChange?.(tab), [tab, onTabChange]);
   const setTab = (next: ContextTab) =>
     setSelection((current) => ({ pathname, tab: next, nonce: current.nonce }));
   const capsule = useQuery(queries.capsule(capsuleId));
@@ -497,21 +495,6 @@ export function WorkspaceContext({
     enabled: capabilities?.screen === true && capsule.data?.state === "Ready",
   });
 
-  if (capsule.isPending || runs.isPending) {
-    return (
-      <aside className="context-panel">
-        <WorkspaceSkeleton label="Loading workspace…" />
-      </aside>
-    );
-  }
-  if (capsule.isError) {
-    return <aside className="context-panel"><InlineError error={capsule.error} /></aside>;
-  }
-  if (runs.isError) {
-    return <aside className="context-panel"><InlineError error={runs.error} /></aside>;
-  }
-
-  const prCounts = countOpenPullRequests(leadLinks.data?.items, capsule.data);
   const allTabs: Array<{
     id: ContextTab;
     label: string;
@@ -532,16 +515,31 @@ export function WorkspaceContext({
     { id: "terminal", label: "Terminal", icon: TerminalIcon },
     { id: "activity", label: "Activity", icon: ActivityIcon },
   ];
-  const tabs = allTabs.filter(
-    ({ id }) =>
-      id !== "terminal" ||
-      !(
-        pathname.endsWith("/terminal") ||
-        (Boolean(capsule.data.harness) &&
-          /^\/ui\/capsules\/[^/]+\/?$/.test(pathname) &&
-          (session === "" || session === "terminal"))
-      ),
-  );
+  const [page] = pathname.split("#");
+  const terminalOnPage = page.endsWith("/terminal") ||
+    (Boolean(capsule.data?.harness) && /^\/ui\/capsules\/[^/]+\/?$/.test(page) &&
+      (session === "" || session === "terminal"));
+  const tabs = allTabs.filter(({ id }) => id !== "terminal" || !terminalOnPage);
+  // A deep link, session change or capability refresh can remove a tool.
+  // Resolve selection, panel and title from the same visible set.
+  const tab = tabs.some(({ id }) => id === rawTab) ? rawTab : "changes";
+  useEffect(() => onTabChange?.(tab), [tab, onTabChange]);
+
+  if (capsule.isPending || runs.isPending) {
+    return (
+      <aside className="context-panel">
+        <WorkspaceSkeleton label="Loading workspace…" />
+      </aside>
+    );
+  }
+  if (capsule.isError) {
+    return <aside className="context-panel"><InlineError error={capsule.error} /></aside>;
+  }
+  if (runs.isError) {
+    return <aside className="context-panel"><InlineError error={runs.error} /></aside>;
+  }
+
+  const prCounts = countOpenPullRequests(leadLinks.data?.items, capsule.data);
 
   const changes =
     capabilities?.git === true &&

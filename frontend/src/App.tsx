@@ -99,7 +99,7 @@ import {
   pullRequestBodyFromMessage,
   pullRequestTitleFromMessage,
 } from "./shell/threadTitle";
-import { requestedCapsuleAction } from "./shell/paletteCommands";
+import { isApplePlatform, requestedCapsuleAction } from "./shell/paletteCommands";
 
 export { AuthenticationState };
 
@@ -805,12 +805,13 @@ function SubagentTab({
         tabIndex={selected ? 0 : -1}
         aria-controls="session-panel"
         aria-label={`${name}, subagent`}
-        aria-keyshortcuts="Delete"
+        aria-keyshortcuts={isApplePlatform() ? "Delete Backspace" : "Delete"}
         title={`Subagent ${name}. It runs in its own Capsule.`}
         className={link.capsuleRemoved || link.archivedAt ? "archived" : undefined}
         onClick={onSelect}
         onKeyDown={(event) => {
-          if (event.key === "Delete") {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key === "Delete" || (event.key === "Backspace" && isApplePlatform())) {
             event.preventDefault();
             onClose();
           }

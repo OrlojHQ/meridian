@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 // Use the actual controls, including disabled and dynamically inserted ones,
 // rather than keeping a second list of tab IDs in sync with the UI.
@@ -39,37 +39,94 @@ export function containTab(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
-// Capture the opener before React runs any child autoFocus. Each layer owns
-// only its siblings, so closing an inner dialog doesn't unlock the workspace.
-export function useModalFocus() {
+// A breakpoint, drawer and several dialogs can all hide the same surface.
+// Release only our own claim, even when React unmounts layers out of order.
+const locks = new WeakMap<HTMLElement, number>();
+function holdInert(node: HTMLElement) {
+  const count = locks.get(node) ?? 0;
+  if (!count && node.hasAttribute("inert")) return () => {};
+  locks.set(node, count + 1);
+  node.setAttribute("inert", "");
+  return () => {
+    const remaining = (locks.get(node) ?? 1) - 1;
+    if (remaining) locks.set(node, remaining);
+    else {
+      locks.delete(node);
+      node.removeAttribute("inert");
+    }
+  };
+}
+
+export function useInert(ref: RefObject<HTMLElement | null>, hidden: boolean) {
+  useLayoutEffect(() => {
+    if (hidden && ref.current) return holdInert(ref.current);
+  }, [ref, hidden]);
+}
+
+export function topModal(exclude?: HTMLElement) {
+  return Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
+    .reverse().find((node) => node !== exclude && !node.closest("[inert]"));
+}
+
+// Capture the whole return path before child autoFocus or palette teardown:
+// the command that opens a dialog can remove its own trigger in this commit.
+const returnPaths = new WeakMap<HTMLElement, HTMLElement[]>();
+function returnPath() {
+  const opener = document.activeElement;
+  if (!(opener instanceof HTMLElement) || opener === document.body) return [];
+  const parent = opener.closest<HTMLElement>('[aria-modal="true"]');
+  return [opener, ...(parent ? returnPaths.get(parent) ?? [] : [])];
+}
+
+export function useModalFocus(onDismiss: () => void) {
   const ref = useRef<HTMLElement>(null);
-  const [opener] = useState(() => document.activeElement);
+  const [targets] = useState(returnPath);
+  const dismiss = useEffectEvent(onDismiss);
   useLayoutEffect(() => {
     const modal = ref.current;
     if (!modal) return;
-    // A palette command can unmount its opener in this same commit.
-    const previous = opener?.isConnected ? opener : document.activeElement;
-    const siblings: HTMLElement[] = [];
+    returnPaths.set(modal, targets);
+    const release: (() => void)[] = [];
     for (let layer = modal.parentElement; layer?.parentElement; layer = layer.parentElement) {
       for (const node of layer.parentElement.children) {
-        if (node instanceof HTMLElement && node !== layer && !node.inert) siblings.push(node);
+        if (node instanceof HTMLElement && node !== layer) release.push(holdInert(node));
       }
-      if (layer.parentElement === document.body || layer.parentElement.matches('[aria-modal="true"]')) break;
+      if (layer.parentElement === document.body) break;
     }
-    for (const node of siblings) node.inert = true;
-    if (!modal.contains(document.activeElement)) (controls(modal)[0] ?? modal).focus();
-    return () => {
-      for (const node of siblings) node.inert = false;
-      const closedDrawer = previous?.closest("#activity-sidebar[inert]");
-      const target = closedDrawer
-        ? document.querySelector<HTMLElement>('[aria-controls="activity-sidebar"]')
-        : previous;
-      if (target instanceof HTMLElement && target.isConnected && target !== document.body &&
-          !modal.contains(target) &&
-          !target.closest("[inert]") && target.checkVisibility?.({ visibilityProperty: true }) !== false) {
-        target.focus();
-      } else document.getElementById("content")?.focus();
+    const focusInside = () => (controls(modal)[0] ?? modal).focus();
+    if (topModal() === modal && !modal.contains(document.activeElement)) focusInside();
+    // A selected option can disappear or a submitting button become disabled,
+    // leaving body as the target. Let inner pickers handle Escape first.
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || (event.key !== "Escape" && event.key !== "Tab")) return;
+      if (topModal() !== modal) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      } else if (document.activeElement === document.body) {
+        event.preventDefault();
+        focusInside();
+      }
     };
-  }, [opener]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      returnPaths.delete(modal);
+      const active = topModal() === modal;
+      for (const unlock of release) unlock();
+      if (!active) return;
+      for (const opener of targets) {
+        const target = opener.closest("#activity-sidebar[inert]")
+          ? document.querySelector<HTMLElement>('[aria-controls="activity-sidebar"]')
+          : opener;
+        if (target?.isConnected && !target.closest("[inert]") && !modal.contains(target)) {
+          target.focus();
+          if (document.activeElement === target) return;
+        }
+      }
+      const parent = topModal(modal);
+      (parent ? controls(parent)[0] ?? parent : document.getElementById("content"))?.focus();
+    };
+  }, [targets]);
   return ref;
 }

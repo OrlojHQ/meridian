@@ -22,7 +22,7 @@ export function Dialog({
   className?: string;
   children: ReactNode;
 }) {
-  const dialog = useModalFocus();
+  const dialog = useModalFocus(() => { if (!busy) onClose(); });
   return (
     <div
       className="dialog-backdrop"
@@ -33,14 +33,7 @@ export function Dialog({
       <section
         ref={dialog}
         tabIndex={-1}
-        onKeyDown={(event) => {
-          containTab(event);
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!busy) onClose();
-          }
-        }}
+        onKeyDown={containTab}
         className={["launch-dialog", "ui-dialog", className].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"

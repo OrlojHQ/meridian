@@ -265,6 +265,22 @@ describe("settings window", () => {
     ).not.toBeChecked();
   });
 
+  it("does not run shell shortcuts under a portal confirmation", async () => {
+    mockShell();
+    renderShell();
+    await screen.findByRole("button", { name: /Commands/ });
+    const confirm = document.createElement("section");
+    confirm.setAttribute("role", "alertdialog");
+    confirm.setAttribute("aria-modal", "true");
+    document.body.append(confirm);
+    try {
+      await userEvent.keyboard("{Control>},kn{/Control}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      confirm.remove();
+    }
+  });
+
   it("keeps Settings open when clearing a Routines project filter or dismissing a stacked modal", async () => {
     mockShell();
     vi.spyOn(api, "allRoutines").mockResolvedValue({ items: [] });
@@ -277,11 +293,17 @@ describe("settings window", () => {
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
 
+    await user.keyboard("{Control>}n{/Control}");
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
     await user.keyboard("{Control>}k{/Control}");
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    await user.keyboard("{Control>},n{/Control}");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.closest("[inert]")).not.toBeNull();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(dialog.closest("[inert]")).toBeNull();
   });
 
   it("shows versions, the update the background check found, and inline install progress", async () => {

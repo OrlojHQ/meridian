@@ -285,7 +285,8 @@ describe("Subagent tabs on the lead Capsule's page", () => {
     expect(daemon.revoke).not.toHaveBeenCalled();
   });
 
-  it("closes the focused subagent tab with Delete", async () => {
+  it.each(["Delete", "Backspace"])("closes the focused subagent tab with %s", async (key) => {
+    if (key === "Backspace") vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     mockDaemon();
     show(`?session=${lead.id}&open=${sub.id}`);
     const tab = await screen.findByRole("tab", { name: "docs-writer, subagent" });
@@ -295,7 +296,10 @@ describe("Subagent tabs on the lead Capsule's page", () => {
     await userEvent.keyboard("{End}");
     expect(tab).toHaveFocus();
     expect(tab).toHaveAttribute("aria-selected", "true");
-    await userEvent.keyboard("{Delete}");
+    expect(tab.getAttribute("aria-keyshortcuts")?.split(" ")).toContain(key);
+    await userEvent.keyboard(`{Shift>}{${key}}{/Shift}`);
+    expect(tab).toHaveFocus();
+    await userEvent.keyboard(`{${key}}`);
     await waitFor(() => expect(screen.queryByRole("tab", { name: "docs-writer, subagent" })).not.toBeInTheDocument());
     expect(where().open).toEqual([]);
   });

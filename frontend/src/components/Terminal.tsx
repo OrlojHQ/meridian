@@ -351,7 +351,8 @@ export function TerminalView({
       onKeyDownCapture={(event) => {
         // Capture before xterm forwards the chord to the PTY. Ordinary Tab
         // and Escape must still work in shells and terminal editors.
-        if (event.key !== " " || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
+        if ((event.key !== " " && event.code !== "Space") ||
+            !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
         const view = event.currentTarget;

@@ -13,18 +13,12 @@ import { harnessName } from "../shell/capsuleActivity";
 import type { Harness } from "../import/localSetup";
 
 function HarnessDrawer({ label, close, children }: { label: string; close: () => void; children: ReactNode }) {
-  const dialog = useModalFocus();
+  const dialog = useModalFocus(close);
   return (
     <div>
       <button type="button" tabIndex={-1} className="wb-scrim" aria-label="Close settings" onClick={close} />
       <aside className="wb-drawer" role="dialog" aria-modal="true" aria-label={label}
-        ref={dialog} tabIndex={-1} onKeyDown={(event) => {
-          containTab(event);
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.stopPropagation();
-            close();
-          }
-        }}>
+        ref={dialog} tabIndex={-1} onKeyDown={containTab}>
         {children}
       </aside>
     </div>

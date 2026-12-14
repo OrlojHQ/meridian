@@ -213,7 +213,7 @@ it("uses the compact mono metrics and refits after opening", async () => {
   expect(document.querySelector(".terminal-frame")).toBeInTheDocument();
 });
 
-it("reserves the documented exit chord but passes Tab to the terminal", () => {
+it.each([{ key: " " }, { key: "\u00a0", code: "Space" }])("reserves the exit chord ($key) but passes Tab to the terminal", (space) => {
   vi.spyOn(api, "attachTicket").mockReturnValue(new Promise(() => {}));
   render(
     <article className="capsule-workspace">
@@ -229,7 +229,7 @@ it("reserves the documented exit chord but passes Tab to the terminal", () => {
   expect(screen.getByText(/Ctrl\+Shift\+Space/)).toBeInTheDocument();
   fireEvent.keyDown(input, { key: "Tab" });
   expect(input).toHaveFocus();
-  fireEvent.keyDown(input, { key: " ", ctrlKey: true, shiftKey: true });
+  fireEvent.keyDown(input, { ...space, ctrlKey: true, shiftKey: true });
   expect(forwarded).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("tab")).toHaveFocus();
 });

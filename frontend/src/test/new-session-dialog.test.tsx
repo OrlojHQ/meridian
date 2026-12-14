@@ -413,9 +413,17 @@ describe("Include Project notes", () => {
     expect(openCode.querySelector(".harness-logo")).not.toHaveClass("harness-select-check");
     expect(openCode.querySelector(":scope > .harness-select-check")).toBeInTheDocument();
     expect(within(list).getByRole("option", { name: "Pi" })).toHaveAttribute("aria-selected", "false");
+    const pi = within(list).getByRole("option", { name: "Pi" });
+    pi.scrollIntoView = vi.fn();
+    await userEvent.keyboard("{End}");
+    expect(harness).toHaveAttribute("aria-activedescendant", pi.id);
+    expect(pi.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    await userEvent.keyboard("{Home}");
+    expect(harness).toHaveAttribute("aria-activedescendant", openCode.id);
     await userEvent.keyboard("{ArrowDown}{Escape}");
     expect(screen.queryByRole("listbox", { name: "Harness" })).not.toBeInTheDocument();
     expect(harness).toHaveTextContent("OpenCode");
+    expect(harness).toHaveFocus();
 
     harness.focus();
     await userEvent.keyboard("p");
@@ -423,6 +431,9 @@ describe("Include Project notes", () => {
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(harness).toHaveTextContent("OpenCode");
     expect(screen.queryByRole("listbox", { name: "Harness" })).not.toBeInTheDocument();
+    await userEvent.click(harness);
+    await userEvent.click(screen.getByRole("option", { name: "Pi" }));
+    expect(harness).toHaveFocus();
   });
 
   it("asks which Project only when none is current, recent first", async () => {
