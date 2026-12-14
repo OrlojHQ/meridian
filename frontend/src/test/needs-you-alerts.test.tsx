@@ -38,14 +38,12 @@ const attention = (id: string, name: string, since: string): WorkingSetItem => (
 
 function Probe({
   items,
-  viewed = "",
   ready = true,
 }: {
   items: WorkingSetItem[];
-  viewed?: string;
   ready?: boolean;
 }) {
-  useNeedsYouAlerts({ items, viewedCapsuleId: viewed, ready });
+  useNeedsYouAlerts({ items, ready });
   return <p>ready</p>;
 }
 
@@ -97,16 +95,16 @@ describe("needs-you alerts", () => {
     expect(document.title).not.toContain("secret prompt");
   });
 
-  it("posts a content-free notification for a hidden-tab arrival and skips the viewed Capsule", async () => {
+  it("posts one content-free notification per hidden-tab arrival, regardless of selection", async () => {
     const { posted } = mockNotifications("granted");
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     const first = attention("capsule-1", "fix-flaky-tests", "2026-08-26T00:01:00Z");
     const second = attention("capsule-2", "approve bash rm -rf /", "2026-08-26T00:02:00Z");
-    const view = render(<Probe items={[first]} viewed="capsule-1" />);
+    const view = render(<Probe items={[first]} />);
     await waitFor(() => expect(document.title).toBe("(1) Meridian"));
     expect(posted).toHaveLength(0);
 
-    view.rerender(<Probe items={[first, second]} viewed="capsule-1" />);
+    view.rerender(<Probe items={[first, second]} />);
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toEqual({
       title: NEEDS_YOU_PHRASE,
@@ -128,15 +126,27 @@ describe("needs-you alerts", () => {
           second,
           attention("capsule-3", "thread prompt leak", "2026-08-26T00:03:00Z"),
         ]}
-        viewed="capsule-3"
       />,
     );
     await waitFor(() => expect(document.title).toBe("(3) Meridian"));
-    expect(posted).toHaveLength(1);
+    expect(posted).toHaveLength(2);
+    expect(posted[1].options?.body).toBe("3 need you");
   });
 
-  it("does not notify while the tab is visible or before the working set has settled", async () => {
+  it("notifies once for a single Capsule when a visible window loses focus", () => {
+    const { posted } = mockNotifications();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const first = attention("capsule-1", "private", "2026-08-26T00:01:00Z");
+    const view = render(<Probe items={[]} />);
+    view.rerender(<Probe items={[first]} />);
+    view.rerender(<Probe items={[first]} />);
+    expect(posted).toHaveLength(1);
+    expect(posted[0].options?.body).toBe("1 needs you");
+  });
+
+  it("does not notify while the tab is focused or before the working set has settled", async () => {
     const { posted } = mockNotifications("granted");
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
     const first = attention("capsule-1", "fix-flaky-tests", "2026-08-26T00:01:00Z");
     const view = render(<Probe items={[]} ready={false} />);

@@ -84,8 +84,10 @@ the provider version, and counts of Capsules that need attention, are working,
 or are ready for review, each linking to the Inbox. It shows no resource use
 because the API exposes no resource metrics
 (`capabilities.resourceMetrics` is false). "Notify me" asks this browser for
-the Notification permission. Granted alerts fire only while the tab is hidden
-and only when a Capsule the operator is not already viewing enters needs-you;
+the Notification permission. Granted alerts fire when the tab is hidden or
+the window is unfocused and a Capsule newly needs attention, even if that
+Capsule was selected. Desktop users can send a test alert from General settings
+and check system notification permissions if it does not appear. In both cases
 the payload is a count plus "Meridian needs you", never a Thread title, prompt,
 permission details, or transcript text. The document title shows `(N) Meridian`
 for the same count. The permission lives in the browser; Meridian does not

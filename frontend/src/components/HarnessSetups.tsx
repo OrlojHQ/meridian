@@ -81,9 +81,11 @@ export function HarnessSetups({ embedded = false }: { embedded?: boolean }){
  // React to the link only when its hash changes, so Close stays closed.
  useEffect(()=>{
   const id=location.hash.replace(/^#/, "");
-  if(id==="provider-connections") setOpen({kind:"providers"});
+  // Models already renders the provider form. Its deep link should not
+  // mount another, independent sign-in flow in a drawer on top.
+  if(id==="provider-connections"&&!embedded) setOpen({kind:"providers"});
   else if(id==="import-setup") setOpen(current=>current??{kind:"harness",harness:connectableHarnesses[0]});
- },[location.hash]);
+ },[embedded,location.hash]);
  const close=useCallback(()=>{
   setOpen(null);
   // Drop the hash so following the same link again reopens the drawer.

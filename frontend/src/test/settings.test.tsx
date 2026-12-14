@@ -139,6 +139,35 @@ describe("settings window", () => {
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 
+  it("opens a single provider form from the onboarding deep link", async () => {
+    mockShell();
+    renderShell("/ui/?settings=models#provider-connections");
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    await within(settings).findByLabelText("Provider");
+    expect(screen.queryByRole("dialog", { name: "Connect a provider" })).toBeNull();
+    expect(screen.getAllByLabelText("Provider")).toHaveLength(1);
+  });
+
+  it("handles rejected native alerts and retries with only the approved test payload", async () => {
+    mockShell();
+    const notify = vi.fn().mockRejectedValueOnce(new Error("private diagnostic")).mockResolvedValue(undefined);
+    window.__MERIDIAN_DESKTOP__ = {
+      notify,
+      setAttention: vi.fn().mockRejectedValue(new Error("no tray")),
+    };
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole("button", { name: "Desktop alerts" }));
+    const test = await screen.findByRole("button", { name: "Send test alert" });
+    await user.click(test);
+    expect(await screen.findByText(/Could not send the alert.*system settings/)).toBeInTheDocument();
+    expect(screen.queryByText(/private diagnostic/)).toBeNull();
+    expect(notify).toHaveBeenCalledWith("Meridian needs you", "1 needs you");
+    await user.click(test);
+    expect(await screen.findByText(/Alert sent to the system/)).toBeInTheDocument();
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
   it("filters the open window and keeps a theme change", async () => {
     mockShell();
     const user = userEvent.setup();

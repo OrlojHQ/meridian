@@ -83,6 +83,7 @@ import {
 } from "./capsuleActivity";
 import { CommandPalette, KeyboardShortcutsDialog } from "./CommandPalette";
 import { desktopBridge } from "./desktop";
+import { useDesktopAlertStatus } from "./desktopAlerts";
 import { StationSwitcher } from "./StationSwitcher";
 import {
   bindStationActions,
@@ -319,8 +320,9 @@ function GatewaySettingsButton() {
 // Opt-in uses the browser Notification permission only. Nothing is written to
 // browser storage: drafts stay in memory, and there is no phone push.
 // The desktop shell posts the same content-free alert itself.
-function NotificationOptIn() {
+function NotificationOptIn({ onSettings }: { onSettings: () => void }) {
   const bridge = desktopBridge();
+  const alertStatus = useDesktopAlertStatus();
   const permission = useSyncExternalStore(
     subscribeNotificationPermission,
     getNotificationSnapshot,
@@ -328,12 +330,14 @@ function NotificationOptIn() {
   );
   if (bridge) {
     return (
-      <span
-        className="status-notify-state"
-        title='Desktop alerts stay content-free: a count and "Meridian needs you". Nothing is sent to a phone.'
+      <button
+        type="button"
+        className="status-notify"
+        title="Test desktop alerts in General settings. Check system notification permissions if alerts don't appear."
+        onClick={onSettings}
       >
-        Desktop alerts on
-      </span>
+        {alertStatus === "failed" ? "Alert failed" : "Desktop alerts"}
+      </button>
     );
   }
   if (permission === "unsupported") return null;
@@ -422,7 +426,7 @@ function StatusBar({ items, onOpenSettings }: { items: WorkingSetItem[]; onOpenS
       <GatewayIndicator />
       <UsageIndicator onOpenSettings={() => onOpenSettings("models")} />
       <div className="status-trailing">
-        <NotificationOptIn />
+        <NotificationOptIn onSettings={() => onOpenSettings("general")} />
         <nav className="status-counts" aria-label="Capsule activity summary">
           {statusGroups.map(({ group, label }) => {
             const count = items.filter((item) => item.activity.group === group).length;
@@ -755,7 +759,7 @@ export function AppShell() {
   const attentionCount = items.filter(
     (item) => item.activity.group === "attention",
   ).length;
-  useNeedsYouAlerts({ items, viewedCapsuleId: capsuleId, ready });
+  useNeedsYouAlerts({ items, ready });
   const goPrefix = useRef(false);
   const goPrefixTimer = useRef(0);
 
@@ -1497,7 +1501,7 @@ export function AppShell() {
             </header>
             <div className="dialog-body">
               <p>
-                This Thread has an unsent message. Switching reloads the window and leaves that draft behind.
+                Switching reloads the window and discards unsent messages and pending review comments.
               </p>
               <div className="dialog-actions">
                 <button

@@ -28,8 +28,8 @@ export type DesktopGateway = {
 };
 
 export type DesktopBridge = {
-  notify: (title: string, body: string) => void;
-  setAttention: (count: number) => void;
+  notify: (title: string, body: string) => Promise<void> | void;
+  setAttention: (count: number) => Promise<void> | void;
   openGatewaySettings?: () => void;
   gateway?: () => Promise<DesktopGateway>;
   // Switches to saved Station 1–9 (1 is this computer). The desktop app

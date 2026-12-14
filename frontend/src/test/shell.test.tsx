@@ -1321,7 +1321,7 @@ describe("application shell", () => {
         </Route>
       </Routes>,
     );
-    expect(await screen.findByText("Desktop alerts on")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Desktop alerts" })).toBeInTheDocument();
     const views = screen.getByRole("navigation", { name: "Views" });
     const gateway = within(views).getByRole("button", { name: "Station" });
     expect(gateway.querySelector("svg")).not.toBeNull();

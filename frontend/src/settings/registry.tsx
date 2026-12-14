@@ -167,7 +167,7 @@ export const settingsRegistry: SettingDefinition[] = [
     section: "general",
     label: "Desktop alerts",
     keywords: "notifications notify alerts",
-    hint: 'Shows a count and "Meridian needs you" when a session waits for input. Always on in the desktop app.',
+    hint: 'When Meridian is in the background, alerts show only a count and “Meridian needs you”.',
     chrome: "fields",
     layout: "split",
     Control: DesktopAlertsSetting,

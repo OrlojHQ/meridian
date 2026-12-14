@@ -60,11 +60,10 @@ export function needsYouNotification(count: number): NeedsYouNotification {
 export function incomingNeedsYou(
   previous: ReadonlySet<string>,
   current: ReadonlySet<string>,
-  viewedCapsuleId: string,
 ): string[] {
   const incoming: string[] = [];
   for (const id of current) {
-    if (!previous.has(id) && id !== viewedCapsuleId) incoming.push(id);
+    if (!previous.has(id)) incoming.push(id);
   }
   return incoming;
 }
