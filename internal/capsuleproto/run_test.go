@@ -355,6 +355,38 @@ func TestRunEventSummariesPreserveFullReplayAndLegacyReplies(t *testing.T) {
 	}
 }
 
+func TestRunEventSummariesAcrossOutputLimit(t *testing.T) {
+	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &supervisedRun{eventLimit: defaultEventLimit, outputLimit: defaultOutputLimit}
+	server.runs["native"] = run
+	httpServer := newAuthenticatedTestServer(t, server)
+	client, err := NewClient(httpServer.URL, testToken, httpServer.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 16<<10)
+	capacity := int(defaultOutputLimit) / base64.StdEncoding.EncodedLen(len(chunk))
+	for n := 1; n <= 64; n++ {
+		run.addEvent("output", chunk, nil)
+		if n != 2 && n != 3 && n != 64 {
+			continue
+		}
+		page, err := client.RunEventSummaries(t.Context(), "native", 0)
+		if err != nil || len(page.Events) != min(n, capacity) || page.Gap != (n > capacity) ||
+			page.More || page.NextCursor != uint64(n) {
+			t.Fatalf("%d chunks: %d events, gap=%v cursor=%d err=%v", n, len(page.Events), page.Gap, page.NextCursor, err)
+		}
+		for i, event := range page.Events {
+			if event.Sequence != uint64(n-len(page.Events)+i+1) || event.Type != "output" {
+				t.Fatalf("%d chunks: summary %d = %+v", n, i, event)
+			}
+		}
+	}
+}
+
 func TestRunEventSummariesDrainFullRingAndReportOnlyEvictionGaps(t *testing.T) {
 	server, err := NewServer(ServerConfig{Token: testToken, Workspace: t.TempDir()})
 	if err != nil {
