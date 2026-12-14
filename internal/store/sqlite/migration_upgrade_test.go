@@ -85,6 +85,55 @@ func TestUpgradeFromEveryMigrationBoundary(t *testing.T) {
 	}
 }
 
+func TestUpgradePermitsOnlyRetryableFailedThreadIntents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meridian.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	applyMigrationsBefore(t, db, 57)
+	const retry = `UPDATE project_thread_intents SET state='provisioning', failure_code='', failure_message=''`
+	const seed = `INSERT INTO project_thread_intents(id,project_id,capsule_id,thread_id,run_id,message_id,block_id,
+		capsule_name,requested_name,harness,idempotency_key,state,failure_code,wrapped_dek,kek_id,kek_version,
+		envelope_version,ciphertext,created_at,updated_at,resource_version,owner_user_id)
+		VALUES ('i','p','c','t','r','m','b','cap','cap','claude','key','failed','capsule_failed',
+		zeroblob(64),'k',1,1,zeroblob(32),'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',1,?)`
+	for _, stmt := range []string{
+		`INSERT INTO projects(id,name,created_at,updated_at,resource_version,owner_user_id)
+		 VALUES ('p','project','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',1,?)`,
+		`INSERT INTO capsules(id,project_id,timeline_id,name,state,desired_state,created_at,updated_at,resource_version,owner_user_id)
+		 VALUES ('c','p','tl','cap','Failed','Ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',1,?)`,
+		`INSERT INTO timelines(id,project_id,capsule_id,reason,created_at,owner_user_id)
+		 VALUES ('tl','p','c','root','2026-01-01T00:00:00Z',?)`,
+		seed,
+	} {
+		if _, err := db.Exec(stmt, domain.BootstrapOwnerID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(retry); err == nil {
+		t.Fatal("unexpected retry before migration")
+	}
+	store, err := sqlite.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, code := range []string{"capsule_failed", "repository_access", "unsupported"} {
+		if _, err := db.Exec(`UPDATE project_thread_intents SET state='failed', failure_code=?`, code); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(retry); (err == nil) != (code != "unsupported") {
+			t.Fatalf("retry %s: %v", code, err)
+		}
+	}
+	if _, err := db.Exec(`UPDATE project_thread_intents SET thread_id='other'`); err == nil {
+		t.Fatal("intent identity must remain immutable")
+	}
+}
+
 func TestMigrationSixBackfillsActivityAndTimelineMomentKind(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()

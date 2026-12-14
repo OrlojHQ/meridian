@@ -136,6 +136,33 @@ func TestProjectThreadProvisioningPromotionReplayAndFailure(t *testing.T) {
 	if _, err := service.GetThread(ctx, failed.Intent.ThreadID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("failed provisioning created Thread: %v", err)
 	}
+	id, version := failedCapsule.ID, failedCapsule.ResourceVersion
+	if _, err := service.RetryCapsule(ctx, id, version-1, "stale"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("stale retry: %v", err)
+	}
+	for range 2 {
+		retried, err := service.RetryCapsule(ctx, id, version, "retry")
+		if err != nil || retried.ID != id || retried.State != domain.CapsuleCreating || retried.ResourceVersion != version+1 {
+			t.Fatalf("retry: %#v, %v", retried, err)
+		}
+	}
+	ready := setProjectThreadCapsuleState(t, ctx, store, id, domain.CapsuleReady)
+	for range 2 {
+		if err := service.ReconcileProjectThreadCapsule(asSystem(ctx), ready); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := service.GetProjectThreadIntent(ctx, failed.Intent.ID)
+	if err != nil || result.Intent.State != domain.ProjectThreadReady ||
+		result.Thread == nil || result.Thread.ID != failed.Intent.ThreadID || result.Thread.MessageCount != 1 ||
+		result.Run == nil || result.Run.ID != failed.Intent.RunID {
+		t.Fatalf("retried intent: %#v, %v", result, err)
+	}
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.starts[failed.Intent.RunID] != 1 || runtime.sends[string(failed.Intent.MessageID)] != 1 {
+		t.Fatal("retry must start and deliver exactly once")
+	}
 }
 
 func TestProjectThreadWithoutPromptStartsIdle(t *testing.T) {
