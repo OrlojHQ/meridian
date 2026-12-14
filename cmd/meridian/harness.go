@@ -5,17 +5,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/OrlojHQ/meridian/internal/harnesssetup"
-	"github.com/OrlojHQ/meridian/pkg/client"
-	"github.com/spf13/cobra"
 	"io"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/OrlojHQ/meridian/internal/harnesssetup"
+	"github.com/OrlojHQ/meridian/pkg/client"
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func newHarnessCommand(config *cliConfig) *cobra.Command {
-	root := &cobra.Command{Use: "harness", Short: "Import and manage your personal harness setup"}
+	root := &cobra.Command{Use: "harness", Short: "Manage provider connections and personal harness setups"}
+	root.AddCommand(newHarnessConnectionsCommand(config), newHarnessRevokeCommand(config))
 	var yes, acceptExclusions, previewOnly bool
 	command := &cobra.Command{Use: "import [" + strings.Join(harnesssetup.Harnesses(), "|") + "]", Short: "Preview and save local harness settings for future Capsules", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		home, err := os.UserHomeDir()
@@ -144,7 +147,7 @@ func newHarnessCommand(config *cliConfig) *cobra.Command {
 	command.Flags().BoolVar(&yes, "yes", false, "save the preview without an interactive prompt")
 	command.Flags().BoolVar(&acceptExclusions, "accept-exclusions", false, "explicitly omit reported unsupported or sensitive items")
 	command.Flags().BoolVar(&previewOnly, "preview", false, "inspect local configuration without contacting Meridian")
-	root.AddCommand(newHarnessConnectCommand(config), newHarnessDisconnectCommand(config), command, &cobra.Command{Use: "list", Short: "List saved personal setups", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	root.AddCommand(newHarnessConnectCommand(config), newHarnessDisconnectCommand(config), command, &cobra.Command{Use: "list", Short: "List saved personal setups (for providers, use harness connections)", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		api, err := newAPI(config)
 		if err != nil {
 			return err
@@ -249,8 +252,11 @@ token. The gateway attaches it as Authorization: Bearer. Without --oauth
 the value is an API key. The login is not returned and is not placed in a
 Capsule.
 
-Keys are read only from stdin. Pass --no-api-key for a custom endpoint that
-needs no authentication.`, Example: `  meridian harness connect chatgpt
+Pipe keys or redirect a private file into --stdin. Pass --no-api-key for a
+custom endpoint that needs no authentication. To replace a key or endpoint,
+pass --id and --expected-version from meridian harness connections.
+Choose the connection when launching a Thread to grant access to the Project.
+Manage or revoke it under Harness settings → Provider connections.`, Example: `  meridian harness connect chatgpt
   meridian harness connect grok
   meridian harness connect cursor
   meridian harness connect cursor --stdin < cursor-key.txt
@@ -312,8 +318,14 @@ needs no authentication.`, Example: `  meridian harness connect chatgpt
 		if stdin == noKey {
 			return errors.New("pass --stdin, or --no-api-key for an endpoint without authentication; API keys must not appear in flags or command history")
 		}
+		if id != "" && expected <= 0 || id == "" && cmd.Flags().Changed("expected-version") {
+			return errors.New("to replace a connection, pass --id and a positive --expected-version from meridian harness connections")
+		}
 		var raw []byte
 		if stdin {
+			if file, ok := config.stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+				return errors.New("refusing visible key entry in a terminal; pipe from a secret manager or redirect a private file with --stdin < key.txt")
+			}
 			raw, err = io.ReadAll(io.LimitReader(config.stdin, 4097))
 			if err != nil {
 				return err
@@ -375,13 +387,89 @@ needs no authentication.`, Example: `  meridian harness connect chatgpt
 	return cmd
 }
 
+func newHarnessConnectionsCommand(config *cliConfig) *cobra.Command {
+	return &cobra.Command{
+		Use: "connections", Aliases: []string{"status"}, Short: "List provider connection IDs, versions and sign-in status",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			page, err := api.ListProviderConnections(cmd.Context())
+			if err != nil {
+				return apiCallError(err)
+			}
+			if config.json {
+				return writeJSON(config.stdout, page)
+			}
+			if len(page.Items) == 0 {
+				_, err := fmt.Fprintln(config.stdout, "No provider connections. Run meridian harness connect --help.")
+				return err
+			}
+			for _, item := range page.Items {
+				if _, err := fmt.Fprintf(config.stdout, "%s\t%s\t%q\tversion=%d\trevoked=%t\tneeds-sign-in=%t\tmodel=%q\n",
+					item.ID, item.Provider, item.Name, item.ResourceVersion, item.Revoked, item.NeedsSignIn.Or(false), item.DefaultModel.Or("")); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func newHarnessRevokeCommand(config *cliConfig) *cobra.Command {
+	var expected int64
+	var yes bool
+	cmd := &cobra.Command{
+		Use: "revoke CONNECTION_ID", Short: "Revoke a provider connection, stopping active gateway streams",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes || expected <= 0 {
+				return errors.New("review meridian harness connections, then pass --expected-version N and --yes to revoke access")
+			}
+			api, err := newAPI(config)
+			if err != nil {
+				return err
+			}
+			page, err := api.ListProviderConnections(cmd.Context())
+			if err != nil {
+				return apiCallError(err)
+			}
+			for _, item := range page.Items {
+				if item.ID != args[0] {
+					continue
+				}
+				if item.ResourceVersion != expected {
+					return errors.New("connection changed; review meridian harness connections before retrying")
+				}
+				if item.Revoked {
+					return errors.New("connection already revoked; use meridian harness disconnect to remove it")
+				}
+				result, err := api.UpdateProviderConnection(cmd.Context(), &client.ProviderConnectionRequest{
+					Name: item.Name, Provider: item.Provider, ExpectedResourceVersion: expected, Revoked: client.NewOptBool(true),
+				}, client.UpdateProviderConnectionParams{ConnectionId: item.ID})
+				if err != nil {
+					return apiCallError(err)
+				}
+				return writeJSON(config.stdout, result)
+			}
+			return errors.New("connection not found; check meridian harness connections")
+		},
+	}
+	cmd.Flags().Int64Var(&expected, "expected-version", 0, "current version from meridian harness connections")
+	cmd.Flags().BoolVar(&yes, "yes", false, "confirm revocation and interruption of active streams")
+	return cmd
+}
+
 func newHarnessDisconnectCommand(config *cliConfig) *cobra.Command {
 	return &cobra.Command{
 		Use:   "disconnect CONNECTION_ID",
 		Short: "Remove a revoked provider connection",
 		Long: `Remove a provider connection that has already been revoked.
 
-A connection that is still signed in stays; revoke it first. A connection a
+A connection that is still signed in stays; revoke it first with meridian
+harness revoke or in Harness settings → Provider connections. A connection a
 starting, ready, or paused Capsule still uses stays until that Capsule stops.
 Project grants and a workstation-profile default that names it are removed
 with it.`,
@@ -393,7 +481,7 @@ with it.`,
 				return err
 			}
 			if err := api.DeleteProviderConnection(cmd.Context(), client.DeleteProviderConnectionParams{ConnectionId: args[0]}); err != nil {
-				return apiCallError(err)
+				return fmt.Errorf("%w; check meridian harness connections and revoke active connections with meridian harness revoke --help", apiCallError(err))
 			}
 			_, _ = fmt.Fprintln(config.stdout, "Removed the connection.")
 			return nil

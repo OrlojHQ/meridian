@@ -55,6 +55,8 @@ func TestWriteCapsuleJSONIncludesLauncherHarness(t *testing.T) {
 }
 
 func TestProjectCreateDefaultsFromCurrentWorktree(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "empty"))
 	root := filepath.Join(t.TempDir(), "sample-project")
 	runMainGit(t, "", "init", "-q", root)
 	runMainGit(t, root, "remote", "add", "origin", "git@github.com:Example/sample-project.git")
@@ -68,7 +70,69 @@ func TestProjectCreateDefaultsFromCurrentWorktree(t *testing.T) {
 	}
 	if name != "sample-project" ||
 		repositoryURL != "https://github.com/Example/sample-project.git" {
-		t.Fatalf("defaults = %q, %q", name, repositoryURL)
+		t.Fatal("expected project name and portable HTTPS origin from the worktree")
+	}
+}
+
+func TestCommandUsageAndFirstRun(t *testing.T) {
+	t.Setenv("MERIDIAN_TOKEN_FILE", filepath.Join(t.TempDir(), "missing", "installation.token"))
+	for _, tc := range []struct{ args, want string }{
+		{"--json project lsit", "project list"},
+		{"thread link xx", "thread links"},
+		{"capsule bogus", "unknown command"},
+		{"--json capsule files lsit", "files list"},
+		{"capsule list --role sub", "Usage: meridian capsule list PROJECT_ID"},
+		{"project list", "start meridiand"},
+		{"tui --harness claude", "--token-file"},
+		{"harness revoke invalid", "--expected-version"},
+		{"project", ""}, {"help capsule files", ""}, {"thread --help", ""},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var out bytes.Buffer
+			root := newRootCommand()
+			root.SetOut(&out)
+			root.SetArgs(strings.Fields(tc.args))
+			err := root.Execute()
+			if tc.want == "" {
+				if err != nil || !strings.Contains(out.String(), "Usage:") {
+					t.Fatalf("help: %v %q", err, out.String())
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+				t.Fatalf("expected %q with no stdout, got %v, %q", tc.want, err, out.String())
+			}
+		})
+	}
+}
+
+func TestCapsuleTextIncludesPublicFailure(t *testing.T) {
+	var out bytes.Buffer
+	c := cliConfig{stdout: &out}
+	if err := c.writeCapsule(client.Capsule{Failure: client.NewOptString("missing image\nretry")}); err != nil ||
+		!strings.Contains(out.String(), `failure="missing image\nretry"`) {
+		t.Fatalf("failure: %v, %q", err, out.String())
+	}
+}
+
+func TestLinksDistinguishLastReportFromCurrentPhase(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"items":[{"id":"link","grantId":"grant","parentThreadId":"lead","parentCapsuleId":"p","childThreadId":"child","childCapsuleId":"c","childIntentId":"intent","depth":1,"name":"worker","harness":"claude","state":"active","phase":"idle","reportSeq":1,"reportDeliveredSeq":1,"lastReportStatus":"blocked","lastReportReason":"model_unavailable","messagesForwarded":0,"operatorMessages":0,"createdAt":"2026-11-07T00:00:00Z","updatedAt":"2026-11-07T00:00:00Z","resourceVersion":1}]}`)
+	}))
+	defer server.Close()
+	for _, asJSON := range []bool{false, true} {
+		var out bytes.Buffer
+		cmd := newThreadLinksCommand(&cliConfig{server: server.URL, tokenFile: testAPITokenFile(t), stdout: &out, json: asJSON})
+		cmd.SetArgs([]string{"lead"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if asJSON {
+			if !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"lastReportStatus":"blocked"`) {
+				t.Fatalf("JSON: %s", out.String())
+			}
+		} else if !strings.Contains(out.String(), "phase=idle") || !strings.Contains(out.String(), "last-report=blocked\treport-reason=model_unavailable") {
+			t.Fatalf("text: %s", out.String())
+		}
 	}
 }
 
