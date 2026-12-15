@@ -1,0 +1,353 @@
+.agent-flow {
+  container-type: inline-size;
+  display: grid;
+  justify-items: center;
+  width: min(100%, 48rem);
+  margin: 0 auto;
+  padding: 0 1.25rem 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.agent-flow .agent-lead,
+.agent-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.agent-flow .agent-lead {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  width: min(100%, 19rem);
+  min-width: 0;
+  padding: 0.7rem 1rem;
+  text-align: left;
+}
+
+.agent-flow .agent-lead:hover {
+  background: var(--surface-hover);
+}
+
+.agent-lead > svg {
+  margin-left: auto;
+  width: 1rem;
+  flex: none;
+  color: var(--muted);
+}
+
+.agent-lead[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.agent-lead strong,
+.agent-name {
+  display: block;
+  font-size: 1.15rem;
+  letter-spacing: var(--tracking-tight);
+  font-weight: 650;
+}
+
+.agent-lead [aria-live] {
+  color: var(--accent-text);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.agent-flow:has(.is-attention) .agent-lead [aria-live] {
+  color: var(--warning);
+}
+
+.agent-tree {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+
+.agent-lanes {
+  display: flex;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.agent-lane {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  --lane-color: var(--muted);
+  --lane-bg: var(--surface-subtle);
+}
+
+.agent-lane.is-busy {
+  --lane-color: var(--accent-text);
+  --lane-bg: var(--accent-soft);
+}
+
+.agent-lane.is-attention {
+  --lane-color: var(--warning);
+  --lane-bg: var(--warning-soft);
+}
+
+.agent-lane.is-failed {
+  --lane-color: var(--danger);
+  --lane-bg: var(--danger-soft);
+}
+
+.agent-lane.is-done {
+  --lane-color: var(--badge-ready-fg);
+  --lane-bg: var(--badge-ready-bg);
+}
+
+.agent-branch {
+  display: block;
+  width: 100%;
+  height: 3.5rem;
+  overflow: visible;
+  fill: none;
+  stroke: var(--lane-color);
+  stroke-width: 2.5;
+  stroke-dasharray: 1;
+}
+
+.agent-branch path {
+  vector-effect: non-scaling-stroke;
+}
+
+.agent-signal {
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-dasharray: 0.006 1;
+  opacity: 0;
+}
+
+.agent-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  margin-inline: 0.35rem;
+  padding: 0.85rem 0.45rem;
+}
+
+.agent-lane:is(.is-attention, .is-done, .is-failed) .agent-card {
+  background: color-mix(in srgb, var(--lane-bg) 48%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--lane-color) 60%, var(--border));
+}
+
+.agent-name,
+.agent-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  max-width: 100%;
+}
+
+.agent-name {
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+}
+
+.agent-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.agent-name a:hover {
+  text-decoration: underline;
+}
+
+.agent-detail {
+  color: var(--muted);
+  font-size: var(--text-md);
+  margin-bottom: 0.35rem;
+}
+
+.agent-state {
+  margin-top: auto;
+  border-radius: var(--radius-full);
+  background: var(--lane-bg);
+  padding: 0.3rem 0.7rem;
+  color: var(--lane-color);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.agent-state svg {
+  width: 1.1rem;
+}
+
+.agent-tree .blocker-peek,
+.agent-tree > button {
+  margin-top: 0.8rem;
+}
+
+.agent-tree .blocker-peek-toggle {
+  max-width: 100%;
+  color: var(--warning);
+  font-size: var(--text-md);
+}
+
+.agent-tree .blocker-peek-body {
+  margin-inline: auto;
+  text-align: left;
+}
+
+.agent-tree .chat-request-input input {
+  min-width: 0;
+}
+
+/* The pinned tray still offers direct Thread links when the conversation
+   scrolls. Keep a single request to one line and bound long queues. */
+.thread-conversation:has(.agent-flow) .subagent-tray {
+  max-height: 22dvh;
+  overflow-y: auto;
+}
+
+.thread-conversation:has(.agent-flow) .subagent-tray-inner:has(li:only-child) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  padding-block: 0.3rem;
+}
+
+.agent-tree:has(.blocker-peek-body) .agent-detail {
+  display: none;
+}
+
+.agent-tree:has(.blocker-peek-body) .agent-branch {
+  height: 2rem;
+}
+
+.agent-tree:has(.blocker-peek-body) .agent-card {
+  padding-block: 0.45rem;
+}
+
+.agent-lanes.is-list {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+@container (max-width: 30rem) {
+  .agent-flow .agent-lanes {
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+  }
+
+  .agent-branch {
+    display: none;
+  }
+
+  .agent-card {
+    margin: 0;
+    flex-direction: row;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 0.6rem;
+  }
+
+  .agent-name {
+    font-size: var(--text-lg);
+  }
+
+  .agent-detail {
+    display: none;
+  }
+
+  .agent-state {
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-card,
+  .agent-state {
+    transition: background-color 300ms, color 300ms, border-color 300ms;
+  }
+
+  .agent-lane[data-entering="true"] .agent-branch path:first-child {
+    animation: lane-draw 680ms ease-in-out calc(var(--lane) * 140ms) backwards;
+  }
+
+  .agent-lane[data-entering="true"] .agent-signal {
+    animation: lane-signal 680ms ease-in-out calc(var(--lane) * 140ms) backwards;
+  }
+
+  .agent-lane[data-entering="true"] .agent-card {
+    animation: lane-open 450ms var(--ease-out) calc(480ms + var(--lane) * 140ms) backwards;
+  }
+
+  .agent-flow[data-folding="true"] .agent-tree {
+    animation: agent-fold 1450ms ease both;
+  }
+
+  .agent-flow[data-folding="true"] .agent-card {
+    transform-origin: center top;
+    animation: lane-close 560ms ease-in-out calc(var(--lane) * 100ms) both;
+  }
+
+  .agent-flow[data-folding="true"] .agent-branch path:first-child {
+    animation: lane-return 650ms ease-in-out calc(500ms + var(--lane) * 100ms) both;
+  }
+
+  .agent-flow[data-folding="true"] .agent-signal {
+    animation: lane-result 650ms ease-in-out calc(500ms + var(--lane) * 100ms) both;
+  }
+
+  .agent-flow[data-folding="true"] .agent-lead {
+    animation: lead-receive 440ms ease 1.1s;
+  }
+}
+
+@keyframes lane-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes lane-signal {
+  from { stroke-dashoffset: 0; opacity: 0; }
+  15%, 85% { opacity: 1; }
+  to { stroke-dashoffset: -1; opacity: 0; }
+}
+
+@keyframes lane-return {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 1; }
+}
+
+@keyframes lane-result {
+  from { stroke-dashoffset: -1; opacity: 0; }
+  15%, 85% { opacity: 1; }
+  to { stroke-dashoffset: 0; opacity: 0; }
+}
+
+@keyframes lane-open {
+  from { opacity: 0; transform: translateY(-1rem) scale(0.92); }
+}
+
+@keyframes lane-close {
+  to { opacity: 0; transform: scale(0.04); }
+}
+
+@keyframes agent-fold {
+  0%, 95% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes lead-receive {
+  50% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--status-working) 24%, transparent);
+  }
+}

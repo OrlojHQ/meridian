@@ -43,6 +43,7 @@ import {
   profileAdapterKind,
 } from "./composerDelivery";
 import { ReportDetails, SubagentNeedsYouTray, SubagentReportGroup } from "./SubagentReports";
+import { SubagentLanes } from "./SubagentLanes";
 import {
   boundedThreadText,
   buildThreadChat,
@@ -1943,7 +1944,8 @@ export function ThreadConversation({
         : undefined,
     [mergedLiveKey, focusLabel, chat.turnStartedAt, timerActive],
   );
-  const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
+  const agentsButton = useRef<HTMLButtonElement>(null);
+  const toolbar = isLead ? <SubagentsButton thread={thread} buttonRef={agentsButton} /> : undefined;
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [dropOver, setDropOver] = useState(false);
   const onDragOver = (event: DragEvent) => {
@@ -2017,6 +2019,20 @@ export function ThreadConversation({
                   </li>
                 )}
               </ol>
+            )}
+            {isLead && !raw && thread.state === "active" && (
+              <SubagentLanes
+                key={thread.id}
+                lead={thread}
+                links={subagents}
+                fresh={links.isFetchedAfterMount && links.isSuccess}
+                stale={links.isError}
+                reviewSpawns={() => {
+                  const button = agentsButton.current;
+                  button?.focus();
+                  if (button?.getAttribute("aria-expanded") === "false") button.click();
+                }}
+              />
             )}
             {endedNotice && <div className="session-ended-frame">{endedNotice}</div>}
           </div>

@@ -481,7 +481,13 @@ export function ThreadDetail({
       ]),
     [capsuleId, queryClient, threadId],
   );
-  const triggerRefreshSummaries = useEffectEvent(() => refreshSummaries());
+  const triggerRefreshSummaries = useEffectEvent(() => {
+    const current = threadQuery.data;
+    if (current?.coordinationGrantId && !current.parentThreadId) {
+      void queryClient.invalidateQueries({ queryKey: ["board"] });
+    }
+    return refreshSummaries();
+  });
   const activeThreadIdRef = useRef(threadId);
   useLayoutEffect(() => {
     activeThreadIdRef.current = threadId;

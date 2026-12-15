@@ -16,6 +16,9 @@ import type {
   ThreadLink,
 } from "../api/generated/types.gen";
 import { SubagentReportGroup } from "../components/SubagentReports";
+import { advanceFlow, emptyFlow, flowSummary, laneStatus } from "../components/subagentFlow";
+import { SubagentLanes } from "../components/SubagentLanes";
+import { transcript } from "./threadFixtures";
 import { ThreadConversation } from "../components/ThreadConversation";
 import {
   grantLimits,
@@ -147,6 +150,109 @@ function wrapper(node: React.ReactNode) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("live subagent lanes", () => {
+  const apiLane = link("API", "working", 0);
+  const ui = link("UI", "awaiting_operator", 0);
+  const done = { ...link("API", "idle", 1), reportDeliveredSeq: 1 };
+
+  it("hydrates quietly, keeps concurrent workers independent, and folds only observed delivery", () => {
+    const baseline = advanceFlow(emptyFlow, leadThread, [apiLane], false);
+    const hydrated = advanceFlow(baseline, leadThread, [apiLane, ui], true);
+    expect(hydrated.lanes.map((lane) => lane.entering)).toEqual([false, false]);
+    expect(flowSummary(hydrated.lanes)).toBe("UI needs input");
+    const concurrent = advanceFlow(hydrated, leadThread, [done, ui, link("Tests", "working", 0)], true);
+    expect(concurrent.lanes.map((lane) => lane.entering)).toEqual([false, false, true]);
+    expect(concurrent.folding).toBe(false);
+    const headline = advanceFlow(concurrent, leadThread, [done, link("UI", "idle", 1)], true);
+    expect(headline.folding).toBe(false);
+    const read = [done, { ...link("UI", "idle", 1), reportDeliveredSeq: 1 }];
+    const delivered = advanceFlow(headline, leadThread, read, true);
+    expect(delivered.folding).toBe(true);
+    expect(flowSummary(delivered.lanes)).toBe("2 subagents reported");
+    const refresh = advanceFlow({ ...delivered, folding: false }, leadThread, [...read], true);
+    expect(refresh.folding).toBe(false);
+    expect(refresh.collapsed).toBe(true);
+    const next = advanceFlow(delivered, leadThread, [...read, link("Docs", "working", 0)], true);
+    expect(next.lanes.map((lane) => lane.link.name)).toEqual(["Docs"]);
+    expect(next.folding).toBe(false);
+    const fast = advanceFlow(advanceFlow(emptyFlow, leadThread, [], true), leadThread, [done], true);
+    expect(fast.folding).toBe(false);
+    expect(fast.collapsed).toBe(true);
+  });
+
+  it("does not convert approval, failure, a new turn or a blocker into success", () => {
+    expect(laneStatus({ ...done, phase: "working" })).toBe("Working");
+    expect(laneStatus({ ...done, phase: "failed" })).toBe("Failed");
+    expect(laneStatus({ ...done, state: "pending_approval" })).toBe("Awaiting approval");
+    expect(laneStatus({ ...done, closeReason: "cancelled" })).toBe("Cancelled");
+    expect(laneStatus(link("Idle", "idle", 0))).toBe("Idle");
+    const flow = advanceFlow(emptyFlow, leadThread, [
+      { ...done, lastReportStatus: "blocked" },
+      { ...ui, parentThreadId: "not-this-lead" },
+      { ...ui, grantId: "not-this-grant" },
+      { ...ui, archivedAt: "yesterday" },
+      { ...ui, capsuleRemoved: true },
+      { ...ui, closeReason: "detached" },
+    ], true);
+    expect(flow.lanes).toHaveLength(1);
+    expect(flowSummary(flow.lanes)).toBe("API · Blocked");
+    expect(flow.collapsed).toBe(false);
+  });
+
+  it("keeps a draft, reads only the selected request on demand, and answers the child with its fresh version", async () => {
+    vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [apiLane, ui] });
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
+    const child: Thread = {
+      ...leadThread, id: ui.childThreadId, capsuleId: ui.childCapsuleId, parentThreadId: leadThread.id,
+      resourceVersion: 9, currentRunState: "Running", messageCount: 300,
+      awaiting: { kind: "permission", since: ui.createdAt },
+    };
+    const fresh = vi.spyOn(api, "thread").mockResolvedValue(child);
+    const tail = transcript(299);
+    tail.status("running");
+    tail.permission("choose", "Which rows?", ["filtered_rows", "all_rows"], "question");
+    const read = vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: tail.blocks, nextCursor: 300, more: false });
+    const respond = vi.spyOn(api, "respondThread").mockResolvedValue({ thread: { ...child, resourceVersion: 10 } });
+    const user = userEvent.setup();
+    wrapper(<ThreadConversation thread={leadThread} blocks={[]} raw={false} canCompose stopPending={false}
+      onRefresh={async () => undefined} />);
+    const draft = screen.getByRole("combobox", { name: "Message" });
+    await user.type(draft, "keep this draft");
+    const flow = within(await screen.findByRole("region", { name: "Subagent activity" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(fresh).not.toHaveBeenCalled();
+    const review = flow.getByRole("button", { name: /Review request.*UI/ });
+    await user.click(review);
+    expect(await flow.findByText("Which rows?")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledWith(ui.childThreadId, 44, expect.anything());
+    await user.tab();
+    await user.keyboard("{Escape}");
+    expect(review).toHaveFocus();
+    expect(flow.queryByText("Which rows?")).toBeNull();
+    await user.click(review);
+    await user.click(await flow.findByRole("button", { name: "Filtered rows" }));
+    await waitFor(() => expect(respond).toHaveBeenCalledWith(ui.childThreadId, {
+      expectedResourceVersion: 9, responseTo: "choose", choice: "filtered_rows",
+    }));
+    expect(draft).toHaveValue("keep this draft");
+    expect(flow.getByRole("button", { name: /Lead/ })).toHaveFocus();
+  });
+
+  it("won't read a detached child's transcript or substitute a pending spawn decision", async () => {
+    vi.spyOn(api, "thread").mockResolvedValue({ ...leadThread, id: ui.childThreadId, capsuleId: ui.childCapsuleId });
+    const read = vi.spyOn(api, "threadBlocks");
+    const review = vi.fn();
+    wrapper(<SubagentLanes lead={leadThread} fresh stale={false} links={[ui, { ...apiLane, state: "pending_approval" }]}
+      reviewSpawns={review} />);
+    await userEvent.click(screen.getByRole("button", { name: /Review request/ }));
+    expect(await screen.findByText(/Nothing is waiting/)).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Review in Agents" }));
+    expect(review).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Subagents panel", () => {

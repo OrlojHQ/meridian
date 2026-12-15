@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
@@ -55,48 +55,80 @@ export function BlockerPeek({
   thread,
   kind,
   label,
+  lead,
+  onAnswered,
 }: {
-  thread: Thread;
-  kind: "permission" | "input";
+  thread: Pick<Thread, "id" | "capsuleId"> & Partial<Pick<Thread, "messageCount">>;
+  kind?: "permission" | "input";
   label?: string;
+  lead?: Pick<Thread, "id" | "coordinationGrantId">;
+  onAnswered?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PeekState>({ status: "loading" });
   const toggle = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const getMessageCount = useEffectEvent(() => thread.messageCount);
   const regionId = useId();
   const threadId = thread.id;
+  const capsuleId = thread.capsuleId;
+  const parent = lead?.id;
+  const grant = lead?.coordinationGrantId;
+
+  useLayoutEffect(() => {
+    // A deliberate peek can grow beyond the scroll port, especially on
+    // mobile. Never move a reader who has left the control during the fetch.
+    if (parent && open && toggle.current === document.activeElement) {
+      body.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [parent, open, state.status]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setState({ status: "loading" });
+      return;
+    }
     const controller = new AbortController();
     setState({ status: "loading" });
-    const after = Math.max(getMessageCount() - PEEK_WINDOW, 0);
-    void Promise.all([
-      api.threadBlocks(threadId, after, controller.signal),
-      api.thread(threadId, controller.signal),
-    ]).then(
-      ([blocks, fresh]) => {
-        if (!controller.signal.aborted) {
-          setState({
-            status: "ready",
-            thread: fresh,
-            request: openRequest(blocks.items, fresh.currentRunState),
-          });
-        }
-      },
+    // A link, unlike a Board item, has no message count or request kind.
+    // Check it still belongs to this lead before reading the bounded tail.
+    const read = async (): Promise<PeekState> => {
+      const count = getMessageCount();
+      if (!parent && count !== undefined) {
+        const [blocks, fresh] = await Promise.all([
+          api.threadBlocks(threadId, Math.max(count - PEEK_WINDOW, 0), controller.signal),
+          api.thread(threadId, controller.signal),
+        ]);
+        return { status: "ready", thread: fresh, request: openRequest(blocks.items, fresh.currentRunState) };
+      }
+      const fresh = await api.thread(threadId, controller.signal);
+      if (controller.signal.aborted) return { status: "loading" };
+      if (parent && (fresh.id !== threadId || fresh.capsuleId !== capsuleId ||
+        fresh.parentThreadId !== parent || fresh.coordinationGrantId !== grant ||
+        fresh.state !== "active" || !fresh.awaiting)) return { status: "ready", thread: fresh };
+      const after = Math.max(fresh.messageCount - PEEK_WINDOW, 0);
+      const blocks = await api.threadBlocks(threadId, after, controller.signal);
+      return { status: "ready", thread: fresh, request: openRequest(blocks.items, fresh.currentRunState) };
+    };
+    void read().then(
+      (result) => { if (!controller.signal.aborted) setState(result); },
       (error: unknown) => {
         if (!controller.signal.aborted) setState({ status: "error", error });
       },
     );
     return () => controller.abort();
-  }, [open, attempt, threadId]);
+  }, [open, attempt, threadId, capsuleId, parent, grant]);
 
   const answered = () => {
     setOpen(false);
-    focusNextBlocker(toggle.current);
+    if (parent) {
+      if (body.current?.contains(document.activeElement)) onAnswered?.();
+      void queryClient.invalidateQueries({ queryKey: ["thread-links", parent] });
+    } else {
+      focusNextBlocker(toggle.current);
+    }
     void queryClient.invalidateQueries({ queryKey: ["board"] });
     void queryClient.invalidateQueries({ queryKey: ["threads"] });
     void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
@@ -107,7 +139,7 @@ export function BlockerPeek({
     setOpen(false);
     toggle.current?.focus();
   };
-  const noun = kind === "permission" ? "permission request" : "question";
+  const noun = kind === "permission" ? "permission request" : kind === "input" ? "question" : "request";
   return (
     <div className="blocker-peek">
       <button
@@ -120,15 +152,16 @@ export function BlockerPeek({
         onClick={() => setOpen((value) => !value)}
       >
         <ChevronIcon className="blocker-peek-chevron" />
-        {open ? `Hide ${noun}` : `Peek at ${noun}`}
+        {open ? `Hide ${noun}` : parent ? "Review request" : `Peek at ${noun}`}
         {label && <span className="blocker-peek-label"> · {label}</span>}
       </button>
       {open && (
         <div
+          ref={body}
           id={regionId}
           className="blocker-peek-body"
           role="region"
-          aria-label={kind === "permission" ? "Permission request" : "Question"}
+          aria-label={parent ? `Request from ${label}` : kind === "permission" ? "Permission request" : "Question"}
           onKeyDown={onKeyDown}
         >
           {state.status === "loading" && (
