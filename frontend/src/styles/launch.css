@@ -48,13 +48,18 @@
 }
 
 .startup-hero {
+  --launch-padding: 2rem;
+  --launch-gap: 0.7rem;
   container-type: inline-size;
   justify-items: center;
   align-content: center;
   flex: 1 0 auto;
   margin: auto;
   width: min(100%, 42rem);
-  padding: 2rem 1rem;
+  padding: var(--launch-padding) 1rem;
+  gap: var(--launch-gap);
+  /* The global reduced-motion duration mustn't interpolate grid or padding. */
+  transition-property: none;
   border: none;
   background: none;
   text-align: center;
@@ -67,12 +72,39 @@
 
 /* Keep the emblem centered when the progress bar gives way to the composer. */
 .session-panel > .startup-hero:not(.is-failed, .is-ready) {
-  padding-top: 2.625rem;
+  padding-top: calc(var(--launch-padding) + 0.625rem + var(--composer-trim, 0px));
+}
+
+/* Ready can precede both the session tabs and the Thread. Until the real
+   composer mounts, center on the workspace, not on the shrinking panel.
+   The last grid track balances the space already used above the hero:
+   100% is its content height, excluding the block padding. */
+.session-panel > .startup-hero.is-ready {
+  --launch-axis: calc(1.125rem + var(--composer-trim, 0px) / 2);
+  --launch-reserve: max(0px, calc(var(--shell-height) - 100% - var(--launch-gap)
+      - 2 * (var(--launch-padding) + var(--launch-axis))));
+  grid-template-rows: auto auto var(--launch-reserve);
+  align-content: safe center;
+}
+
+.session-panel > .startup-hero.is-ready:has(.startup-steps) {
+  grid-template-rows: auto auto auto var(--launch-reserve);
 }
 
 @media (max-width: 720px) {
   .session-panel > .startup-hero:not(.is-failed, .is-ready) {
-    padding-bottom: 3.75rem;
+    padding-bottom: calc(var(--launch-padding) + 1.75rem);
+  }
+
+  .session-panel > .startup-hero.is-ready {
+    --launch-axis: calc(var(--topbar-height) / 2 - 0.075rem);
+  }
+}
+
+/* At this breakpoint the desktop composer drops its extra bottom padding. */
+@media (min-width: 721px) and (max-height: 520px) {
+  .session-panel > .startup-hero {
+    --composer-trim: 0.45rem;
   }
 }
 
@@ -232,6 +264,49 @@
 
   .startup-hero .startup-step::after {
     display: none;
+  }
+}
+
+/* Leave room for the composer in short windows. Otherwise the transcript's
+   normal bottom pinning scrolls the emblem out of view at Ready. */
+@media (max-height: 680px), (max-width: 720px) and (max-height: 800px) {
+  .startup-hero:not(.is-failed) {
+    --launch-padding: 0.25rem;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+
+  .startup-hero:not(.is-failed) .startup-emblem {
+    width: 5rem;
+    margin: 0;
+  }
+
+  .startup-hero:not(.is-failed) .startup-heading {
+    min-height: 4.75rem;
+  }
+
+  .startup-hero:not(.is-failed) :is(.startup-steps, .progress-track) {
+    grid-column: 1 / -1;
+  }
+
+  .startup-hero:not(.is-failed) .startup-steps {
+    margin-top: 0;
+  }
+
+  .session-panel > .startup-hero.is-ready {
+    grid-template-rows: auto var(--launch-reserve);
+  }
+
+  .session-panel > .startup-hero.is-ready:has(.startup-steps) {
+    grid-template-rows: auto auto var(--launch-reserve);
+  }
+
+  @container (max-width: 32rem) {
+    .startup-hero:not(.is-failed) .startup-steps {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.25rem;
+    }
   }
 }
 
