@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
 
 import {
   diffStats,
@@ -11,7 +11,6 @@ import { AddCommentForm, ReviewCommentCard } from "./ReviewComments";
 import {
   anchorLabel,
   commentsByRow,
-  lineSide,
   MAX_REVIEW_COMMENTS,
   reviewAnchor,
   type ReviewCommentsController,
@@ -26,6 +25,38 @@ import { useDarkTheme } from "./ui/theme";
 
 export { diffStats, parseUnifiedDiff, type DiffFile, type DiffLine, type DiffStats };
 
+function moveCommentFocus(
+  event: KeyboardEvent<HTMLButtonElement>,
+  lines: number[],
+  lineIndex: number,
+  buttonId: (index: number) => string,
+) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  let target: number | undefined;
+  switch (event.key) {
+    case "ArrowUp":
+      target = lines[lines.indexOf(lineIndex) - 1];
+      break;
+    case "ArrowDown":
+      target = lines[lines.indexOf(lineIndex) + 1];
+      break;
+    case "Home":
+      target = lines[0];
+      break;
+    case "End":
+      target = lines.at(-1);
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  if (target !== undefined) {
+    const button = document.getElementById(buttonId(target));
+    button?.focus();
+    button?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+}
+
 export function DiffViewer({
   content,
   truncated = false,
@@ -37,6 +68,26 @@ export function DiffViewer({
 }) {
   const files = useMemo(() => parseUnifiedDiff(content), [content]);
   const idPrefix = useId();
+  const [wrap, setWrap] = useState(false);
+  const [activeLines, setActiveLines] = useState<Record<number, number>>({});
+  // Moving focus should not rebuild every review anchor and excerpt on each keystroke.
+  const reviewable = !!review;
+  const gutters = useMemo(
+    () => files.map((file) => {
+      const lines: number[] = [];
+      const labels = file.lines.map((_, index) => {
+        const anchor = reviewable && reviewAnchor(file, index);
+        if (!anchor) return;
+        lines.push(index);
+        return anchorLabel(anchor);
+      });
+      return { lines, labels };
+    }),
+    [files, reviewable],
+  );
+  const tabStops = gutters.map(({ lines, labels }, i) =>
+    labels[activeLines[i]] ? activeLines[i] : lines[0],
+  );
   const [draft, setDraft] = useState<{ fileIndex: number; lineIndex: number }>();
   const placement = useMemo(
     () => (review ? commentsByRow(files, review.comments).rows : undefined),
@@ -125,9 +176,21 @@ export function DiffViewer({
           Diff truncated by the server response limit.
         </p>
       )}
+      {files.length > 0 && (
+        <div className="diff-controls">
+          <button type="button" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+            Wrap lines
+          </button>
+          {!full && gutters.some(({ lines }) => lines.length > 0) && (
+            <span id={`${idPrefix}-help`}>
+              On a comment button, use Up and Down to choose a line, then Enter to comment.
+            </span>
+          )}
+        </div>
+      )}
       {files.map((file, fileIndex) => (
         <details className="diff-file" key={`${file.path}-${fileIndex}`} open>
-          <summary className="diff-file-header">
+          <summary id={`${idPrefix}-file-${fileIndex}`} className="diff-file-header">
             <span className="diff-file-icon" aria-hidden="true">▣</span>
             <strong>{file.path}</strong>
             {file.oldPath !== file.newPath &&
@@ -140,7 +203,21 @@ export function DiffViewer({
               <i className="deletions">−{file.deletions}</i>
             </span>
           </summary>
-          <div className="diff-rows" role="table" aria-label={`Changes in ${file.path}`}>
+          <button
+            type="button"
+            className="diff-skip"
+            aria-label={`Skip file: ${file.path}`}
+            onClick={() => document.getElementById(`${idPrefix}-file-${fileIndex + 1}`)?.focus()}
+          >
+            Skip file
+          </button>
+          <div
+            className={`diff-rows${wrap ? " wrapped" : ""}`}
+            role="table"
+            aria-label={`Changes in ${file.path}`}
+            aria-describedby={!full && gutters[fileIndex].lines.length ? `${idPrefix}-help` : undefined}
+            tabIndex={0}
+          >
             {file.lines.map((line, lineIndex) => {
               const reviewCell = review && <span className="diff-comment-cell" />;
               if (line.kind === "hunk") {
@@ -166,7 +243,7 @@ export function DiffViewer({
                 );
               }
               const tokenSide = line.kind === "deletion" ? "old" : "new";
-              const anchor = review && lineSide(line) ? reviewAnchor(file, lineIndex) : undefined;
+              const label = gutters[fileIndex].labels[lineIndex];
               const drafting =
                 draft?.fileIndex === fileIndex && draft.lineIndex === lineIndex;
               const comments = placement?.get(`${fileIndex}:${lineIndex}`) ?? [];
@@ -175,12 +252,25 @@ export function DiffViewer({
                   <div className={`diff-row ${line.kind}`} role="row">
                     {review && (
                       <span className="diff-comment-cell">
-                        {anchor && (
+                        {label && (
                           <button
                             type="button"
                             id={addButtonId(fileIndex, lineIndex)}
                             className="diff-comment-add"
-                            aria-label={`Comment on ${anchorLabel(anchor)}`}
+                            aria-label={`Comment on ${label}`}
+                            aria-describedby={`${idPrefix}-code-${fileIndex}-${lineIndex}`}
+                            tabIndex={lineIndex === tabStops[fileIndex] ? 0 : -1}
+                            onFocus={() => {
+                              if (lineIndex !== tabStops[fileIndex]) {
+                                setActiveLines((previous) => ({ ...previous, [fileIndex]: lineIndex }));
+                              }
+                            }}
+                            onKeyDown={(event) => moveCommentFocus(
+                              event,
+                              gutters[fileIndex].lines,
+                              lineIndex,
+                              (index) => addButtonId(fileIndex, index),
+                            )}
                             title={full ? "The review is full" : "Add a review comment"}
                             aria-expanded={drafting}
                             disabled={full}
@@ -204,7 +294,7 @@ export function DiffViewer({
                           ? "−"
                           : " "}
                     </span>
-                    <code>
+                    <code id={`${idPrefix}-code-${fileIndex}-${lineIndex}`}>
                       <SyntaxTokenLine
                         tokens={tokens[`${fileIndex}:${lineIndex}:${tokenSide}`]}
                         fallback={line.text}
@@ -241,6 +331,11 @@ export function DiffViewer({
           </div>
         </details>
       ))}
+      {files.length > 0 && (
+        <div id={`${idPrefix}-file-${files.length}`} className="diff-end" tabIndex={-1}>
+          End of diff
+        </div>
+      )}
     </div>
   );
 }

@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
 
 import { desktopBridge } from "./desktop";
+import { sendDesktopAlert, setDesktopAttention } from "./desktopAlerts";
 import {
   applyNeedsYouFavicon,
   attentionItems,
   DOCUMENT_TITLE,
   incomingNeedsYou,
   needsYouDocumentTitle,
-  needsYouNotification,
   postNeedsYouNotification,
   shouldPostNeedsYouNotification,
 } from "./needsYou";
@@ -15,34 +15,30 @@ import type { WorkingSetItem } from "./useWorkingSet";
 
 export function useNeedsYouAlerts({
   items,
-  viewedCapsuleId,
   ready,
+  page,
 }: {
   items: WorkingSetItem[];
-  viewedCapsuleId: string;
   ready: boolean;
+  /** Static navigation labels only; never a Capsule name or transcript. */
+  page?: string;
 }) {
   const count = attentionItems(items).length;
 
   useEffect(() => {
-    document.title = needsYouDocumentTitle(count);
+    document.title = needsYouDocumentTitle(count) + (page ? ` — ${page}` : "");
+  }, [count, page]);
+
+  useEffect(() => {
     applyNeedsYouFavicon(count);
-    try {
-      desktopBridge()?.setAttention(count);
-    } catch {
-      // The shell went away between detection and the call.
-    }
+    void setDesktopAttention(count);
   }, [count]);
 
   useEffect(
     () => () => {
       document.title = DOCUMENT_TITLE;
       applyNeedsYouFavicon(0);
-      try {
-        desktopBridge()?.setAttention(0);
-      } catch {
-        // The shell went away between detection and the call.
-      }
+      void setDesktopAttention(0);
     },
     [],
   );
@@ -54,33 +50,33 @@ export function useNeedsYouAlerts({
     const prior = previous.current;
     previous.current = current;
     if (!prior) return;
-    const incoming = incomingNeedsYou(prior, current, viewedCapsuleId);
+    // A selected Capsule isn't being watched when its window is in the
+    // background. Record arrivals before checking focus so revisiting the
+    // window never replays old alerts.
+    const unfocused = document.hidden || !document.hasFocus();
+    if (!unfocused) return;
+    const incoming = incomingNeedsYou(prior, current);
     if (incoming.length === 0) return;
     const bridge = desktopBridge();
     if (bridge) {
-      const unfocused =
-        document.hidden ||
-        (typeof document.hasFocus === "function" && !document.hasFocus());
-      if (!unfocused) return;
-      const payload = needsYouNotification(current.size);
-      try {
-        bridge.notify(payload.title, payload.body);
-      } catch {
-        // A rejected payload stays off the lock screen.
-      }
+      void sendDesktopAlert(bridge, current.size);
       return;
     }
     const permission =
       typeof Notification === "undefined" ? "denied" : Notification.permission;
     if (
       !shouldPostNeedsYouNotification({
-        hidden: document.hidden,
+        hidden: unfocused,
         permission,
         incoming,
       })
     ) {
       return;
     }
-    postNeedsYouNotification(current.size);
-  }, [items, viewedCapsuleId, ready]);
+    try {
+      postNeedsYouNotification(current.size);
+    } catch {
+      // Some browsers expose Notification but disallow its constructor.
+    }
+  }, [items, ready]);
 }

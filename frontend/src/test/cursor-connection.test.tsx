@@ -95,12 +95,15 @@ it("shows the Cursor sign-in link while pending and lets the user cancel", async
   await userEvent.click(screen.getByRole("button", { name: "Continue with Cursor" }));
 
   const link = await screen.findByRole("link", { name: "Open Cursor sign-in" });
+  expect(link).toHaveFocus();
   expect(link).toHaveAttribute("href", authorizationUrl);
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
   expect(screen.getByText(/Waiting for Cursor sign-in/)).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(cancel).toHaveBeenCalledWith("c-pending");
+  await screen.findByRole("button", { name: "Continue with Cursor" });
+  expect(screen.getByLabelText("Provider")).toHaveFocus();
 });
 
 it("offers a Cursor API key fallback that saves without browser sign-in", async () => {

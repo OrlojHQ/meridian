@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -211,6 +211,27 @@ it("uses the compact mono metrics and refits after opening", async () => {
   expect(terminalTextMetrics().fontSize).toBe(13);
   expect(mocks.fit).toHaveBeenCalled();
   expect(document.querySelector(".terminal-frame")).toBeInTheDocument();
+});
+
+it.each([{ key: " " }, { key: "\u00a0", code: "Space" }])("reserves the exit chord ($key) but passes Tab to the terminal", (space) => {
+  vi.spyOn(api, "attachTicket").mockReturnValue(new Promise(() => {}));
+  render(
+    <article className="capsule-workspace">
+      <button role="tab" aria-selected="true">CLI</button>
+      <TerminalView runId="run-1" reconnect supported />
+    </article>,
+  );
+  const input = document.createElement("textarea");
+  document.querySelector(".terminal-frame")!.append(input);
+  input.focus();
+  const forwarded = vi.fn();
+  input.addEventListener("keydown", forwarded);
+  expect(screen.getByText(/Ctrl\+Shift\+Space/)).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { ...space, ctrlKey: true, shiftKey: true });
+  expect(forwarded).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("tab")).toHaveFocus();
 });
 
 it("fits, resizes, and disposes every terminal resource", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, normalizeAPIError } from "../api/client";
 import { ConnectionPlanUsage } from "./PlanUsageMeters";
@@ -43,7 +43,7 @@ export function connectionSupports(harness:string,item:ProviderConnection){
 export function preferredConnectionId(chosen: string | undefined, grantLoaded: boolean, granted: string | undefined, available: ProviderConnection[], fallback?: string) {
  if (chosen !== undefined) return chosen;
  if (!grantLoaded) return "";
- if (granted && available.some(item => item.id === granted)) return granted;
+ if (granted) return granted;
  const usable = available.filter(item => !item.needsSignIn);
  if (fallback && usable.some(item => item.id === fallback)) return fallback;
  return usable.length === 1 ? usable[0].id : "";
@@ -78,6 +78,12 @@ export function connectionStatus(item:ProviderConnection):ConnectionStatus{
  return {label:"Saved",tone:"ok"};
 }
 
+// Async sign-in steps can remove or disable the focused control. Only hand
+// off to the next step if the user hasn't moved to another control.
+function focusIfLost(element: HTMLElement | null) {
+ if (document.activeElement === document.body) element?.focus();
+}
+
 // ChatGPTSignInPanel runs one Sign in with ChatGPT attempt. The daemon holds
 // the PKCE verifier and receives the token; this page only shows OpenAI's
 // authorization link and relays the redirected address when the daemon
@@ -86,31 +92,86 @@ export function connectionStatus(item:ProviderConnection):ConnectionStatus{
 // onDone(true) means the sign-in finished; a cancel calls onDone().
 function ChatGPTSignInPanel({connection,autoStart,onDone}:{connection?:ProviderConnection;autoStart?:boolean;onDone:(signedIn?:boolean)=>void}){
  const cache=useQueryClient();
- const [callback,setCallback]=useState("");
- const start=useMutation({mutationFn:()=>api.startChatGPTSignIn(connection?.id)});
- const started=useRef(false);
- useEffect(()=>{if(autoStart&&!started.current){started.current=true;start.mutate();}},[autoStart,start]);
+ const starting=useRef(false);
+ const start=useMutation({
+  mutationFn:()=>api.startChatGPTSignIn(connection?.id),networkMode:"always",gcTime:0,
+  onSettled:()=>{starting.current=false;},
+ });
+ const {mutate}=start;
+ const begin=useCallback(()=>{
+  // Guard activations before the mutation observer renders its pending state.
+  if(starting.current)return;
+  starting.current=true;
+  mutate();
+ },[mutate]);
+ useEffect(()=>{if(autoStart)begin();},[autoStart,begin]);
  const signIn=start.data;
- const status=useQuery({queryKey:["chatgpt-sign-in",signIn?.id],queryFn:({signal})=>api.chatGPTSignIn(signIn!.id,signal),enabled:!!signIn,refetchInterval:query=>query.state.data?.state==="pending"||!query.state.data?2000:false,gcTime:0});
- const complete=useMutation({mutationFn:(address:string)=>api.completeChatGPTSignIn(signIn!.id,address),onSuccess:()=>cache.invalidateQueries({queryKey:["chatgpt-sign-in",signIn?.id]})});
- const current:ChatGptSignIn|undefined=complete.data??status.data??signIn;
+ const status=useQuery({
+  queryKey:["chatgpt-sign-in",signIn?.id],
+  queryFn:({signal})=>api.chatGPTSignIn(signIn!.id,signal),
+  // Expired attempts are pruned by the daemon and return not_found.
+  enabled:query=>(query.state.data??signIn)?.state==="pending"&&
+   (!query.state.error||normalizeAPIError(query.state.error).status!==404),
+  refetchInterval:2000,retry:false,gcTime:0,
+ });
+ const current=status.data??signIn;
  const finished=current?.state==="completed";
  useEffect(()=>{if(finished)void cache.invalidateQueries({queryKey:["provider-connections"]});},[finished,cache]);
  if(!signIn){
+  const label=connection?"Sign in to ChatGPT again":"Continue with ChatGPT";
   return <div className="chatgpt-sign-in">
-   <button type="button" className="primary-button" disabled={start.isPending} onClick={()=>start.mutate()}>{connection?"Sign in to ChatGPT again":"Continue with ChatGPT"}</button>
+   <button type="button" className="primary-button" disabled={start.isPending} ref={start.isError?focusIfLost:undefined} onClick={begin}>
+    {start.isPending?"Starting…":start.isError?"Start again":label}
+   </button>
    {start.isError && <p role="alert">{normalizeAPIError(start.error).message}</p>}
   </div>;
  }
  if(finished){
-  return <div className="chatgpt-sign-in" role="status"><p>Signed in to ChatGPT. Codex Capsules in Projects you authorize now use your plan without signing in.</p><button type="button" onClick={()=>onDone(true)}>Done</button></div>;
+  return <div className="chatgpt-sign-in" role="status"><p>Signed in to ChatGPT. Codex Capsules in Projects you authorize now use your plan without signing in.</p><button type="button" ref={focusIfLost} onClick={()=>onDone(true)}>Done</button></div>;
+ }
+ const expired=status.isError&&normalizeAPIError(status.error).status===404;
+ if(current?.state==="failed"||expired){
+  return <div className="chatgpt-sign-in">
+   <p role="alert">{expired?"This ChatGPT sign-in expired or is no longer available.":current?.failure||"ChatGPT sign-in did not complete."}</p>
+   <div className="connection-form-actions">
+    <button type="button" className="primary-button" ref={focusIfLost} onClick={begin}>Start again</button>
+    <button type="button" className="secondary" onClick={()=>onDone()}>Cancel</button>
+   </div>
+  </div>;
+ }
+ const interrupted=status.isPaused?"You are offline":status.isError?normalizeAPIError(status.error).message:undefined;
+ return <ChatGPTCallback key={signIn.id} signIn={signIn} interrupted={interrupted} onCancel={()=>onDone()}/>;
+}
+
+// Keep the draft in this attempt's component while polling recovers. A
+// terminal status, cancellation or new attempt unmounts it and clears it.
+function ChatGPTCallback({signIn,interrupted,onCancel}:{signIn:ChatGptSignIn;interrupted?:string;onCancel:()=>void}){
+ const cache=useQueryClient();
+ const [callback,setCallback]=useState("");
+ const queryKey=["chatgpt-sign-in",signIn.id];
+ const complete=useMutation({
+  // A pasted callback is for this attempt only; never queue it for reconnect.
+  networkMode:"always",
+  mutationFn:()=>api.completeChatGPTSignIn(signIn.id,callback),
+  onSettled:async result=>{
+   await cache.cancelQueries({queryKey});
+   if(result)cache.setQueryData(queryKey,result);
+   // Bad input can be corrected, but a failed exchange spends the attempt.
+   else await cache.invalidateQueries({queryKey});
+  },
+  gcTime:0,
+ });
+ if(interrupted){
+  return <div className="chatgpt-sign-in">
+   <p role="alert">{interrupted}. Meridian will keep checking this ChatGPT sign-in when connected.</p>
+   <button type="button" onClick={onCancel}>Cancel</button>
+  </div>;
  }
  return <div className="chatgpt-sign-in">
-  <p><a href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a> and approve Meridian. This page updates when you finish.</p>
-  {current?.state==="failed" && <p role="alert">{current.failure||"ChatGPT sign-in did not complete."} Start again.</p>}
+  <p><a ref={focusIfLost} href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a> and approve Meridian. This page updates when you finish.</p>
   <p>If this page is not on the same computer as <code>meridiand</code>, run <code>meridian harness connect chatgpt</code> there.</p>
   <label>{signIn.listening?"If the page after approving doesn't load, paste its address":"After approving, paste the address of the page that doesn't load"}<input value={callback} maxLength={8192} autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:1455/auth/callback?code=…" onChange={event=>setCallback(event.target.value)}/></label>
-  <button type="button" disabled={!callback||complete.isPending} onClick={()=>complete.mutate(callback)}>Finish sign-in</button> <button type="button" onClick={()=>onDone()}>Cancel</button>
+  <button type="button" disabled={!callback.trim()||complete.isPending} onClick={()=>complete.mutate()}>Finish sign-in</button> <button type="button" onClick={onCancel}>Cancel</button>
   {complete.isError && <p role="alert">{normalizeAPIError(complete.error).message}</p>}
  </div>;
 }
@@ -176,6 +237,8 @@ function CursorSignInPanel({connection,autoStart,secondaryAction,onDone}:{connec
  const cancel=useMutation({mutationFn:()=>signIn?api.cancelCursorSignIn(signIn.id):Promise.resolve(),onSettled:()=>onDone()});
  const current:CursorSignIn|undefined=status.data??signIn;
  const state=current?.state;
+ const loginLink=useRef<HTMLAnchorElement>(null);
+ useEffect(()=>{if(state==="pending")loginLink.current?.focus();},[state]);
  useEffect(()=>{if(state==="completed")void cache.invalidateQueries({queryKey:["provider-connections"]});},[state,cache]);
  if(!signIn){
   return <div className="cursor-sign-in">
@@ -195,7 +258,7 @@ function CursorSignInPanel({connection,autoStart,secondaryAction,onDone}:{connec
  }
  return <div className="cursor-sign-in">
   <div className="connection-form-actions">
-   <a className="button-link primary-button" href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Cursor sign-in</a>
+   <a ref={loginLink} className="button-link primary-button" href={signIn.authorizationUrl} target="_blank" rel="noopener noreferrer">Open Cursor sign-in</a>
    <button type="button" className="secondary" disabled={cancel.isPending} onClick={()=>cancel.mutate()}>Cancel</button>
   </div>
   <p className="antigravity-fineprint">Approve Meridian in your browser. This page updates automatically.</p>
@@ -311,7 +374,7 @@ type ConnectionFormState = {
  baseUrl: string;
  model: string;
  catalog: { id: string; name: string }[];
- loadingModels: boolean;
+ modelRequest?: symbol;
  modelError: string;
  privateHttp: boolean;
  loginKind: "api_key" | "oauth";
@@ -325,7 +388,6 @@ const initialConnectionFormState: ConnectionFormState = {
  baseUrl: "",
  model: "",
  catalog: [],
- loadingModels: false,
  modelError: "",
  privateHttp: false,
  loginKind: "api_key",
@@ -341,12 +403,11 @@ type ConnectionFormAction =
  | { type: "setPrivateHttp"; value: boolean }
  | { type: "setLoginKind"; value: "api_key" | "oauth" }
  | { type: "setFallback"; value: boolean; clearKey?: boolean }
- | { type: "reset" }
+ | { type: "reset"; ifEditing?: string }
  | { type: "startEditing"; item: ProviderConnection }
- | { type: "switchToAnthropicForReauth"; connectionId: string }
- | { type: "loadModelsStart" }
- | { type: "loadModelsSuccess"; catalog: { id: string; name: string }[]; model: string }
- | { type: "loadModelsError"; error: string };
+ | { type: "loadModelsStart"; request: symbol }
+ | { type: "loadModelsSuccess"; request: symbol; catalog: { id: string; name: string }[]; model: string }
+ | { type: "loadModelsError"; request: symbol; error: string };
 
 function connectionFormReducer(
  state: ConnectionFormState,
@@ -354,43 +415,27 @@ function connectionFormReducer(
 ): ConnectionFormState {
  switch (action.type) {
   case "selectProvider":
-   return {
-    ...state,
-    provider: action.provider,
-    privateHttp: false,
-    loginKind: "api_key",
-    fallback: false,
-   };
+   return { ...initialConnectionFormState, provider: action.provider };
   case "setName":
    return { ...state, name: action.value };
   case "setKey":
    return { ...state, key: action.value };
   case "setBaseUrl":
-   return { ...state, baseUrl: action.value, catalog: [], model: "" };
+   return { ...state, baseUrl: action.value, catalog: [], model: "", modelRequest: undefined, modelError: "" };
   case "setModel":
    return { ...state, model: action.value };
   case "setPrivateHttp":
    return { ...state, privateHttp: action.value };
   case "setLoginKind":
-   return { ...state, loginKind: action.value };
+   return { ...state, loginKind: action.value, key: "" };
   case "setFallback":
    return { ...state, fallback: action.value, ...(action.clearKey ? { key: "" } : {}) };
   case "reset":
-   return {
-    ...state,
-    key: "",
-    editing: undefined,
-    baseUrl: "",
-    model: "",
-    catalog: [],
-    modelError: "",
-    privateHttp: false,
-    loginKind: "api_key",
-    fallback: false,
-   };
+   if (action.ifEditing !== undefined && state.editing?.id !== action.ifEditing) return state;
+   return { ...initialConnectionFormState, provider: state.provider };
   case "startEditing":
    return {
-    ...state,
+    ...initialConnectionFormState,
     editing: action.item,
     provider: action.item.provider,
     name: action.item.name,
@@ -401,18 +446,14 @@ function connectionFormReducer(
     loginKind: action.item.credentialKind === "oauth" ? "oauth" : "api_key",
     fallback: action.item.provider === "anthropic" || action.item.provider === "cursor",
    };
-  case "switchToAnthropicForReauth":
-   return {
-    ...state,
-    editing: state.editing && state.editing.id !== action.connectionId ? undefined : state.editing,
-    provider: "anthropic",
-   };
   case "loadModelsStart":
-   return { ...state, loadingModels: true, modelError: "" };
+   return { ...state, modelRequest: action.request, modelError: "" };
   case "loadModelsSuccess":
-   return { ...state, loadingModels: false, catalog: action.catalog, model: action.model };
+   if (state.modelRequest !== action.request) return state;
+   return { ...state, modelRequest: undefined, catalog: action.catalog, model: action.model };
   case "loadModelsError":
-   return { ...state, loadingModels: false, modelError: action.error };
+   if (state.modelRequest !== action.request) return state;
+   return { ...state, modelRequest: undefined, modelError: action.error };
  }
 }
 
@@ -436,6 +477,7 @@ const initialClaudeSignInState: ClaudeSignInState = {
 };
 
 type ClaudeSignInAction =
+ | { type: "reset" }
  | { type: "start" }
  | { type: "started"; active: { id: string; manual: boolean }; continueURL?: string }
  | { type: "startDone" }
@@ -452,16 +494,10 @@ function claudeSignInReducer(
  action: ClaudeSignInAction,
 ): ClaudeSignInState {
  switch (action.type) {
+  case "reset":
+   return initialClaudeSignInState;
   case "start":
-   return {
-    starting: true,
-    finishing: false,
-    message: "",
-    wantCode: false,
-    continueURL: "",
-    active: undefined,
-    code: "",
-   };
+   return { ...initialClaudeSignInState, starting: true };
   case "started":
    return {
     ...state,
@@ -505,7 +541,8 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  const providerLabelId=useId();
  const [form,dispatchForm]=useReducer(connectionFormReducer,initialConnectionFormState);
  const [claudeLogin,dispatchClaude]=useReducer(claudeSignInReducer,initialClaudeSignInState);
- const {provider,name,key,editing,baseUrl,model,catalog,loadingModels,modelError,privateHttp,loginKind,fallback}=form;
+ const {provider,name,key,editing,baseUrl,model,catalog,modelError,privateHttp,loginKind,fallback}=form;
+ const loadingModels=!!form.modelRequest;
  const {starting,finishing,message,continueURL,active,wantCode,code}=claudeLogin;
  const [reauthorizing,setReauthorizing]=useState<string>();const [removing,setRemoving]=useState<string>();
  const [attempts,setAttempts]=useState({chatgpt:0,grok:0,cursor:0,google:0});
@@ -513,50 +550,72 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  // offers another account instead of opening the same sign-in again.
  const [signedIn,setSignedIn]=useState(false);
  const anotherAccount=<div className="connection-form-actions"><button type="button" className="secondary" onClick={()=>setSignedIn(false)}>Sign in with another account</button></div>;
- const completeSignIn=(kind:keyof typeof attempts,done?:boolean)=>{setAttempts(current=>({...current,[kind]:current[kind]+1}));setSignedIn(!!done);};
+ const completeSignIn=(kind:keyof typeof attempts,done?:boolean)=>{
+  setAttempts(current=>({...current,[kind]:current[kind]+1}));
+  setSignedIn(!!done);
+  document.getElementById(providerLabelId)?.parentElement?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+ };
  const polls=useRef(0);
  const popupRef=useRef<Window|null>(null);
- useEffect(()=>()=>{polls.current++;},[]);
+ function stopClaude(){
+  polls.current++;
+  popupRef.current?.close();
+  popupRef.current=null;
+ }
+ useEffect(()=>stopClaude,[]);
  const busy=starting||finishing;
  const gatewayEnabled=!!connections.data?.enabled;
  const canAdd=gatewayEnabled||!!connections.data?.antigravityAvailable;
  const activeProvider:ProviderConnectionType=!gatewayEnabled&&connections.data?.antigravityAvailable&&!editing?"antigravity":provider;
  const custom=isCustom(activeProvider);const claude=activeProvider==="anthropic";const chatgpt=activeProvider==="chatgpt";const grok=activeProvider==="grok";const cursor=activeProvider==="cursor";const antigravity=activeProvider==="antigravity";const privateHttpAllowed=!!connections.data?.privateHttpAllowed;
- const reset=()=>dispatchForm({type:"reset"});
+ function changeForm(action:ConnectionFormAction){
+  stopClaude();
+  dispatchClaude({type:"reset"});
+  setSignedIn(false);
+  save.reset();
+  dispatchForm(action);
+ }
+ const reset=()=>changeForm({type:"reset"});
  async function loadModels(){
-  dispatchForm({type:"loadModelsStart"});
+  const request=Symbol();
+  dispatchForm({type:"loadModelsStart",request});
   try{
    const list=await api.listEndpointModels({provider,baseUrl,apiKey:key,allowPrivateHttp:privateHttp,...(editing?{connectionId:editing.id}:{})});
    const models=list.models??[];
    const suggested=list.suggested&&models.some(item=>item.id===list.suggested)?list.suggested:models[0]?.id??"";
-   dispatchForm({type:"loadModelsSuccess",catalog:models,model:suggested});
-  }catch(error){dispatchForm({type:"loadModelsError",error:normalizeAPIError(error).message});}
+   dispatchForm({type:"loadModelsSuccess",request,catalog:models,model:suggested});
+  }catch(error){dispatchForm({type:"loadModelsError",request,error:normalizeAPIError(error).message});}
  }
- const save=useMutation({mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),onSuccess:()=>{reset();save.reset();return cache.invalidateQueries({queryKey:["provider-connections"]});}});
+ const save=useMutation({
+  mutationFn:({body,id}:{body:ProviderConnectionRequestWritable,id?:string})=>api.saveProviderConnection(body,id),
+  onSuccess:item=>{
+   if(item.revoked)dispatchForm({type:"reset",ifEditing:item.id});
+   return cache.invalidateQueries({queryKey:["provider-connections"]});
+  },
+ });
  const remove=useMutation({mutationFn:(id:string)=>api.deleteProviderConnection(id),onSuccess:()=>{setRemoving(undefined);return cache.invalidateQueries({queryKey:["provider-connections"]});}});
  const keptEfforts=editing?.reasoningEfforts?.length?(editing.defaultModel===model?editing.reasoningEfforts:[]):undefined;
  const body=():ProviderConnectionRequestWritable=>({name:name||(custom?providerLabels[provider]:claude?"Claude":cursor?"Cursor":provider==="xai"?"xAI API":`${provider} API`),provider,apiKey:key,expectedResourceVersion:editing?.resourceVersion??0,...(claude&&loginKind==="oauth"?{credentialKind:"oauth"}:{}),...(custom?{baseUrl,defaultModel:model||undefined,allowPrivateHttp:privateHttp,...(keptEfforts?{reasoningEfforts:keptEfforts}:{})}:{})});
  async function signIn(connectionId?:string){
+  if(connectionId)changeForm({type:"selectProvider",provider:"anthropic"});
   const generation=++polls.current;
   popupRef.current?.close();
   const popup=window.open("about:blank","meridian-claude-login","popup,width=520,height=760");
   popupRef.current=popup;
-  if(connectionId){
-   dispatchForm({type:"switchToAnthropicForReauth",connectionId});
-  }
   dispatchClaude({type:"start"});
   let started;
   try{
    started=await api.beginClaudeLogin(connectionId?{connectionId}:{});
   }catch(error){
+   if(generation!==polls.current)return;
    popup?.close();
    if(popupRef.current===popup)popupRef.current=null;
-   if(generation===polls.current)dispatchClaude({type:"error",message:normalizeAPIError(error).message});
+   dispatchClaude({type:"error",message:normalizeAPIError(error).message});
    return;
   }finally{
    if(generation===polls.current)dispatchClaude({type:"startDone"});
   }
-  if(generation!==polls.current){popup?.close();return;}
+  if(generation!==polls.current)return;
   let fallbackUrl:string|undefined;
   if(popup&&!popup.closed)popup.location.href=started.authorizeUrl;
   else fallbackUrl=started.authorizeUrl;
@@ -608,7 +667,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  }
  const savedKind=loginKind==="oauth"?"setup token":"API key";
  const items=connections.data?.items??[];
- const startEditing=(item:ProviderConnection)=>dispatchForm({type:"startEditing",item});
+ const startEditing=(item:ProviderConnection)=>changeForm({type:"startEditing",item});
  const revoke=(item:ProviderConnection)=>save.mutate({id:item.id,body:{provider:item.provider,name:item.name,apiKey:"",expectedResourceVersion:item.resourceVersion,revoked:true}});
  const signInProviders=["ChatGPT","Claude",...(connections.data?.grokAvailable?["Grok"]:[]),...(connections.data?.cursorAvailable?["Cursor"]:[]),...(connections.data?.antigravityAvailable?["Google"]:[])];
  const signInLede=signInProviders.length<=2?signInProviders.join(" or "):`${signInProviders.slice(0,-1).join(", ")}, or ${signInProviders[signInProviders.length-1]}`;
@@ -651,10 +710,10 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
    </div>
   </li>;
  })}</ul>}
- {canAdd && <form className="connection-form" onSubmit={event=>{event.preventDefault();if(chatgpt||grok||antigravity||((claude||cursor)&&!fallback))return;if(!custom&&!key)return;save.mutate({id:editing?.id,body:body()});}}>
+ {canAdd && <form className="connection-form" onSubmit={event=>{event.preventDefault();if(chatgpt||grok||antigravity||((claude||cursor)&&!fallback))return;if(!custom&&!key)return;save.mutate({id:editing?.id,body:body()},{onSuccess:reset});}}>
  <h3>{editing?`Update ${editing.name}`:items.length>0?"Add another connection":"Add a connection"}</h3>
- <div className="connection-form-field rich-select-field"><span id={providerLabelId}>Provider</span><RichSelect labelledBy={providerLabelId} value={activeProvider} disabled={!!editing} onChange={value=>{dispatchForm({type:"selectProvider",provider:value});setSignedIn(false);}} options={(Object.keys(providerLabels) as ProviderConnectionType[]).filter(value=>(gatewayEnabled||value==="antigravity"||value===activeProvider)&&(value!=="antigravity"||connections.data?.antigravityAvailable||activeProvider==="antigravity")).map(value=>({value,label:providerLabels[value],description:providerDescriptions[value],icon:<ProviderMark provider={value} size="sm"/>}))}/></div>
- {!chatgpt && !grok && !cursor && !antigravity && <label>Connection name<input value={name} maxLength={128} onChange={event=>dispatchForm({type:"setName",value:event.target.value})}/></label>}
+ <div className="connection-form-field rich-select-field"><span id={providerLabelId}>Provider</span><RichSelect labelledBy={providerLabelId} value={activeProvider} disabled={!!editing} onChange={value=>changeForm({type:"selectProvider",provider:value})} options={(Object.keys(providerLabels) as ProviderConnectionType[]).filter(value=>(gatewayEnabled||value==="antigravity"||value===activeProvider)&&(value!=="antigravity"||connections.data?.antigravityAvailable||activeProvider==="antigravity")).map(value=>({value,label:providerLabels[value],description:providerDescriptions[value],icon:<ProviderMark provider={value} size="sm"/>}))}/></div>
+ {!chatgpt && !grok && !cursor && !antigravity && (!claude||fallback) && <label>Connection name<input value={name} maxLength={128} onChange={event=>dispatchForm({type:"setName",value:event.target.value})}/></label>}
  {custom && <>
  <p>{activeProvider==="openai-compatible"?"Codex, OpenCode, Pi, DeepSeek Harness, and Grok Build use this endpoint. Codex needs the Responses API (/v1/responses); the others use Chat Completions and need a default model.":"Claude Code, DeepSeek Harness, and Grok Build use this endpoint through the Anthropic Messages API."} Meridian sends requests from the server; Capsules never see this address or key.</p>
  <label>Base URL<input value={baseUrl} required maxLength={2048} placeholder={privateHttp?"http://192.168.1.20:8000":"https://models.example.com"} onChange={event=>dispatchForm({type:"setBaseUrl",value:event.target.value})}/></label>
@@ -695,13 +754,15 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
  </div>)}
  {antigravity && (signedIn ? anotherAccount : connections.data?.antigravityAvailable ? <AntigravitySignInPanel key={attempts.google} onDone={done=>completeSignIn("google",done)}/> : <p>Sign in with Google is unavailable on this installation.</p>)}
  {claude && <div className="claude-login">
+ {!fallback && <>
  <p>Sign in with your Claude account.</p>
- <button type="button" className="primary-button claude-sign-in" disabled={busy} onClick={()=>void signIn(editing?.provider==="anthropic"?editing.id:undefined)}><img src={claudeMark} alt="" />{editing?"Sign in again":"Sign in with Claude"}</button>
+ <button type="button" className="primary-button claude-sign-in" disabled={busy} onClick={()=>void signIn()}><img src={claudeMark} alt="" />Sign in with Claude</button>
  {continueURL && <p><a href={continueURL} target="_blank" rel="noopener noreferrer">Continue to Claude</a></p>}
  {active&&(active.manual||wantCode) && <><p>{active.manual?"This browser cannot return here automatically. Paste the code Claude shows. Meridian exchanges it and does not keep the code.":"Paste the code Claude shows if the window did not return. Meridian exchanges it and does not keep the code."}</p><label>Authorization code<input type="password" autoComplete="off" value={code} maxLength={2048} disabled={finishing} onChange={event=>dispatchClaude({type:"setCode",value:event.target.value})} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();if(!busy&&code.trim())void finish();}}}/></label><button type="button" disabled={busy||!code.trim()} onClick={()=>void finish()}>Finish sign-in</button></>}
  {active&&!active.manual&&!wantCode && <button type="button" className="secondary" onClick={()=>dispatchClaude({type:"setWantCode",value:true})}>Enter the code from Claude</button>}
  {message && <p role="status">{message}</p>}
- {!fallback && <button type="button" className="secondary" onClick={()=>dispatchForm({type:"setFallback",value:true})}>Use an API key or a setup token instead</button>}
+ <button type="button" className="secondary" onClick={()=>changeForm({type:"setFallback",value:true})}>Use an API key or a setup token instead</button>
+ </>}
  {fallback && <div className="claude-login-fallback">
   <div className="choice-row">
    <label><input type="radio" name="claude-login-kind" checked={loginKind==="api_key"} onChange={()=>dispatchForm({type:"setLoginKind",value:"api_key"})}/>API key</label>
@@ -709,6 +770,7 @@ export function ProviderConnections({ embedded = false }: { embedded?: boolean }
   </div>
   <input type="password" aria-label={loginKind==="api_key"?"API key":"Setup token"} autoComplete="off" value={key} maxLength={4096} onChange={event=>dispatchForm({type:"setKey",value:event.target.value})}/>
   <button type="submit" disabled={save.isPending||!key}>{editing?`Replace ${savedKind}`:`Save ${savedKind}`}</button>
+  {!editing && <button type="button" className="secondary" onClick={reset}>Back to browser sign-in</button>}
  </div>}
 </div>}
  {editing && custom && <p>Saving replaces the stored key. Enter it again, or leave it empty if the server needs none.</p>}

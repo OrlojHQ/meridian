@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
+import { trackComposerDraft } from "../shell/composerDraft";
 import type { DiffFile, DiffLine } from "./DiffViewer";
-import { sanitizeThreadText } from "./Threads";
+import { sanitizeThreadText } from "./threadText";
 
 // Pending review comments live only in this module's memory, keyed by
 // Capsule. They are never written to browser storage or the server: a
@@ -40,12 +41,19 @@ const MAX_EXCERPT_WIDTH = 240;
 const EMPTY: ReviewComment[] = [];
 const store = new Map<string, ReviewComment[]>();
 const listeners = new Set<() => void>();
+const reviewDraft = Symbol("pending reviews");
 let sequence = 0;
+
+function notify() {
+  // Share only presence with the shell, even when Changes is unmounted.
+  trackComposerDraft(reviewDraft, store.size > 0);
+  listeners.forEach((listener) => listener());
+}
 
 function publish(capsuleId: string, comments: ReviewComment[]) {
   if (comments.length === 0) store.delete(capsuleId);
   else store.set(capsuleId, comments);
-  listeners.forEach((listener) => listener());
+  notify();
 }
 
 function subscribe(listener: () => void) {
@@ -57,7 +65,7 @@ function subscribe(listener: () => void) {
 
 export function resetReviewComments() {
   store.clear();
-  listeners.forEach((listener) => listener());
+  notify();
 }
 
 export function useReviewComments(capsuleId: string) {
@@ -99,9 +107,20 @@ export function useReviewComments(capsuleId: string) {
     [capsuleId],
   );
   const clear = useCallback(() => publish(capsuleId, EMPTY), [capsuleId]);
+  const clearSubmitted = useCallback(
+    (submitted: ReviewComment[]) => {
+      // update replaces the object but keeps its ID, even for an edit back
+      // to the same text. Only remove the exact revisions that were sent.
+      const revisions = new Set(submitted);
+      const remaining = (store.get(capsuleId) ?? EMPTY).filter((comment) => !revisions.has(comment));
+      publish(capsuleId, remaining);
+      return remaining.length === 0;
+    },
+    [capsuleId],
+  );
   return useMemo(
-    () => ({ comments, add, update, remove, clear }),
-    [comments, add, update, remove, clear],
+    () => ({ comments, add, update, remove, clear, clearSubmitted }),
+    [comments, add, update, remove, clear, clearSubmitted],
   );
 }
 

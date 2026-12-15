@@ -117,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -223,8 +224,65 @@ describe("Thread chat view", () => {
     expect(within(list).getByText("Hello World!")).toBeInTheDocument();
     expect(within(list).getByText("prompt").closest(".chat-user")).not.toBeNull();
     expect(list.textContent).not.toMatch(/#\d+\.\d+|Session status|Assistant|idle|running|user ·/);
-    expect(within(list).getByRole("status")).toHaveTextContent("Working…");
+    expect(within(list).getByText("Working…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelectorAll(".chat-assistant")).toHaveLength(1);
+  });
+
+  it("announces work once, without streaming thought headings or elapsed time", async () => {
+    const t = transcript();
+    t.status("idle");
+    const view = renderThread([...t.blocks]);
+    await screen.findByText("No messages yet.");
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(status, { subtree: true, characterData: true, childList: true });
+    vi.useFakeTimers();
+    const emit = (block: ThreadBlock) => act(async () => {
+      pushBlock(block);
+      vi.advanceTimersToNextFrame();
+    });
+    const prompt = t.user("Investigate");
+    prompt.createdAt = new Date(Date.now() - 5_000).toISOString();
+    await emit(prompt);
+    expect(status).toHaveTextContent("Agent is working.");
+    const timer = view.container.querySelector(".chat-elapsed");
+    expect(timer).toHaveAttribute("aria-hidden", "true");
+    expect(timer).toHaveTextContent("5s");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(timer).toHaveTextContent("10s");
+    await emit(t.thoughtDelta("th", "# Inspecting"));
+    await emit(t.thoughtDelta("th", " the project"));
+    expect(screen.getByRole("button", { name: /Inspecting the project/ })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(/^Agent is working\.$/);
+    expect(changed).toHaveBeenCalledTimes(1);
+    observer.disconnect();
+  });
+
+  it("signals only new final replies, once per block, not replay, deltas or idle", async () => {
+    const t = transcript();
+    t.final("answer", "Earlier reply");
+    t.status("idle");
+    const view = renderThread([...t.blocks]);
+    await screen.findByText("Earlier reply");
+    const live = view.container.querySelector('[aria-live="polite"]');
+    expect(live).toBeEmptyDOMElement();
+    act(() => pushBlock(t.user("Continue")));
+    act(() => pushBlock(t.delta("answer", "Partial")));
+    await screen.findByText("Partial");
+    expect(live).toBeEmptyDOMElement();
+    act(() => pushBlock(t.final("answer", "Complete")));
+    const signal = await screen.findByText("New reply from the agent.");
+    expect(live).toContainElement(signal);
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+    expect(screen.getByText("New reply from the agent.")).toBe(signal);
+    act(() => pushBlock(t.final("answer", "Another reply")));
+    await screen.findByText("Another reply");
+    expect(screen.getByText("New reply from the agent.")).not.toBe(signal);
   });
 
   it("streams assistant deltas into one growing message", async () => {
@@ -286,16 +344,15 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.tool("t1", "read_file", JSON.stringify({ file_path: "frontend/src/App.tsx" }))));
     const toggle = await screen.findByRole("button", { name: /Reading App\.tsx.*1 tool/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("Reading App.tsx");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
     // When a tool finishes while the turn is still working, the single live row
     // transitions cleanly to Thinking… · 1 tool without duplicating status rows
     // or popping open on the next tool_start.
     act(() => pushBlock(t.result("t1", "export function App() {}")));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Thinking…"));
+    await waitFor(() => expect(toggle).toHaveTextContent("Thinking…"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Thinking…");
     expect(toggle).toHaveTextContent("1 tool");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
@@ -307,7 +364,7 @@ describe("Thread chat view", () => {
     await waitFor(() => expect(toggle).toHaveTextContent("2 tools"));
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent("Searching tool-group");
-    expect(screen.getByRole("status")).toHaveTextContent("Searching tool-group");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
 
     act(() => pushBlock(t.result("t2", "features.css:833")));
     act(() => pushBlock(t.final("a1", "Found the root cause.")));
@@ -333,7 +390,7 @@ describe("Thread chat view", () => {
     act(() => pushBlock(t.thoughtDelta("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
     const toggle = await screen.findByRole("button", { name: /Inspecting tool CSS/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("Inspecting tool CSS");
+    expect(screen.getByRole("status")).toHaveTextContent("Agent is working.");
     expect(view.container.querySelector(".chat-working")).toBeNull();
 
     act(() => pushBlock(t.thought("th-1", "**Inspecting tool CSS**\nChecking specificity.")));
@@ -1401,6 +1458,43 @@ describe("Steer and queue composer", () => {
     return t;
   };
 
+  // Exercise the real message client: the replay contract is on the wire,
+  // including keys generated for calls with no attachments or options.
+  function messageRequests(respond: (attempt: number) => Response | Promise<Response>) {
+    const requests: { key: string | null; body: unknown }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (request) => {
+      if (!(request instanceof Request) || !request.url.endsWith(`/threads/${thread.id}/messages`)) {
+        return new Response(null, { status: 204 });
+      }
+      requests.push({ key: request.headers.get("Idempotency-Key"), body: await request.json() });
+      return respond(requests.length);
+    });
+    return requests;
+  }
+
+  it.each([
+    [400, "invalid", "Not sent"],
+    [403, "forbidden", "Not sent"],
+    [413, null, "Not sent"],
+    [429, "rate_limited", "Not sent"],
+    [503, "unavailable", "Delivery unconfirmed"],
+  ] as const)("labels HTTP %i using the actual response status", async (status, code, label) => {
+    const t = running();
+    const requests = messageRequests(() => code === null
+      ? new Response("Proxy rejected the upload", { status })
+      : Response.json({ error: { code, message: "Request rejected" } }, { status }),
+    );
+    renderThread([...t.blocks]);
+    await userEvent.type(await screen.findByLabelText("Message"), "follow up{Enter}");
+    act(() => pushBlock(t.status("idle")));
+    const queue = within(screen.getByRole("list", { name: "Queued follow-ups" }));
+    expect(await queue.findByRole("alert")).toHaveTextContent(
+      code === null ? "The request could not be completed" : "Request rejected",
+    );
+    expect(queue.getByText(/Not sent|Delivery unconfirmed/)).toHaveTextContent(label);
+    expect(requests).toHaveLength(1);
+  });
+
   it("offers steer and an editable queue while a turn is running", async () => {
     const t = running();
     const send = vi.spyOn(api, "sendThreadMessage").mockResolvedValue({ thread });
@@ -1460,6 +1554,344 @@ describe("Steer and queue composer", () => {
     await waitFor(() =>
       expect(send).toHaveBeenCalledWith(thread.id, thread.resourceVersion, "after the tools"),
     );
+  });
+
+  it("does not spend an idle signal received during Steer on the next queued message", async () => {
+    const t = running();
+    let finishSteer!: (response: Response) => void;
+    const requests = messageRequests((attempt) => attempt === 1
+      ? new Promise((resolve) => { finishSteer = resolve; })
+      : Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "later{Enter}adjust");
+    await user.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({ content: "adjust", delivery: "steer" });
+    act(() => pushBlock(t.status("idle")));
+    const send = await screen.findByRole("button", { name: "Send" });
+    await user.type(composer, "still drafting");
+    expect(send).toBeDisabled();
+    finishSteer(Response.json({ thread }));
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(requests).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Send now" })).toBeEnabled();
+    act(() => pushBlock(t.status("running")));
+    await screen.findByRole("button", { name: "Queue" });
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].body).toMatchObject({ content: "later" });
+    expect(composer).toHaveValue("still drafting");
+  });
+
+  it("keeps both same-tick file additions in order", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({
+      attachments: [{ name: "one.txt", data: "QQ==" }, { name: "two.txt", data: "Qg==" }],
+    });
+  });
+
+  it("blocks same-tick submit until a pasted file belongs to the draft", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "with file");
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.keyDown(composer, { key: "Enter" });
+    });
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    expect(requests).toHaveLength(0);
+    expect(composer).toHaveValue("with file");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body).toMatchObject({
+      content: "with file", attachments: [{ name: "one.txt", data: "QQ==" }],
+    });
+  });
+
+  it("reserves a same-tick paste before Edit can replace the draft", async () => {
+    const user = userEvent.setup();
+    renderThread(running().blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "queued{Enter}");
+    const edit = screen.getByRole("button", { name: "Edit" });
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["A"], "one.txt")] } });
+      fireEvent.click(edit);
+    });
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    expect(composer).toHaveValue("");
+    expect(screen.getByRole("list", { name: "Queued follow-ups" })).toHaveTextContent("queued");
+  });
+
+  it("keeps the new file when a same-tick removal drops an old one", async () => {
+    const user = userEvent.setup();
+    renderThread(running().blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.upload(screen.getByLabelText("Choose files"), new File(["A"], "one.txt"));
+    const remove = await screen.findByRole("button", { name: "Remove one.txt" });
+    act(() => {
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+      fireEvent.click(remove);
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    const queue = screen.getByRole("list", { name: "Queued follow-ups" });
+    expect(queue).toHaveTextContent("two.txt");
+    expect(queue).not.toHaveTextContent("one.txt");
+  });
+
+  it("does not restore submitted files into a same-tick paste for the next draft", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests(() => Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.upload(screen.getByLabelText("Choose files"), new File(["A"], "one.txt"));
+    await screen.findByRole("button", { name: "Remove one.txt" });
+    await user.type(composer, "first");
+    act(() => {
+      fireEvent.keyDown(composer, { key: "Enter" });
+      fireEvent.paste(composer, { clipboardData: { files: [new File(["B"], "two.txt")] } });
+    });
+    await screen.findByRole("button", { name: "Remove two.txt" });
+    expect(screen.queryByRole("button", { name: "Remove one.txt" })).not.toBeInTheDocument();
+    await user.type(composer, "second{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0].body).toMatchObject({ content: "first", attachments: [{ name: "one.txt" }] });
+    expect(requests[1].body).toMatchObject({ content: "second", attachments: [{ name: "two.txt" }] });
+  });
+
+  it("locks a flushing follow-up and explicitly replays uncertain delivery only once", async () => {
+    const t = running();
+    let fail!: (reason: Error) => void;
+    let finish!: (response: Response) => void;
+    const requests = messageRequests((attempt) => attempt === 1
+      ? new Promise((_, reject) => { fail = reject; })
+      : new Promise((resolve) => { finish = resolve; }));
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    const composer = await screen.findByLabelText("Message");
+    await user.upload(screen.getByLabelText("Choose files"), new File(["one"], "notes.txt"));
+    await screen.findByRole("button", { name: "Remove notes.txt" });
+    await user.type(composer, "follow up{Enter}");
+    act(() => pushBlock(t.status("idle")));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    const queue = screen.getByRole("list", { name: "Queued follow-ups" });
+    expect(queue).toHaveTextContent("Sending…");
+    expect(within(queue).getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(within(queue).getByRole("button", { name: "Remove queued follow-up" })).toBeDisabled();
+
+    fail(new TypeError("response lost"));
+    await within(queue).findByText("Delivery unconfirmed");
+    expect(queue).toHaveTextContent("follow up (notes.txt)");
+    expect(queue).not.toHaveTextContent("After this turn");
+    // The POST may already have committed. Even a full later turn must
+    // neither silently resend nor mistake transcript presence for delivery.
+    vi.mocked(api.thread).mockResolvedValue({ ...thread, resourceVersion: 7 });
+    act(() => pushBlock(t.user("follow up")));
+    act(() => pushBlock(t.status("running")));
+    await screen.findByRole("button", { name: "Queue" });
+    act(() => pushBlock(t.status("idle")));
+    const retry = within(queue).getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(requests).toHaveLength(1);
+    await user.dblClick(retry);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(retry).toBeDisabled();
+    expect(requests[0].key).toBeTruthy();
+    expect(requests[0].body).toMatchObject({
+      content: "follow up", attachments: [{ name: "notes.txt", data: "b25l" }],
+    });
+    expect(requests[1]).toEqual(requests[0]);
+    finish(Response.json({ thread }));
+    await waitFor(() => expect(queue).not.toBeInTheDocument());
+    expect(screen.getAllByText("follow up")).toHaveLength(1);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("refreshes a queued conflict and retries at the new version without waiting for another turn", async () => {
+    const t = running();
+    const updated = { ...thread, resourceVersion: 8 };
+    const requests = messageRequests((attempt) => {
+      if (attempt > 1) return Response.json({ thread: updated });
+      // Only the conflict refresh (not the preceding idle event) sees v8.
+      vi.mocked(api.thread).mockResolvedValue(updated);
+      return Response.json({ error: { code: "conflict", message: "stale Thread" } }, { status: 409 });
+    });
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    await user.type(await screen.findByLabelText("Message"), "later{Enter}");
+    act(() => pushBlock(t.status("idle")));
+    const queue = screen.getByRole("list", { name: "Queued follow-ups" });
+    await within(queue).findByText("Not sent");
+    expect(within(queue).getByRole("alert")).toHaveTextContent("stale Thread");
+    expect(requests).toHaveLength(1);
+    await user.click(within(queue).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(queue).not.toBeInTheDocument());
+    expect(requests[0].key).toBeTruthy();
+    expect(requests).toEqual([
+      { key: requests[0].key, body: { expectedResourceVersion: 5, content: "later" } },
+      { key: requests[0].key, body: { expectedResourceVersion: 8, content: "later" } },
+    ]);
+  });
+
+  it("keeps a failed optimistic send separate from the next draft even at the file limit", async () => {
+    const t = running();
+    t.status("idle");
+    let fail!: (reason: Error) => void;
+    const requests = messageRequests((attempt) => attempt === 1
+      ? new Promise((_, reject) => { fail = reject; })
+      : Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    const input = screen.getByLabelText("Choose files");
+    await user.upload(input, new File(["A"], "same.txt"));
+    await screen.findByRole("button", { name: "Remove same.txt" });
+    await user.type(composer, "draft A{Enter}");
+    const transcript = screen.getByRole("list", { name: "Thread transcript" });
+    await within(transcript).findByText("draft A");
+    await user.type(composer, "draft B");
+    const files = Array.from({ length: 8 }, (_, i) => new File(["B"], i ? `b${i}.txt` : "same.txt"));
+    await user.upload(input, files);
+    await screen.findByRole("button", { name: "Remove b7.txt" });
+    fail(new TypeError("response lost"));
+
+    const queue = await screen.findByRole("list", { name: "Queued follow-ups" });
+    expect(queue).toHaveTextContent("draft A (same.txt)");
+    expect(within(transcript).queryByText("draft A")).not.toBeInTheDocument();
+    expect(composer).toHaveValue("draft B");
+    expect(within(queue).getByRole("button", { name: "Edit" })).toBeDisabled();
+    await user.click(within(queue).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(queue).not.toBeInTheDocument());
+    expect(requests[0].key).toBeTruthy();
+    expect(requests[0].body).toMatchObject({
+      content: "draft A", attachments: [{ name: "same.txt", data: "QQ==" }],
+    });
+    expect(requests[1]).toEqual(requests[0]);
+    expect(composer).toHaveValue("draft B");
+    await user.type(composer, "{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2].key).not.toBe(requests[0].key);
+    expect(requests[2].body).toMatchObject({
+      content: "draft B", attachments: files.map(({ name }) => ({ name, data: "Qg==" })),
+    });
+  });
+
+  it("keeps a deleted newer draft empty and uses a fresh key for an edited failed message", async () => {
+    const t = running();
+    t.status("idle");
+    let fail!: (reason: Error) => void;
+    const requests = messageRequests((attempt) => attempt === 1
+      ? new Promise((_, reject) => { fail = reject; })
+      : Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "original{Enter}temporary");
+    await user.clear(composer);
+    fail(new TypeError("response lost"));
+    await screen.findByText("Delivery unconfirmed");
+    expect(composer).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(composer).toHaveValue("original");
+    await user.type(composer, " edited{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].key).not.toBe(requests[0].key);
+    expect(requests[1].body).toMatchObject({ content: "original edited" });
+  });
+
+  it("replays an unchanged inline recovery on Enter, but a later identical message is new", async () => {
+    const t = running();
+    t.status("idle");
+    const requests = messageRequests((attempt) => attempt === 1
+      ? Response.json({ error: { code: "internal_error", message: "unknown" } }, { status: 500 })
+      : Response.json({ thread }));
+    const user = userEvent.setup();
+    renderThread(t.blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "same{Enter}");
+    await screen.findByRole("button", { name: "Retry" });
+    expect(composer).toHaveValue("same");
+    await user.type(composer, "{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0].key).toBeTruthy();
+    expect(requests[1]).toEqual(requests[0]);
+    expect(composer).toHaveValue("");
+    await user.type(composer, "same{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2].key).not.toBe(requests[0].key);
+  });
+
+  it("retains steer and the original key when editing a failed steer without changing it", async () => {
+    const requests = messageRequests((attempt) => {
+      if (attempt === 1) throw new TypeError("response lost");
+      return Response.json({ thread });
+    });
+    const user = userEvent.setup();
+    renderThread(running().blocks);
+    const composer = await screen.findByLabelText("Message");
+    await user.type(composer, "change course");
+    await user.click(screen.getByRole("button", { name: "Steer" }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(composer).toHaveValue("change course");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0].body).toMatchObject({ content: "change course", delivery: "steer" });
+    expect(requests[1]).toEqual(requests[0]);
+  });
+
+  it("transfers a failed attachment to Edit and treats a same-name replacement as new", async () => {
+    const t = running();
+    t.models({ current: "vision", options: [{ id: "vision", label: "Vision" }], images: true });
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const requests = messageRequests(() => { throw new TypeError("response lost"); });
+    const image = (byte: number) => new File(
+      [Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, byte)],
+      "same.png", { type: "image/png" },
+    );
+    const user = userEvent.setup();
+    renderThread([...t.blocks]);
+    const input = await screen.findByLabelText("Choose files");
+    await user.upload(input, image(1));
+    await screen.findByRole("button", { name: "Remove same.png" });
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    act(() => pushBlock(t.status("idle")));
+    await screen.findByText("Delivery unconfirmed");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(revoke).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Remove same.png" }));
+    expect(revoke).toHaveBeenCalledWith("blob:first");
+    await user.upload(input, image(2));
+    await screen.findByRole("button", { name: "Remove same.png" });
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Delivery unconfirmed");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].body).not.toEqual(requests[0].body);
+    expect(requests[1].key).not.toBe(requests[0].key);
+    await user.click(screen.getByRole("button", { name: "Remove queued follow-up" }));
+    expect(revoke.mock.calls).toEqual([["blob:first"], ["blob:second"]]);
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("hides steer when the adapter cannot inject at a tool boundary", async () => {
@@ -1532,6 +1964,18 @@ describe("Thread markdown", () => {
     expect(screen.getByText("js").tagName).toBe("SPAN");
     expect(screen.getByText("local").tagName).toBe("SPAN");
     expect(view.container.querySelector("pre code")).toHaveTextContent("make test");
+  });
+
+  it("opens the picker by keyboard and tabs straight from Attach files to Message", async () => {
+    const user = userEvent.setup();
+    renderThread([]);
+    const attach = await screen.findByRole("button", { name: "Attach files" });
+    const picker = vi.spyOn(screen.getByLabelText("Choose files"), "click");
+    attach.focus();
+    await user.keyboard("{Enter}");
+    expect(picker).toHaveBeenCalledTimes(1);
+    await user.tab();
+    expect(screen.getByLabelText("Message")).toHaveFocus();
   });
 
   it("attaches a file from the picker, removes the chip, and sends it", async () => {

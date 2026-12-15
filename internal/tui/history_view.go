@@ -25,11 +25,15 @@ func (m Model) historyBody(contract viewContract) string {
 		keyHint(theme, "Esc", "Capsules"),
 		contract.contentWidth,
 	)
-	transcriptHeight := max(6, contract.bodyHeight-2)
+	transcriptHeight := contract.bodyHeight - 1
+	if transcriptHeight > 6 {
+		header += "\n"
+		transcriptHeight--
+	}
 	content := m.threadView(*detail, *thread, transcriptHeight-2)
 	frame := panel(theme, conversationTitle(*thread), content, contract.contentWidth, transcriptHeight, true)
 	return lipgloss.NewStyle().Width(contract.contentWidth).Render(
-		strings.Join([]string{header, "", frame}, "\n"),
+		header + "\n" + frame,
 	)
 }
 
@@ -72,7 +76,7 @@ func (m Model) threadView(capsule CapsuleDetail, detail ThreadDetail, transcript
 		lines = append(lines, theme.muted.Render("Transcript truncated to the newest retained messages."))
 	}
 	if block, _ := pendingRequest(detail.Blocks); block != nil {
-		lines = append(lines, theme.banner.Render("A permission or input request is waiting. Use /answer."))
+		lines = append(lines, theme.banner.Render("Request waiting · : to answer"))
 	}
 	header := len(lines)
 	lines = append(lines, "")
@@ -95,9 +99,20 @@ func (m Model) threadView(capsule CapsuleDetail, detail ThreadDetail, transcript
 	if transcriptHeight < 1 {
 		transcriptHeight = 8
 	}
-	bodyHeight := max(1, transcriptHeight-header)
 	body := lines[header:]
 	head := lines[:header]
+	// Count terminal rows, not source lines. Otherwise wrapping happens
+	// outside the frame and pushes the history header off small screens.
+	width := contractFor(m.width, m.height, 3).contentWidth - 2
+	wrap := func(rows []string) []string {
+		text := strings.Join(rows, "\n")
+		if lipgloss.Width(text) > width {
+			return strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+		}
+		return rows
+	}
+	head, body = wrap(head), wrap(body)
+	bodyHeight := max(1, transcriptHeight-len(head))
 	if m.scroll > 0 && len(body) > bodyHeight {
 		end := max(1, len(body)-m.scroll)
 		start := max(0, end-bodyHeight)

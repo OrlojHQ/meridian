@@ -410,8 +410,10 @@ func TestLocalImageIsNotPulledFromDockerHub(t *testing.T) {
 	engine := newFakeEngine()
 	engine.missing = true
 	provider := testProvider(t, engine)
-	if _, err := provider.resolveImage(context.Background(), "meridian-capsule-opencode:dev", nil); err == nil {
-		t.Fatal("expected local missing image to fail without a pull")
+	_, err := provider.resolveImage(context.Background(), "meridian-capsule-opencode:dev", nil)
+	var failure *domain.StartupFailure
+	if !errors.As(err, &failure) || failure.Code != domain.PullImageNotFound || err.Error() != domain.PullImageNotFound.Message() {
+		t.Fatalf("expected a classified missing local image, got %v", err)
 	}
 	if len(engine.pulled) != 0 {
 		t.Fatalf("pulled = %#v", engine.pulled)

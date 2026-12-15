@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -302,12 +302,15 @@ describe("application shell", () => {
     expect(await screen.findByRole("combobox", { name: "Harness" })).toHaveTextContent("OpenCode");
     expect(screen.getByRole("tab", { name: "Thread" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "CLI" })).toHaveAttribute("aria-selected", "false");
+    await userEvent.keyboard("{Control>},kn{/Control}");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     await userEvent.keyboard("{Escape}");
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", { name: "New Capsule" }),
       ).not.toBeInTheDocument(),
     );
+    expect(screen.getByRole("button", { name: /Commands/ })).toHaveFocus();
   });
 
   it("shows what each Capsule is doing and filters by activity", async () => {
@@ -326,7 +329,7 @@ describe("application shell", () => {
       truncated: false,
       items: [
         boardItem(capsule, { currentRun: runningRun, status: "working" }),
-        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed" }),
+        boardItem({ ...capsule, id: "capsule-2", name: "Setup broke", state: "Failed", harness: undefined }),
       ],
     });
     vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
@@ -345,6 +348,8 @@ describe("application shell", () => {
     expect(
       screen.getByRole("link", { name: /Setup broke/ }),
     ).toHaveTextContent("Capsule failed");
+    expect(screen.getByRole("link", { name: /Setup broke/ })).toHaveTextContent("Thread");
+    expect(working).toHaveTextContent("CLI");
     expect(screen.getByLabelText("1 need attention")).toBeInTheDocument();
 
     await userEvent.type(screen.getByPlaceholderText("Filter work"), "failed");
@@ -648,7 +653,7 @@ describe("application shell", () => {
       ),
     );
     expect(screen.getByLabelText("1 need attention")).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe("(1) Meridian"));
+    await waitFor(() => expect(document.title).toBe("(1) Meridian — Home"));
     expect(document.title).not.toContain("Review the launcher");
     expect(blocks).not.toHaveBeenCalled();
   });
@@ -895,6 +900,7 @@ describe("application shell", () => {
     await user.click(screen.getByRole("button", { name: "Next thread" }));
     expect(await screen.findByRole("button", { name: "Show Capsule tools" })).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Capsule tools" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next thread" })).toHaveFocus();
   });
 
   it("opens the tool a route asks for", async () => {
@@ -964,6 +970,26 @@ describe("application shell", () => {
     expect(screen.queryByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
   });
 
+  it("leaves vertical arrow scrolling to the focused diff, not Capsule navigation", async () => {
+    vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
+    vi.spyOn(api, "board").mockResolvedValue({ truncated: false, items: [boardItem(capsule)] });
+    vi.spyOn(api, "capabilities").mockResolvedValue(capabilities);
+    wrapper(
+      <Routes>
+        <Route path="/ui" element={<AppShell />}>
+          <Route index element={<div className="diff-rows" role="table" tabIndex={0} />} />
+        </Route>
+      </Routes>,
+    );
+    await screen.findByRole("link", { name: /Review the launcher/ });
+    const table = screen.getByRole("table");
+    table.focus();
+    for (const key of ["ArrowDown", "ArrowUp"]) {
+      expect(fireEvent.keyDown(table, { key })).toBe(true);
+      expect(table).toHaveFocus();
+    }
+  });
+
   it("opens Changes for a full review", async () => {
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
@@ -1023,6 +1049,25 @@ describe("application shell", () => {
     );
   });
 
+  it.each(["terminal", "screen"] as const)("keeps one reachable tab when %s is filtered out", async (initialTab) => {
+    vi.spyOn(api, "capsule").mockResolvedValue(capsule);
+    vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
+    const selected = vi.fn();
+    wrapper(
+      <WorkspaceContext
+        capsuleId={capsule.id}
+        pathname={`/ui/capsules/${capsule.id}#${initialTab}`}
+        initialTab={initialTab}
+        capabilities={capabilities}
+        onTabChange={selected}
+      />,
+    );
+    const changes = await screen.findByRole("tab", { name: "Changes" });
+    expect(changes).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab").filter((node) => node.tabIndex === 0)).toEqual([changes]);
+    expect(selected).toHaveBeenLastCalledWith("changes");
+  });
+
   it("gates unsupported context tools without issuing their requests", async () => {
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
     vi.spyOn(api, "runs").mockResolvedValue({ items: [] });
@@ -1072,14 +1117,7 @@ describe("application shell", () => {
   });
 
   it("opens the tool chosen from the collapsed rail", async () => {
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query) =>
-        ({
-          matches: query === "(max-width: 720px)",
-          addEventListener: () => undefined,
-          removeEventListener: () => undefined,
-        }) as unknown as MediaQueryList,
-    );
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "capsules").mockResolvedValue({ items: [capsule] });
     vi.spyOn(api, "capsule").mockResolvedValue(capsule);
@@ -1111,12 +1149,31 @@ describe("application shell", () => {
     );
 
     const rail = await screen.findByRole("navigation", { name: "Capsule tools" });
+    const menu = screen.getByRole("button", { name: "Open activity sidebar" });
+    const drawer = document.getElementById("activity-sidebar")!;
+    expect(drawer).toHaveAttribute("inert");
+    await user.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    expect(drawer).not.toHaveAttribute("inert");
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(menu).toHaveFocus();
+    expect(drawer).toHaveAttribute("inert");
+    expect(document.title).toMatch(/Meridian — Capsule$/);
     await user.click(within(rail).getByRole("button", { name: "Files" }));
     expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "false");
+    screen.getByRole("tab", { name: "Files" }).focus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveFocus();
+    expect(screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toHaveLength(1);
+    expect(document.title).toMatch(/Meridian — Changes · Capsule$/);
 
     await user.click(screen.getByRole("button", { name: "Hide Capsule tools" }));
     const reopened = await screen.findByRole("navigation", { name: "Capsule tools" });
+    expect(within(reopened).getByRole("button", { name: "Show Capsule tools" })).toHaveFocus();
     await user.click(within(reopened).getByRole("button", { name: "Preview" }));
     expect(await screen.findByRole("tab", { name: "Preview" })).toHaveAttribute("aria-selected", "true");
 
@@ -1148,7 +1205,7 @@ describe("application shell", () => {
     );
     expect(within(start).getByRole("link", { name: "Connect a provider" })).toHaveAttribute(
       "href",
-      "/ui/settings/harnesses#provider-connections",
+      "/ui/?settings=models",
     );
     await user.click(screen.getByRole("button", { name: "Create your first project" }));
     expect(screen.getByRole("dialog", { name: "Create a Project" })).toBeInTheDocument();
@@ -1279,6 +1336,7 @@ describe("application shell", () => {
   });
 
   it("keeps the phone sidebar open until the operator navigates", async () => {
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "board").mockResolvedValue({
       truncated: false,
@@ -1321,7 +1379,7 @@ describe("application shell", () => {
         </Route>
       </Routes>,
     );
-    expect(await screen.findByText("Desktop alerts on")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Desktop alerts" })).toBeInTheDocument();
     const views = screen.getByRole("navigation", { name: "Views" });
     const gateway = within(views).getByRole("button", { name: "Station" });
     expect(gateway.querySelector("svg")).not.toBeNull();
@@ -1390,8 +1448,20 @@ describe("team mode sign-in", () => {
   });
 });
 
+function phoneLayout() {
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: query === "(max-width: 720px)",
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList,
+  );
+}
+
 describe("shell route-scoped overlays on back navigation", () => {
   it("does not reopen the mobile sidebar or New Capsule dialog when navigating back", async () => {
+    phoneLayout();
     vi.spyOn(api, "projects").mockResolvedValue({ items: [project] });
     vi.spyOn(api, "capsules").mockResolvedValue({ items: [] });
     vi.spyOn(api, "runs").mockResolvedValue({ items: [] });

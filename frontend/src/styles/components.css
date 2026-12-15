@@ -184,9 +184,7 @@ textarea:hover {
   border-color: color-mix(in srgb, var(--text) 22%, var(--border-strong));
 }
 
-/* A slightly stronger 1px border is the focus indicator for text fields.
-   Checkboxes, radios, and file inputs keep the shared focus outline.
-   This rule follows hover so a focused field stays on the focus border. */
+/* Keyboard outlines for fields and compound controls live in accessibility.css. */
 input:not(
     [type="button"],
     [type="checkbox"],

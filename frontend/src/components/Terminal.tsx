@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { AttachTicket } from "../api/generated/types.gen";
@@ -119,6 +119,7 @@ export function TerminalView({
   label = "Run terminal",
 }: TerminalViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
   const cursorRef = useRef(0);
   const activeRef = useRef(true);
   const socketRef = useRef<WebSocket | null>(null);
@@ -154,6 +155,8 @@ export function TerminalView({
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(hostRef.current);
+    terminal.textarea?.setAttribute("aria-describedby", hintId);
+    terminal.textarea?.setAttribute("aria-keyshortcuts", "Control+Shift+Space");
     // Colors, the code font, and the font size can change in Settings.
     const applyTheme = () => {
       terminal.options.theme = terminalTheme();
@@ -333,7 +336,7 @@ export function TerminalView({
       }
       terminal.dispose();
     };
-  }, [generation, requestTicket, restartable, runId, supported]);
+  }, [generation, hintId, requestTicket, restartable, runId, supported]);
 
   if (!supported) {
     return (
@@ -344,7 +347,23 @@ export function TerminalView({
   }
 
   return (
-    <section className="terminal-view" aria-label={label}>
+    <section className="terminal-view" aria-label={label} tabIndex={-1}
+      onKeyDownCapture={(event) => {
+        // Capture before xterm forwards the chord to the PTY. Ordinary Tab
+        // and Escape must still work in shells and terminal editors.
+        if ((event.key !== " " && event.code !== "Space") ||
+            !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const view = event.currentTarget;
+        const group = view.closest(".capsule-workspace, .context-panel");
+        const tab = group?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        tab?.focus();
+        if (view.contains(document.activeElement)) {
+          (group?.querySelector<HTMLElement>(".capsule-title") ?? document.getElementById("content") ?? view).focus();
+        }
+      }}
+    >
       <div className="terminal-toolbar">
         <span role="status">{terminalStatusLabel[status]}</span>
         {status === "exited" && restartable && (
@@ -363,6 +382,7 @@ export function TerminalView({
         </p>
       )}
       <div className="terminal-host">
+        <span className="terminal-focus-hint" id={hintId}>Ctrl+Shift+Space to leave terminal</span>
         <div ref={hostRef} className="terminal-frame" />
       </div>
       <p className="sensitive-note">

@@ -5,9 +5,11 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
@@ -38,6 +40,7 @@ import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
+import { containTab, topModal, useInert } from "../components/ui/focus";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
 import { MeridianMark } from "../components/ui/MeridianMark";
@@ -83,6 +86,7 @@ import {
 } from "./capsuleActivity";
 import { CommandPalette, KeyboardShortcutsDialog } from "./CommandPalette";
 import { desktopBridge } from "./desktop";
+import { useDesktopAlertStatus } from "./desktopAlerts";
 import { StationSwitcher } from "./StationSwitcher";
 import {
   bindStationActions,
@@ -319,8 +323,9 @@ function GatewaySettingsButton() {
 // Opt-in uses the browser Notification permission only. Nothing is written to
 // browser storage: drafts stay in memory, and there is no phone push.
 // The desktop shell posts the same content-free alert itself.
-function NotificationOptIn() {
+function NotificationOptIn({ onSettings }: { onSettings: () => void }) {
   const bridge = desktopBridge();
+  const alertStatus = useDesktopAlertStatus();
   const permission = useSyncExternalStore(
     subscribeNotificationPermission,
     getNotificationSnapshot,
@@ -328,12 +333,14 @@ function NotificationOptIn() {
   );
   if (bridge) {
     return (
-      <span
-        className="status-notify-state"
-        title='Desktop alerts stay content-free: a count and "Meridian needs you". Nothing is sent to a phone.'
+      <button
+        type="button"
+        className="status-notify"
+        title="Test desktop alerts in General settings. Check system notification permissions if alerts don't appear."
+        onClick={onSettings}
       >
-        Desktop alerts on
-      </span>
+        {alertStatus === "failed" ? "Alert failed" : "Desktop alerts"}
+      </button>
     );
   }
   if (permission === "unsupported") return null;
@@ -422,7 +429,7 @@ function StatusBar({ items, onOpenSettings }: { items: WorkingSetItem[]; onOpenS
       <GatewayIndicator />
       <UsageIndicator onOpenSettings={() => onOpenSettings("models")} />
       <div className="status-trailing">
-        <NotificationOptIn />
+        <NotificationOptIn onSettings={() => onOpenSettings("general")} />
         <nav className="status-counts" aria-label="Capsule activity summary">
           {statusGroups.map(({ group, label }) => {
             const count = items.filter((item) => item.activity.group === group).length;
@@ -606,6 +613,11 @@ function shellReducer(state: ShellState, action: ShellAction): ShellState {
   }
 }
 
+const toolTitles: Record<ContextTab, string> = {
+  changes: "Changes", preview: "Preview", screen: "Screen", files: "Files",
+  terminal: "Terminal", queue: "Queue", prs: "Pull requests", activity: "Activity",
+};
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -635,6 +647,30 @@ export function AppShell() {
     pendingStation,
     recentCommands,
   } = state;
+  const [mobileQuery] = useState(() => window.matchMedia("(max-width: 720px)"));
+  const [mobile, setMobile] = useState(mobileQuery.matches);
+  const menu = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const workspace = useRef<HTMLElement>(null);
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  const [activeTool, setActiveTool] = useState<ContextTab>("changes");
+  const drawerOpen = mobile && sidebarOpen;
+  useInert(sidebar, mobile && !drawerOpen);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const resize = () => {
+      setMobile(mobileQuery.matches);
+      dispatch({ type: "closeSidebar" });
+      if (mobileQuery.matches && sidebar.current?.contains(document.activeElement)) menu.current?.focus();
+    };
+    mobileQuery.addEventListener("change", resize);
+    return () => mobileQuery.removeEventListener("change", resize);
+  }, [mobileQuery]);
+  useLayoutEffect(() => {
+    if (drawerOpen) sidebar.current?.querySelector<HTMLElement>("a,button")?.focus();
+    else if (mobile && wasOpen.current && !document.querySelector('[aria-modal="true"]')) menu.current?.focus();
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen, mobile]);
   const openSettings = useCallback((section: SettingsSectionId) => {
     dispatch({ type: "closeSidebar" });
     navigate({
@@ -755,7 +791,10 @@ export function AppShell() {
   const attentionCount = items.filter(
     (item) => item.activity.group === "attention",
   ).length;
-  useNeedsYouAlerts({ items, viewedCapsuleId: capsuleId, ready });
+  const page = settingsSection ? "Settings"
+    : capsuleId ? (contextOpen ? `${toolTitles[activeTool]} · Capsule` : "Capsule")
+      : pathID(location.pathname, "projects") ? "Project" : "Home";
+  useNeedsYouAlerts({ items, ready, page });
   const goPrefix = useRef(false);
   const goPrefixTimer = useRef(0);
 
@@ -834,28 +873,27 @@ export function AppShell() {
   }, []);
 
   const handleCaptureKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (stationSwitcher && stationShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    if (event.defaultPrevented || event.isComposing) return;
+    if (!event.ctrlKey && !event.metaKey) return;
+    const station = stationSwitcher && stationShortcut(event);
+    const palette = isPaletteShortcut(event);
+    const settings = isSettingsShortcut(event);
+    if (!station && !palette && !settings && !isNewCapsuleShortcut(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Settings allows the palette above itself. Never launch another dialog
+    // under a portal or close Settings from a nested drawer.
+    const modal = topModal();
+    if (modal && !(palette && modal.matches(".command-palette, .settings-window")) &&
+        !(settings && modal.matches(".settings-window"))) return;
+    if (station) {
       requestStation({ kind: "slot", slot: Number(event.key) });
-      return;
-    }
-    if (isPaletteShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (palette) {
       dispatch({ type: "togglePalette" });
-      return;
-    }
-    if (isSettingsShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (settings) {
       if (settingsSection) closeSettings();
       else openSettings("general");
-      return;
-    }
-    if (isNewCapsuleShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
+    } else {
       if (newSessionOpen || newProjectOpen || paletteOpen) return;
       const routeProjectId = pathID(location.pathname, "projects");
       const capsuleProjectId =
@@ -870,7 +908,9 @@ export function AppShell() {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
+    if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') ||
+        (event.target instanceof Element && event.target.closest(".diff-rows")) ||
+        isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
       goPrefix.current = false;
       window.clearTimeout(goPrefixTimer.current);
       return;
@@ -906,7 +946,8 @@ export function AppShell() {
     }
     if (event.key === "/") {
       event.preventDefault();
-      document.querySelector<HTMLInputElement>("#activity-filter")?.focus();
+      if (mobile) dispatch({ type: "openSidebar" });
+      window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#activity-filter")?.focus());
       return;
     }
     if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -1032,7 +1073,9 @@ export function AppShell() {
   };
 
   const onSidebarKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") dispatch({ type: "closeSidebar" });
+    if (!drawerOpen) return;
+    containTab(event);
+    if (!event.defaultPrevented && event.key === "Escape") dispatch({ type: "closeSidebar" });
   };
 
   const grouped = projectItems.map((project) => ({
@@ -1041,6 +1084,16 @@ export function AppShell() {
   }));
   const hasContext = Boolean(capsuleId);
   const showRail = hasContext && !contextOpen;
+  useInert(workspace, mobile && hasContext && contextOpen);
+  const previousContext = useRef(contextOpen);
+  useLayoutEffect(() => {
+    const changed = previousContext.current !== contextOpen;
+    previousContext.current = contextOpen;
+    if (!changed || !hasContext || toolsChoice.current?.route !== toolsRouteKey ||
+        toolsChoice.current.open !== contextOpen || topModal()) return;
+    const tab = document.querySelector<HTMLElement>('.context-tabs [aria-selected="true"]');
+    (contextOpen && tab ? tab : toolsToggle.current)?.focus();
+  }, [contextOpen, hasContext, toolsRouteKey]);
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
   const byTime = (value: WorkingSetItem) => Date.parse(value.activity.since ?? value.capsule.updatedAt);
   const attentionItems = visibleItems
@@ -1087,7 +1140,9 @@ export function AppShell() {
     const live = sessions.filter((session) => !session.archived);
     const primaryThread = live.find((session) => session.kind === "thread");
     const harness = capsule.harness || live[0]?.harness;
-    const kind = live.some((session) => session.kind === "thread") ? "thread" : "cli";
+    // A Thread isn't listed until provisioning succeeds. Only CLI Capsules
+    // have a launcher harness, even when no session has started yet.
+    const kind = primaryThread || !capsule.harness ? "thread" : "cli";
     const project = showProject ? projectName.get(capsule.projectId) : undefined;
     const expiry =
       capsule.state === "Ready" || capsule.state === "Paused"
@@ -1203,22 +1258,28 @@ export function AppShell() {
       </a>
       <button
         type="button"
+        ref={menu}
         className="mobile-menu-button icon-button"
         aria-label="Open activity sidebar"
+        aria-controls="activity-sidebar"
+        aria-expanded={drawerOpen}
         onClick={() => dispatch({ type: "openSidebar" })}
       >
         <MenuIcon />
       </button>
-      {sidebarOpen && (
+      {drawerOpen && (
         <button
           type="button"
           className="sidebar-scrim"
+          tabIndex={-1}
           aria-label="Close activity sidebar"
           onClick={() => dispatch({ type: "closeSidebar" })}
         />
       )}
       <aside
-        className={`activity-sidebar ${sidebarOpen ? "open" : ""}`}
+        ref={sidebar}
+        id="activity-sidebar"
+        className={`activity-sidebar ${drawerOpen ? "open" : ""}`}
         aria-label="Activity"
         onKeyDown={onSidebarKeyDown}
       >
@@ -1294,7 +1355,10 @@ export function AppShell() {
           ) : grouped.length === 0 ? (
             <nav className="first-run" aria-label="Get started">
               <Link to="/ui/settings/harnesses#import-setup">Import setup</Link>
-              <Link to="/ui/settings/harnesses#provider-connections">
+              <Link
+                to={{ search: openSettingsSearch(location.search, "models") }}
+                onClick={() => dispatch({ type: "closeSidebar" })}
+              >
                 Connect a provider
               </Link>
               <Link to="/ui/settings/account#github">Connect GitHub</Link>
@@ -1354,7 +1418,7 @@ export function AppShell() {
         </footer>
       </aside>
 
-      <main id="content" className="workspace-main" tabIndex={-1}>
+      <main ref={workspace} id="content" className="workspace-main" tabIndex={-1}>
         {!signInRequired && <GitHubReconnectBanner />}
         {signInRequired && !location.pathname.startsWith("/ui/settings/account") ? (
           <AuthenticationState />
@@ -1390,7 +1454,7 @@ export function AppShell() {
 
       {showRail && (
         <nav className="tool-rail" aria-label="Capsule tools">
-          <button type="button" className="tool-rail-expand" aria-label="Show Capsule tools" title="Show Capsule tools" onClick={() => openContext()}>
+          <button ref={toolsToggle} type="button" className="tool-rail-expand" aria-label="Show Capsule tools" title="Show Capsule tools" onClick={() => openContext()}>
             <ChevronIcon />
           </button>
           {leadThreadId && (
@@ -1431,6 +1495,7 @@ export function AppShell() {
           {contextOpen && (
           <button
             type="button"
+            ref={toolsToggle}
             className="context-toggle open"
             aria-label="Hide Capsule tools"
             onClick={hideContext}
@@ -1456,6 +1521,7 @@ export function AppShell() {
                 initialTab={contextTab}
                 requestedTab={requestedTab}
                 requestedFile={requestedFile}
+                onTabChange={setActiveTool}
                 leadThreadId={leadThreadId}
               />
             </ErrorBoundary>
@@ -1497,7 +1563,7 @@ export function AppShell() {
             </header>
             <div className="dialog-body">
               <p>
-                This Thread has an unsent message. Switching reloads the window and leaves that draft behind.
+                Switching reloads the window and discards unsent messages and pending review comments.
               </p>
               <div className="dialog-actions">
                 <button

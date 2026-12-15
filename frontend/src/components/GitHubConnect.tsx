@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -160,6 +160,7 @@ export function GitHubConnect() {
             <Button
               type="button"
               variant="secondary"
+              autoFocus={startDevice.isSuccess}
               disabled={startDevice.isPending}
               onClick={() => startDevice.mutate()}
             >
@@ -196,6 +197,11 @@ function DeviceStep({
   const handleConnected = useEffectEvent(onConnected);
   const handleTerminalError = useEffectEvent(onTerminalError);
   const handlePollError = useEffectEvent(onPollError);
+  const instructions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    instructions.current?.focus({ preventScroll: true });
+    instructions.current?.scrollIntoView?.({ block: "center" });
+  }, []);
 
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- poll reschedules timer inside an async callback; cleanup clears timer and sets stopped=true.
   useEffect(() => {
@@ -234,7 +240,7 @@ function DeviceStep({
   }, [device.intervalSeconds]);
 
   return (
-    <div className="github-device">
+    <div className="github-device" ref={instructions} tabIndex={-1} role="group" aria-label="Enter this code on GitHub">
       <p>Enter this code on GitHub. This page picks up the approval on its own.</p>
       <p className="github-code" aria-label="GitHub device code">
         {device.userCode}

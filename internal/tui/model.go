@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,24 +21,28 @@ import (
 )
 
 const (
-	pollCadence  = 3 * time.Second
-	callTimeout  = 5 * time.Second
-	blinkCadence = 530 * time.Millisecond
+	pollCadence      = 3 * time.Second
+	callTimeout      = 5 * time.Second
+	blinkCadence     = 530 * time.Millisecond
+	selectionChanged = "Selection changed · press : to review actions"
 )
 
 type loadMsg struct {
 	snapshot    Snapshot
 	err         error
 	showDeleted bool
+	launchEpoch uint64
 }
 
 type tickMsg time.Time
 type blinkMsg time.Time
 
 type actionMsg struct {
-	result ActionResult
-	err    error
-	action Action
+	result      ActionResult
+	err         error
+	action      Action
+	capsuleID   string
+	launchEpoch uint64
 }
 
 type attachFinishedMsg struct{ err error }
@@ -91,21 +96,25 @@ type field struct {
 }
 
 type overlay struct {
-	kind      overlayKind
-	title     string
-	note      string
-	action    ActionRequest
-	fields    []field
-	focus     int
-	content   string
-	multiline bool
-	choices   []harnessChoice
+	kind       overlayKind
+	title      string
+	note       string
+	action     ActionRequest
+	fields     []field
+	focus      int
+	content    string
+	multiline  bool
+	choices    []harnessChoice
+	validation string
+	saving     bool
+	offset     int
 }
 
 type harnessChoice struct {
 	Name           string
 	ImageReference string
 	Applied        bool
+	ThreadOnly     bool
 }
 
 type AttachRequest struct {
@@ -168,6 +177,7 @@ type Model struct {
 	newHarness       string
 	newHarnesses     []string
 	pendingAttachID  string
+	launchEpoch      uint64
 	sendInFlight     bool
 	sendRetries      int
 	paletteQuery     string
@@ -255,6 +265,11 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = value.Width, value.Height
 		return m, nil
 	case loadMsg:
+		// A poll already in flight when /new was submitted cannot know about
+		// its Capsule. Do not let it replace the post-launch snapshot either.
+		if value.launchEpoch != m.launchEpoch {
+			return m, nil
+		}
 		m.loading = false
 		if value.err != nil {
 			m.waitingKey = nil
@@ -267,9 +282,39 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.reconnect = false
 		m.lastErr = nil
 		m.trackUnread(value.snapshot)
+		projectID := m.currentProjectID()
+		var selectedAction string
+		if m.overlay.kind == overlayPalette {
+			if items := m.filteredPalette(); m.paletteIndex < len(items) {
+				selectedAction = items[m.paletteIndex].id
+			}
+		}
 		m.snapshot = value.snapshot
+		if m.place == placeHome && projectID != "" {
+			for i, project := range m.snapshot.Projects {
+				if project.ID == projectID {
+					m.projectPicker = i
+					break
+				}
+			}
+		}
 		capsuleID, threadID := m.selectedID, m.selectedThreadID
 		m.restoreSelection()
+		// An in-flight refresh can remove a target or reorder its actions.
+		// Don't silently bind the next Enter to a different command.
+		if m.overlay.kind == overlayPalette && selectedAction != "" {
+			items := m.filteredPalette()
+			index := slices.IndexFunc(items, func(item paletteItem) bool { return item.id == selectedAction })
+			if index < 0 || projectID != m.currentProjectID() || capsuleID != m.selectedID || threadID != m.selectedThreadID {
+				m.overlay = overlay{}
+				m.status = selectionChanged
+			} else {
+				m.paletteIndex = index
+			}
+		}
+		if m.mode == modeCommand && m.paletteIndex >= len(m.filteredSlash()) {
+			m.paletteIndex = 0
+		}
 		// Coalesce navigation while a poll is in flight. Never replay a
 		// waiting launch against a different Capsule after a reorder/removal.
 		if capsuleID != m.selectedID || threadID != m.selectedThreadID {
@@ -281,10 +326,12 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key := m.waitingKey; key != nil {
 			m.waitingKey = nil
-			return m.updateKey(*key)
+			// Replayed Enter may select a summary-only Thread. Run the normal
+			// key path so its transcript is requested immediately.
+			return m.Update(*key)
 		}
-		if next, cmd, ok := m.advancePendingAttach(); ok {
-			return next, cmd
+		if m.pendingAttachID != "" {
+			return m.advancePendingAttach()
 		}
 		if m.sendInFlight {
 			return m, nil
@@ -305,9 +352,34 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = true
 		return m, tea.Batch(m.refreshCmd(m.selectedDetail()), m.tickCmd())
 	case actionMsg:
+		if value.action == ActionRunStart {
+			if value.launchEpoch != m.launchEpoch {
+				return m, nil
+			}
+			if value.capsuleID != m.pendingAttachID {
+				// Navigation canceled this handoff. Still service any detail
+				// request deferred while the old Run was starting.
+				m.loading = true
+				return m, m.loadCmd()
+			}
+		}
 		m.loading = false
 		m.sendInFlight = false
+		if m.overlay.saving && m.overlay.action.Action == value.action {
+			m.overlay.saving = false
+			if value.err != nil {
+				m.overlay.validation = safeInline(value.err.Error())
+				return m, nil
+			}
+			m.overlay = overlay{}
+		}
 		if value.err != nil {
+			if value.action == ActionCreate && m.pendingNew {
+				m.newNameFocus = true
+				m.status = "Review the name and harness before retrying"
+				m.overlay = overlay{kind: overlayContent, title: "Could not create Capsule", content: safeBlock(value.err.Error())}
+				return m, nil
+			}
 			if value.action == ActionRunStart {
 				m.pendingAttachID = ""
 			}
@@ -355,8 +427,9 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.composerFocus = false
 			m.status = "Waiting for the native harness…"
 		} else if value.action == ActionRunStart && value.result.CapsuleID != "" {
-			m.pendingAttachID = value.result.CapsuleID
-			m.status = "Waiting for the native harness…"
+			if m.pendingAttachID == value.result.CapsuleID {
+				m.status = "Waiting for the native harness…"
+			}
 		} else if value.result.CapsuleID != "" || value.result.ThreadID != "" {
 			m.openCreatedSession(value.result.CapsuleID, value.result.ThreadID)
 		}
@@ -388,8 +461,19 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		m.cursorOn = true
 		m.waitingKey = nil
+		if value.Type == tea.KeyCtrlC {
+			return m, tea.Quit
+		}
+		if m.overlay.saving || m.pendingNew && m.sendInFlight {
+			return m, nil
+		}
 		if m.overlay.kind != overlayNone {
 			return m.updateOverlay(value)
+		}
+		if m.mode == modeHistory && value.String() == ":" && m.composer == "" && m.needsDetail() {
+			// The answer action depends on the selected Thread's blocks.
+			m.waitingKey = &value
+			return m, nil
 		}
 		if !m.composing() && m.needsDetail() {
 			switch value.String() {
@@ -498,8 +582,8 @@ func (m Model) updateKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.pendingNew && m.newNameFocus {
-		return m.updateNewName(key)
+	if m.pendingNew {
+		return m.updateNewCapsule(key)
 	}
 	switch key.String() {
 	case "ctrl+c":
@@ -522,10 +606,6 @@ func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.composerFocus = false
 		return m.goBack()
 	case "tab":
-		if m.pendingNew {
-			m.newNameFocus = true
-			return m, nil
-		}
 		if m.place == placeProject {
 			m.composer = ""
 			m.paletteIndex = 0
@@ -534,22 +614,9 @@ func (m Model) updateComposer(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.composerFocus = false
 		m.focus = focusCapsules
 		return m, nil
-	case "left":
-		if m.pendingNew {
-			m.cycleNewHarness(-1)
-			return m, nil
-		}
-	case "right":
-		if m.pendingNew {
-			m.cycleNewHarness(1)
-			return m, nil
-		}
 	case "enter":
 		if _, slash := m.slashQuery(); slash {
 			return m.applySlash()
-		}
-		if m.pendingNew {
-			return m.sendComposer()
 		}
 		if m.place == placeHome || m.place == placeProject {
 			if strings.TrimSpace(m.composer) == "" {
@@ -630,17 +697,16 @@ func composerTyped(key tea.KeyMsg) string {
 	return ""
 }
 
-func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.newName == "" {
-		if key.String() == "/" || strings.HasPrefix(composerTyped(key), "/") {
-			m.pendingNew = false
-			m.newNameFocus = false
-			m.mode = modeCommand
-			m.composerFocus = true
-			m.composer = "/"
-			m.paletteIndex = 0
-			return m, nil
-		}
+func (m Model) updateNewCapsule(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.newName == "" && strings.HasPrefix(composerTyped(key), "/") {
+		m.pendingNew = false
+		m.newNameFocus = false
+		m.status = ""
+		m.mode = modeCommand
+		m.composerFocus = true
+		m.composer = composerTyped(key)
+		m.paletteIndex = 0
+		return m, nil
 	}
 	switch key.String() {
 	case "ctrl+c":
@@ -648,21 +714,12 @@ func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+o":
 		return m.openHelp()
 	case "esc":
-		if m.newName != "" {
-			m.newName = ""
-			return m, nil
-		}
 		return m.goBack()
-	case "tab":
-		m.newNameFocus = false
+	case "tab", "shift+tab":
+		m.newNameFocus = !m.newNameFocus
 		return m, nil
 	case "enter":
-		if strings.TrimSpace(m.newName) == "" {
-			m.status = "Name this Capsule first"
-			return m, nil
-		}
-		m.newNameFocus = false
-		return m, nil
+		return m.startFreshWorkspace("")
 	case "left":
 		m.cycleNewHarness(-1)
 		return m, nil
@@ -670,13 +727,13 @@ func (m Model) updateNewName(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cycleNewHarness(1)
 		return m, nil
 	case "backspace":
-		if m.newName != "" {
+		if m.newNameFocus && m.newName != "" {
 			_, size := utf8.DecodeLastRuneInString(m.newName)
 			m.newName = m.newName[:len(m.newName)-size]
 		}
 		return m, nil
 	}
-	if text := composerTyped(key); text != "" && !strings.ContainsAny(text, "\n\r") {
+	if text := composerTyped(key); m.newNameFocus && text != "" && !strings.ContainsAny(text, "\n\r") {
 		if utf8.RuneCountInString(m.newName)+utf8.RuneCountInString(text) > 128 {
 			m.status = "Capsule name exceeds 128 characters"
 			return m, nil
@@ -693,21 +750,36 @@ func (m Model) updateOverlay(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case overlayPalette:
 		return m.updatePalette(key)
 	case overlayHelp, overlayContent:
-		if key.String() == "esc" || key.String() == "q" || key.String() == "enter" || key.String() == "ctrl+o" {
+		_, height := m.modalSize(90)
+		switch key.String() {
+		case "esc", "q", "enter", "ctrl+o":
 			m.overlay = overlay{}
+		case "down", "j":
+			m.scrollOverlay(1)
+		case "up", "k":
+			m.scrollOverlay(-1)
+		case "pgdown", " ":
+			m.scrollOverlay(height - 3)
+		case "pgup":
+			m.scrollOverlay(3 - height)
+		case "home":
+			m.overlay.offset = 0
+		case "end":
+			m.scrollOverlay(len(m.overlay.content))
 		}
 		return m, nil
 	case overlayConfirm:
 		switch key.String() {
 		case "esc", "n", "N":
 			m.overlay = overlay{}
-		case "y", "Y", "enter":
+		case "y", "Y":
 			request := m.overlay.action
 			m.overlay = overlay{}
 			return m.execute(request)
 		}
 		return m, nil
 	case overlayForm:
+		m.overlay.validation = ""
 		switch key.String() {
 		case "esc":
 			m.overlay = overlay{}
@@ -759,10 +831,20 @@ func (m Model) updateOverlay(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter", "ctrl+s":
 			request, err := m.formRequest()
 			if err != nil {
-				m.status = err.Error()
+				m.overlay.validation = err.Error()
+				for index, item := range m.overlay.fields {
+					if strings.HasPrefix(err.Error(), item.label+" ") && !item.readOnly {
+						m.overlay.focus = index
+						break
+					}
+				}
 				return m, nil
 			}
-			m.overlay = overlay{}
+			if request.Action == ActionProjectCreate || request.Action == ActionCreate {
+				m.overlay.saving = true
+			} else {
+				m.overlay = overlay{}
+			}
 			if request.Action == Action("switch-project") {
 				return m, m.enterProject(request.ProjectID)
 			}
@@ -824,11 +906,11 @@ func (m Model) updatePalette(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		return m.applyPalette()
-	case "j", "down":
+	case "down":
 		if len(items) > 0 {
 			m.paletteIndex = (m.paletteIndex + 1) % len(items)
 		}
-	case "k", "up":
+	case "up":
 		if len(items) > 0 {
 			m.paletteIndex = (m.paletteIndex - 1 + len(items)) % len(items)
 		}
@@ -858,17 +940,14 @@ func keepStatusAfterRefresh(status string) bool {
 	if status == "" {
 		return false
 	}
-	if strings.HasPrefix(status, "Action failed") || strings.HasPrefix(status, "Attach failed") ||
+	if status == selectionChanged || strings.HasPrefix(status, "Action failed") || strings.HasPrefix(status, "Attach failed") ||
 		strings.HasPrefix(status, "Launch failed") {
 		return true
 	}
 	return false
 }
 
-func (m Model) advancePendingAttach() (tea.Model, tea.Cmd, bool) {
-	if m.pendingAttachID == "" {
-		return m, nil, false
-	}
+func (m Model) advancePendingAttach() (tea.Model, tea.Cmd) {
 	var detail *CapsuleDetail
 	for index := range m.snapshot.Capsules {
 		if m.snapshot.Capsules[index].Capsule.ID == m.pendingAttachID {
@@ -879,8 +958,9 @@ func (m Model) advancePendingAttach() (tea.Model, tea.Cmd, bool) {
 		}
 	}
 	if detail == nil {
-		m.status = "Provisioning the Capsule…"
-		return m, nil, false
+		m.pendingAttachID = ""
+		m.status = "Launch failed: Capsule no longer available"
+		return m, nil
 	}
 	if detail.Capsule.State == client.CapsuleStateFailed {
 		m.pendingAttachID = ""
@@ -888,17 +968,16 @@ func (m Model) advancePendingAttach() (tea.Model, tea.Cmd, bool) {
 		if failure == "" {
 			failure = "Capsule provisioning failed"
 		}
-		m.status = "Launch failed: " + safeInline(failure)
-		return m, nil, false
+		m.status = "Launch failed · Enter for recovery: " + safeInline(failure)
+		return m, nil
 	}
 	if run := detail.RunningRun(); run != nil {
 		m.pendingAttachID = ""
-		next, cmd := m.attachRun(*detail, *run)
-		return next, cmd, cmd != nil
+		return m.attachRun(*detail, *run)
 	}
 	if detail.ActiveRun() != nil {
 		m.status = "Starting the native harness…"
-		return m, nil, false
+		return m, nil
 	}
 	if latest := detail.LatestRun(); latest != nil && latest.State != client.RunStateQueued &&
 		latest.State != client.RunStateStarting && latest.State != client.RunStateRunning &&
@@ -909,7 +988,7 @@ func (m Model) advancePendingAttach() (tea.Model, tea.Cmd, bool) {
 			failure = "native harness exited before attachment"
 		}
 		m.status = "Launch failed: " + safeInline(failure)
-		return m, nil, false
+		return m, nil
 	}
 	switch detail.Capsule.State {
 	case client.CapsuleStateCreating, client.CapsuleStatePreparing:
@@ -917,9 +996,10 @@ func (m Model) advancePendingAttach() (tea.Model, tea.Cmd, bool) {
 	case client.CapsuleStateReady:
 		m.status = "Waiting for the native harness…"
 	default:
-		m.status = "Waiting for the Capsule to become Ready…"
+		m.pendingAttachID = ""
+		m.status = "Launch failed: Capsule is " + string(detail.Capsule.State)
 	}
-	return m, nil, false
+	return m, nil
 }
 
 func (m *Model) openCreatedSession(capsuleID, threadID string) {
@@ -944,6 +1024,7 @@ func (m *Model) openCreatedSession(capsuleID, threadID string) {
 }
 
 func (m *Model) goToHome() tea.Cmd {
+	m.pendingAttachID = ""
 	if m.projectID != "" {
 		for index, project := range m.snapshot.Projects {
 			if project.ID == m.projectID {
@@ -971,6 +1052,7 @@ func (m *Model) goToHome() tea.Cmd {
 }
 
 func (m *Model) goToCapsuleList() {
+	m.pendingAttachID = ""
 	m.stayOnList = true
 	m.mode = modeLauncher
 	m.place = placeProject
@@ -1143,6 +1225,9 @@ func (m *Model) restoreSelection() {
 }
 
 func (m *Model) move(delta int) {
+	if m.status == selectionChanged {
+		m.status = ""
+	}
 	if m.place == placeHome {
 		if n := len(m.snapshot.Projects); n > 0 {
 			m.projectPicker = (m.projectPicker + delta + n) % n
@@ -1169,6 +1254,8 @@ func (m *Model) move(delta int) {
 		}
 	}
 	m.selected = visible[(current+delta+len(visible))%len(visible)]
+	m.pendingAttachID = ""
+	m.status = ""
 	m.selectedID = m.snapshot.Capsules[m.selected].Capsule.ID
 	m.projectID = m.snapshot.Capsules[m.selected].Project.ID
 	m.threadCursor = 0
@@ -1280,6 +1367,7 @@ func (m Model) goBack() (tea.Model, tea.Cmd) {
 	}
 	if m.pendingNew {
 		m.pendingNew = false
+		m.status = ""
 		m.newName = ""
 		m.newNameFocus = false
 		m.newHarness = ""
@@ -1304,6 +1392,14 @@ func (m Model) enterSelection() (tea.Model, tea.Cmd) {
 	}
 	detail := m.selectedDetail()
 	if detail == nil {
+		return m, nil
+	}
+	if detail.Capsule.State == client.CapsuleStateFailed {
+		m.openFailure(*detail)
+		return m, nil
+	}
+	if detail.waitingThread() {
+		m.openHistoryThread(detail.PrimaryThreadID)
 		return m, nil
 	}
 	if run := detail.RunningRun(); run != nil {
@@ -1338,17 +1434,22 @@ func (m Model) enterSelection() (tea.Model, tea.Cmd) {
 			m.status = "Launch failed: selected harness profile is unavailable"
 		}
 		return m, nil
-	case client.CapsuleStateFailed:
-		failure, _ := detail.Capsule.Failure.Get()
-		if failure == "" {
-			failure = "Capsule provisioning failed"
-		}
-		m.status = "Launch failed: " + safeInline(failure)
-		return m, nil
 	default:
 		m.status = "Launch failed: Capsule must be Ready"
 		return m, nil
 	}
+}
+
+func (m *Model) openFailure(detail CapsuleDetail) {
+	c := detail.Capsule
+	recovery := "Retry is unavailable while maintenance or a Run is active."
+	if detail.canRetry() {
+		recovery = fmt.Sprintf("After fixing the cause, use : Retry Capsule or\nmeridian capsule retry %s --expected-version %d",
+			safeInline(c.ID), c.ResourceVersion)
+	}
+	m.overlay = overlay{kind: overlayContent, title: "Capsule failed", content: fmt.Sprintf(
+		"%s / %s\n%s\n\n%s", safeInline(detail.Project.Name), safeInline(c.Name),
+		safeBlock(c.Failure.Or("Capsule provisioning failed")), recovery)}
 }
 
 func (m *Model) showCapsuleSession() {
@@ -1706,13 +1807,18 @@ func (m *Model) openCreateProject() {
 	fields := []field{
 		source,
 		repository,
-		{label: "Name", value: m.suggestedProjectName, placeholder: "project name"},
+		{label: "Name", value: m.suggestedProjectName, optional: true, placeholder: "project name"},
 	}
 	if names := m.installationHarnessNames(); len(names) > 0 {
 		fields = append(fields, m.installationHarnessField(names))
 	}
+	focus := 1
+	if repository.readOnly {
+		focus = 2
+	}
 	m.overlay = overlay{
 		kind: overlayForm, title: "New Project",
+		focus:  focus,
 		note:   note,
 		action: ActionRequest{Action: ActionProjectCreate},
 		fields: fields,
@@ -1751,9 +1857,14 @@ func (m *Model) openCreate() {
 		m.openCreateProject()
 		return
 	}
-	harnesses := m.projectHarnessNames()
+	var harnesses []string
+	for _, name := range m.projectHarnessNames() {
+		if !m.threadOnly(name) {
+			harnesses = append(harnesses, name)
+		}
+	}
 	if len(harnesses) == 0 {
-		m.status = "Apply a harness to this Project before creating a Capsule"
+		m.status = "Use /harness for a terminal pack or meridian thread spawn for a Thread"
 		return
 	}
 	m.overlay = overlay{
@@ -1822,11 +1933,15 @@ func (m *Model) beginNewCapsule() tea.Cmd {
 	}
 	m.stayOnList = true
 	m.mode = modeLauncher
+	m.pendingAttachID = ""
 	m.pendingNew = true
 	m.newHarnesses = m.projectHarnessNames()
 	m.newHarness = ""
-	if m.newHarness == "" && len(m.newHarnesses) > 0 {
-		m.newHarness = m.newHarnesses[0]
+	for _, name := range m.newHarnesses {
+		m.newHarness = name
+		if !m.threadOnly(name) {
+			break
+		}
 	}
 	m.newName = ""
 	m.newNameFocus = true
@@ -1895,6 +2010,7 @@ func (m *Model) openApplyHarness() {
 		}
 		choices = append(choices, harnessChoice{
 			Name: item.Name, ImageReference: item.ImageReference, Applied: applied[item.Name],
+			ThreadOnly: m.snapshot.threadOnly(item),
 		})
 	}
 	if len(choices) == 0 {
@@ -2001,6 +2117,17 @@ func (m Model) installationHarness(name string) (client.HarnessImage, bool) {
 	return client.HarnessImage{}, false
 }
 
+func (m Model) threadOnly(name string) bool {
+	if project := m.currentProject(); project != nil {
+		for _, image := range project.HarnessImages {
+			if image.Name == name {
+				return m.snapshot.threadOnly(image)
+			}
+		}
+	}
+	return false
+}
+
 func (m Model) projectHarnessNames() []string {
 	project := m.currentProject()
 	if project == nil || len(project.HarnessImages) == 0 {
@@ -2088,9 +2215,12 @@ func (m Model) startFreshWorkspace(_ string) (tea.Model, tea.Cmd) {
 		m.status = "Apply a harness to this Project before creating a Capsule"
 		return m, nil
 	}
-	m.pendingNew = false
-	m.newName = ""
-	m.newNameFocus = false
+	if m.threadOnly(harness) {
+		m.overlay = overlay{kind: overlayContent, title: "Thread only", content: fmt.Sprintf(
+			"%s has no terminal session. Select a terminal pack with /harness or start a structured Thread:\n\nmeridian thread spawn %s --harness %s --prompt-stdin --follow",
+			safeInline(harness), safeInline(projectID), safeInline(harness))}
+		return m, nil
+	}
 	m.pendingSend = ""
 	m.composer = ""
 	m.sendInFlight = true
@@ -2226,7 +2356,7 @@ func (m *Model) openThreadConfirm(action Action, title, note string) {
 		return
 	}
 	m.overlay = overlay{
-		kind: overlayConfirm, title: title, note: note,
+		kind: overlayConfirm, title: title, note: m.selectedDetail().confirmTarget() + "\nThread: " + shortID(safeInline(thread.Thread.ID)) + "\n" + note,
 		action: ActionRequest{
 			Action: action, ThreadID: thread.Thread.ID,
 			ResourceVersion: thread.Thread.ResourceVersion,
@@ -2345,6 +2475,12 @@ func (m *Model) openDescendant(action Action, title, note string) {
 	}
 }
 
+func (detail *CapsuleDetail) confirmTarget() string {
+	return fmt.Sprintf("Project: %s\nCapsule: %s (%s)",
+		truncateWidth(safeInline(detail.Project.Name), 28), truncateWidth(safeInline(detail.Capsule.Name), 22),
+		shortID(safeInline(detail.Capsule.ID)))
+}
+
 func (m *Model) openConfirm(action Action, title, note string) {
 	detail := m.selectedDetail()
 	available := detail != nil
@@ -2360,7 +2496,7 @@ func (m *Model) openConfirm(action Action, title, note string) {
 		return
 	}
 	m.overlay = overlay{
-		kind: overlayConfirm, title: title, note: note,
+		kind: overlayConfirm, title: title, note: detail.confirmTarget() + "\n" + note,
 		action: ActionRequest{
 			Action: action, CapsuleID: detail.Capsule.ID,
 			ResourceVersion: detail.Capsule.ResourceVersion,
@@ -2408,7 +2544,16 @@ func (m Model) formRequest() (ActionRequest, error) {
 			request.RepositoryURL, err = localrepo.Normalize(repository.value)
 		}
 		if err != nil {
-			return ActionRequest{}, err
+			return ActionRequest{}, fmt.Errorf("Repository is invalid: %w", err)
+		}
+		if request.Name == "" {
+			request.Name = localrepo.Name(request.RepositoryURL)
+		}
+		if request.Name == "" {
+			return ActionRequest{}, errors.New("Name is required")
+		}
+		if len(request.Name) > 128 {
+			return ActionRequest{}, errors.New("Name exceeds 128 bytes")
 		}
 		if utf8.RuneCountInString(request.RepositoryURL) > 4096 {
 			return ActionRequest{}, errors.New("Repository URL exceeds 4096 characters")
@@ -2794,11 +2939,14 @@ func boundedText(value string, limit int) string {
 
 func (m Model) execute(request ActionRequest) (tea.Model, tea.Cmd) {
 	m.loading = true
+	if request.Action == ActionCreate || request.Action == ActionRunStart {
+		m.launchEpoch++
+	}
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 		defer cancel()
 		result, err := m.api.Execute(ctx, request)
-		return actionMsg{result: result, err: err, action: request.Action}
+		return actionMsg{result: result, err: err, action: request.Action, capsuleID: request.CapsuleID, launchEpoch: m.launchEpoch}
 	}
 }
 
@@ -2821,12 +2969,12 @@ func (m Model) refreshCmd(previous *CapsuleDetail) tea.Cmd {
 	}
 	return func() tea.Msg {
 		if m.api == nil {
-			return loadMsg{err: errors.New("dashboard API is not configured")}
+			return loadMsg{err: errors.New("dashboard API is not configured"), launchEpoch: m.launchEpoch}
 		}
 		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 		defer cancel()
 		snapshot, err := m.api.Snapshot(ctx, selection)
-		return loadMsg{snapshot: snapshot, err: err, showDeleted: selection.ShowDeleted}
+		return loadMsg{snapshot: snapshot, err: err, showDeleted: selection.ShowDeleted, launchEpoch: m.launchEpoch}
 	}
 }
 
@@ -2880,12 +3028,13 @@ const composerHint = "Enter send  Ctrl-J nl  / cmds"
 
 const helpText = `Launcher
   j/k or arrows  move in the focused list
-  enter          open a Project, or the selected Capsule's native harness
+  enter          open a Project, harness, waiting Thread or failure details
   /              open the temporary command surface
-  :              actions, structured history, and maintenance
+  :              actions and history; type to filter, arrows to move
   esc            return to Projects, or close a command, modal, or history
   r              refresh now
   /project       create a Project (repo + harness)
+  /new           name a Capsule, choose a harness with ← → and press Enter
   /switch        switch the active Project
   /harness       apply official harness packs on this Project
   Ctrl-O         this help
@@ -2904,7 +3053,7 @@ more packs. /new creates a Capsule and opens the selected harness when Ready.
 Only one harness session can be live in a Capsule.
 
 Operator actions and encrypted structured Thread history remain behind :.
-Delete and Seal require confirmation. Rewind creates a new Timeline and does
+Delete, Seal and Retry require y. Rewind creates a new Timeline and does
 not destroy history.
 
 Native session

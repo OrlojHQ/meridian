@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { api, normalizeAPIError } from "../api/client";
+import { api, normalizeAPIError, ThreadMessageError } from "../api/client";
 import type { Capsule, Thread } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import {
@@ -35,7 +35,7 @@ import {
   type ReviewCommentsController,
   useReviewComments,
 } from "./reviewBatch";
-import { sanitizeThreadText } from "./Threads";
+import { sanitizeThreadText } from "./threadText";
 
 function CommentEditor({
   label,
@@ -206,18 +206,22 @@ export function ReviewCommentCard({
 const sendableThread = (thread: Thread) =>
   thread.state === "active" && thread.structuredSupported !== false;
 
+// The pending batch outlives the preview (Back, switching tools). Each edit
+// produces a new array, so only the same revisions and target replay a POST.
+const reviewRetries = new WeakMap<ReviewComment[], Map<string, ThreadMessageError>>();
+
 function ReviewComposer({
   capsule,
   structured,
-  message,
+  comments,
   onBack,
   onSent,
 }: {
   capsule: Capsule;
   structured: boolean;
-  message: string;
+  comments: ReviewComment[];
   onBack: () => void;
-  onSent: () => void;
+  onSent: (submitted: ReviewComment[]) => void;
 }) {
   const id = useId();
   const navigate = useNavigate();
@@ -244,25 +248,41 @@ function ReviewComposer({
     "";
   const [copied, setCopied] = useState<"copied" | "failed">();
   const [conflict, setConflict] = useState(false);
+  const message = useMemo(() => composeReviewMessage(comments), [comments]);
   const bytes = messageBytes(message);
   const tooLarge = bytes > MAX_MESSAGE_BYTES;
+  const mutationKey = ["send-review", capsule.id];
+  const sending = useIsMutating({ mutationKey }) > 0;
 
   const send = useMutation({
-    mutationFn: (threadId: string) => {
-      const thread = eligible.find((item) => item.id === threadId);
+    mutationKey,
+    retry: false,
+    networkMode: "always",
+    mutationFn: (submission: { threadId: string; message: string; comments: ReviewComment[] }) => {
+      const thread = eligible.find((item) => item.id === submission.threadId);
       if (!thread) throw new Error("Choose a session to receive the review.");
-      return api.sendThreadMessage(thread.id, thread.resourceVersion, message);
+      const replay = reviewRetries.get(submission.comments)?.get(thread.id);
+      if (replay) {
+        const version = replay.code === "conflict" ? thread.resourceVersion : replay.expectedResourceVersion;
+        return api.sendThreadMessage(thread.id, version, submission.message, { idempotencyKey: replay.idempotencyKey });
+      }
+      return api.sendThreadMessage(thread.id, thread.resourceVersion, submission.message);
     },
     onMutate: () => setConflict(false),
-    onSuccess: (_, threadId) => {
-      // The batch is cleared only after the server accepted the message.
-      onSent();
+    onSuccess: (_, { threadId, comments: submitted }) => {
+      reviewRetries.delete(submitted);
+      onSent(submitted);
       navigate(sessionPath(capsule.id, threadId));
       void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
       void queryClient.invalidateQueries({ queryKey: ["thread-blocks", threadId] });
       void queryClient.invalidateQueries({ queryKey: ["threads", capsule.id] });
     },
-    onError: async (error, threadId) => {
+    onError: async (error, { threadId, comments: submitted }) => {
+      if (error instanceof ThreadMessageError) {
+        const retries = reviewRetries.get(submitted) ?? new Map<string, ThreadMessageError>();
+        retries.set(threadId, error);
+        reviewRetries.set(submitted, retries);
+      }
       if (normalizeAPIError(error).code !== "conflict") return;
       setConflict(true);
       await Promise.all([
@@ -306,6 +326,7 @@ function ReviewComposer({
           <select
             id={`${id}-target`}
             value={target}
+            disabled={sending}
             onChange={(event) => setChosen(event.target.value)}
           >
             {sessions.map((session) => (
@@ -323,7 +344,7 @@ function ReviewComposer({
         </p>
       )}
       <div className="review-composer-actions">
-        <button type="button" className="text-button" onClick={onBack}>
+        <button type="button" className="text-button" disabled={sending} onClick={onBack}>
           Back
         </button>
         <button type="button" className="secondary" onClick={() => void copy()}>
@@ -332,10 +353,12 @@ function ReviewComposer({
         {sessions.length > 0 && (
           <button
             type="button"
-            disabled={tooLarge || !target || send.isPending}
-            onClick={() => send.mutate(target)}
+            disabled={tooLarge || !target || sending}
+            onClick={() => {
+              if (!queryClient.isMutating({ mutationKey })) send.mutate({ threadId: target, message, comments });
+            }}
           >
-            {send.isPending ? "Sending…" : "Send to agent"}
+            {sending ? "Sending…" : "Send to agent"}
           </button>
         )}
       </div>
@@ -380,10 +403,6 @@ export function ReviewBatch({
   const { placed } = useMemo(
     () => commentsByRow(files, review.comments),
     [files, review.comments],
-  );
-  const message = useMemo(
-    () => composeReviewMessage(review.comments),
-    [review.comments],
   );
   const count = review.comments.length;
 
@@ -451,12 +470,9 @@ export function ReviewBatch({
         <ReviewComposer
           capsule={capsule}
           structured={structured}
-          message={message}
+          comments={review.comments}
           onBack={() => setComposing(false)}
-          onSent={() => {
-            review.clear();
-            setSent(true);
-          }}
+          onSent={(submitted) => setSent(review.clearSubmitted(submitted))}
         />
       )}
     </section>

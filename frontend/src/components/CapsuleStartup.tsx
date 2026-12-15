@@ -57,12 +57,8 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
       ? preparationLabels[capsule.preparation.stage]
       : undefined;
   const activeLabel = preparationLabel ?? (current ? phaseLabels[current] : "Starting");
-  const pull = current === "pulling_image" ? startup?.pull : undefined;
-  const summary = pull
-    ? pullSummary(pull.currentBytes, pull.totalBytes)
-    : failed
-      ? capsule.failure || "The Capsule image could not be pulled."
-      : activeLabel;
+  const pull = !failed && current === "pulling_image" ? startup?.pull : undefined;
+  const summary = pull ? pullSummary(pull.currentBytes, pull.totalBytes) : activeLabel;
   const title = failed
     ? (access
       ? "Couldn't access repository"
@@ -94,22 +90,18 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
       </section>
     );
   }
-  if (!startup) return null;
-
   return (
     <section
       className={`startup-tracker${failed ? " is-failed" : ""}`}
       aria-busy={failed ? undefined : true}
       aria-label="Capsule startup"
     >
-      <p className="sr-only" aria-live="polite">
-        {failed ? `${title}. ${capsule.failure || summary}` : summary}
-      </p>
+      {!failed && <p className="sr-only" aria-live="polite">{summary}</p>}
       <div className="startup-heading">
         <h2>{title}</h2>
         {pull && <span className="startup-bytes">{summary}</span>}
       </div>
-      <ol className="startup-steps">
+      {phases.length > 0 && <ol className="startup-steps">
         {phases.map((phase) => {
           const state = current
             ? stepState(phase, current, failed, Boolean(preparationLabel))
@@ -131,7 +123,7 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
             <span>{preparationLabel}</span>
           </li>
         )}
-      </ol>
+      </ol>}
       {pull && (
         <ProgressBar
           label={summary}
@@ -146,6 +138,16 @@ export function CapsuleStartup({ capsule }: { capsule: Capsule }) {
       {failed && !access && (
         <p className="startup-reason" role="alert">
           {capsule.failure || "The Capsule image could not be pulled."}
+          {capsule.failureCode === "image_not_found" && (
+            <>
+              {" "}{current === "pulling_image"
+                ? "Check the registry and tag for "
+                : "Build or load "}
+              {capsule.imageReference ? <code>{capsule.imageReference}</code> : "the Capsule image"}
+              {current === "pulling_image" ? "" : " on the Station"}
+              {retryable ? ", then retry." : "."}
+            </>
+          )}
         </p>
       )}
       {retryable && (

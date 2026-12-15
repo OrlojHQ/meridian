@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -285,6 +285,35 @@ function AgentsIcon() {
   );
 }
 
+function agentQueryStatus(query: UseQueryResult, subject: string) {
+  if (query.isFetching && (query.failureCount > 0 || query.isError || (query.isPending && query.errorUpdateCount > 0))) {
+    return `Retrying ${subject}…`;
+  }
+  if (query.isPending) return `Loading ${subject}…`;
+  if (query.isError) return query.data ? `Could not refresh ${subject}.` : `Could not load ${subject}.`;
+  return "";
+}
+
+function AgentQueryNotice({ query, subject }: { query: UseQueryResult; subject: string }) {
+  const status = agentQueryStatus(query, subject);
+  if (!status) return null;
+  const failed = query.isError && !query.isFetching;
+  const updated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : undefined;
+  return (
+    <p role={failed ? "alert" : "status"} className={failed ? "inline-error" : "tool-loading"}>
+      {status}{query.data !== undefined && " Showing the last known data."}{" "}
+      {updated && (
+        <>Last updated <time dateTime={updated.toISOString()}>{updated.toLocaleString()}</time>.{" "}</>
+      )}
+      {failed && (
+        <button type="button" className="text-button" aria-label={`Retry ${subject}`} onClick={() => void query.refetch()}>
+          Retry
+        </button>
+      )}
+    </p>
+  );
+}
+
 // The lead's Agents button: a count with an attention dot when a subagent or a
 // queued spawn waits on the operator. It opens the subagent list above the
 // composer; Escape or a click elsewhere closes it.
@@ -317,16 +346,25 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
   const queuePausedFailures = Boolean(
     workQueue.data?.paused && workQueue.data.pauseReason === "failure_threshold",
   );
+  const requests = (pending.data?.items ?? []).filter((item) => item.grantId === grantId);
   const waiting =
-    current.filter((link) => link.phase === "awaiting_operator").length +
-    (pending.data?.items ?? []).filter((item) => item.grantId === grantId).length +
+    current.filter((link) =>
+      (link.phase === "awaiting_operator" || link.state === "pending_approval") &&
+      !requests.some((request) => request.linkId === link.id),
+    ).length +
+    requests.length +
     (queuePausedFailures ? 1 : 0);
   // Provisioning counts as working, matching the spinner on each row.
   const working = current.filter((link) => link.phase === "working" || link.phase === "provisioning").length;
+  const linkStatus = agentQueryStatus(links, "subagents");
+  const status = [linkStatus, agentQueryStatus(pending, "pending approvals")].filter(Boolean).join(" ");
   const label = [
-    `${current.length} ${current.length === 1 ? "agent" : "agents"}`,
+    !current.length && (linkStatus || requests.length > 0)
+      ? "Agents"
+      : `${current.length} ${current.length === 1 ? "agent" : "agents"}`,
     working > 0 ? `${working} working` : "",
     waiting > 0 ? `${waiting} need you` : "",
+    status,
   ].filter(Boolean).join(", ");
   return (
     <div className="composer-agents" ref={root}>
@@ -336,7 +374,7 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={label}
-        title="Subagents"
+        title={status || "Subagents"}
         onClick={() => setOpen((value) => !value)}
       >
         <AgentsIcon />
@@ -348,6 +386,11 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
           </span>
         ) : (
           current.length > 0 && <span className="composer-chip-count">{current.length}</span>
+        )}
+        {status && (
+          <span className="composer-chip-count" aria-hidden="true">
+            {links.isError || pending.isError ? "!" : "…"}
+          </span>
         )}
         {waiting > 0 && <span className="composer-chip-dot" aria-hidden="true" />}
       </button>
@@ -591,6 +634,11 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
     atOnce.isPending;
   const items = links.data?.items ?? [];
   const current = items.filter((link) => !link.archivedAt && !link.capsuleRemoved);
+  // Approvals and links poll independently. Keep a decision visible until
+  // its current row can host it, even if the links lookup failed.
+  const unmatched = Array.from(pendingByLink.values()).filter(
+    (request) => !current.some((link) => link.id === request.linkId),
+  );
   const archived = items.filter((link) => link.archivedAt && !link.capsuleRemoved);
   const removed = items.filter((link) => link.capsuleRemoved);
   // A lapsed lead is paused, not ended: its settings stay editable, and
@@ -645,10 +693,13 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
           </span>
         </div>
       </header>
+      <AgentQueryNotice query={grant} subject="coordination grant" />
       {tab === "notes" ? (
         <WorkingNotes grantId={grantId} grant={grant.data} />
       ) : (
       <>
+      <AgentQueryNotice query={links} subject="subagents" />
+      <AgentQueryNotice query={pending} subject="pending approvals" />
       {lapsed && (
         <p className="subagents-lapsed">
           Paused while you were away. Send the lead a message to let it start subagents again.
@@ -816,23 +867,26 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
       {harnesses.isError && (
         <p role="alert" className="inline-error">{normalizeAPIError(harnesses.error).message}</p>
       )}
-      {items.length === 0 ? (
+      {items.length === 0 && unmatched.length === 0 && links.isSuccess && pending.isSuccess && grant.isSuccess && (
         <div className="subagents-empty">
-          {links.isPending ? (
-            <p>Loading subagents…</p>
-          ) : (
-            <>
-              <p className="subagents-empty-title">No subagents yet</p>
-              <p>
-                {open
-                  ? "The lead starts subagents when work splits up, or when you ask it to. Each runs in its own Capsule and shows up here."
-                  : "This lead did not start any subagents."}
-              </p>
-            </>
-          )}
+          <p className="subagents-empty-title">No subagents yet</p>
+          <p>
+            {open
+              ? "The lead starts subagents when work splits up, or when you ask it to. Each runs in its own Capsule and shows up here."
+              : "This lead did not start any subagents."}
+          </p>
         </div>
-      ) : (
+      )}
+      {(items.length > 0 || unmatched.length > 0) && (
         <ul className="subagent-list">
+          {unmatched.map((request) => (
+            <li key={request.id} className="subagent-row">
+              <div className="subagent-main">
+                <p>Pending spawn request <bdi>{safeInline(request.id)}</bdi>. Subagent details unavailable.</p>
+                <SpawnDecision request={request} />
+              </div>
+            </li>
+          ))}
           {current.map((link) => (
             <SubagentRow key={link.id} link={link} request={pendingByLink.get(link.id)} />
           ))}

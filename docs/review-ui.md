@@ -84,12 +84,21 @@ the provider version, and counts of Capsules that need attention, are working,
 or are ready for review, each linking to the Inbox. It shows no resource use
 because the API exposes no resource metrics
 (`capabilities.resourceMetrics` is false). "Notify me" asks this browser for
-the Notification permission. Granted alerts fire only while the tab is hidden
-and only when a Capsule the operator is not already viewing enters needs-you;
+the Notification permission. Granted alerts fire when the tab is hidden or
+the window is unfocused and a Capsule newly needs attention, even if that
+Capsule was selected. Desktop users can send a test alert from General settings
+and check system notification permissions if it does not appear. In both cases
 the payload is a count plus "Meridian needs you", never a Thread title, prompt,
 permission details, or transcript text. The document title shows `(N) Meridian`
-for the same count. The permission lives in the browser; Meridian does not
+for the same count followed by a fixed page or tool label, such as
+`Changes · Capsule`. It never includes a Capsule name. The permission lives in the browser; Meridian does not
 write it, or any prompt draft, to browser storage, and there is no phone push.
+
+Use Left/Right or Home/End to switch session and tool tabs. In a terminal,
+Tab still goes to the shell; Ctrl+Shift+Space returns focus to the tab or
+workspace. In Changes, Tab into a file to pan with the keyboard or enable
+Wrap lines. On a comment button, Up/Down choose a line and Enter opens the
+comment. Skip file moves to the next file or the end of the diff.
 
 When a Project has checks, the Capsule header and the Inbox use that result
 instead of treating every idle agent as ready for review. A retry stays in

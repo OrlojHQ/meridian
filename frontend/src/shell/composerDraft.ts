@@ -1,5 +1,5 @@
-// The Thread composer keeps its unsent text in memory. Switching Station
-// reloads the window, so the shell asks before throwing that text away.
+// Thread composers and pending reviews keep their drafts in memory.
+// Switching Station reloads the window, so the shell asks before losing them.
 
 const holders = new Set<symbol>();
 

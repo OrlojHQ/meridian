@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { Capabilities, Profile, Project } from "../api/generated/types.gen";
 import { harnessPreferenceKey } from "../components/NewProjectDialog";
+import { FirstRun } from "../components/WorkstationProfile";
 import { readTheme } from "../components/ui/theme";
 import { AppShell } from "../shell/AppShell";
 import { UPDATE_LATER_KEY, UPDATE_PROGRESS_EVENT, recordUpdateCheck } from "../shell/desktopUpdate";
@@ -54,7 +55,7 @@ const profile: Profile = {
   updatedAt: "2026-08-26T00:00:00Z",
 };
 
-function renderShell(initialEntry = "/ui/") {
+function renderShell(initialEntry = "/ui/", home = <p>Activity home</p>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -63,7 +64,7 @@ function renderShell(initialEntry = "/ui/") {
       <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path="/ui" element={<AppShell />}>
-            <Route index element={<p>Activity home</p>} />
+            <Route index element={home} />
             <Route path="projects/:projectId" element={<p>Project page</p>} />
           </Route>
         </Routes>
@@ -129,14 +130,72 @@ describe("settings window", () => {
     mockShell();
     const user = userEvent.setup();
     renderShell();
-    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const gear = await screen.findByRole("button", { name: "Settings" });
+    await user.click(gear);
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const search = within(dialog).getByRole("textbox", { name: "Search settings" });
+    expect(search).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(search).toHaveFocus();
     expect(within(dialog).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(within(dialog).getByText("Auto-approve in-Capsule tool permissions")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    expect(gear).toHaveFocus();
     await user.keyboard("{Control>},{/Control}");
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(gear).toHaveFocus();
+  });
+
+  it("opens a single provider form from the onboarding deep link", async () => {
+    mockShell();
+    renderShell("/ui/?settings=models#provider-connections");
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    await within(settings).findByLabelText("Provider");
+    expect(screen.queryByRole("dialog", { name: "Connect a provider" })).toBeNull();
+    expect(screen.getAllByLabelText("Provider")).toHaveLength(1);
+  });
+
+  it("returns focus to each first-run provider link without leaving the page", async () => {
+    mockShell();
+    vi.mocked(api.projects).mockResolvedValue({ items: [] });
+    vi.spyOn(api, "githubConnection").mockResolvedValue({ connected: false, deviceFlow: true });
+    renderShell("/ui/?keep=1", <FirstRun />);
+    const user = userEvent.setup();
+    await screen.findByRole("navigation", { name: "Get started" });
+    const links = screen.getAllByRole("link", { name: "Connect a provider" });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", "/ui/?keep=1&settings=models");
+      await user.click(link);
+      const settings = await screen.findByRole("dialog", { name: "Settings" });
+      await within(settings).findByLabelText("Provider");
+      await user.keyboard("{Escape}");
+      expect(link).toHaveFocus();
+    }
+  });
+
+  it("handles rejected native alerts and retries with only the approved test payload", async () => {
+    mockShell();
+    const notify = vi.fn().mockRejectedValueOnce(new Error("private diagnostic")).mockResolvedValue(undefined);
+    window.__MERIDIAN_DESKTOP__ = {
+      notify,
+      setAttention: vi.fn().mockRejectedValue(new Error("no tray")),
+    };
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole("button", { name: "Desktop alerts" }));
+    const test = await screen.findByRole("button", { name: "Send test alert" });
+    await user.click(test);
+    expect(await screen.findByText(/Could not send the alert.*system settings/)).toBeInTheDocument();
+    expect(screen.queryByText(/private diagnostic/)).toBeNull();
+    expect(notify).toHaveBeenCalledWith("Meridian needs you", "1 needs you");
+    await user.click(test);
+    expect(await screen.findByText(/Alert sent to the system/)).toBeInTheDocument();
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it("filters the open window and keeps a theme change", async () => {
@@ -206,6 +265,22 @@ describe("settings window", () => {
     ).not.toBeChecked();
   });
 
+  it("does not run shell shortcuts under a portal confirmation", async () => {
+    mockShell();
+    renderShell();
+    await screen.findByRole("button", { name: /Commands/ });
+    const confirm = document.createElement("section");
+    confirm.setAttribute("role", "alertdialog");
+    confirm.setAttribute("aria-modal", "true");
+    document.body.append(confirm);
+    try {
+      await userEvent.keyboard("{Control>},kn{/Control}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      confirm.remove();
+    }
+  });
+
   it("keeps Settings open when clearing a Routines project filter or dismissing a stacked modal", async () => {
     mockShell();
     vi.spyOn(api, "allRoutines").mockResolvedValue({ items: [] });
@@ -218,11 +293,17 @@ describe("settings window", () => {
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
 
+    await user.keyboard("{Control>}n{/Control}");
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
     await user.keyboard("{Control>}k{/Control}");
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    await user.keyboard("{Control>},n{/Control}");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.closest("[inert]")).not.toBeNull();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(dialog.closest("[inert]")).toBeNull();
   });
 
   it("shows versions, the update the background check found, and inline install progress", async () => {

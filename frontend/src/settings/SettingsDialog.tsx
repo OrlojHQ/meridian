@@ -5,6 +5,7 @@ import { useLocation } from "react-router-dom";
 import { queries } from "../api/queries";
 import { CloseIcon, SearchIcon } from "../components/ui/Icons";
 import { Select } from "../components/ui/Field";
+import { containTab, useModalFocus } from "../components/ui/focus";
 import { AgentsLeadBanner } from "./controls";
 import { SettingsNavContext, SettingsProjectContext } from "./projectContext";
 import {
@@ -51,7 +52,7 @@ export function SettingsDialog({
   const [projectId, setProjectId] = useState(routeProjectId);
   const project = items.find((item) => item.id === projectId) ?? items[0];
   const titleId = useId();
-  const backdropRef = useRef<HTMLDivElement>(null);
+  const dialog = useModalFocus(onClose);
   const contentRef = useRef<HTMLDivElement>(null);
   const trimmed = query.trim();
   const filtered = trimmed ? filterSettings(query) : null;
@@ -71,26 +72,16 @@ export function SettingsDialog({
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [section]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector(".wb-drawer")) return;
-      const backdrops = document.querySelectorAll(".dialog-backdrop");
-      if (backdrops.length > 0 && backdrops[backdrops.length - 1] !== backdropRef.current) return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const showSaveNote = Boolean(trimmed) || sectionsWithSaveNote.has(section);
 
   return (
     <SettingsNavContext.Provider value={navigateSection}>
       <SettingsProjectContext.Provider value={project}>
-        <div ref={backdropRef} className="dialog-backdrop" onMouseDown={onClose}>
+        <div className="dialog-backdrop" onMouseDown={onClose}>
           <section
+            ref={dialog}
+            tabIndex={-1}
+            onKeyDown={containTab}
             className="settings-window"
             role="dialog"
             aria-modal="true"
@@ -113,6 +104,17 @@ export function SettingsDialog({
               </button>
             </header>
             <div className="settings-window-body">
+              <select
+                aria-label="Settings section"
+                className="settings-compact-nav"
+                value={trimmed ? "" : section}
+                onChange={(event) => navigateSection(event.target.value as SettingsSectionId)}
+              >
+                {trimmed && <option disabled value="">Search results</option>}
+                {settingsSections.map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </select>
               <nav className="settings-window-nav" aria-label="Settings sections">
                 {visibleSections.map((item) => {
                   const Icon = item.icon;

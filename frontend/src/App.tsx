@@ -1,4 +1,5 @@
 import { SettingsRedirect } from "./settings/settingsNavigation";
+import { moveTab } from "./components/ui/focus";
 import { AuthenticationState } from "./components/Authentication";
 import {
   useMutation,
@@ -98,7 +99,7 @@ import {
   pullRequestBodyFromMessage,
   pullRequestTitleFromMessage,
 } from "./shell/threadTitle";
-import { requestedCapsuleAction } from "./shell/paletteCommands";
+import { isApplePlatform, requestedCapsuleAction } from "./shell/paletteCommands";
 
 export { AuthenticationState };
 
@@ -710,8 +711,9 @@ function TerminalSession({
           <WorkspaceSkeleton label="Starting the terminal" />
         ) : (
           <p className="tool-empty">
-            {harnessName(harness)} is not running yet. Start it to open its
-            interactive terminal.
+            {canStartNative
+              ? `Start ${harnessName(harness)} to open its interactive terminal.`
+              : `${harnessName(harness)} is not running. The terminal is unavailable.`}
           </p>
         )
       ) : !reconnect ? (
@@ -800,14 +802,16 @@ function SubagentTab({
         role="tab"
         id={`session-tab-${link.childThreadId}`}
         aria-selected={selected}
+        tabIndex={selected ? 0 : -1}
         aria-controls="session-panel"
         aria-label={`${name}, subagent`}
-        aria-keyshortcuts="Delete"
+        aria-keyshortcuts={isApplePlatform() ? "Delete Backspace" : "Delete"}
         title={`Subagent ${name}. It runs in its own Capsule.`}
         className={link.capsuleRemoved || link.archivedAt ? "archived" : undefined}
         onClick={onSelect}
         onKeyDown={(event) => {
-          if (event.key === "Delete") {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key === "Delete" || (event.key === "Backspace" && isApplePlatform())) {
             event.preventDefault();
             onClose();
           }
@@ -821,6 +825,7 @@ function SubagentTab({
       <button
         type="button"
         className="session-tab-close"
+        tabIndex={-1}
         aria-label={closeLabel}
         title={closeLabel}
         onClick={onClose}
@@ -1136,7 +1141,7 @@ export function CapsuleDetail() {
                 }}
               />
             ) : (
-              <button type="button" className="capsule-title" onClick={startTitleEdit}>
+              <button type="button" className="capsule-title" title={title} onClick={startTitleEdit}>
                 {title}
               </button>
             )}
@@ -1274,7 +1279,7 @@ export function CapsuleDetail() {
           {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
             <CapsuleStartup capsule={value} />
           )}
-          {value.failure && !value.startup && !value.failureCode && (
+          {value.failure && !value.startup && !value.failureCode && !isRepositoryAccessFailure(value) && (
             <p className="error-state" role="alert">{value.failure}</p>
           )}
         </>
@@ -1320,7 +1325,7 @@ export function CapsuleDetail() {
         document.body,
       )}
       {(sessions.length > 0 || subagentTabs.length > 0) && (
-        <div className="session-tabs" role="tablist" aria-label="Sessions">
+        <div className="session-tabs" role="tablist" aria-label="Sessions" onKeyDown={moveTab}>
           {sessions.map((session) => (
             <button
               key={session.id}
@@ -1329,6 +1334,7 @@ export function CapsuleDetail() {
               title={`${sessionName(session)} · ${harnessName(session.harness)}`}
               id={`session-tab-${session.id}`}
               aria-selected={selected === session.id}
+              tabIndex={selected === session.id ? 0 : -1}
               aria-controls="session-panel"
               className={session.archived ? "archived" : undefined}
               onClick={() => selectSession(session.id)}
@@ -1389,6 +1395,8 @@ export function CapsuleDetail() {
           <ErrorState error={threads.error} />
         ) : isStarting(value) || awaitingThread ? (
           <WorkspaceSkeleton label="Starting the session" />
+        ) : value.state === "Failed" && !cliCapsule ? (
+          <p className="tool-empty">The Thread couldn’t start because Capsule preparation failed.</p>
         ) : (
           <p className="tool-empty">
             {value.state === "Ready"

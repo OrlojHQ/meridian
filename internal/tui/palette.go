@@ -16,12 +16,22 @@ type paletteItem struct {
 	slash  string
 }
 
+func (d CapsuleDetail) canRetry() bool {
+	return d.Capsule.State == client.CapsuleStateFailed && !d.Capsule.Maintenance.IsSet() && d.ActiveRun() == nil
+}
+
 func (m Model) paletteItems() []paletteItem {
 	var items []paletteItem
 	detail := m.selectedDetail()
 	thread := m.selectedThread()
 	if detail != nil {
 		maintenance := detail.Capsule.Maintenance.IsSet()
+		if detail.Capsule.State == client.CapsuleStateFailed {
+			items = append(items, paletteItem{id: "failure", label: "Show failure", hint: "Review the failure and recovery steps"})
+			if detail.canRetry() {
+				items = append(items, paletteItem{id: "retry", label: "Retry Capsule", hint: "Retry failed preparation after fixing the cause"})
+			}
+		}
 		if detail.Capsule.State == client.CapsuleStateReady && !maintenance {
 			items = append(items, paletteItem{id: "pause", label: "Pause Capsule", hint: "Stop the Capsule until you come back", hidden: "p"})
 		}
@@ -75,6 +85,9 @@ func (m Model) paletteItems() []paletteItem {
 				continue
 			}
 			hint := threadStateLabel(thread)
+			if thread.Thread.ID == detail.PrimaryThreadID && detail.Attention != "" {
+				hint = "Needs you: " + detail.Attention + " · " + hint
+			}
 			if preview := conversationPreview(thread); preview != "" {
 				hint += " · " + preview
 			}
@@ -204,6 +217,9 @@ func (m Model) filteredPalette() []paletteItem {
 }
 
 func (m *Model) openPalette() {
+	if m.status == selectionChanged {
+		m.status = ""
+	}
 	m.overlay = overlay{kind: overlayPalette, title: "More actions"}
 	m.paletteQuery = ""
 	m.paletteIndex = 0
@@ -215,6 +231,14 @@ func (m Model) runPaletteID(id string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch id {
+	case "failure":
+		if detail := m.selectedDetail(); detail != nil {
+			m.openFailure(*detail)
+		}
+	case "retry":
+		if detail := m.selectedDetail(); detail != nil && detail.canRetry() {
+			m.openConfirm(ActionRetry, "Retry Capsule", "Retry failed preparation? This may restart the original task.")
+		}
 	case "pause":
 		if detail := m.selectedDetail(); detail != nil && detail.Capsule.State == client.CapsuleStateReady {
 			return m.execute(m.lifecycleRequest(ActionPause))

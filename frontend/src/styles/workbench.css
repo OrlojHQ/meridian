@@ -596,11 +596,31 @@
 
 .new-session-dialog {
   width: min(32rem, 100%);
-  overflow: visible;
+  min-width: 0;
 }
 
 .new-session-dialog .dialog-body {
-  overflow: visible;
+  max-height: none;
+  overflow: auto;
+  scroll-padding-block: 0.5rem 4rem;
+  padding-bottom: 0;
+}
+
+.new-session-dialog .launcher-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.new-session-dialog .launcher-form > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.new-session-dialog .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-raised);
+  padding-block: 0.6rem;
+  flex-wrap: wrap;
 }
 
 .harness-select {
@@ -653,6 +673,8 @@
   right: 0;
   left: 0;
   display: grid;
+  max-height: clamp(3.5rem, 100dvh - 17rem, 16rem);
+  overflow-y: auto;
   gap: 0.15rem;
   margin: 0;
   border: 1px solid var(--border-strong);

@@ -119,11 +119,11 @@ describe("needs-you badge and notifications", () => {
     ]);
   });
 
-  it("notifies only for hidden-tab transitions that are not the viewed Capsule", () => {
+  it("notifies only for new background arrivals with permission", () => {
     const previous = new Set(["capsule-1"]);
     const current = new Set(["capsule-1", "capsule-2", "capsule-3"]);
-    expect(incomingNeedsYou(previous, current, "capsule-2")).toEqual(["capsule-3"]);
-    expect(incomingNeedsYou(previous, current, "capsule-3")).toEqual(["capsule-2"]);
+    expect(incomingNeedsYou(previous, current)).toEqual(["capsule-2", "capsule-3"]);
+    expect(incomingNeedsYou(current, current)).toEqual([]);
     expect(
       shouldPostNeedsYouNotification({
         hidden: true,

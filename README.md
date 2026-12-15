@@ -106,8 +106,9 @@ brew services start meridian
 meridian tui --harness claude
 ```
 
-Enter a repository (`owner/repo` or a clone URL), and Meridian starts your
-first Capsule. Sign in to the agent once. The same workspace is also in your
+Enter a repository (`owner/repo` or a clone URL) and press Enter to save the
+Project. Run `/new`, name the Capsule, and press Enter to launch it.
+Sign in to the agent once. The same workspace is also in your
 browser at [http://127.0.0.1:8080/ui/](http://127.0.0.1:8080/ui/).
 
 For the Linux desktop app, release archives, building from source, API keys,

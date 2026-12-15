@@ -24,6 +24,7 @@ import { HarnessMark } from "../components/ui/HarnessMark";
 import { RichSelect } from "../components/ui/RichSelect";
 import { harnessName } from "../shell/capsuleActivity";
 import { desktopBridge } from "../shell/desktop";
+import { sendDesktopAlert, useDesktopAlertStatus } from "../shell/desktopAlerts";
 import { isApplePlatform } from "../shell/paletteCommands";
 import { hasStationSwitcher, requestStationAction } from "../shell/stationSwitch";
 import { SettingsNavContext, SettingsProjectContext } from "./projectContext";
@@ -309,10 +310,27 @@ export function CapsuleAutoApproveToolsSetting() {
 
 export function DesktopAlertsSetting() {
   const bridge = desktopBridge();
+  const status = useDesktopAlertStatus();
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">(
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
   );
-  if (bridge) return <Badge tone="ready">Desktop alerts on</Badge>;
+  if (bridge) return (
+    <div>
+      <Button
+        variant="secondary"
+        disabled={status === "sending"}
+        onClick={() => void sendDesktopAlert(bridge, 1)}
+      >
+        Send test alert
+      </Button>
+      <p role="status">
+        {status === "failed" ? "Could not send the alert. " :
+          status === "accepted" ? "Alert sent to the system. " :
+          status === "sending" ? "Sending alert… " : "The test shows “1 needs you”. "}
+        If no alert appears, allow Meridian notifications in your system settings.
+      </p>
+    </div>
+  );
   if (permission === "unsupported") return <Badge>Unsupported</Badge>;
   if (permission === "granted") return <Badge tone="ready">Alerts on</Badge>;
   if (permission === "denied") return <Badge tone="failed">Alerts blocked</Badge>;

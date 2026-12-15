@@ -48,6 +48,14 @@ func newLoginCommand(config *cliConfig) *cobra.Command {
 				return err
 			}
 			started, err := api.BeginDeviceLogin(command.Context())
+			var response *client.DefaultErrorStatusCode
+			envelope, _ := started.(*client.ErrorEnvelope)
+			if errors.As(err, &response) {
+				envelope = &response.Response
+			}
+			if envelope != nil && envelope.Error.Code == "unsupported" {
+				return errors.New("team device login is unavailable. For a personal Station, start meridiand and run meridian tui; for a team token use Account in the web UI. To connect a model use meridian harness connect --help")
+			}
 			if err != nil {
 				return apiCallError(err)
 			}

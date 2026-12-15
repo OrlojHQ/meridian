@@ -1095,6 +1095,12 @@ func (p *Provider) resolveImage(
 		plan.SetPhases(domain.LocalImagePhases())
 	}
 	if err != nil {
+		// A missing local tag is not a registry pull. Classify it even
+		// when no startup phase has been published, without copying Docker
+		// diagnostics into the Capsule's public failure message.
+		if errdefs.IsNotFound(err) {
+			return "", &domain.StartupFailure{Code: domain.PullImageNotFound}
+		}
 		var pull *domain.StartupFailure
 		if errors.As(err, &pull) {
 			return "", pull

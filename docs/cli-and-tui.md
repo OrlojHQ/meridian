@@ -183,8 +183,10 @@ subagents, `meridian grant show GRANT_ID` shows the grant,
 `meridian grant update GRANT_ID --expected-version N` changes limits or spawn
 approval, and `meridian grant revoke GRANT_ID --expected-version N` ends it
 and stops the subagents (`--keep-subagents` leaves them running).
-`meridian capsule list --role sub` lists subagent Capsules. A subagent is an
-ordinary Thread: its permission and input requests come to you, never to its
+`meridian capsule list PROJECT_ID --role sub` lists subagent Capsules.
+`thread links` shows the latest report and reason separately from the live
+phase, so an idle worker that reported a blocker is distinct from a finished one.
+A subagent is an ordinary Thread: its permission and input requests come to you, never to its
 lead. If you message a subagent directly, the lead's next report wake says so
 (without your text), and the message does not count against
 `--max-messages-per-link`. The lead or a subagent can
@@ -341,7 +343,7 @@ composed screen. Inside a Project, Enter hands the terminal to the selected
 Capsule's native harness TUI. Deleted Capsules stay off the fleet unless you
 show them from the action palette.
 
-At 80 columns the fleet uses the full content width. At 100 columns and wider,
+At 80 columns the fleet uses the full content width. At 100×20 or larger,
 a compact inspector appears beside it with the selected Capsule's harness,
 lifecycle, active Run, activity, Moments, failure, and primary Enter action.
 At 140 columns the page gains wider gutters rather than filling the space with
@@ -350,17 +352,21 @@ keep the same header, body, command slot, and footer anchors. `NO_COLOR`
 preserves labels, borders, selection markers, and readable state text without
 ANSI color.
 
-`/project` creates a Project (name, repository, harness). When the dashboard
+`/project` creates a Project (name, repository, harness). Outside a Git
+worktree, type `owner/repo` or a clone URL and press Enter to save with the
+suggested name, or Tab to enter a different name. Use Shift-Tab to change the
+repository source. Saving does not launch a Capsule. When the dashboard
 starts inside a Git worktree with an `origin`, the form proposes its directory
 name and a portable clone URL; GitHub SSH origins become HTTPS. The fields stay
 editable, and `owner/repository` GitHub shorthand is accepted. ← → picks a pack
 from the installation catalog. `/switch` opens a Project when more than one
 exists, and `/harness` applies more packs later. `/new` asks for a Capsule name
 and one applied harness; from Projects home it opens the highlighted Project
-first. No first prompt is required.
-The daemon creates the Capsule with that pack's allowlisted image, starts its
-native PTY profile when Ready, and the dashboard attaches as soon as the Run is
-available.
+first. Use ← → to change harness, then Enter to launch. No first prompt is
+required. The daemon creates the Capsule with that pack's allowlisted image,
+starts its native PTY profile when Ready, and the dashboard attaches as soon
+as the Run is available. Packs labeled **Thread only** (such as `dsh`) can be
+applied to a Project, but need `meridian thread spawn` instead of `/new`.
 
 The scriptable equivalent creates and auto-starts without attaching:
 
@@ -394,8 +400,16 @@ meridian capsule checks CAPSULE_ID --run --follow
 checks. The terminal dashboard shows the same summary on the Capsule row.
 Configuration stays in this command and the desktop Project page.
 
-Enter on an existing Capsule attaches its active native Run. If the Capsule is
-Ready and idle, Enter starts a new Run from its frozen launcher harness and
+The fleet shows subagent reports, lead counts and operator requests. Enter
+on a permission or input request opens its Thread; use `:` to answer it.
+Enter on a failed Capsule shows the full reason and retry instructions.
+After addressing the cause, choose `:` → Retry Capsule and confirm with `y`,
+or use `meridian capsule retry CAPSULE_ID --expected-version N` with the
+current version from `capsule get`. Retrying failed preparation of a spawned
+Thread reuses the original task.
+
+Otherwise, Enter on an existing Capsule attaches its active native Run. If the
+Capsule is Ready and idle, Enter starts a new Run from its frozen launcher harness and
 attaches. Creating/Preparing Capsules wait for their initial Run. A legacy
 Capsule without a frozen launcher harness, or a selected profile that is
 missing, structured-only, or non-PTY, fails closed instead of opening Meridian
@@ -415,8 +429,9 @@ menus; Esc closes them.
 - `Enter`: open the selected Project, or the selected Capsule's native harness
 - `Esc`: return to Projects, or close command entry, a modal, or structured history
 - `/`: temporary launcher commands (`/new`, `/project`, `/switch`, `/harness`, `/help`, `/refresh`)
-- `:`: grouped actions, including encrypted structured history
-- `PageUp` / `PageDown`: scroll a bounded structured transcript
+- `:`: grouped actions, including encrypted structured history. Type to
+  filter, use arrows to select, and press Enter. Confirm prompts require `y`.
+- `PageUp` / `PageDown`: scroll help, Git diffs or a bounded structured transcript
 - `r`: refresh immediately
 - `Ctrl-O` or `?`: help
 - `q` or `Ctrl-C`: leave the dashboard

@@ -246,6 +246,15 @@ export function normalizeAPIError(value: unknown): MeridianAPIError {
   return new MeridianAPIError("The request could not be completed");
 }
 
+// With throwOnError the SDK throws only the parsed response body. Preserve
+// the actual status before that happens, including for non-JSON responses
+// and error codes not in the fallback mapping above.
+client.interceptors.error.use((error, response) => {
+  if (!response || response.ok) return error;
+  const normalized = normalizeAPIError(error);
+  return new MeridianAPIError(normalized.message, normalized.code, response.status);
+});
+
 async function call<T>(
   operation: Promise<{ data: T; response: Response }>,
 ): Promise<T> {
@@ -280,7 +289,20 @@ export type SendMessageOptions = {
   delivery?: "steer";
   signal?: AbortSignal;
   attachments?: { name: string; mediaType: string; data: string }[];
+  idempotencyKey?: string;
 };
+
+// The daemon can commit a message before its delivery or HTTP response fails.
+// Keep the request identity (not the message contents) for explicit replay.
+export class ThreadMessageError extends MeridianAPIError {
+  constructor(
+    error: MeridianAPIError,
+    readonly idempotencyKey: string,
+    readonly expectedResourceVersion: number,
+  ) {
+    super(error.message, error.code, error.status);
+  }
+}
 
 export const api = {
  projectHarnessSetup:(projectId:string,harness:string)=>call<ProjectHarnessSetup>(getProjectHarnessSetup({...generatedOptions(),path:{projectId,harness}})),
@@ -833,11 +855,12 @@ export const api = {
   ) => {
     const options: SendMessageOptions =
       delivery !== undefined && typeof delivery === "object" ? delivery : { delivery, signal };
+    const key = options.idempotencyKey ?? idempotencyKey();
     return call<ThreadMutationResult>(
       sendThreadMessage({
         ...generatedOptions(options.signal),
         path: { threadId },
-        headers: idempotencyHeaders(),
+        headers: { "Idempotency-Key": key },
         body: {
           expectedResourceVersion,
           content,
@@ -847,7 +870,9 @@ export const api = {
             : {}),
         },
       }),
-    );
+    ).catch((error) => {
+      throw new ThreadMessageError(normalizeAPIError(error), key, expectedResourceVersion);
+    });
   },
   respondThread: (
     threadId: string,

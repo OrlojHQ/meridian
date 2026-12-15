@@ -74,7 +74,6 @@ export function NewProjectDialog({
   onCreated?: (project: Project) => void;
 }) {
   const queryClient = useQueryClient();
-  const closeRef = useRef<HTMLButtonElement>(null);
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [repoQuery, setRepoQuery] = useState("");
   const [repoFocus, setRepoFocus] = useState(false);
@@ -178,16 +177,6 @@ export function NewProjectDialog({
     return () => window.clearTimeout(timer);
   }, [open, repositoryUrl]);
 
-  useEffect(() => {
-    if (!open) return;
-    closeRef.current?.focus();
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !mutation.isPending) onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [mutation.isPending, onClose, open]);
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -209,7 +198,6 @@ export function NewProjectDialog({
       eyebrow="New project"
       title="Create a Project"
       closeLabel="Close new project"
-      closeRef={closeRef}
       busy={mutation.isPending}
       onClose={onClose}
       className="project-dialog"
@@ -227,7 +215,7 @@ export function NewProjectDialog({
           />
         </label>
         <label htmlFor="project-repository">
-          Repository <span className="optional-label">Optional</span>
+          <span>Repository <span className="optional-label">Optional</span></span>
           <Input
             id="project-repository"
             role="combobox"

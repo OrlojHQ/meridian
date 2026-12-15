@@ -2,29 +2,18 @@ import {
   useEffect,
   useId,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent,
 } from "react";
 
 import { HarnessMark } from "../components/ui/HarnessMark";
+import { containTab, useModalFocus } from "../components/ui/focus";
 import { CloseIcon, SearchIcon } from "../components/ui/Icons";
 import {
   keyboardShortcuts,
   paletteSections,
   type PaletteCommand,
 } from "./paletteCommands";
-
-// Modal surfaces return focus to wherever it was when they opened.
-function useRestoreFocus() {
-  const [previous] = useState(() => document.activeElement);
-  useEffect(
-    () => () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    },
-    [previous],
-  );
-}
 
 function Keys({ keys }: { keys: string[] }) {
   return (
@@ -49,12 +38,11 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
   const listId = `${baseId}-list`;
   const optionPrefix = `${baseId}-option-`;
   const optionId = (index: number) => `${optionPrefix}${index}`;
-  useRestoreFocus();
+  const dialog = useModalFocus(onClose);
 
   const sections = useMemo(
     () => paletteSections(commands, query, recent),
@@ -64,10 +52,6 @@ export function CommandPalette({
   const activeIndex = Math.min(active, flat.length - 1);
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
     if (activeIndex < 0) return;
     document
       .getElementById(`${optionPrefix}${activeIndex}`)
@@ -75,12 +59,6 @@ export function CommandPalette({
   }, [activeIndex, optionPrefix]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
     if (event.key === "Tab") {
       event.preventDefault();
       return;
@@ -102,6 +80,8 @@ export function CommandPalette({
   return (
     <div className="dialog-backdrop palette-backdrop" onMouseDown={onClose}>
       <section
+        ref={dialog}
+        tabIndex={-1}
         className="command-palette"
         role="dialog"
         aria-modal="true"
@@ -111,7 +91,6 @@ export function CommandPalette({
         <div className="palette-search">
           <SearchIcon />
           <input
-            ref={inputRef}
             role="combobox"
             aria-label="Search commands"
             aria-expanded="true"
@@ -200,32 +179,22 @@ export function CommandPalette({
 }
 
 export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useRestoreFocus();
-  useEffect(() => {
-    closeRef.current?.focus();
-  }, []);
+  const dialog = useModalFocus(onClose);
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <section
+        ref={dialog}
+        tabIndex={-1}
         className="launch-dialog shortcuts-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-title"
         onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose();
-          } else if (event.key === "Tab") {
-            event.preventDefault();
-          }
-        }}
+        onKeyDown={containTab}
       >
         <header className="dialog-header">
           <h1 id="shortcuts-title">Keyboard shortcuts</h1>
           <button
-            ref={closeRef}
             type="button"
             className="icon-button"
             aria-label="Close keyboard shortcuts"
