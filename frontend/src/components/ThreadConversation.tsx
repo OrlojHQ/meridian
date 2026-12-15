@@ -1932,9 +1932,10 @@ export function ThreadConversation({
   }, []);
   const label = activityLabels[chat.activity];
   const showSubagentFlow = showFlow && flowController.flow.lanes.length > 0;
-  const flowAnchor = showSubagentFlow
-    ? findSubagentFlowAnchor(chat.items, flowController.flow.lanes)
-    : chat.items.length;
+  const flowAnchor = useMemo(
+    () => (showSubagentFlow ? findSubagentFlowAnchor(chat.items, flowController.flow.lanes) : chat.items.length),
+    [showSubagentFlow, chat.items, flowController.flow.lanes],
+  );
   const timerActive = chat.activity === "working" || chat.activity === "waiting";
   const lastItem = chat.items.at(-1);
   const thinkingBetweenSteps =
@@ -2020,8 +2021,8 @@ export function ThreadConversation({
               emptyState ?? <p className="chat-empty">No messages yet.</p>
             ) : (
               <ol className="chat-transcript" aria-label="Thread transcript">
-                {chat.items.flatMap((item, index) => {
-                  const entry = (
+                {(() => {
+                  const entries = chat.items.map((item) => (
                     <ChatEntry
                       key={item.key}
                       item={item}
@@ -2034,10 +2035,12 @@ export function ThreadConversation({
                       onRevertAnswer={onRevertAnswer}
                       onConflict={onRefresh}
                     />
-                  );
-                  return showSubagentFlow && index === flowAnchor ? [subagentFlow, entry] : [entry];
-                })}
-                {showSubagentFlow && flowAnchor >= chat.items.length ? subagentFlow : null}
+                  ));
+                  if (subagentFlow) {
+                    entries.splice(Math.min(flowAnchor, entries.length), 0, subagentFlow);
+                  }
+                  return entries;
+                })()}
                 {chat.livePlan && (
                   <li className="chat-plan chat-plan-live">
                     <ThreadPlanCard plan={chat.livePlan} active />

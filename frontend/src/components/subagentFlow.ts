@@ -143,6 +143,8 @@ export function useSubagentFlow(
     setSeenScope(scope);
     setFlow(emptyFlow);
     setHidden(false);
+  } else if (!enabled && (flow.folding || flow.lanes.some((lane) => lane.entering))) {
+    setFlow({ ...flow, folding: false, lanes: flow.lanes.map((lane) => ({ ...lane, entering: false })) });
   } else if (enabled && (flow.source !== links || flow.fresh !== fresh)) {
     const next = advanceFlow(flow, lead, links, fresh);
     setFlow({
@@ -249,7 +251,13 @@ function callsMatch(calls: readonly { output?: string }[], laneIds: ReadonlySet<
 // Assistant and tool rows that still belong to the spawn turn, before a
 // report arrives or before the lead's post-report reply.
 function inSpawnTurn(item: ChatItem, latestReportAt: number | undefined) {
-  if (item.kind === "tools") return true;
+  if (item.kind === "tools") {
+    if (latestReportAt === undefined) return true;
+    return !item.calls.some((call) => {
+      const started = parsedTime(call.startedAt);
+      return started !== undefined && started >= latestReportAt;
+    });
+  }
   if (item.kind !== "assistant") return false;
   if (latestReportAt === undefined) return true;
   const created = parsedTime(item.createdAt);

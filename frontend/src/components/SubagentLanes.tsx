@@ -84,14 +84,14 @@ function LaneCard({ lane }: { lane: AgentLane }) {
 }
 
 function LeadButton({
-  lead, open, summary, hideSummary, disclosure, listId, onToggle,
+  lead, open, summary, hideSummary, disclosure, controlsId, onToggle,
 }: {
   lead: Thread;
   open: boolean;
   summary: string;
   hideSummary: boolean;
   disclosure: RefObject<HTMLButtonElement | null>;
-  listId: string;
+  controlsId: string;
   onToggle: () => void;
 }) {
   return (
@@ -100,19 +100,15 @@ function LeadButton({
       className="agent-lead"
       ref={disclosure}
       aria-expanded={open}
-      aria-controls={open ? listId : undefined}
+      aria-controls={open ? controlsId : undefined}
       onClick={onToggle}
     >
       <HarnessMark harness={lead.harness} size="sm" />
       <strong>Lead</strong>
-      {hideSummary ? (
-        <span className="sr-only" aria-live="polite">{summary}</span>
-      ) : (
-        <span className="agent-lead-status">
-          <span className="agent-lead-sep" aria-hidden="true">·</span>
-          <span className="agent-lead-summary" aria-live="polite">{summary}</span>
-        </span>
-      )}
+      <span className={hideSummary ? "sr-only" : "agent-lead-status"}>
+        {hideSummary ? null : <span className="agent-lead-sep" aria-hidden="true">·</span>}
+        <span className={hideSummary ? undefined : "agent-lead-summary"} aria-live="polite">{summary}</span>
+      </span>
       <ChevronIcon />
     </button>
   );
@@ -166,6 +162,7 @@ function SubagentLanesView({
     };
   }, []);
   const listId = useId();
+  const actionsId = useId();
   const { lanes } = flow;
   if (!lanes.length) return null;
   const folding = flow.folding && !reduced && !stale;
@@ -217,7 +214,7 @@ function SubagentLanesView({
               summary={summary}
               hideSummary={open}
               disclosure={disclosure}
-              listId={listId}
+              controlsId={hasActions ? `${listId} ${actionsId}` : listId}
               onToggle={onToggle}
             />
             {open && inlineLane && (
@@ -240,7 +237,7 @@ function SubagentLanesView({
             )}
           </div>
           {open && hasActions && (
-            <div className="agent-actions" ref={restoreFocus}>{actions}</div>
+            <div id={actionsId} className="agent-actions" ref={restoreFocus}>{actions}</div>
           )}
         </>
       ) : (
@@ -251,7 +248,7 @@ function SubagentLanesView({
             summary={summary}
             hideSummary={false}
             disclosure={disclosure}
-            listId={listId}
+            controlsId={listId}
             onToggle={onToggle}
           />
           {open && (

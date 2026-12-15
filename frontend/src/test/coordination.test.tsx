@@ -404,9 +404,13 @@ describe("live subagent lanes", () => {
     expect(container.querySelector(".agent-bridge-wrap")).not.toBeNull();
     endFold(wrap!, "agent-fold-x");
     const flow = container.querySelector(".agent-flow");
+    const liveRegion = container.querySelector(".agent-lead [aria-live='polite']");
+    expect(liveRegion).not.toBeNull();
     expect(flow).toHaveClass("is-inline", "is-collapsed", "is-resting");
     expect(container.querySelector(".agent-bridge-wrap")).toBeNull();
     expect(screen.getByRole("button", { name: /1 subagent reported/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: /1 subagent reported/ }));
+    expect(container.querySelector(".agent-lead [aria-live='polite']")).toBe(liveRegion);
   });
 });
 
@@ -430,10 +434,10 @@ describe("subagent flow anchor", () => {
     count: 1,
     wakeText: "",
   });
-  const toolItem = (key: string, output: string): ChatItem => ({
+  const toolItem = (key: string, output: string, startedAt?: string): ChatItem => ({
     kind: "tools",
     key,
-    calls: [{ key: "call", name: "execute", summary: "execute", output, state: "done" }],
+    calls: [{ key: "call", name: "execute", summary: "execute", output, state: "done", startedAt }],
     steps: [],
     active: false,
   });
@@ -506,7 +510,8 @@ describe("subagent flow anchor", () => {
     const items = [
       toolItem("t", JSON.stringify({ content: [{ type: "text", text: receipt }] })),
       assistantItem("spawned", "Started.", "2026-11-01T00:01:00Z"),
-      toolItem("more", "{}"),
+      toolItem("more", "{}", "2026-11-01T00:02:00Z"),
+      toolItem("post", "{}", "2026-11-01T00:04:30Z"),
       assistantItem("reply", "Parser is green.", "2026-11-01T00:05:00Z"),
     ];
     expect(findSubagentFlowAnchor(items, [laneFor("link-parser", { lastReportAt: "2026-11-01T00:04:00Z" })])).toBe(3);
@@ -1377,6 +1382,83 @@ describe("Coordination transcript origin", () => {
     rerender(view([prompt("ask", "Check the parser")]));
     expect(screen.getByRole("region", { name: "Subagent activity" })).toBe(region);
     expect(screen.getByText("Check the parser").compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it("keeps the flow mounted when a post-report reply lands below the anchor", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [{ ...link("parser", "working", 0), id: linkId }],
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (blocks: ThreadBlock[], raw = false) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/ui/"]}>
+          <ThreadConversation
+            thread={leadThread}
+            blocks={blocks}
+            raw={raw}
+            canCompose={false}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view([
+      prompt("ask", "Check the parser"),
+      wake("wake-1", 1, "Parser is green"),
+    ]));
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    rerender(view([
+      prompt("ask", "Check the parser"),
+      wake("wake-1", 1, "Parser is green"),
+      reply("final", "Both checks passed."),
+    ]));
+    expect(screen.getByRole("region", { name: "Subagent activity" })).toBe(region);
+    const replyText = screen.getByText("Both checks passed.");
+    expect(region.compareDocumentPosition(replyText) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it("clears an in-progress fold when toggling Raw view", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    const linksSpy = vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [{ ...link("parser", "working", 0), id: linkId }],
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (raw: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/ui/"]}>
+          <ThreadConversation
+            thread={leadThread}
+            blocks={[prompt("ask", "Check the parser")]}
+            raw={raw}
+            canCompose={false}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(false));
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    expect(region).toHaveAttribute("data-folding", "false");
+    linksSpy.mockResolvedValue({
+      items: [{ ...link("parser", "idle", 1), id: linkId, reportDeliveredSeq: 1 }],
+    });
+    await client.invalidateQueries({ queryKey: ["thread-links", leadThread.id] });
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Subagent activity" })).toHaveAttribute("data-folding", "true");
+    });
+    rerender(view(true));
+    expect(screen.queryByRole("region", { name: "Subagent activity" })).toBeNull();
+    rerender(view(false));
+    const settled = await screen.findByRole("region", { name: "Subagent activity" });
+    expect(settled).toHaveAttribute("data-folding", "false");
+    expect(settled).toHaveClass("is-collapsed", "is-resting");
   });
 });
 
