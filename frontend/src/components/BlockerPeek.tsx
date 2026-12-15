@@ -10,6 +10,8 @@ import { buildThreadChat, type ChatRequest } from "./threadChat";
 import { RequestCard } from "./ThreadConversation";
 import { ThreadError } from "./ThreadError";
 import { ChevronIcon } from "./ui/Icons";
+import { usePrefersReducedMotion } from "./ui/loading";
+import { isInstantMotion, SmoothDisclosure } from "./ui/motion";
 
 // The daemon reports a Thread as awaiting only from its trailing 256 messages
 // (ADR 0025), so the peek reads the same window and nothing older.
@@ -72,9 +74,13 @@ export function BlockerPeek({
   onAnswered?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const reduced = usePrefersReducedMotion();
   const [open, setOpen] = useState(false);
+  const [settled, setSettled] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PeekState>({ status: "loading" });
+  const shown = useRef<PeekState>({ status: "loading" });
+  if (open) shown.current = state;
   const toggle = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const getMessageCount = useEffectEvent(() => thread.messageCount);
@@ -93,10 +99,7 @@ export function BlockerPeek({
   }, [parent, open, state.status]);
 
   useEffect(() => {
-    if (!open) {
-      setState({ status: "loading" });
-      return;
-    }
+    if (!open) return;
     const controller = new AbortController();
     setState({ status: "loading" });
     // A link, unlike a Board item, has no message count or request kind.
@@ -143,8 +146,10 @@ export function BlockerPeek({
     }
   };
 
-  const answered = () => {
+  const finishAnswer = () => {
+    setSettled(false);
     setOpen(false);
+    setState({ status: "loading" });
     if (parent) {
       if (body.current?.contains(document.activeElement)) onAnswered?.();
       void queryClient.invalidateQueries({ queryKey: ["thread-links", parent] });
@@ -155,6 +160,14 @@ export function BlockerPeek({
     void queryClient.invalidateQueries({ queryKey: ["threads"] });
     void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
   };
+  const answered = () => {
+    if (reduced || isInstantMotion()) {
+      finishAnswer();
+      return;
+    }
+    setSettled(true);
+    window.setTimeout(finishAnswer, 240);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
@@ -162,6 +175,7 @@ export function BlockerPeek({
     toggle.current?.focus();
   };
   const noun = kind === "permission" ? "permission request" : kind === "input" ? "question" : "request";
+  const view = open ? state : shown.current;
   return (
     <div className="blocker-peek">
       <button
@@ -177,31 +191,31 @@ export function BlockerPeek({
         {open ? `Hide ${noun}` : parent ? "Review request" : `Peek at ${noun}`}
         {label && <span className="blocker-peek-label"> · {label}</span>}
       </button>
-      {open && (
+      <SmoothDisclosure open={open} onCollapsed={() => setState({ status: "loading" })}>
         <div
           ref={body}
           id={regionId}
-          className="blocker-peek-body"
+          className={`blocker-peek-body${settled ? " is-settled" : ""}`}
           role="region"
           aria-label={parent ? `Request from ${label}` : kind === "permission" ? "Permission request" : "Question"}
           onKeyDown={onKeyDown}
         >
-          {state.status === "loading" && (
+          {view.status === "loading" && (
             <p className="muted-copy" role="status">
               Loading request…
             </p>
           )}
-          {state.status === "error" && <ThreadError error={state.error} />}
-          {state.status === "ready" && !state.request && (
+          {view.status === "error" && <ThreadError error={view.error} />}
+          {view.status === "ready" && !view.request && (
             <p className="muted-copy">
               Nothing is waiting any more.{" "}
-              <Link to={sessionPath(state.thread.capsuleId, state.thread.id)}>Open the Thread</Link>
+              <Link to={sessionPath(view.thread.capsuleId, view.thread.id)}>Open the Thread</Link>
             </p>
           )}
-          {state.status === "ready" && state.request && (
+          {view.status === "ready" && view.request && (
             <RequestCard
-              thread={state.thread}
-              request={state.request}
+              thread={view.thread}
+              request={view.request}
               actionable
               validateAnswer={parent ? validateAnswer : undefined}
               onAnswered={answered}
@@ -209,7 +223,7 @@ export function BlockerPeek({
             />
           )}
         </div>
-      )}
+      </SmoothDisclosure>
     </div>
   );
 }

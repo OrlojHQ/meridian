@@ -8,7 +8,7 @@ import { packMayRunStructured } from "../api/harnessPacks";
 import { queries } from "../api/queries";
 import { harnessName } from "../shell/capsuleActivity";
 import { PromoteSubagent } from "./PromoteSubagent";
-import { SpawnDecision } from "./SpawnApprovals";
+import { SpawnApprovalList, SpawnDecision } from "./SpawnApprovals";
 import { useSubagentTabs } from "./subagentTabs";
 import { subagentDiffstat, subagentHref, subagentPhaseLabels, subagentReportStatusLabel } from "./subagentReportModel";
 import { safeInline } from "./threadText";
@@ -141,7 +141,7 @@ function SubagentRow({ link, request }: { link: ThreadLink; request?: Coordinati
     subagentDiffstat(link),
   ].filter(Boolean);
   return (
-    <li className={`subagent-row${removed ? " removed" : ""}`}>
+    <li className={`subagent-row${removed ? " removed" : ""}`} data-flip-id={link.id}>
       <HarnessMark harness={link.harness} size="md" />
       <div className="subagent-main">
         <div className="subagent-title">
@@ -879,9 +879,12 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
         </div>
       )}
       {(items.length > 0 || unmatched.length > 0) && (
-        <ul className="subagent-list">
+        <SpawnApprovalList
+          className="subagent-list"
+          signature={[...unmatched.map((request) => request.id), ...current.map((link) => link.id)].join("|")}
+        >
           {unmatched.map((request) => (
-            <li key={request.id} className="subagent-row">
+            <li key={request.id} className="subagent-row" data-flip-id={request.id}>
               <div className="subagent-main">
                 <p>Pending spawn request <bdi>{safeInline(request.id)}</bdi>. Subagent details unavailable.</p>
                 <SpawnDecision request={request} />
@@ -911,7 +914,7 @@ export function SubagentsPanel({ thread, grantId }: { thread: Thread; grantId: s
               </details>
             </li>
           )}
-        </ul>
+        </SpawnApprovalList>
       )}
       </>
       )}

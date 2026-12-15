@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { Thread, ThreadBlock } from "../api/generated/types.gen";
 import { ThreadConversation } from "../components/ThreadConversation";
+import { ThreadPlanCard } from "../components/ThreadPlanCard";
 import { buildThreadChat } from "../components/threadChat";
 import {
   formatElapsed,
@@ -148,7 +149,41 @@ describe("live plan checklist and activity focus in ThreadConversation", () => {
     expect(screen.queryByRole("region", { name: "Agent steps" })).not.toBeInTheDocument();
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(within(screen.getByRole("region", { name: "Agent steps" })).getByText("Open PR")).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Agent steps" });
+    expect(within(region).getByText("Open PR")).toBeInTheDocument();
+    expect(region.closest(".ui-collapse")).toBeTruthy();
+  });
+
+  it("draws a step that just completed and keeps an active rail on the in-progress step", () => {
+    const plan = {
+      steps: [
+        { title: "Inspect branch", status: "completed" as const },
+        { title: "Commit changes", status: "in_progress" as const },
+        { title: "Open PR", status: "pending" as const },
+      ],
+      more: 0,
+    };
+    const view = render(<ThreadPlanCard plan={plan} active />);
+    expect(document.querySelector(".plan-step.is-just-completed")).toBeNull();
+    expect(document.querySelector(".plan-active-rail")).toBeTruthy();
+    expect(document.querySelector(".plan-step.is-in-progress")).toHaveTextContent("Commit changes");
+
+    view.rerender(
+      <ThreadPlanCard
+        plan={{
+          steps: [
+            { title: "Inspect branch", status: "completed" },
+            { title: "Commit changes", status: "completed" },
+            { title: "Open PR", status: "in_progress" },
+          ],
+          more: 0,
+        }}
+        active
+      />,
+    );
+    expect(document.querySelector(".plan-step.is-just-completed")).toHaveTextContent("Commit changes");
+    expect(document.querySelector(".plan-step.is-in-progress")).toHaveTextContent("Open PR");
+    expect(document.querySelector(".plan-active-rail")).toBeTruthy();
   });
 
   it("uses Claude TodoWrite activeForm as the live focus line without showing raw TodoWrite rows", async () => {

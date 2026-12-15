@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 
 import { api, normalizeAPIError } from "../api/client";
 import type { WorkQueue, WorkQueueItem } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { PlusIcon, SettingsIcon } from "./ui/Icons";
+import { useFlipList } from "./ui/motion";
 
 export function workQueueProgressText(queue: WorkQueue): string {
   const { total, done, prOpen, inProgress, queued, failed } = queue.summary;
@@ -337,6 +338,14 @@ export function WorkQueuePane({ threadId }: { threadId: string }) {
   });
 
   const items = queueQuery.data?.items ?? [];
+  const queueRef = useRef<HTMLDivElement>(null);
+  useFlipList(
+    queueRef,
+    "[data-queue-id]",
+    "data-queue-id",
+    items.map((item) => `${item.id}:${item.state}`).join("|"),
+    280,
+  );
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const activeItems = useMemo(
     () => items.filter((item) => item.state === "in_progress" || item.state === "pr_open"),
@@ -382,7 +391,7 @@ export function WorkQueuePane({ threadId }: { threadId: string }) {
     const isRetryable = item.state === "failed" || item.state === "skipped";
 
     return (
-      <li key={item.id} className={`work-queue-item state-${item.state}`}>
+      <li key={item.id} className={`work-queue-item state-${item.state}`} data-queue-id={item.id}>
         {isEditing ? (
           <EditTaskForm
             item={item}
@@ -633,7 +642,7 @@ export function WorkQueuePane({ threadId }: { threadId: string }) {
           smaller sequential PRs and add them to the queue.
         </p>
       ) : (
-        <div className="work-queue-groups">
+        <div className="work-queue-groups" ref={queueRef}>
           <QueueGroup title="Active" count={activeItems.length} defaultOpen>
             {activeItems.map(renderItem)}
           </QueueGroup>

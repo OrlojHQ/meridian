@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, normalizeAPIError } from "../api/client";
 import type { Capsule, ChecksSummary, RemoteCiCheck } from "../api/generated/types.gen";
 import { checkBanner, safeHttpsUrl } from "../shell/checks";
+import { usePrefersReducedMotion } from "./ui/loading";
 
 type PillTone = "passed" | "failing" | "working" | "warning" | "idle";
 
@@ -126,13 +127,38 @@ function describePill(checks: ChecksSummary | undefined, tree?: string): PillSum
   return { tone: "idle", label: "Checks" };
 }
 
-function StatusGlyph({ tone }: { tone: PillTone | CheckItemState }) {
+function useCheckMotion(tone: PillTone) {
+  const reduced = usePrefersReducedMotion();
+  const previous = useRef<PillTone | null>(null);
+  const [motion, setMotion] = useState<"" | "is-just-passed" | "is-just-failed">("");
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = tone;
+    if (!prior || prior === tone || reduced) return;
+    const next =
+      prior === "working" && tone === "passed"
+        ? "is-just-passed"
+        : prior === "working" && tone === "failing"
+          ? "is-just-failed"
+          : "";
+    if (!next) {
+      setMotion("");
+      return;
+    }
+    setMotion(next);
+    const timer = window.setTimeout(() => setMotion(""), next === "is-just-passed" ? 520 : 220);
+    return () => window.clearTimeout(timer);
+  }, [reduced, tone]);
+  return motion;
+}
+
+function StatusGlyph({ tone, draw = false }: { tone: PillTone | CheckItemState; draw?: boolean }) {
   switch (tone) {
     case "passed":
       return (
-        <svg viewBox="0 0 16 16" aria-hidden="true" className="check-glyph check-glyph-passed">
+        <svg viewBox="0 0 16 16" aria-hidden="true" className={`check-glyph check-glyph-passed${draw ? " is-drawing" : ""}`}>
           <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.4" />
-          <path d="m5.3 8.1 1.8 1.8 3.6-3.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path className="check-tick" pathLength="1" d="m5.3 8.1 1.8 1.8 3.6-3.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "failing":
@@ -165,6 +191,26 @@ function StatusGlyph({ tone }: { tone: PillTone | CheckItemState }) {
         </svg>
       );
   }
+}
+
+function segmentCounts(
+  remoteItems: { conclusion: string }[],
+  local?: { results: { timedOut: boolean; exitCode?: number }[] },
+) {
+  let passed = 0;
+  let pending = 0;
+  let failed = 0;
+  for (const item of remoteItems) {
+    const state = remoteCheckState(item.conclusion);
+    if (state === "passed") passed += 1;
+    else if (state === "pending") pending += 1;
+    else if (state === "failed") failed += 1;
+  }
+  for (const result of local?.results ?? []) {
+    if (result.timedOut || result.exitCode !== 0) failed += 1;
+    else passed += 1;
+  }
+  return { passed, pending, failed };
 }
 
 function CaretGlyph({ open }: { open: boolean }) {
@@ -257,11 +303,15 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
     );
   }, [remote.data?.checks]);
 
+  const pill = describePill(checks, tree);
+  const motion = useCheckMotion(pill.tone);
+
   if (!checks?.configured && !ci) return null;
 
   const latest = runs.data?.items[0];
   const banner = checkBanner(checks, tree);
-  const pill = describePill(checks, tree);
+
+  const segments = segmentCounts(sortedCiChecks, latest);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape" && open) {
@@ -276,14 +326,14 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
       <button
         ref={buttonRef}
         type="button"
-        className={`capsule-checks-trigger tone-${pill.tone}`}
+        className={`capsule-checks-trigger tone-${pill.tone}${motion ? ` ${motion}` : ""}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? popoverId : undefined}
         title={banner ?? pill.label}
         onClick={() => setOpen((current) => !current)}
       >
-        <StatusGlyph tone={pill.tone} />
+        <StatusGlyph tone={pill.tone} draw={motion === "is-just-passed"} />
         <span className="capsule-checks-trigger-label">{pill.label}</span>
         {pill.count && <span className="capsule-checks-count">{pill.count}</span>}
         <CaretGlyph open={open} />
@@ -336,6 +386,13 @@ export function CapsuleChecks({ capsule, tree }: { capsule: Capsule; tree?: stri
           </header>
 
           <div className="capsule-checks-body">
+            {segments.passed + segments.pending + segments.failed > 0 && (
+              <div className="capsule-checks-rail" aria-hidden="true">
+                <span className="is-passed" style={{ flexGrow: segments.passed }} />
+                <span className="is-pending" style={{ flexGrow: segments.pending }} />
+                <span className="is-failed" style={{ flexGrow: segments.failed }} />
+              </div>
+            )}
             {checks?.stopped && (
               <p className="capsule-checks-note">
                 Auto-fix is off for this Capsule. Checks still run, and you see the result.

@@ -6,6 +6,8 @@ import { queries } from "../api/queries";
 import { checkBanner } from "../shell/checks";
 import { ProofOfWorkGallery } from "./ProofOfWorkGallery";
 import { boundedThreadText, safeInline } from "./threadText";
+import { usePrefersReducedMotion } from "./ui/loading";
+import { isInstantMotion } from "./ui/motion";
 
 const MAX_PROPOSAL_TITLE = 512;
 
@@ -17,6 +19,8 @@ export function DeliveryDecision({
   deliveryId: string;
 }) {
   const queryClient = useQueryClient();
+  const reduced = usePrefersReducedMotion();
+  const [settled, setSettled] = useState(false);
   const delivery = useQuery(queries.delivery(deliveryId));
   const capsule = useQuery(queries.capsule(capsuleId));
   const inspection = useQuery({
@@ -43,6 +47,11 @@ export function DeliveryDecision({
         expectedHead: inspection.data.head,
         expectedTree: inspection.data.tree,
       });
+    },
+    onSuccess: async () => {
+      if (reduced || isInstantMotion()) return;
+      setSettled(true);
+      await new Promise((resolve) => window.setTimeout(resolve, 280));
     },
     onSettled: invalidate,
   });
@@ -72,6 +81,7 @@ export function DeliveryDecision({
   const title = safeInline(delivery.data.pullRequestTitle ?? "").slice(0, MAX_PROPOSAL_TITLE);
   const body = boundedThreadText(delivery.data.pullRequestBody ?? "");
   const pending = approve.isPending || reject.isPending;
+  const unlocked = confirmation === "approve" && Boolean(inspection.data) && !pending;
   const error = approve.error ?? reject.error;
   return (
     <div className="delivery-decision">
@@ -112,7 +122,8 @@ export function DeliveryDecision({
         </label>
         <button
           type="button"
-          disabled={pending || confirmation !== "approve" || !inspection.data}
+          className={[unlocked ? "is-unlocked" : "", settled ? "is-settled" : ""].filter(Boolean).join(" ") || undefined}
+          disabled={!unlocked}
           onClick={() => approve.mutate()}
         >
           {approve.isPending ? "Approving…" : "Approve Delivery"}

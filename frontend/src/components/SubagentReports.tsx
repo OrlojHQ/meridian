@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { ThreadLink } from "../api/generated/types.gen";
 import type { ChatItem } from "./threadChat";
 import { ChevronIcon, ThreadIcon } from "./ui/Icons";
+import { SmoothDisclosure } from "./ui/motion";
 import {
   resolveSubagentReport,
   routineReport,
@@ -101,10 +102,12 @@ export function SubagentReportGroup({
           </button>
         )}
       </div>
-      {hasDetails && open && (
-        <div id={wakeId} className="subagent-wake-panel">
-          <ReportDetails item={item} links={links} />
-        </div>
+      {hasDetails && (
+        <SmoothDisclosure open={open} id={wakeId}>
+          <div className="subagent-wake-panel">
+            <ReportDetails item={item} links={links} />
+          </div>
+        </SmoothDisclosure>
       )}
     </div>
   );
@@ -147,29 +150,34 @@ export function ReportDetails({
 
 export function SubagentNeedsYouTray({ links }: { links: readonly ThreadLink[] }) {
   const needing = subagentsNeedingYou(links);
-  if (needing.length === 0) return null;
-  const noun = needing.length === 1 ? "subagent needs you" : "subagents need you";
+  const cached = useRef(needing);
+  if (needing.length > 0) cached.current = needing;
+  const rows = needing.length > 0 ? needing : cached.current;
+  if (rows.length === 0) return null;
+  const noun = rows.length === 1 ? "subagent needs you" : "subagents need you";
   return (
-    <section className="subagent-tray" aria-label="Subagents that need you">
-      <div className="subagent-tray-inner">
-        <p>
-          <strong>
-            {needing.length} {noun}
-          </strong>
-        </p>
-        <ul>
-          {needing.map((link) => (
-            <li key={link.id}>
-              <Link to={subagentHref(link)} className="subagent-name">
-                {link.name}
-              </Link>
-              <span className="badge subagent-phase phase-awaiting_operator">
-                {subagentPhaseLabels.awaiting_operator}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <SmoothDisclosure open={needing.length > 0} className="subagent-tray-collapse">
+      <section className="subagent-tray" aria-label="Subagents that need you">
+        <div className="subagent-tray-inner">
+          <p>
+            <strong>
+              {rows.length} {noun}
+            </strong>
+          </p>
+          <ul>
+            {rows.map((link) => (
+              <li key={link.id}>
+                <Link to={subagentHref(link)} className="subagent-name">
+                  {link.name}
+                </Link>
+                <span className="badge subagent-phase phase-awaiting_operator">
+                  {subagentPhaseLabels.awaiting_operator}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    </SmoothDisclosure>
   );
 }

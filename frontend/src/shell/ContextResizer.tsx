@@ -79,6 +79,11 @@ function clampWidth(width: number): number {
   return Math.round(Math.min(max, Math.max(min, width)));
 }
 
+export function contextPanelPixelWidth(width: number | undefined): number {
+  if (typeof window === "undefined") return 0;
+  return width === undefined ? defaultWidth() : clampWidth(width);
+}
+
 function defaultWidth(): number {
   const rem = rootPixels();
   return clampWidth(Math.min(DEFAULT_MAX_REM * rem, Math.max(MIN_REM * rem, window.innerWidth * DEFAULT_VW)));

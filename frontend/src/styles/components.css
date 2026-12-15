@@ -332,12 +332,48 @@ input.capsule-title-input:focus-visible {
   color: var(--muted);
 }
 
+.segmented-control,
+.underline-tabs {
+  position: relative;
+}
+
+.segmented-control > .ui-sliding-indicator {
+  top: 0.2rem;
+  bottom: 0.2rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-xs);
+}
+
+.underline-tabs > .ui-sliding-indicator {
+  top: auto;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.segmented-control > button,
+.underline-tabs > button {
+  position: relative;
+  z-index: 1;
+}
+
 .segmented-control button.active,
 .segmented-control button[aria-selected="true"] {
   border: 0;
   color: var(--text);
   background: var(--surface-raised);
   box-shadow: var(--shadow-xs);
+}
+
+.segmented-control.has-indicator > button.active,
+.segmented-control.has-indicator > button[aria-selected="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.underline-tabs.has-indicator > button[aria-selected="true"] {
+  border-bottom-color: transparent;
 }
 
 /* Quiet text tabs for compact headers. Each tab's underline sits on the

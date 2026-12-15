@@ -21,6 +21,8 @@ import {
   sessionPath,
 } from "../shell/capsuleActivity";
 import type { DiffFile } from "./DiffViewer";
+import { usePrefersReducedMotion } from "./ui/loading";
+import { isInstantMotion, SmoothDisclosure } from "./ui/motion";
 import {
   anchorLabel,
   commentsByRow,
@@ -151,13 +153,21 @@ export function ReviewCommentCard({
   comment,
   review,
   compact = false,
+  fresh = false,
 }: {
   comment: ReviewComment;
   review: ReviewCommentsController;
   compact?: boolean;
+  fresh?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const reduced = usePrefersReducedMotion();
   const label = anchorLabel(comment);
+  const remove = () => {
+    if (reduced || isInstantMotion()) review.remove(comment.id);
+    else setLeaving(true);
+  };
   if (editing) {
     return (
       <CommentEditor
@@ -173,8 +183,15 @@ export function ReviewCommentCard({
     );
   }
   return (
+    <SmoothDisclosure
+      open={!leaving}
+      className={fresh ? "is-comment-fresh" : undefined}
+      onCollapsed={() => {
+        if (leaving) review.remove(comment.id);
+      }}
+    >
     <article
-      className={`review-comment${compact ? " compact" : ""}`}
+      className={`review-comment${compact ? " compact" : ""}${fresh ? " ui-comment-flash" : ""}${leaving ? " is-leaving" : ""}`}
       aria-label={`Comment on ${label}`}
     >
       <header>
@@ -192,7 +209,7 @@ export function ReviewCommentCard({
             type="button"
             className="text-button"
             aria-label={`Remove comment on ${label}`}
-            onClick={() => review.remove(comment.id)}
+            onClick={remove}
           >
             Remove
           </button>
@@ -200,6 +217,7 @@ export function ReviewCommentCard({
       </header>
       <p className="review-comment-body">{comment.body}</p>
     </article>
+    </SmoothDisclosure>
   );
 }
 

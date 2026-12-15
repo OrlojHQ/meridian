@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -14,6 +14,7 @@ import { isStarting } from "../components/startup";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { WorkspaceSkeleton } from "../components/ui/loading";
 import { moveTab } from "../components/ui/focus";
+import { useSlidingIndicator } from "../components/ui/motion";
 import {
   type DiffStats,
   diffStats,
@@ -446,6 +447,8 @@ export function WorkspaceContext({
   scope,
   leadThreadId,
   onTabChange,
+  panelClassName,
+  onPanelTransitionEnd,
 }: {
   capsuleId: string;
   pathname: string;
@@ -459,6 +462,8 @@ export function WorkspaceContext({
   requestedFile?: RequestedWorkspaceFile;
   /** Names whose Capsule the tools show when it is not the page's own. */
   scope?: string;
+  panelClassName?: string;
+  onPanelTransitionEnd?: (event: { target: EventTarget | null; currentTarget: EventTarget | null; propertyName: string }) => void;
   /** Present only when viewing a standing lead Thread; enables the Queue tab. */
   leadThreadId?: string;
   onTabChange?: (tab: ContextTab) => void;
@@ -524,19 +529,27 @@ export function WorkspaceContext({
   // Resolve selection, panel and title from the same visible set.
   const tab = tabs.some(({ id }) => id === rawTab) ? rawTab : "changes";
   useEffect(() => onTabChange?.(tab), [tab, onTabChange]);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabIndicator = useSlidingIndicator(
+    tabsRef,
+    '[aria-selected="true"]',
+    [tab, tabs.map((item) => item.id).join(",")],
+    "x",
+  );
+  const panelClass = ["context-panel", panelClassName].filter(Boolean).join(" ");
 
   if (capsule.isPending || runs.isPending) {
     return (
-      <aside className="context-panel">
+      <aside className={panelClass} onTransitionEnd={onPanelTransitionEnd}>
         <WorkspaceSkeleton label="Loading workspace…" />
       </aside>
     );
   }
   if (capsule.isError) {
-    return <aside className="context-panel"><InlineError error={capsule.error} /></aside>;
+    return <aside className={panelClass} onTransitionEnd={onPanelTransitionEnd}><InlineError error={capsule.error} /></aside>;
   }
   if (runs.isError) {
-    return <aside className="context-panel"><InlineError error={runs.error} /></aside>;
+    return <aside className={panelClass} onTransitionEnd={onPanelTransitionEnd}><InlineError error={runs.error} /></aside>;
   }
 
   const prCounts = countOpenPullRequests(leadLinks.data?.items, capsule.data);
@@ -553,9 +566,16 @@ export function WorkspaceContext({
       : undefined;
 
   return (
-    <aside className={`context-panel${scope ? " has-scope" : ""}`} aria-label="Capsule tools">
+    <aside className={`${panelClass}${scope ? " has-scope" : ""}`} aria-label="Capsule tools" onTransitionEnd={onPanelTransitionEnd}>
       {scope && <p className="context-scope">{scope}</p>}
-      <div className="context-tabs" role="tablist" aria-label="Capsule tools" onKeyDown={moveTab}>
+      <div
+        className={`context-tabs${tabIndicator.ready ? " has-indicator" : ""}`}
+        role="tablist"
+        aria-label="Capsule tools"
+        ref={tabsRef}
+        onKeyDown={moveTab}
+      >
+        <span className="ui-sliding-indicator" style={tabIndicator.style} aria-hidden="true" />
         {tabs.map(({ id, label, icon: TabIcon }) => {
           const counts = id === "changes" ? changes : undefined;
           const prOpenCount = id === "prs" && prCounts.open > 0 ? prCounts.open : undefined;

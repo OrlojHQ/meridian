@@ -1,0 +1,166 @@
+/* Shared motion. Every keyframe lives inside the no-preference query so
+   reduced-motion users get the settled state with no animation. */
+
+.ui-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.ui-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ui-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ui-sliding-indicator {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-collapse {
+    transition:
+      grid-template-rows 200ms var(--ease-standard),
+      opacity 170ms ease,
+      transform 200ms var(--ease-out);
+  }
+
+  .ui-sliding-indicator {
+    transition:
+      transform 240ms var(--ease-out),
+      width 240ms var(--ease-out),
+      height 240ms var(--ease-out),
+      opacity 180ms ease;
+  }
+
+  @keyframes ui-stroke-draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+
+  @keyframes ui-check-pop {
+    50% { transform: scale(1.12); }
+  }
+
+  @keyframes ui-settle-pulse {
+    40% {
+      transform: scale(1.04);
+      box-shadow: 0 0 0 6px color-mix(in srgb, var(--status-working) 28%, transparent);
+    }
+  }
+
+  @keyframes ui-fail-nudge {
+    0%,
+    100% { transform: translateX(0); }
+    25% { transform: translateX(-2.5px); }
+    75% { transform: translateX(2.5px); }
+  }
+
+  @keyframes ui-pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes ui-backdrop-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes ui-comment-flash {
+    0% {
+      background: color-mix(in srgb, var(--accent-soft) 90%, var(--surface-raised));
+      border-color: var(--accent-text);
+    }
+    100% {
+      background: var(--surface-raised);
+      border-color: var(--border-strong);
+    }
+  }
+
+  @keyframes ui-unlock-sheen {
+    from { transform: translateX(-120%); }
+    to { transform: translateX(120%); }
+  }
+
+  @keyframes ui-context-sweep {
+    from { transform: translateX(100%); opacity: 1; }
+    to { transform: translateX(-100%); opacity: 0; }
+  }
+
+  @keyframes ui-jump-pulse {
+    0%,
+    100% { opacity: 0.35; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
+
+  .chat-jump,
+  .drop-hint {
+    transition: opacity 180ms ease, transform 200ms var(--ease-out);
+  }
+
+  .chat-jump-live {
+    animation: ui-jump-pulse 1.3s ease-in-out infinite;
+  }
+
+  .context-meter-sweep {
+    animation: ui-context-sweep 600ms var(--ease-out);
+  }
+
+  .plan-step.is-just-completed .plan-step-icon,
+  .plan-step.is-just-completed .plan-step-icon.is-drawing {
+    transform-origin: center;
+    animation: ui-check-pop 300ms var(--ease-out);
+  }
+
+  .plan-step.is-just-completed .plan-check,
+  .check-glyph.is-drawing .check-tick,
+  .copy-button.is-copied .copy-button-check path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: ui-stroke-draw 280ms var(--ease-out) forwards;
+  }
+
+  .command-palette,
+  .slash-menu {
+    animation: ui-pop-in 150ms var(--ease-out);
+  }
+
+  .palette-backdrop {
+    animation: ui-backdrop-in 120ms ease;
+  }
+
+  .capsule-checks-trigger.is-just-passed {
+    animation: ui-settle-pulse 500ms var(--ease-out);
+  }
+
+  .capsule-checks-trigger.is-just-failed {
+    animation: ui-fail-nudge 200ms ease-in-out;
+  }
+
+  .review-comment.ui-comment-flash {
+    animation: ui-comment-flash 650ms ease-out;
+  }
+
+  .delivery-decision .is-unlocked::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 25%, rgb(255 255 255 / 26%) 50%, transparent 75%);
+    animation: ui-unlock-sheen 520ms ease-out;
+    pointer-events: none;
+  }
+}

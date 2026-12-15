@@ -29,6 +29,7 @@ import "./styles/depth.css";
 import "./styles/launch.css";
 import "./styles/agent-flow.css";
 import "./styles/accessibility.css";
+import "./styles/motion.css";
 
 const root = document.getElementById("root");
 if (!root) {

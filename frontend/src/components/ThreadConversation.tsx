@@ -59,7 +59,8 @@ import {
 import { harnessName } from "../shell/capsuleActivity";
 import { useCapsuleTools } from "../shell/capsuleToolsContext";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
-import { ActivityDot, ProgressBar } from "./ui/loading";
+import { ActivityDot, ProgressBar, usePrefersReducedMotion } from "./ui/loading";
+import { isInstantMotion, SmoothDisclosure, useSlidingIndicator } from "./ui/motion";
 import {
   filterSlashEntries,
   latestThreadCommands,
@@ -404,8 +405,8 @@ function CoordinationActivity({
           <span className="tool-group-detail">{detail}</span>
           <span className="tool-group-meta"><ChevronIcon className="tool-chevron" /></span>
         </button>
-        {open && (
-          <div className="subagent-wake-panel" id={panelId}>
+        <SmoothDisclosure open={open} id={panelId}>
+          <div className="subagent-wake-panel">
             {item.entries.map((entry) => {
               if (entry.kind === "subagent_reports") {
                 return <ReportDetails key={entry.key} item={entry} links={links} />;
@@ -422,7 +423,7 @@ function CoordinationActivity({
               );
             })}
           </div>
-        )}
+        </SmoothDisclosure>
       </div>
     </li>
   );
@@ -507,13 +508,13 @@ function ToolGroup({
           </span>
         </button>
       )}
-      {expanded &&
-        (singleThought ? (
-          <div id={panelId} className="thought-body thought-body-root">
+      <SmoothDisclosure open={expanded} id={panelId}>
+        {singleThought ? (
+          <div className="thought-body thought-body-root">
             <MarkdownBlock text={singleThought.text} />
           </div>
         ) : (
-          <ul id={panelId} className="tool-rows">
+          <ul className="tool-rows">
             {steps.map((step) =>
               step.kind === "thought" ? (
                 <ThoughtRow key={step.key} entry={step} />
@@ -522,7 +523,8 @@ function ToolGroup({
               ),
             )}
           </ul>
-        ))}
+        )}
+      </SmoothDisclosure>
       {fileChanges && (
         capsuleTools ? (
           <button
@@ -971,6 +973,8 @@ function SlashMenu({
   onPick: (entry: SlashEntry) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const highlight = useSlidingIndicator(menu, '[role="option"][aria-selected="true"]', [active, entries.length], "y");
   useEffect(() => {
     list.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
@@ -1012,8 +1016,15 @@ function SlashMenu({
   );
   const agent = safeInline(harnessName(harness)) || "the agent";
   return (
-    <div className="slash-menu">
-      <ul id={id} ref={list} role="listbox" aria-label="Commands">
+    <div className={`slash-menu${highlight.ready ? " has-indicator" : ""}`}>
+      <div className="slash-menu-list" ref={menu}>
+        <span className="ui-sliding-indicator" style={highlight.style} aria-hidden="true" />
+      <ul
+        id={id}
+        ref={list}
+        role="listbox"
+        aria-label="Commands"
+      >
         <li role="presentation" className="slash-group">{agent} commands</li>
         {commandCount === 0 && (
           <li role="presentation" className="slash-empty">
@@ -1032,6 +1043,7 @@ function SlashMenu({
           </>
         )}
       </ul>
+      </div>
     </div>
   );
 }
@@ -1452,6 +1464,9 @@ function ThreadComposer({
   return (
     <section className="thread-composer" aria-label="Thread message composer">
       <div className="composer-frame">
+        <div className="drop-hint" aria-hidden="true">
+          <span>Drop files to attach</span>
+        </div>
         {queue.length > 0 && (
           <ul className="composer-queue" aria-label="Queued follow-ups">
             {queue.map((item, index) => (
@@ -1552,7 +1567,7 @@ function ThreadComposer({
           </p>
         )}
         <form
-          className="composer-box"
+          className={`composer-box${turnRunning ? " is-live" : ""}`}
           onSubmit={(event) => {
             event.preventDefault();
             submit();
@@ -1623,18 +1638,6 @@ function ThreadComposer({
                 onConflict={onConflict}
               />
             )}
-            {turnRunning && onStop && (
-              <button
-                type="button"
-                className="composer-stop"
-                aria-label="Stop"
-                title="Stop"
-                disabled={stopPending || activity === "stopping"}
-                onClick={onStop}
-              >
-                <StopIcon />
-              </button>
-            )}
             {retry ? (
               <button type="submit" className="composer-queue-send" disabled={!canSend}>
                 Retry
@@ -1660,16 +1663,35 @@ function ThreadComposer({
                   </button>
                 )}
               </>
-            ) : (
-              <button
-                type="submit"
-                className="composer-send"
-                aria-label="Send"
-                title="Send"
-                disabled={!canSend}
-              >
-                <SendIcon />
-              </button>
+            ) : null}
+            {!retry && (!turnRunning || onStop) && (
+              <div className={`composer-action-slot${turnRunning && onStop ? " is-stop" : ""}`}>
+                <button
+                  type={turnRunning ? "button" : "submit"}
+                  className="composer-send"
+                  aria-label="Send"
+                  title="Send"
+                  disabled={!canSend || turnRunning}
+                  tabIndex={turnRunning ? -1 : 0}
+                  aria-hidden={turnRunning || undefined}
+                >
+                  <SendIcon />
+                </button>
+                {onStop && (
+                  <button
+                    type="button"
+                    className="composer-stop"
+                    aria-label="Stop"
+                    title="Stop"
+                    disabled={!turnRunning || stopPending || activity === "stopping"}
+                    tabIndex={turnRunning ? 0 : -1}
+                    aria-hidden={!turnRunning || undefined}
+                    onClick={onStop}
+                  >
+                    <StopIcon />
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </form>
@@ -1710,6 +1732,41 @@ function useElapsedSeconds(startedAt: string | undefined, active: boolean) {
 }
 
 const EMPTY_LINKS: readonly ThreadLink[] = [];
+
+function JumpToLatest({
+  away,
+  live,
+  onJump,
+}: {
+  away: boolean;
+  live: boolean;
+  onJump: () => void;
+}) {
+  const reduced = usePrefersReducedMotion();
+  const instant = reduced || isInstantMotion();
+  const [present, setPresent] = useState(away);
+  useLayoutEffect(() => {
+    if (away) setPresent(true);
+    else if (instant) setPresent(false);
+  }, [away, instant]);
+  if (!away && !present) return null;
+  return (
+    <button
+      type="button"
+      className={`chat-jump${away ? " is-visible" : ""}`}
+      aria-label="Jump to latest"
+      title="Jump to latest"
+      onClick={onJump}
+      onTransitionEnd={(event) => {
+        if (event.target !== event.currentTarget || away) return;
+        if (event.propertyName === "opacity" || event.propertyName === "transform") setPresent(false);
+      }}
+    >
+      {away && live && <span className="chat-jump-live" data-live="true" aria-hidden="true" />}
+      <ArrowDownIcon />
+    </button>
+  );
+}
 
 type OptimisticMessage = {
   tempId: string;
@@ -2063,17 +2120,11 @@ export function ThreadConversation({
             {endedNotice && <div className="session-ended-frame">{endedNotice}</div>}
           </div>
         </div>
-        {scroll.away && (
-          <button
-            type="button"
-            className="chat-jump"
-            aria-label="Jump to latest"
-            title="Jump to latest"
-            onClick={scroll.jump}
-          >
-            <ArrowDownIcon />
-          </button>
-        )}
+        <JumpToLatest
+          away={scroll.away}
+          live={chat.activity === "working" || chat.activity === "starting"}
+          onJump={scroll.jump}
+        />
       </div>
       {isLead && <SubagentNeedsYouTray links={subagents} />}
       {!canCompose && isLead && (
