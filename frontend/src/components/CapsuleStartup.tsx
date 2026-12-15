@@ -66,7 +66,7 @@ export function useCapsuleLaunch(capsule?: Capsule) {
         state: capsule.state,
         phases,
         started: isStarting(capsule) || (capsule.state === "Ready" && Boolean(previous?.started || launch)),
-        draw: retry || (!previous && Boolean(launch)) || (isStarting(capsule) && !!previous?.draw),
+        draw: isStarting(capsule) && (retry || (!previous && Boolean(launch)) || !!previous?.draw),
       });
     }
   } else if (seen) {
@@ -128,6 +128,7 @@ export function CapsuleStartup({ capsule, presentation }: { capsule: Capsule; pr
   return (
     <section
       className={`startup-tracker${presentation ? " startup-hero" : ""}${failed ? " is-failed" : ready ? " is-ready" : ""}`}
+      data-launch={presentation?.draw}
       aria-busy={failed || ready ? undefined : true}
       aria-label="Capsule startup"
     >

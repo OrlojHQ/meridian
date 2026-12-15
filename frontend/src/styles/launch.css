@@ -123,8 +123,13 @@
   letter-spacing: var(--tracking-tight);
 }
 
+.startup-hero:not(.is-ready) .startup-heading h2 {
+  color: var(--text);
+}
+
 .startup-hero .startup-steps {
   display: flex;
+  flex-direction: row;
   flex-wrap: nowrap;
   width: min(100%, 38rem);
   margin-top: 1.5rem;
@@ -216,11 +221,12 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .capsule-node[data-arriving]:not(:focus-within) {
+    overflow: clip;
     animation: capsule-make-space 480ms var(--ease-standard);
   }
 
   .capsule-node[data-arriving] > .capsule-row:not(:focus) {
-    animation: capsule-appear 360ms var(--ease-out) 120ms backwards;
+    animation: capsule-appear 360ms var(--ease-out) 240ms backwards;
   }
 
   [data-arriving] .capsule-outline path,
@@ -229,20 +235,19 @@
     animation: capsule-enclose 1s ease-in-out 180ms backwards;
   }
 
-  .startup-hero .startup-heading h2,
-  .startup-hero .startup-seal {
+  .startup-hero[data-launch="true"] .startup-heading h2 {
     animation: capsule-appear 360ms var(--ease-out);
   }
 
-  .startup-hero .startup-step.is-done::after {
+  .startup-hero[data-launch="true"] .startup-step.is-done::after {
     transform-origin: left;
     animation: capsule-connect 300ms var(--ease-standard);
   }
 }
 
 @keyframes capsule-make-space {
-  from { max-height: 0; overflow: clip; }
-  to { max-height: 5rem; overflow: clip; }
+  from { max-height: 0; }
+  to { max-height: 5rem; }
 }
 
 @keyframes capsule-enclose {

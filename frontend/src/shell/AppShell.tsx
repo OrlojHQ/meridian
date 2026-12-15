@@ -75,6 +75,7 @@ import {
 } from "../settings/settingsNavigation";
 import {
   defaultSession,
+  describeCapsule,
   destinationAfterProjectDelete,
   formatExpiry,
   harnessName,
@@ -730,6 +731,12 @@ export function AppShell() {
   const momentId = pathID(location.pathname, "moments");
   const timelineId = pathID(location.pathname, "timelines");
   const directCapsuleId = pathID(location.pathname, "capsules");
+  // Observe the open workspace's more frequent startup snapshots without
+  // adding a request or a polling interval to the sidebar.
+  const openCapsule = useQuery({
+    ...queries.capsule(directCapsuleId),
+    enabled: false,
+  }).data;
   const sessionId = new URLSearchParams(location.search).get("session") ?? "";
   const thread = useQuery(queries.thread(threadId));
   const run = useQuery(queries.run(runId));
@@ -1147,6 +1154,10 @@ export function AppShell() {
     { showProject = true, subagents = [] }: { showProject?: boolean; subagents?: WorkingSetItem[] } = {},
   ) => {
     const selected = capsule.id === capsuleId;
+    const starting = capsule.state === "Creating" || capsule.state === "Preparing";
+    const progress = starting && openCapsule?.id === capsule.id && openCapsule.resourceVersion >= capsule.resourceVersion
+      ? openCapsule
+      : undefined;
     const pinTarget = pinnableThread({ capsule, threads });
     const live = sessions.filter((session) => !session.archived);
     const primaryThread = live.find((session) => session.kind === "thread");
@@ -1178,7 +1189,7 @@ export function AppShell() {
           <ActivityDot group={activity.group} />
           <span className="capsule-row-body">
             <span className="capsule-row-top">
-              {selected || capsule.state === "Creating" || capsule.state === "Preparing" ? (
+              {selected || starting ? (
                 <span className="capsule-row-icon">
                   <CapsuleOutline />
                   {kind === "thread" ? <ThreadIcon /> : <TerminalIcon />}
@@ -1199,7 +1210,8 @@ export function AppShell() {
               <span>
                 {project}
                 {project ? " · " : ""}
-                {activity.label}
+                {progress?.state === "Ready" ? "Ready"
+                  : progress ? describeCapsule(progress, [], threads).label : activity.label}
                 {showSidebarExpiry && (
                   <>
                     {" · "}
