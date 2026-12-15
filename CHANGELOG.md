@@ -7,6 +7,151 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-15
+
+### Added
+
+- A new Capsule takes a row in the sidebar and draws its outline while the
+  daemon reports startup stages, errors, and retry. The motion stops at
+  Ready, holds for 1.2 seconds, and fades over 600 ms. Reduced motion skips
+  the fade. The composer stays put. Once the session list or the sidebar
+  has confirmed that empty active Thread, you can type while its detail
+  and transcript finish loading. Until a Thread is confirmed, the composer
+  waits
+  ([#376](https://github.com/OrlojHQ/meridian/pull/376)).
+- A lead Thread shows each subagent as a named lane, with its current
+  activity and any blocker, outside the transcript. A result folds into
+  the Thread only after the daemon confirms the report was delivered.
+  Reloading or reopening does not replay that motion. **Review request**
+  reads the selected child's latest 256 messages when opened. The card
+  shows the current request and accepts an offered choice or typed input
+  after rechecking the child, the link, and the request version. The rest
+  of the conversation stays on the child Thread. Spawn approval stays in
+  Agents
+  ([#376](https://github.com/OrlojHQ/meridian/pull/376)).
+- `meridian harness connections` lists provider connection IDs, versions,
+  and whether each one needs sign-in. `meridian harness revoke` ends one
+  connection and stops its gateway streams. It requires the version from
+  `connections` and `--yes`. `meridian harness disconnect` still removes
+  only a connection that is already revoked
+  ([#375](https://github.com/OrlojHQ/meridian/pull/375)).
+
+### Changed
+
+- `meridian-coord report` and the `meridian_report` tool return a short
+  receipt with `link.reportSeq` and `link.lastReportStatus`.
+  `report --full`, or `full: true`, returns the original `reports` array.
+  The mailbox protocol, the encrypted record, idempotency keys, and
+  retries are the same
+  ([#373](https://github.com/OrlojHQ/meridian/pull/373)).
+- An idle lead batches routine subagent reports. The batch waits four
+  quiet seconds, and at most until the oldest pending report is ten
+  seconds old, so a sibling that has not reported yet can join. A
+  `blocked` or `failed` report skips that wait. A complete wake headline
+  can be used directly; a cut or newer one is read with `result`. `wait`
+  returns each link once when both its name and its ID are given,
+  including reports a wake already showed. `result` still returns the
+  latest report after an earlier read
+  ([#373](https://github.com/OrlojHQ/meridian/pull/373)).
+- The board and the Agents panel follow routine progress. Lead
+  instructions ask for one concise update of the outcome. A subagent
+  reports when it finishes, is blocked, or has failed. In web chat,
+  adjacent routine report wakes, queued tasks, and successful coordination
+  receipts sit under **Agent activity** and expand
+  to the actions and reports underneath. Mixed or urgent reports, direct
+  replies, approvals, and questions stay in the transcript. An exact copy
+  of a wake is omitted only when it sits immediately after that wake
+  ([#373](https://github.com/OrlojHQ/meridian/pull/373)).
+- `GET /board` continues with `nextCursor`. The CLI and the browser send
+  it back as `cursor` with the same filters until it is absent. Folding
+  happens after each scan of up to 500 Capsules, so a page can be empty
+  and still continue. Refresh from the beginning after the fleet changes
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- Run activity accepts `tail=true` and returns the newest events in
+  order. The Run inspector shows the latest 200, follows from the last
+  sequence, and catches up after a reconnect. Sequence numbers are shared
+  across Runs, so a skip is not lost output. Only a stored
+  `run.runtime_gap` event means runtime events are missing
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- The terminal dashboard asks for the selected Capsule's history when the
+  selection changes and reuses it while the selection stays. `r` reads it
+  again
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- Background refresh of live Runs walks them in batches of 100, ordered by
+  creation time and ID, and loads Threads only for the batch in hand
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+
+### Fixed
+
+- Only structured sync advances a Thread's Run cursor. A Thread-backed
+  Run is reconciled first, so a reply stays in the Thread when the two
+  streams interleave. Docker and Agent Sandbox return Run
+  history in bounded pages. A supervisor that still returns the older
+  single reply is accepted up to 2 MiB. Attaching the terminal is
+  unchanged
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- Git status, diff, and command previews keep a bounded UTF-8 prefix and
+  keep reading the rest, so a large diff still reports Git's real exit
+  status
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- Viewers of one Run share a single activity poll. Finished structured
+  sessions share at most 128 history slots, including Runs still active,
+  and 8 MiB of replay. Unread output from the last minute is kept first.
+  When that budget drops events, a late reader sees an explicit gap
+  ([#374](https://github.com/OrlojHQ/meridian/pull/374)).
+- A Project Thread that failed while its Capsule was preparing can be
+  retried when the failure is `capsule_failed` or `repository_access`
+  (migration 0057). Retry starts the same Thread and task again. Other
+  failed intents stay failed. The CLI, the terminal dashboard, and the
+  Capsule page offer that retry, and a missing local image says how to
+  build or load it
+  ([#375](https://github.com/OrlojHQ/meridian/pull/375)).
+- In the terminal dashboard, saving a Project does not launch a Capsule.
+  `/new` names the Capsule and launches it. A pack marked **Thread only**
+  stays on the Project and is started with `meridian thread spawn`.
+  Deleting a Capsule keeps the selected row in view and asks for
+  confirmation. A failed attach shows the cause and can be retried. Help,
+  diffs, and menus scroll on a short screen. An unknown nested command
+  exits nonzero and names the valid ones. `thread links` shows the last
+  report separately from the live phase. An interactive provider setup
+  refuses `--stdin` and says how to pass the secret without leaving it
+  on screen
+  ([#375](https://github.com/OrlojHQ/meridian/pull/375)).
+- A message that was not confirmed retries with the same identity. A later
+  draft, including its files, stays separate from that failure. Sending a
+  review keeps its lock across Preview and Changes, and an unchanged batch
+  reuses its key after an ambiguous response. An edit starts a new send.
+  Sign-in keeps the current draft through a transient poll error and drops
+  it when the attempt is cancelled, replaced, or finished. A failed or
+  expired attempt offers **Start again**. Switching providers clears the
+  previous attempt. The Station picker can be driven from the keyboard,
+  keeps focus while a rename or removal is in progress, and restores it
+  afterward
+  ([#375](https://github.com/OrlojHQ/meridian/pull/375)).
+- Dialogs keep focus inside the topmost one. Escape and Tab recover when
+  a control disappears. On a narrow window, launch actions stay on screen
+  and the tools opener moves into the header. In a terminal, Tab stays in
+  the shell and Ctrl+Shift+Space returns to the session tab. Changes can
+  be reviewed from the keyboard: one stop per file, arrows move by line,
+  and Wrap lines keeps long lines in view. A hidden or unfocused window
+  is notified when a Capsule newly needs attention. The alert is a count
+  and "Meridian needs you". The document title is that count plus a
+  fixed page label
+  ([#375](https://github.com/OrlojHQ/meridian/pull/375)).
+
+### Security
+
+- Go 1.26.12. Go 1.26.11's `net/http` could pool an HTTPS connection to a
+  proxy under the target host, so a later HTTPS request to that host was
+  sent to the proxy (CVE-2026-97053). Converting a long invalid Unicode
+  hostname could use excessive CPU (CVE-2026-97044). A very large trailer
+  set could use excessive CPU while `ReverseProxy` forwarded it
+  (CVE-2026-97047). The module, workflows, and build images use this Go
+  ([#373](https://github.com/OrlojHQ/meridian/pull/373)).
+- `golang.org/x/net` v0.65.0. `idna` and `http2` before v0.64.0 had the
+  hostname and trailer issues above (CVE-2026-97044, CVE-2026-97047)
+  ([#373](https://github.com/OrlojHQ/meridian/pull/373)).
+
 ## [0.30.0] - 2026-12-08
 
 ### Added
@@ -2959,7 +3104,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/OrlojHQ/meridian/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/OrlojHQ/meridian/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/OrlojHQ/meridian/compare/v0.27.3...v0.28.0
