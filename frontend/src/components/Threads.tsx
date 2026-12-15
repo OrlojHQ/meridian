@@ -398,9 +398,11 @@ export function ThreadCreate({
 // inside a Capsule workspace when embedded with an explicit threadId.
 export function ThreadDetail({
   threadId: embeddedThreadId,
+  emptyState,
   unfold,
 }: {
   threadId?: string;
+  emptyState?: ReactNode;
   // An earlier session of this Capsule to show unfolded above the transcript.
   unfold?: string;
 } = {}) {
@@ -690,7 +692,7 @@ export function ThreadDetail({
   });
 
   if (threadQuery.isPending || replay.isPending) {
-    return <ListSkeleton label="Loading Thread…" />;
+    return emptyState ?? <ListSkeleton label="Loading Thread…" />;
   }
   if (threadQuery.isError) return <ThreadError error={threadQuery.error} />;
   if (replay.isError) return <ThreadError error={replay.error} />;
@@ -1047,6 +1049,7 @@ export function ThreadDetail({
       <ThreadConversation
         key={thread.id}
         thread={thread}
+        emptyState={thread.state === "active" && !ended && !thread.awaiting ? emptyState : undefined}
         projectId={home.data?.projectId ?? owner.data?.projectId}
         blocks={blocks}
         replayCursor={replay.data.nextCursor}

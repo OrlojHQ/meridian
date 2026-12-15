@@ -39,6 +39,7 @@ import { GatewayIndicator, useDesktopGateway } from "./GatewayIndicator";
 import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
 import { ProjectTree } from "./ProjectTree";
+import { CapsuleOutline } from "../components/ui/CapsuleOutline";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { containTab, topModal, useInert } from "../components/ui/focus";
 import { HarnessMark } from "../components/ui/HarnessMark";
@@ -713,6 +714,16 @@ export function AppShell() {
   }, [location.key]);
 
   const { projects, projectItems, items, ready, sessionsReady } = useWorkingSet();
+  // Only a successful local launch can animate a row. Consume its ID at
+  // first insertion, not on every board refresh, sort or filter change.
+  const arrivals = useRef(new Set<string>());
+  const enterRow = useCallback((row: HTMLLIElement | null) => {
+    if (!row || (!row.hasAttribute("data-arriving") && !arrivals.current.delete(row.dataset.capsule ?? ""))) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    row.dataset.arriving = "";
+    const timer = window.setTimeout(() => delete row.dataset.arriving, 1_300);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const threadId = pathID(location.pathname, "threads");
   const runId = pathID(location.pathname, "runs");
@@ -1154,7 +1165,7 @@ export function AppShell() {
     const deletable =
       capsule.role !== "sub" && !["Sealed", "Deleting", "Deleted"].includes(capsule.state);
     return (
-      <li key={capsule.id} className="capsule-node">
+      <li key={capsule.id} className="capsule-node" data-capsule={capsule.id} ref={enterRow}>
         <NavLink
           to={sessionPath(capsule.id)}
           className={selected ? "capsule-row selected" : "capsule-row"}
@@ -1167,7 +1178,12 @@ export function AppShell() {
           <ActivityDot group={activity.group} />
           <span className="capsule-row-body">
             <span className="capsule-row-top">
-              {kind === "thread" ? <ThreadIcon /> : <TerminalIcon />}
+              {selected || capsule.state === "Creating" || capsule.state === "Preparing" ? (
+                <span className="capsule-row-icon">
+                  <CapsuleOutline />
+                  {kind === "thread" ? <ThreadIcon /> : <TerminalIcon />}
+                </span>
+              ) : kind === "thread" ? <ThreadIcon /> : <TerminalIcon />}
               <span className="sr-only">{kind === "thread" ? "Thread" : "CLI"}</span>
               <strong>{capsule.name}</strong>
               {pinned && (
@@ -1540,6 +1556,7 @@ export function AppShell() {
       {newSessionOpen && (
         <NewSessionDialog
           projectId={sessionProject}
+          onStarted={(id) => arrivals.current.add(id)}
           onProjectChange={(value) => dispatch({ type: "setSessionProject", value })}
           onClose={() => dispatch({ type: "closeNewSession" })}
         />

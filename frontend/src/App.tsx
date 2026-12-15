@@ -42,7 +42,7 @@ import { queries } from "./api/queries";
 import { olderPackRelease } from "./api/harnessPacks";
 import { Home } from "./components/Home";
 import { CapsuleChecks } from "./components/CapsuleChecks";
-import { CapsuleStartup } from "./components/CapsuleStartup";
+import { CapsuleStartup, useCapsuleLaunch } from "./components/CapsuleStartup";
 import { CapsuleGitHubAccessNotice } from "./components/CapsuleGitHubAccessNotice";
 import { CapsuleProfilePanel, SetupChangedNote } from "./components/CapsuleProfilePanel";
 import { ShipPanel } from "./components/CreatePullRequest";
@@ -847,6 +847,7 @@ export function CapsuleDetail() {
   const [titleDraft, setTitleDraft] = useState("");
   const skipTitleCommit = useRef(false);
   const capsule = useQuery(queries.capsule(capsuleId));
+  const launch = useCapsuleLaunch(capsule.data);
   const capsuleState = capsule.data?.state;
   const capsuleIdleOrStopped =
     capsuleState === "Paused" ||
@@ -1057,6 +1058,18 @@ export function CapsuleDetail() {
     (project) => project.id === value.projectId,
   )?.name;
   const harness = value.harness || sessions[0]?.harness;
+  const launchView = {
+    ...launch,
+    harness: harness || launch.harness,
+    project: projectName,
+    branch: inspection.data?.branch,
+  };
+  // Do not displace an existing terminal or Thread during preparation.
+  const startupOnly = (!selected || (selected === TERMINAL_SESSION && !runs.data?.items.length))
+    && (isStarting(value) || (value.state === "Failed" && !isRuntimeGoneFailure(value)));
+  const showStartup = isStarting(value) || (value.state === "Failed" && Boolean(
+    value.startup || value.preparation || value.failureCode || isRepositoryAccessFailure(value),
+  ));
   // New Capsules follow the daemon's release (ADR 0041); this one keeps its image.
   const packRelease = olderPackRelease(
     value.harness,
@@ -1276,10 +1289,10 @@ export function CapsuleDetail() {
         <RuntimeGoneNotice capsule={value} />
       ) : (
         <>
-          {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
+          {!startupOnly && showStartup && (
             <CapsuleStartup capsule={value} />
           )}
-          {value.failure && !value.startup && !value.failureCode && !isRepositoryAccessFailure(value) && (
+          {value.failure && !showStartup && !startupOnly && (
             <p className="error-state" role="alert">{value.failure}</p>
           )}
         </>
@@ -1362,7 +1375,9 @@ export function CapsuleDetail() {
         role={selected ? "tabpanel" : undefined}
         aria-labelledby={selected ? `session-tab-${selected}` : undefined}
       >
-        {selected === TERMINAL_SESSION ? (
+        {startupOnly ? (
+          <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
+        ) : selected === TERMINAL_SESSION ? (
           <TerminalSession capsule={value} runs={runs} capabilities={capabilities} />
         ) : selected === NEW_SESSION ? (
           <div className="session-new">
@@ -1384,9 +1399,14 @@ export function CapsuleDetail() {
             <ThreadDetail
               key={selected}
               threadId={selected}
+              emptyState={launch.ready && selected === current?.id
+                ? <CapsuleStartup capsule={value} presentation={launchView} />
+                : undefined}
               unfold={earlierLinked ? linked : undefined}
             />
           </SubagentTabsContext.Provider>
+        ) : awaitingThread && launch.ready && !threads.isError ? (
+          <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
         ) : awaitingSubagent ? (
           <WorkspaceSkeleton label="Loading subagent…" />
         ) : threads.isPending && structured ? (

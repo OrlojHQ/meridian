@@ -1714,6 +1714,7 @@ type OptimisticMessage = {
 
 export function ThreadConversation({
   thread,
+  emptyState,
   projectId,
   blocks,
   replayCursor,
@@ -1738,6 +1739,7 @@ export function ThreadConversation({
   replayCursor?: number;
   raw: boolean;
   banners?: ReactNode;
+  emptyState?: ReactNode;
   // Earlier sessions of this Capsule, shown above this transcript.
   earlier?: ReactNode;
   // Present once the session has ended; it follows the transcript and the
@@ -1980,7 +1982,7 @@ export function ThreadConversation({
             {raw ? (
               <RawEvents blocks={effectiveBlocks} />
             ) : chat.items.length === 0 && !label ? (
-              <p className="chat-empty">No messages yet.</p>
+              emptyState ?? <p className="chat-empty">No messages yet.</p>
             ) : (
               <ol className="chat-transcript" aria-label="Thread transcript">
                 {chat.items.map((item) => (
