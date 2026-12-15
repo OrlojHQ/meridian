@@ -7,6 +7,47 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-15
+
+### Added
+
+- Chat and the workbench move with the state on screen. Tabs, including
+  the workbench tools, slide an indicator to the active choice, and a
+  rail tracks the selected Capsule in the project tree. The board, the
+  work queue, spawn approvals, and **Notes to review** glide into their
+  new order. Plans, tool groups, coordination activity, subagent
+  reports, blocker peeks, and diff files open and close smoothly. A
+  finished plan step draws its check. Send and Stop cross-fade in one
+  composer slot, and a working ring shows while a run is live.
+  **Jump to latest** fades and scales in. While you are away from the
+  latest output and a turn is starting or working, it shows a dot.
+  Dragging files tints the composer and shows **Drop files to attach**.
+  The slash menu and the command palette pop in, and the highlight
+  follows the active option. The context drawer eases open and closed.
+  Dragging its edge stays with the pointer, and a double-click eases it
+  back toward the default width. The context meter eases its width and
+  color, and a drop of 15 points or more plays a short sheen. A Capsule
+  check that passes draws and pulses; one that fails nudges. Copy draws
+  a check and returns to Copy after 1.6 seconds. **Approve Delivery**
+  plays a short sheen only when the confirmation is approve, inspection
+  has loaded, and nothing is pending. The tray above the composer opens
+  and closes as subagents start or stop waiting on you. A new review
+  comment flashes, and removing one glides shut. An approved spawn and
+  a note that leaves tint as they go. Reduced motion shows the settled
+  state with no animation
+  ([#379](https://github.com/OrlojHQ/meridian/pull/379)).
+
+### Changed
+
+- Live subagent activity sits in the transcript at the turn that spawned
+  it. One subagent is an inline bridge. Two or three form a compact
+  tree. Four or more form a compact grid. On a narrow window, two or
+  more stack in a column. A later reply can move where that activity
+  sits without replaying its entrance or changing whether it is open or
+  hidden. When the group has settled and is collapsed, the lead pill
+  rests quietly. Reduced motion skips the fold
+  ([#378](https://github.com/OrlojHQ/meridian/pull/378)).
+
 ## [0.31.0] - 2026-12-15
 
 ### Added
@@ -3104,7 +3145,8 @@ Meridian uses [Semantic Versioning](https://semver.org/).
 - Docker and Agent Sandbox are not claimed as hostile multi-tenant isolation
   boundaries; hardened runtime deployment and external review remain required.
 
-[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/OrlojHQ/meridian/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/OrlojHQ/meridian/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/OrlojHQ/meridian/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/OrlojHQ/meridian/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/OrlojHQ/meridian/compare/v0.28.0...v0.29.0
