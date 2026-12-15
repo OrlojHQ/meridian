@@ -471,6 +471,11 @@
   box-shadow: inset 2.5px 0 0 var(--accent-text);
 }
 
+.project-tree.has-indicator a.capsule-row.selected,
+.project-tree.has-indicator a.capsule-row.active {
+  box-shadow: none;
+}
+
 .project-tree {
   position: relative;
 }

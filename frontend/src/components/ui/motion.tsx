@@ -94,8 +94,18 @@ export function useSlidingIndicator(
   }, [containerRef, activeSelector, axis, depKey]);
 
   useLayoutEffect(() => {
-    if (box && !armed) setArmed(true);
-  }, [armed, box]);
+    if (!box) {
+      setArmed(false);
+      return;
+    }
+    if (armed) return;
+    if (reduced || isInstantMotion()) {
+      setArmed(true);
+      return;
+    }
+    const frame = requestAnimationFrame(() => setArmed(true));
+    return () => cancelAnimationFrame(frame);
+  }, [armed, box, reduced]);
 
   if (!box) {
     return { style: { opacity: 0, visibility: "hidden" }, ready: false };
@@ -122,11 +132,12 @@ export function useFlipList(
   duration = 300,
 ) {
   const reduced = usePrefersReducedMotion();
-  // Read the previous layout during render, before React commits the new
-  // order. The effect then inverts the elements that actually moved.
+  // Read the previous layout during render only when the list signature
+  // changes, before React commits the new order.
   const before = useRef<Map<string, DOMRect> | null>(null);
+  const lastSignature = useRef<string | undefined>(undefined);
   const container = containerRef.current;
-  if (container && !reduced && !isInstantMotion()) {
+  if (container && !reduced && !isInstantMotion() && lastSignature.current !== signature) {
     const snap = new Map<string, DOMRect>();
     for (const node of container.querySelectorAll<HTMLElement>(itemSelector)) {
       const key = node.getAttribute(keyAttr);
@@ -137,12 +148,14 @@ export function useFlipList(
   }
 
   useLayoutEffect(() => {
+    lastSignature.current = signature;
     const root = containerRef.current;
     const origin = before.current;
+    before.current = null;
     if (!root || !origin || reduced || isInstantMotion()) return;
     const nodes = Array.from(root.querySelectorAll<HTMLElement>(itemSelector));
 
-    const cleanups: Array<() => void> = [];
+    const moved: HTMLElement[] = [];
     for (const node of nodes) {
       if (node.classList.contains("is-leaving")) continue;
       const key = node.getAttribute(keyAttr);
@@ -158,21 +171,34 @@ export function useFlipList(
       if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) continue;
       node.style.transition = "none";
       node.style.transform = `translate(${dx}px, ${dy}px)`;
+      moved.push(node);
+    }
+    if (moved.length === 0) return;
+
+    // Commit the inverted transforms in one reflow so the browser does not
+    // coalesce both transform writes before the next paint.
+    void root.offsetHeight;
+
+    const cleanups: Array<() => void> = [];
+    for (const node of moved) {
+      let done = false;
       const undo = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        node.removeEventListener("transitionend", onEnd);
         node.style.transition = "";
         node.style.transform = "";
       };
-      let frame = 0;
-      frame = requestAnimationFrame(() => {
-        node.style.transition = `transform ${duration}ms var(--ease-out)`;
-        node.style.transform = "translate(0, 0)";
-        node.addEventListener("transitionend", undo, { once: true });
-      });
-      cleanups.push(() => {
-        cancelAnimationFrame(frame);
-        node.removeEventListener("transitionend", undo);
+      const onEnd = (event: globalThis.TransitionEvent) => {
+        if (event.target !== node || event.propertyName !== "transform") return;
         undo();
-      });
+      };
+      const timer = window.setTimeout(undo, duration + 80);
+      node.addEventListener("transitionend", onEnd);
+      node.style.transition = `transform ${duration}ms var(--ease-out)`;
+      node.style.transform = "translate(0, 0)";
+      cleanups.push(undo);
     }
     return () => {
       for (const cleanup of cleanups) cleanup();
@@ -181,8 +207,9 @@ export function useFlipList(
 }
 
 // Keeps a closing panel mounted until its width/opacity transition ends so
-// open and close can animate. Reduced motion and jsdom drop it immediately.
-export function usePresence(open: boolean) {
+// open and close can animate. Reduced motion and jsdom drop it immediately,
+// and a fallback timeout prevents stale mounted state if transitionend never fires.
+export function usePresence(open: boolean, fallbackMs = 260) {
   const reduced = usePrefersReducedMotion();
   const instant = reduced || isInstantMotion();
   const [present, setPresent] = useState(open);
@@ -202,10 +229,15 @@ export function usePresence(open: boolean) {
       const frame = requestAnimationFrame(() => setShown(true));
       return () => cancelAnimationFrame(frame);
     }
-    if (!changed) return;
     setShown(false);
-    if (instant) setPresent(false);
-  }, [instant, open]);
+    if (instant) {
+      setPresent(false);
+      return;
+    }
+    if (!changed) return;
+    const timer = window.setTimeout(() => setPresent(false), fallbackMs);
+    return () => window.clearTimeout(timer);
+  }, [fallbackMs, instant, open]);
 
   return {
     present: open || present,
@@ -241,11 +273,20 @@ export function SmoothDisclosure({
   const [shown, setShown] = useState(open);
   const onCollapsedRef = useRef(onCollapsed);
   const opened = useRef(open);
+  const collapsed = useRef(!open);
   onCollapsedRef.current = onCollapsed;
+
+  const completeClose = useRef(() => {
+    if (collapsed.current) return;
+    collapsed.current = true;
+    setMounted(false);
+    onCollapsedRef.current?.();
+  });
 
   useLayoutEffect(() => {
     if (open) {
       opened.current = true;
+      collapsed.current = false;
       setMounted(true);
       if (instant) {
         setShown(true);
@@ -257,18 +298,19 @@ export function SmoothDisclosure({
     setShown(false);
     if (!opened.current) return;
     if (instant) {
-      setMounted(false);
-      onCollapsedRef.current?.();
+      completeClose.current();
+      return;
     }
+    const timer = window.setTimeout(() => completeClose.current(), 260);
+    return () => window.clearTimeout(timer);
   }, [instant, open]);
 
   if (!open && !mounted) return null;
 
   const finish = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || open) return;
-    if (event.propertyName !== "grid-template-rows" && event.propertyName !== "opacity") return;
-    setMounted(false);
-    onCollapsedRef.current?.();
+    if (event.propertyName !== "grid-template-rows") return;
+    completeClose.current();
   };
 
   return (

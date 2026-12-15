@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 
 import type { NoteProposalSummary, Project } from "../api/generated/types.gen";
 import { queries } from "../api/queries";
 import { noteProposalPath } from "./ProjectNotes";
 import { proposerName } from "./notesText";
+import { usePrefersReducedMotion } from "./ui/loading";
 import { isInstantMotion, useFlipList } from "./ui/motion";
 
 // pendingProposalLine names the Project, the note and the proposing Thread
@@ -28,23 +29,40 @@ export function pendingProposalLine(
 // Project's Notes tab.
 export function NotesToReview({ projects }: { projects: Project[] }) {
   const pending = useQuery(queries.pendingNoteProposals());
-  const items = (pending.data?.items ?? []).filter((item) => item.state === "pending");
+  const reduced = usePrefersReducedMotion();
+  const items = useMemo(
+    () => (pending.data?.items ?? []).filter((item) => item.state === "pending"),
+    [pending.data?.items],
+  );
+  const itemKey = items.map((item) => item.id).join("|");
   const listRef = useRef<HTMLUListElement>(null);
   const previous = useRef(items);
+  const leaveTimer = useRef<number | undefined>(undefined);
   const [leaving, setLeaving] = useState<NoteProposalSummary[]>([]);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
   useEffect(() => {
-    if (isInstantMotion()) {
+    if (reduced || isInstantMotion()) {
       previous.current = items;
+      setLeaving([]);
       return;
     }
     const ids = new Set(items.map((item) => item.id));
     const removed = previous.current.filter((item) => !ids.has(item.id));
     previous.current = items;
     if (removed.length === 0) return;
-    setLeaving(removed);
-    const timer = window.setTimeout(() => setLeaving([]), 220);
-    return () => window.clearTimeout(timer);
-  }, [items]);
+    setLeaving((current) => {
+      const merged = [...current.filter((item) => !ids.has(item.id))];
+      for (const item of removed) {
+        if (!merged.some((existing) => existing.id === item.id)) merged.push(item);
+      }
+      return merged;
+    });
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => {
+      leaveTimer.current = undefined;
+      setLeaving([]);
+    }, 220);
+  }, [itemKey, items, reduced]);
   const visible = [
     ...items.map((item) => ({ item, leaving: false })),
     ...leaving.filter((item) => !items.some((current) => current.id === item.id)).map((item) => ({ item, leaving: true })),

@@ -100,17 +100,47 @@ const statusAnnouncement: Record<PlanStep["status"], string> = {
 };
 
 function useJustCompleted(plan: ThreadPlan) {
+  const reduced = usePrefersReducedMotion();
   const previous = useRef<Set<string> | null>(null);
+  const timers = useRef<Set<number>>(new Set());
+  const [flashing, setFlashing] = useState<ReadonlySet<string>>(() => new Set());
   const completed = plan.steps.filter((step) => step.status === "completed").map((step) => step.title);
-  const just = new Set<string>();
-  if (previous.current) {
+  const completedKey = completed.join("\0");
+  const just = new Set<string>(flashing);
+  if (previous.current && !reduced) {
     for (const title of completed) {
       if (!previous.current.has(title)) just.add(title);
     }
   }
   useEffect(() => {
-    previous.current = new Set(completed);
-  });
+    const activeTimers = timers.current;
+    return () => {
+      for (const id of activeTimers) window.clearTimeout(id);
+      activeTimers.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const prev = previous.current;
+    const currentCompleted = completedKey ? completedKey.split("\0") : [];
+    previous.current = new Set(currentCompleted);
+    if (!prev || reduced) return;
+    const added = currentCompleted.filter((title) => !prev.has(title));
+    if (added.length === 0) return;
+    setFlashing((current) => {
+      const next = new Set(current);
+      for (const title of added) next.add(title);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      setFlashing((current) => {
+        const next = new Set(current);
+        for (const title of added) next.delete(title);
+        return next.size === current.size ? current : next;
+      });
+    }, 360);
+    timers.current.add(timer);
+  }, [completedKey, reduced]);
   return just;
 }
 

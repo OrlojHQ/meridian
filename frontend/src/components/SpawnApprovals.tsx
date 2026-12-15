@@ -17,10 +17,14 @@ export function SpawnDecision({ request }: { request: CoordinationRequest }) {
   };
   const approve = useMutation({
     mutationFn: () => api.approveCoordinationRequest(request),
+    onSuccess: () => setLeaving("approve"),
+    onError: () => setLeaving(""),
     onSettled: invalidate,
   });
   const deny = useMutation({
     mutationFn: () => api.denyCoordinationRequest(request),
+    onSuccess: () => setLeaving("deny"),
+    onError: () => setLeaving(""),
     onSettled: invalidate,
   });
   const pending = approve.isPending || deny.isPending;
@@ -31,10 +35,7 @@ export function SpawnDecision({ request }: { request: CoordinationRequest }) {
       <button
         type="button"
         disabled={pending}
-        onClick={() => {
-          setLeaving("approve");
-          approve.mutate();
-        }}
+        onClick={() => approve.mutate()}
       >
         Approve spawn
       </button>
@@ -42,10 +43,7 @@ export function SpawnDecision({ request }: { request: CoordinationRequest }) {
         type="button"
         className="danger"
         disabled={pending}
-        onClick={() => {
-          setLeaving("deny");
-          deny.mutate();
-        }}
+        onClick={() => deny.mutate()}
       >
         Deny
       </button>

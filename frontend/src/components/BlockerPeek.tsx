@@ -83,6 +83,7 @@ export function BlockerPeek({
   if (open) shown.current = state;
   const toggle = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const settleTimer = useRef<number | undefined>(undefined);
   const getMessageCount = useEffectEvent(() => thread.messageCount);
   const regionId = useId();
   const threadId = thread.id;
@@ -146,7 +147,16 @@ export function BlockerPeek({
     }
   };
 
-  const finishAnswer = () => {
+  const clearSettleTimer = () => {
+    if (settleTimer.current !== undefined) {
+      window.clearTimeout(settleTimer.current);
+      settleTimer.current = undefined;
+    }
+  };
+  useEffect(() => clearSettleTimer, []);
+
+  const finishAnswer = useEffectEvent(() => {
+    clearSettleTimer();
     setSettled(false);
     setOpen(false);
     setState({ status: "loading" });
@@ -159,18 +169,21 @@ export function BlockerPeek({
     void queryClient.invalidateQueries({ queryKey: ["board"] });
     void queryClient.invalidateQueries({ queryKey: ["threads"] });
     void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
-  };
+  });
   const answered = () => {
     if (reduced || isInstantMotion()) {
       finishAnswer();
       return;
     }
+    clearSettleTimer();
     setSettled(true);
-    window.setTimeout(finishAnswer, 240);
+    settleTimer.current = window.setTimeout(() => finishAnswer(), 240);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
+    clearSettleTimer();
+    setSettled(false);
     setOpen(false);
     toggle.current?.focus();
   };
@@ -185,7 +198,11 @@ export function BlockerPeek({
         className="blocker-peek-toggle"
         aria-expanded={open}
         aria-controls={open ? regionId : undefined}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          clearSettleTimer();
+          setSettled(false);
+          setOpen((value) => !value);
+        }}
       >
         <ChevronIcon className="blocker-peek-chevron" />
         {open ? `Hide ${noun}` : parent ? "Review request" : `Peek at ${noun}`}

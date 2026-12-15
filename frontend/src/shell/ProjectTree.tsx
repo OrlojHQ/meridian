@@ -116,7 +116,11 @@ export function ProjectTree({
     .sort((left, right) => right.latest - left.latest);
 
   return (
-    <section ref={treeRef} className="capsule-group project-tree" aria-labelledby="project-tree-title">
+    <section
+      ref={treeRef}
+      className={`capsule-group project-tree${activeRail.ready ? " has-indicator" : ""}`}
+      aria-labelledby="project-tree-title"
+    >
       <span className="project-active-rail ui-sliding-indicator" style={activeRail.style} aria-hidden="true" />
       <h2 id="project-tree-title">Projects</h2>
       {nodes.length === 0 ? (

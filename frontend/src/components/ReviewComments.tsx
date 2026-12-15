@@ -164,9 +164,28 @@ export function ReviewCommentCard({
   const [leaving, setLeaving] = useState(false);
   const reduced = usePrefersReducedMotion();
   const label = anchorLabel(comment);
+  const leavingRef = useRef(false);
+  const removedRef = useRef(false);
+  const removeRef = useRef(() => {
+    if (removedRef.current) return;
+    removedRef.current = true;
+    review.remove(comment.id);
+  });
+  removeRef.current = () => {
+    if (removedRef.current) return;
+    removedRef.current = true;
+    review.remove(comment.id);
+  };
+  useEffect(() => () => {
+    if (leavingRef.current) removeRef.current();
+  }, []);
   const remove = () => {
-    if (reduced || isInstantMotion()) review.remove(comment.id);
-    else setLeaving(true);
+    if (reduced || isInstantMotion()) {
+      removeRef.current();
+      return;
+    }
+    leavingRef.current = true;
+    setLeaving(true);
   };
   if (editing) {
     return (
@@ -187,7 +206,7 @@ export function ReviewCommentCard({
       open={!leaving}
       className={fresh ? "is-comment-fresh" : undefined}
       onCollapsed={() => {
-        if (leaving) review.remove(comment.id);
+        if (leavingRef.current) removeRef.current();
       }}
     >
     <article

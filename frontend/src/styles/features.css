@@ -1630,7 +1630,6 @@ button.turn-changes-chip:hover {
   left: 0;
   z-index: 1;
   width: 2.5px;
-  margin-left: -0.9rem;
   border-radius: 0 3px 3px 0;
   background: var(--accent-text);
 }
@@ -1970,14 +1969,14 @@ button.turn-changes-chip:hover {
 
 .slash-menu-list {
   position: relative;
+  max-height: min(20rem, 45dvh);
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .slash-menu ul {
-  max-height: min(20rem, 45dvh);
   margin: 0;
   padding: 0.3rem;
-  overflow-x: hidden;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -2619,26 +2618,26 @@ button.turn-changes-chip:hover {
   transform: rotate(90deg);
 }
 
-details.diff-file > .diff-file-body,
-details.diff-file[open] > .diff-file-body {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-details.diff-file[open] > .diff-file-body {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.diff-file-body-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  details.diff-file > .diff-file-body {
-    transition: grid-template-rows 180ms var(--ease-standard), opacity 160ms ease;
+  @supports (interpolate-size: allow-keywords) and selector(::details-content) {
+    details.diff-file {
+      interpolate-size: allow-keywords;
+    }
+
+    details.diff-file::details-content {
+      overflow: hidden;
+      block-size: 0;
+      opacity: 0;
+      transition:
+        block-size 180ms var(--ease-standard),
+        opacity 160ms ease,
+        content-visibility 180ms allow-discrete;
+    }
+
+    details.diff-file[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
   }
 }
 
@@ -2890,12 +2889,8 @@ details.diff-file[open] > .diff-file-body {
   white-space: normal;
 }
 
-.review-comment.is-leaving {
-  transform: translateY(4px);
-  opacity: 0;
-}
-
-.review-comment,.review-editor {
+.review-comment,
+.review-editor {
   display: grid;
   gap: 0.35rem;
   border: 1px solid var(--border);
@@ -2903,6 +2898,15 @@ details.diff-file[open] > .diff-file-body {
   padding: 0.5rem 0.6rem;
   background: var(--surface-raised);
   font-size: 0.72rem;
+}
+
+.review-comment {
+  transition: transform 180ms var(--ease-out), opacity 160ms ease;
+}
+
+.review-comment.is-leaving {
+  transform: translateY(4px);
+  opacity: 0;
 }
 
 .review-comment header {
@@ -5999,6 +6003,7 @@ details.diff-file[open] > .diff-file-body {
 .context-meter-sweep {
   position: absolute;
   inset: 0;
+  opacity: 0;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--status-working) 55%, transparent), transparent);
   pointer-events: none;
 }
@@ -6742,6 +6747,10 @@ details.diff-file[open] > .diff-file-body {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--status-working) 22%, transparent);
 }
 
+.spawn-decision {
+  transition: transform 200ms var(--ease-out), opacity 180ms ease, background-color 200ms;
+}
+
 .spawn-decision.is-leaving.is-approve {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
@@ -6754,9 +6763,8 @@ details.diff-file[open] > .diff-file-body {
   opacity: 0.2;
 }
 
-.work-queue-item,
-.inbox-row {
-  transition: transform 300ms var(--ease-out);
+.notes-to-review li {
+  transition: transform 200ms var(--ease-out), opacity 180ms ease, background-color 200ms;
 }
 
 .notes-to-review li.is-leaving {

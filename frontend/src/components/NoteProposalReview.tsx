@@ -46,7 +46,8 @@ export function NoteProposalReview() {
   const projects = useQuery(queries.projects());
   const [view, setView] = useState("diff");
   const [editing, setEditing] = useState<"approve" | "merge">();
-  const [resolved, setResolved] = useState<"" | "approve" | "reject">("");
+  const [resolved, setResolved] = useState<{ id: string; kind: "approve" | "reject" } | null>(null);
+  const resolvedKind = resolved?.id === proposalId ? resolved.kind : "";
   const refresh = async (projectId?: string) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["note-proposal", proposalId] }),
@@ -66,13 +67,13 @@ export function NoteProposalReview() {
     },
     onSuccess: () => {
       setEditing(undefined);
-      setResolved("approve");
+      setResolved({ id: proposalId, kind: "approve" });
     },
     onSettled: () => refresh(review.data?.proposal.projectId),
   });
   const reject = useMutation({
     mutationFn: () => api.rejectNoteProposal(proposalId),
-    onSuccess: () => setResolved("reject"),
+    onSuccess: () => setResolved({ id: proposalId, kind: "reject" }),
     onSettled: () => refresh(review.data?.proposal.projectId),
   });
 
@@ -107,7 +108,7 @@ export function NoteProposalReview() {
   };
 
   return (
-    <section className={`note-review${resolved ? ` is-resolved is-${resolved}` : ""}`} aria-labelledby="note-review-title">
+    <section className={`note-review${resolvedKind ? ` is-resolved is-${resolvedKind}` : ""}`} aria-labelledby="note-review-title">
       <header className="project-settings-header">
         <div>
           <p className="eyebrow">

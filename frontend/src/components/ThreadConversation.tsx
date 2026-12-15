@@ -1664,7 +1664,7 @@ function ThreadComposer({
                 )}
               </>
             ) : null}
-            {!retry && (!turnRunning || onStop) && (
+            {((!retry && !turnRunning) || (turnRunning && onStop)) && (
               <div className={`composer-action-slot${turnRunning && onStop ? " is-stop" : ""}`}>
                 <button
                   type={turnRunning ? "button" : "submit"}
@@ -1746,8 +1746,16 @@ function JumpToLatest({
   const instant = reduced || isInstantMotion();
   const [present, setPresent] = useState(away);
   useLayoutEffect(() => {
-    if (away) setPresent(true);
-    else if (instant) setPresent(false);
+    if (away) {
+      setPresent(true);
+      return;
+    }
+    if (instant) {
+      setPresent(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setPresent(false), 240);
+    return () => window.clearTimeout(timer);
   }, [away, instant]);
   if (!away && !present) return null;
   return (
@@ -1759,7 +1767,7 @@ function JumpToLatest({
       onClick={onJump}
       onTransitionEnd={(event) => {
         if (event.target !== event.currentTarget || away) return;
-        if (event.propertyName === "opacity" || event.propertyName === "transform") setPresent(false);
+        if (event.propertyName === "transform") setPresent(false);
       }}
     >
       {away && live && <span className="chat-jump-live" data-live="true" aria-hidden="true" />}

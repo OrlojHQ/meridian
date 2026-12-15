@@ -9,6 +9,7 @@ import {
 } from "./diffParser";
 import { AddCommentForm, ReviewCommentCard } from "./ReviewComments";
 import { ChevronIcon } from "./ui/Icons";
+import { usePrefersReducedMotion } from "./ui/loading";
 import { SmoothDisclosure } from "./ui/motion";
 import {
   anchorLabel,
@@ -108,21 +109,52 @@ export function DiffViewer({
     setDraft(undefined);
   };
   const full = (review?.comments.length ?? 0) >= MAX_REVIEW_COMMENTS;
+  const reduced = usePrefersReducedMotion();
   const seenComments = useRef<Set<string> | null>(null);
+  const commentFlashTimers = useRef<Set<number>>(new Set());
+  const [flashingComments, setFlashingComments] = useState<ReadonlySet<string>>(() => new Set());
   const commentIds = review?.comments.map((comment) => comment.id) ?? [];
-  const freshComments = new Set<string>();
+  const freshComments = new Set<string>(flashingComments);
   if (seenComments.current === null) seenComments.current = new Set(commentIds);
-  else {
+  else if (!reduced) {
     for (const id of commentIds) {
       if (!seenComments.current.has(id)) freshComments.add(id);
     }
   }
   const commentKey = commentIds.join("|");
   useEffect(() => {
+    const activeTimers = commentFlashTimers.current;
+    return () => {
+      for (const id of activeTimers) window.clearTimeout(id);
+      activeTimers.clear();
+    };
+  }, []);
+  useEffect(() => {
     const seen = seenComments.current;
     if (!seen || commentKey === "") return;
-    for (const id of commentKey.split("|")) seen.add(id);
-  }, [commentKey]);
+    const added: string[] = [];
+    for (const id of commentKey.split("|")) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        added.push(id);
+      }
+    }
+    if (added.length === 0 || reduced) return;
+    setFlashingComments((current) => {
+      const next = new Set(current);
+      for (const id of added) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      commentFlashTimers.current.delete(timer);
+      setFlashingComments((current) => {
+        const next = new Set(current);
+        for (const id of added) next.delete(id);
+        return next.size === current.size ? current : next;
+      });
+    }, 700);
+    commentFlashTimers.current.add(timer);
+  }, [commentKey, reduced]);
   const dark = useDarkTheme();
   const [tokens, setTokens] = useState<Record<string, HighlightToken[]>>({});
 

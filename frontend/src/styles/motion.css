@@ -117,7 +117,7 @@
   }
 
   .context-meter-sweep {
-    animation: ui-context-sweep 600ms var(--ease-out);
+    animation: ui-context-sweep 600ms var(--ease-out) forwards;
   }
 
   .plan-step.is-just-completed .plan-step-icon,
@@ -159,8 +159,9 @@
     content: "";
     position: absolute;
     inset: 0;
+    transform: translateX(120%);
     background: linear-gradient(105deg, transparent 25%, rgb(255 255 255 / 26%) 50%, transparent 75%);
-    animation: ui-unlock-sheen 520ms ease-out;
+    animation: ui-unlock-sheen 520ms ease-out forwards;
     pointer-events: none;
   }
 }

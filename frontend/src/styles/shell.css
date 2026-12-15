@@ -9,12 +9,6 @@
   background: var(--surface);
 }
 
-@property --context-panel-px {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 0px;
-}
-
 .app-shell.has-context {
   grid-template-columns:
     var(--sidebar-width)
@@ -695,7 +689,7 @@
   grid-column: 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  width: var(--context-panel-px, var(--context-width));
+  width: var(--context-width);
   min-width: 0;
   height: var(--shell-height);
   border-left: 1px solid var(--border);
@@ -820,6 +814,11 @@
 
 .context-toggle.open {
   right: calc(var(--context-width) + 0.45rem);
+  transition: right 200ms var(--ease-out);
+}
+
+.resizing-context .context-toggle {
+  transition: none;
 }
 
 /* Drag handle on the panel's left edge. It sits over the border and reads
@@ -829,7 +828,7 @@
   z-index: 9;
   top: 0;
   bottom: var(--statusbar-height);
-  right: var(--context-panel-px, var(--context-width));
+  right: var(--context-width);
   width: 0.6rem;
   transform: translateX(50%);
   cursor: col-resize;
@@ -1212,7 +1211,7 @@
 
   .context-panel {
     width: 100vw;
-    inset: 0 0 var(--statusbar-height);
+    inset: 0 0 var(--statusbar-height) auto;
   }
 
   .status-bar {

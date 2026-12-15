@@ -122,7 +122,7 @@ import {
   type CapsuleToolsActions,
   type RequestedWorkspaceFile,
 } from "./capsuleToolsContext";
-import { ContextResizer, contextPanelPixelWidth, contextWidthStyle, readContextWidth } from "./ContextResizer";
+import { ContextResizer, contextWidthStyle, readContextWidth } from "./ContextResizer";
 
 const SettingsDialog = lazy(() =>
   import("../settings/SettingsDialog").then((module) => ({
@@ -1105,7 +1105,6 @@ export function AppShell() {
   const hasContext = Boolean(capsuleId);
   const showRail = hasContext && !contextOpen;
   const contextDrawer = usePresence(Boolean(hasContext && contextOpen));
-  const panelPx = hasContext ? contextPanelPixelWidth(contextWidth) : 0;
   useInert(workspace, mobile && hasContext && contextOpen);
   const previousContext = useRef(contextOpen);
   useLayoutEffect(() => {
@@ -1290,10 +1289,7 @@ export function AppShell() {
         contextDrawer.present && !contextDrawer.shown ? " context-closing" : ""
       }${showRail ? " with-rail" : ""
       }${hasContext && contextOpen ? " with-context-toggle" : ""}${cliSession ? " cli-session" : ""}`}
-      style={{
-        ...contextWidthStyle(contextWidth),
-        ...(hasContext ? { "--context-panel-px": `${contextDrawer.shown ? panelPx : 0}px` } : {}),
-      }}
+      style={contextWidthStyle(contextWidth)}
     >
       <a className="skip-link" href="#content">
         Skip to workspace
