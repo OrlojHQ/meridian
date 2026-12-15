@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 
 import type { BoardItem, CoordinationRequest, Project } from "../api/generated/types.gen";
@@ -23,6 +23,7 @@ import { PlusIcon } from "./ui/Icons";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
 import { ListSkeleton } from "./ui/loading";
+import { useFlipList } from "./ui/motion";
 
 type BoardStatus = BoardItem["status"];
 
@@ -161,7 +162,10 @@ function BoardRow({
   const archived = subagents?.filter((subagent) => subagent.link?.archivedAt) ?? [];
   const foldCount = subagentCount ?? subagents?.length ?? 0;
   return (
-    <li className={`inbox-row board-row inbox-row-${group?.activity ?? "idle"}`}>
+    <li
+      className={`inbox-row board-row inbox-row-${group?.activity ?? "idle"}`}
+      data-board-id={item.capsule.id}
+    >
       <HarnessMark harness={harness} size="md" />
       <div className="inbox-main">
         <p className="inbox-title">
@@ -265,6 +269,7 @@ type InboxOutlet = {
 export function Board() {
   const outlet = useOutletContext<InboxOutlet | undefined>();
   const [showAll, setShowAll] = useState(false);
+  const boardRef = useRef<HTMLElement>(null);
   const [anyFoldExpanded, setAnyFoldExpanded] = useState(false);
   const board = useQuery(queries.board(showAll ? "all" : "attention"));
   const pending = useQuery(queries.coordinationRequests());
@@ -277,6 +282,11 @@ export function Board() {
   });
   const projects = useQuery(queries.projects());
   const capabilities = useQuery(queries.capabilities());
+
+  const ordered = boardGroups.flatMap(({ status }) =>
+    (board.data?.items ?? []).filter((item) => item.status === status).map((item) => `${item.capsule.id}:${status}`),
+  );
+  useFlipList(boardRef, "[data-board-id]", "data-board-id", ordered.join("|"), 320);
 
   if (board.isPending) {
     return <ListSkeleton label="Loading inbox…" />;
@@ -350,7 +360,7 @@ export function Board() {
       : "All caught up";
 
   return (
-    <section className="fleet-view board-view activity-inbox">
+    <section ref={boardRef} className="fleet-view board-view activity-inbox">
       <header className="workspace-view-header">
         <div>
           <p className="eyebrow">Inbox</p>

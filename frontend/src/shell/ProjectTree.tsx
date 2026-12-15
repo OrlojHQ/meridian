@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { Project } from "../api/generated/types.gen";
 import { ChevronIcon, PlusIcon, SettingsIcon, TrashIcon } from "../components/ui/Icons";
+import { useSlidingIndicator } from "../components/ui/motion";
 import { byName } from "./pins";
 import type { WorkingSetItem } from "./useWorkingSet";
 
@@ -86,6 +87,13 @@ export function ProjectTree({
   onDeleteProject: (project: Project) => void;
 }) {
   const { collapsed, toggle } = useCollapsedProjects();
+  const treeRef = useRef<HTMLElement>(null);
+  const activeRail = useSlidingIndicator(
+    treeRef,
+    "a.capsule-row.selected, a.capsule-row.active",
+    [activeProjectId, items.length, filter],
+    "y",
+  );
   const query = filter.trim().toLowerCase();
   const nodes = projects
     .map((project) => {
@@ -108,7 +116,12 @@ export function ProjectTree({
     .sort((left, right) => right.latest - left.latest);
 
   return (
-    <section className="capsule-group project-tree" aria-labelledby="project-tree-title">
+    <section
+      ref={treeRef}
+      className={`capsule-group project-tree${activeRail.ready ? " has-indicator" : ""}`}
+      aria-labelledby="project-tree-title"
+    >
+      <span className="project-active-rail ui-sliding-indicator" style={activeRail.style} aria-hidden="true" />
       <h2 id="project-tree-title">Projects</h2>
       {nodes.length === 0 ? (
         <p className="capsule-empty">No matches</p>

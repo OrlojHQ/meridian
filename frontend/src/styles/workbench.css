@@ -448,6 +448,7 @@
 }
 
 .capsule-group a.capsule-row {
+  transition: background-color 180ms var(--ease-standard), box-shadow 180ms var(--ease-standard);
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   column-gap: 0.45rem;
@@ -467,6 +468,23 @@
 .capsule-group a.capsule-row.selected,
 .capsule-group a.capsule-row.active {
   background: var(--surface-subtle);
+  box-shadow: inset 2.5px 0 0 var(--accent-text);
+}
+
+.project-tree.has-indicator a.capsule-row.selected,
+.project-tree.has-indicator a.capsule-row.active {
+  box-shadow: none;
+}
+
+.project-tree {
+  position: relative;
+}
+
+.project-active-rail {
+  z-index: 2;
+  width: 2.5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent-text);
 }
 
 .capsule-row > .state-dot {
@@ -1189,6 +1207,28 @@
 .capsule-checks-caret.open {
   transform: rotate(180deg);
 }
+
+.capsule-checks-rail {
+  display: flex;
+  height: 5px;
+  gap: 2px;
+  margin: 0 0 0.75rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+
+.capsule-checks-rail span {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  border-radius: 999px;
+  transition: flex-grow 340ms var(--ease-out);
+}
+
+.capsule-checks-rail .is-passed { background: var(--status-working); }
+.capsule-checks-rail .is-pending { background: var(--warning); }
+.capsule-checks-rail .is-failed { background: var(--danger); }
 
 .capsule-checks-popover {
   position: absolute;

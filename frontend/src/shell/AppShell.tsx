@@ -45,6 +45,7 @@ import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { containTab, topModal, useInert } from "../components/ui/focus";
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { ListSkeleton } from "../components/ui/loading";
+import { usePresence } from "../components/ui/motion";
 import { MeridianMark } from "../components/ui/MeridianMark";
 import {
   AccountIcon,
@@ -1103,6 +1104,7 @@ export function AppShell() {
   }));
   const hasContext = Boolean(capsuleId);
   const showRail = hasContext && !contextOpen;
+  const contextDrawer = usePresence(Boolean(hasContext && contextOpen));
   useInert(workspace, mobile && hasContext && contextOpen);
   const previousContext = useRef(contextOpen);
   useLayoutEffect(() => {
@@ -1283,8 +1285,9 @@ export function AppShell() {
 
   return (
     <div
-      className={`app-shell workbench ${hasContext && contextOpen ? "has-context" : "no-context"}${
-        showRail ? " with-rail" : ""
+      className={`app-shell workbench ${hasContext && contextDrawer.present ? "has-context" : "no-context"}${
+        contextDrawer.present && !contextDrawer.shown ? " context-closing" : ""
+      }${showRail ? " with-rail" : ""
       }${hasContext && contextOpen ? " with-context-toggle" : ""}${cliSession ? " cli-session" : ""}`}
       style={contextWidthStyle(contextWidth)}
     >
@@ -1544,7 +1547,7 @@ export function AppShell() {
               onChange={(width) => dispatch({ type: "setContextWidth", width })}
             />
           )}
-          {contextOpen && (
+          {hasContext && contextDrawer.present && (
             <ErrorBoundary compact resetKey={`${toolsCapsuleId}:${contextTab ?? ""}`}>
               <WorkspaceContext
                 key={toolsCapsuleId}
@@ -1558,6 +1561,8 @@ export function AppShell() {
                 requestedFile={requestedFile}
                 onTabChange={setActiveTool}
                 leadThreadId={leadThreadId}
+                panelClassName={contextDrawer.shown ? undefined : "is-closed"}
+                onPanelTransitionEnd={contextDrawer.onTransitionEnd}
               />
             </ErrorBoundary>
           )}

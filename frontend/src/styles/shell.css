@@ -13,7 +13,7 @@
   grid-template-columns:
     var(--sidebar-width)
     minmax(25rem, 1fr)
-    var(--context-width);
+    auto;
 }
 
 .skip-link {
@@ -689,18 +689,51 @@
   grid-column: 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  width: var(--context-width);
   min-width: 0;
   height: var(--shell-height);
   border-left: 1px solid var(--border);
   background: var(--surface);
+  transition: width 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+
+.context-panel.is-closed {
+  width: 0 !important;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(12px);
+  border-left-color: transparent;
+}
+
+.resizing-context .context-panel {
+  transition: none;
 }
 
 .context-tabs {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: var(--topbar-height);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+}
+
+.context-tabs > .ui-sliding-indicator {
+  top: auto;
+  bottom: 0;
+  z-index: 2;
+  height: 2px;
+  background: var(--accent);
+}
+
+.context-tabs > button {
+  position: relative;
+  z-index: 1;
+}
+
+.context-tabs.has-indicator > button[aria-selected="true"] {
+  border-bottom-color: transparent;
 }
 
 .context-tabs button {
@@ -781,6 +814,11 @@
 
 .context-toggle.open {
   right: calc(var(--context-width) + 0.45rem);
+  transition: right 200ms var(--ease-out);
+}
+
+.resizing-context .context-toggle {
+  transition: none;
 }
 
 /* Drag handle on the panel's left edge. It sits over the border and reads
@@ -795,22 +833,29 @@
   transform: translateX(50%);
   cursor: col-resize;
   touch-action: none;
+  transition: right 200ms var(--ease-out);
+}
+
+.resizing-context .context-resizer {
+  transition: none;
 }
 
 .context-resizer::after {
   position: absolute;
   inset: 0 auto 0 50%;
-  width: 2px;
+  width: 1px;
   content: "";
   transform: translateX(-50%);
   background: transparent;
-  transition: background 120ms ease;
+  transition: width 150ms, background-color 150ms, box-shadow 150ms;
 }
 
 .context-resizer:hover::after,
 .context-resizer:focus-visible::after,
 .resizing-context .context-resizer::after {
-  background: var(--accent);
+  width: 2.5px;
+  background: var(--accent-text, var(--accent));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .context-resizer:focus-visible {
@@ -1166,7 +1211,7 @@
 
   .context-panel {
     width: 100vw;
-    inset: 0 0 var(--statusbar-height);
+    inset: 0 0 var(--statusbar-height) auto;
   }
 
   .status-bar {
@@ -1333,9 +1378,43 @@
   margin-bottom: 0;
 }
 .copy-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   min-height: 1.75rem;
   padding: 0.15rem 0.6rem;
   font-size: 0.8rem;
+}
+
+.copy-button-icons {
+  position: relative;
+  width: 0.9rem;
+  height: 0.9rem;
+  flex: none;
+}
+
+.copy-button-glyph {
+  position: absolute;
+  inset: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  transition: transform 180ms var(--ease-out), opacity 150ms ease;
+}
+
+.copy-button-check {
+  color: var(--status-working);
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.copy-button.is-copied .copy-button-copy {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.copy-button.is-copied .copy-button-check {
+  opacity: 1;
+  transform: scale(1);
 }
 .copy-button-status {
   color: var(--muted);
@@ -2174,6 +2253,27 @@
   background: transparent;
   font-size: 0.9rem;
   outline: 0;
+}
+
+.palette-results {
+  position: relative;
+}
+
+.palette-results .ui-sliding-indicator {
+  right: 0.35rem;
+  left: 0.35rem;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-text) 32%, transparent);
+}
+
+.palette-results .palette-option {
+  position: relative;
+  z-index: 1;
+}
+
+.palette-results.has-indicator .palette-option.active {
+  background: transparent;
 }
 
 .palette-results {

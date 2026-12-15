@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from "react";
+
 import { harnessName } from "../shell/capsuleActivity";
 import { contextDetail, contextLabel, contextPercent, type ContextUsage } from "./contextUsage";
+import { usePrefersReducedMotion } from "./ui/loading";
 import { safeInline } from "./threadText";
 
 // The plain-Thread context meter. It appears from half full and names what the
@@ -8,6 +11,15 @@ export function ContextMeter({ usage, harness }: { usage: ContextUsage; harness:
   const percent = contextPercent(usage);
   const label = contextLabel(usage);
   const agent = safeInline(harnessName(harness)) || "the agent";
+  const reduced = usePrefersReducedMotion();
+  const previous = useRef(percent);
+  const [sweep, setSweep] = useState(0);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = percent;
+    if (reduced) return;
+    if (before - percent >= 15) setSweep((value) => value + 1);
+  }, [percent, reduced]);
   return (
     <span
       className={percent >= 85 ? "context-meter context-meter-high" : "context-meter"}
@@ -20,7 +32,8 @@ export function ContextMeter({ usage, harness }: { usage: ContextUsage; harness:
       title={`${contextDetail(usage)}. Compact with ${agent}'s command in the / menu, or Start fresh.`}
     >
       <span className="context-meter-bar" aria-hidden="true">
-        <span style={{ width: `${percent}%` }} />
+        <span className="context-meter-fill" style={{ width: `${percent}%` }} />
+        {sweep > 0 && <span key={sweep} className="context-meter-sweep" />}
       </span>
       <span className="context-meter-label">{label}</span>
     </span>

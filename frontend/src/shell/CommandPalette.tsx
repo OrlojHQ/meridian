@@ -2,12 +2,14 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
 } from "react";
 
 import { HarnessMark } from "../components/ui/HarnessMark";
 import { containTab, useModalFocus } from "../components/ui/focus";
+import { useSlidingIndicator } from "../components/ui/motion";
 import { CloseIcon, SearchIcon } from "../components/ui/Icons";
 import {
   keyboardShortcuts,
@@ -39,6 +41,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const baseId = useId();
+  const results = useRef<HTMLDivElement>(null);
   const listId = `${baseId}-list`;
   const optionPrefix = `${baseId}-option-`;
   const optionId = (index: number) => `${optionPrefix}${index}`;
@@ -50,6 +53,12 @@ export function CommandPalette({
   );
   const flat = useMemo(() => sections.flatMap((section) => section.commands), [sections]);
   const activeIndex = Math.min(active, flat.length - 1);
+  const highlight = useSlidingIndicator(
+    results,
+    '[role="option"][aria-selected="true"]',
+    [activeIndex, query, flat.length],
+    "y",
+  );
 
   useEffect(() => {
     if (activeIndex < 0) return;
@@ -109,7 +118,14 @@ export function CommandPalette({
           />
           <kbd aria-hidden="true">Esc</kbd>
         </div>
-        <div className="palette-results" id={listId} role="listbox" aria-label="Commands">
+        <div
+          className={`palette-results${highlight.ready ? " has-indicator" : ""}`}
+          id={listId}
+          ref={results}
+          role="listbox"
+          aria-label="Commands"
+        >
+          <span className="ui-sliding-indicator" style={highlight.style} aria-hidden="true" />
           {sections.map((section, sectionIndex) => (
             <div
               key={section.group}

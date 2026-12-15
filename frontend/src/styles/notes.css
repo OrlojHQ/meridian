@@ -13,6 +13,17 @@
   min-width: 0;
 }
 
+.note-review.is-resolved.is-approve {
+  border-radius: var(--radius-md);
+  outline: 1px solid var(--status-working);
+  background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
+}
+
+.note-review.is-resolved.is-reject {
+  transform: translateX(-8px);
+  opacity: 0.7;
+}
+
 .notes-workspace {
   margin-top: 0.6rem;
 }

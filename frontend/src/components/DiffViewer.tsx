@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   diffStats,
@@ -8,6 +8,9 @@ import {
   type DiffStats,
 } from "./diffParser";
 import { AddCommentForm, ReviewCommentCard } from "./ReviewComments";
+import { ChevronIcon } from "./ui/Icons";
+import { usePrefersReducedMotion } from "./ui/loading";
+import { SmoothDisclosure } from "./ui/motion";
 import {
   anchorLabel,
   commentsByRow,
@@ -57,6 +60,12 @@ function moveCommentFocus(
   }
 }
 
+function CommentSlot({ open, children }: { open: boolean; children: ReactNode }) {
+  const held = useRef(children);
+  if (open) held.current = children;
+  return <SmoothDisclosure open={open}>{open ? children : held.current}</SmoothDisclosure>;
+}
+
 export function DiffViewer({
   content,
   truncated = false,
@@ -100,6 +109,52 @@ export function DiffViewer({
     setDraft(undefined);
   };
   const full = (review?.comments.length ?? 0) >= MAX_REVIEW_COMMENTS;
+  const reduced = usePrefersReducedMotion();
+  const seenComments = useRef<Set<string> | null>(null);
+  const commentFlashTimers = useRef<Set<number>>(new Set());
+  const [flashingComments, setFlashingComments] = useState<ReadonlySet<string>>(() => new Set());
+  const commentIds = review?.comments.map((comment) => comment.id) ?? [];
+  const freshComments = new Set<string>(flashingComments);
+  if (seenComments.current === null) seenComments.current = new Set(commentIds);
+  else if (!reduced) {
+    for (const id of commentIds) {
+      if (!seenComments.current.has(id)) freshComments.add(id);
+    }
+  }
+  const commentKey = commentIds.join("|");
+  useEffect(() => {
+    const activeTimers = commentFlashTimers.current;
+    return () => {
+      for (const id of activeTimers) window.clearTimeout(id);
+      activeTimers.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const seen = seenComments.current;
+    if (!seen || commentKey === "") return;
+    const added: string[] = [];
+    for (const id of commentKey.split("|")) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        added.push(id);
+      }
+    }
+    if (added.length === 0 || reduced) return;
+    setFlashingComments((current) => {
+      const next = new Set(current);
+      for (const id of added) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      commentFlashTimers.current.delete(timer);
+      setFlashingComments((current) => {
+        const next = new Set(current);
+        for (const id of added) next.delete(id);
+        return next.size === current.size ? current : next;
+      });
+    }, 700);
+    commentFlashTimers.current.add(timer);
+  }, [commentKey, reduced]);
   const dark = useDarkTheme();
   const [tokens, setTokens] = useState<Record<string, HighlightToken[]>>({});
 
@@ -189,9 +244,19 @@ export function DiffViewer({
         </div>
       )}
       {files.map((file, fileIndex) => (
-        <details className="diff-file" key={`${file.path}-${fileIndex}`} open>
+        <details
+          className="diff-file"
+          key={`${file.path}-${fileIndex}`}
+          open
+          onToggle={(event) => {
+            const body = event.currentTarget.querySelector<HTMLElement>(".diff-file-body");
+            body?.toggleAttribute("inert", !event.currentTarget.open);
+          }}
+        >
           <summary id={`${idPrefix}-file-${fileIndex}`} className="diff-file-header">
-            <span className="diff-file-icon" aria-hidden="true">▣</span>
+            <span className="diff-file-icon" aria-hidden="true">
+              <ChevronIcon className="diff-file-chevron" />
+            </span>
             <strong>{file.path}</strong>
             {file.oldPath !== file.newPath &&
               file.oldPath !== "/dev/null" &&
@@ -203,6 +268,8 @@ export function DiffViewer({
               <i className="deletions">−{file.deletions}</i>
             </span>
           </summary>
+          <div className="diff-file-body">
+          <div className="diff-file-body-inner">
           <button
             type="button"
             className="diff-skip"
@@ -309,25 +376,30 @@ export function DiffViewer({
                             key={comment.id}
                             comment={comment}
                             review={review}
+                            fresh={freshComments.has(comment.id)}
                           />
                         ))}
-                        {drafting && (
-                          <AddCommentForm
-                            file={file}
-                            lineIndex={lineIndex}
-                            onCancel={closeDraft}
-                            onAdd={(value, body) => {
-                              review.add(value, body);
-                              closeDraft();
-                            }}
-                          />
-                        )}
+                        <CommentSlot open={drafting}>
+                          {drafting && (
+                            <AddCommentForm
+                              file={file}
+                              lineIndex={lineIndex}
+                              onCancel={closeDraft}
+                              onAdd={(value, body) => {
+                                review.add(value, body);
+                                closeDraft();
+                              }}
+                            />
+                          )}
+                        </CommentSlot>
                       </div>
                     </div>
                   )}
                 </Fragment>
               );
             })}
+          </div>
+          </div>
           </div>
         </details>
       ))}

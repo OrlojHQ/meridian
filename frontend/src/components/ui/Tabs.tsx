@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+
+import { useSlidingIndicator } from "./motion";
 
 export function Tabs({
   label,
@@ -16,8 +18,21 @@ export function Tabs({
   variant?: "segmented" | "underline";
 }) {
   const style = variant === "underline" ? "underline-tabs" : "segmented-control";
+  const list = useRef<HTMLDivElement>(null);
+  const indicator = useSlidingIndicator(
+    list,
+    '[aria-selected="true"]',
+    [value, variant, tabs.map((tab) => tab.id).join(",")],
+    "x",
+  );
   return (
-    <div className={`ui-tabs ${style}`} role="tablist" aria-label={label}>
+    <div
+      ref={list}
+      className={`ui-tabs ${style}${indicator.ready ? " has-indicator" : ""}`}
+      role="tablist"
+      aria-label={label}
+    >
+      <span className="ui-sliding-indicator" style={indicator.style} aria-hidden="true" />
       {tabs.map((tab) => (
         <button
           key={tab.id}
