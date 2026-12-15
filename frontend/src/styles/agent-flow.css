@@ -149,11 +149,6 @@
   max-width: 100%;
 }
 
-.agent-name {
-  text-transform: uppercase;
-  letter-spacing: 0.025em;
-}
-
 .agent-name a {
   color: inherit;
   text-decoration: none;
@@ -289,20 +284,20 @@
   }
 
   .agent-flow[data-folding="true"] .agent-tree {
-    animation: agent-fold 1450ms ease both;
+    animation: agent-fold 1350ms ease both;
   }
 
   .agent-flow[data-folding="true"] .agent-card {
     transform-origin: center top;
-    animation: lane-close 560ms ease-in-out calc(var(--lane) * 100ms) both;
+    animation: lane-close 750ms ease-in-out calc(150ms + var(--lane) * 80ms) both;
   }
 
   .agent-flow[data-folding="true"] .agent-branch path:first-child {
-    animation: lane-return 650ms ease-in-out calc(500ms + var(--lane) * 100ms) both;
+    animation: lane-return 540ms ease-in-out calc(620ms + var(--lane) * 80ms) both;
   }
 
   .agent-flow[data-folding="true"] .agent-signal {
-    animation: lane-result 650ms ease-in-out calc(500ms + var(--lane) * 100ms) both;
+    animation: lane-result 540ms ease-in-out calc(620ms + var(--lane) * 80ms) both;
   }
 
   .agent-flow[data-folding="true"] .agent-lead {
@@ -337,6 +332,7 @@
 }
 
 @keyframes lane-close {
+  65% { opacity: 1; transform: scale(0.35); }
   to { opacity: 0; transform: scale(0.04); }
 }
 

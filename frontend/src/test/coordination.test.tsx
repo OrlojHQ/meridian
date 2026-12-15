@@ -301,6 +301,23 @@ describe("live subagent lanes", () => {
     await userEvent.click(screen.getByRole("button", { name: "Review in Agents" }));
     expect(review).toHaveBeenCalledOnce();
   });
+
+  it("routes a pending spawn to the existing Agents approvals, not an uncreated child Thread", async () => {
+    const pending = { ...link("worker", "awaiting_operator", 0), state: "pending_approval" as const };
+    vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [pending] });
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "coordinationGrant").mockResolvedValue(grant);
+    vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [spawnRequest] });
+    const read = vi.spyOn(api, "threadBlocks");
+    wrapper(<ThreadConversation thread={leadThread} blocks={[]} raw={false} canCompose stopPending={false}
+      onRefresh={async () => undefined} />);
+    const review = await screen.findByRole("button", { name: "Review in Agents" });
+    expect(screen.queryByRole("region", { name: "Subagents that need you" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "worker" })).toBeNull();
+    await userEvent.click(review);
+    expect(await screen.findByRole("button", { name: "Approve spawn" })).toBeEnabled();
+    expect(read).not.toHaveBeenCalled();
+  });
 });
 
 describe("Subagents panel", () => {

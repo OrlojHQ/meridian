@@ -65,6 +65,14 @@
   background: none;
 }
 
+/* Keep the emblem in place as the session tabs and composer arrive. On a
+   small screen leave the space to the startup details and Retry instead. */
+@media (min-height: 700px) and (min-width: 721px) {
+  .session-panel > .startup-hero:not(.is-failed) {
+    padding-bottom: 10rem;
+  }
+}
+
 .startup-emblem {
   width: clamp(7rem, 30cqi, 11rem);
   margin: 1rem 0 1.5rem;
@@ -116,6 +124,11 @@
   display: grid;
   justify-content: center;
   color: var(--muted);
+}
+
+.startup-hero:not(.is-failed) .startup-heading {
+  min-height: 5.6rem;
+  align-content: start;
 }
 
 .startup-hero .startup-heading h2 {
@@ -229,13 +242,25 @@
     animation: capsule-appear 360ms var(--ease-out) 240ms backwards;
   }
 
-  [data-arriving] .capsule-outline path,
-  .startup-emblem[data-draw="true"] .capsule-outline path {
+  [data-arriving] .capsule-outline path {
     stroke-dasharray: 1;
-    animation: capsule-enclose 1s ease-in-out 180ms backwards;
+    animation: capsule-enclose 950ms ease-in-out 300ms backwards;
   }
 
-  .startup-hero[data-launch="true"] .startup-heading h2 {
+  .startup-emblem[data-draw="true"] .capsule-outline path {
+    stroke-dasharray: 1;
+    animation: capsule-enclose 1.4s ease-in-out 280ms backwards;
+  }
+
+  .startup-emblem[data-draw="true"] .capsule-outline {
+    animation: capsule-tint 600ms ease 950ms backwards;
+  }
+
+  .startup-emblem[data-draw="true"] .harness-mark {
+    animation: capsule-mark 520ms var(--ease-out);
+  }
+
+  .startup-hero[data-launch="true"] :is(.startup-heading h2, .startup-bytes) {
     animation: capsule-appear 360ms var(--ease-out);
   }
 
@@ -243,6 +268,15 @@
     transform-origin: left;
     animation: capsule-connect 300ms var(--ease-standard);
   }
+}
+
+@keyframes capsule-mark {
+  from { opacity: 0; transform: scale(0.7); }
+  70% { transform: scale(1.05); }
+}
+
+@keyframes capsule-tint {
+  from { background-color: transparent; }
 }
 
 @keyframes capsule-make-space {
