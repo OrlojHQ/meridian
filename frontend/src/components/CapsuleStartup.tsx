@@ -143,6 +143,9 @@ export function CapsuleStartup({ capsule, presentation }: { capsule: Capsule; pr
       {!failed && <p className="sr-only" aria-live="polite">{summary}</p>}
       <div className="startup-heading">
         <h2 key={title}>{title}</h2>
+        {presentation && failed && !capsule.harness && (
+          <span>The Thread couldn’t start because Capsule preparation failed.</span>
+        )}
         {presentation && <span className="startup-context">{[harnessName(harness), repository].filter(Boolean).join(" · ")}</span>}
         {pull && <span className="startup-bytes">{summary}</span>}
       </div>

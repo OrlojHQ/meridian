@@ -149,10 +149,11 @@ export function SubagentLanes({
               <Lane key={lane.link.id} lane={lane} index={index} count={lanes.length} />
             ))}
           </ul>
-          {waiting.map(({ link }) => (
+          {!stale && waiting.map(({ link }) => (
             <BlockerPeek
               key={link.id}
               lead={lead}
+              linkId={link.id}
               thread={{ id: link.childThreadId, capsuleId: link.childCapsuleId }}
               label={laneName(link)}
               onAnswered={() => disclosure.current?.focus({ preventScroll: true })}

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "../api/client";
+import { api, MeridianAPIError } from "../api/client";
 import type {
   Capabilities,
   Capsule,
@@ -156,6 +156,11 @@ describe("live subagent lanes", () => {
   const apiLane = link("API", "working", 0);
   const ui = link("UI", "awaiting_operator", 0);
   const done = { ...link("API", "idle", 1), reportDeliveredSeq: 1 };
+  const child: Thread = {
+    ...leadThread, id: ui.childThreadId, capsuleId: ui.childCapsuleId, parentThreadId: leadThread.id,
+    linkId: ui.id, resourceVersion: 9, currentRunState: "Running", messageCount: 300,
+    awaiting: { kind: "permission", since: ui.createdAt },
+  };
 
   it("hydrates quietly, keeps concurrent workers independent, and folds only observed delivery", () => {
     const baseline = advanceFlow(emptyFlow, leadThread, [apiLane], false);
@@ -205,11 +210,6 @@ describe("live subagent lanes", () => {
     vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [apiLane, ui] });
     vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
     vi.spyOn(api, "coordinationRequests").mockResolvedValue({ items: [] });
-    const child: Thread = {
-      ...leadThread, id: ui.childThreadId, capsuleId: ui.childCapsuleId, parentThreadId: leadThread.id,
-      resourceVersion: 9, currentRunState: "Running", messageCount: 300,
-      awaiting: { kind: "permission", since: ui.createdAt },
-    };
     const fresh = vi.spyOn(api, "thread").mockResolvedValue(child);
     const tail = transcript(299);
     tail.status("running");
@@ -239,6 +239,54 @@ describe("live subagent lanes", () => {
     }));
     expect(draft).toHaveValue("keep this draft");
     expect(flow.getByRole("button", { name: /Lead/ })).toHaveFocus();
+  });
+
+  it("uses the parent snapshots without polling or preloading decisions, even with a peek open", async () => {
+    const interval = vi.spyOn(window, "setInterval");
+    const links = vi.spyOn(api, "threadLinks");
+    const fresh = vi.spyOn(api, "thread").mockResolvedValue(child);
+    const read = vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: [], nextCursor: 300, more: false });
+    const client = new QueryClient();
+    const view = (snapshot: ThreadLink) => <QueryClientProvider client={client}>
+      <MemoryRouter><SubagentLanes lead={leadThread} fresh stale={false} links={[snapshot]} reviewSpawns={vi.fn()} /></MemoryRouter>
+    </QueryClientProvider>;
+    const { rerender } = render(view(ui));
+    rerender(view({ ...ui }));
+    expect(fresh).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /Review request/ }));
+    expect(screen.getByText(/Nothing is waiting/)).toBeInTheDocument();
+    rerender(view({ ...ui, resourceVersion: 3 }));
+    expect(fresh).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledOnce();
+    expect(links).not.toHaveBeenCalled();
+    expect(interval).not.toHaveBeenCalled();
+    expect(client.getQueryCache().getAll()).toEqual([]);
+  });
+
+  it("never sends an answer to a changed child and never replays a conflicting submission", async () => {
+    const newer = { ...child, resourceVersion: 10, messageCount: 301 };
+    const fresh = vi.spyOn(api, "thread").mockResolvedValueOnce(child).mockResolvedValue(newer);
+    const first = transcript();
+    first.permission("old", "First decision?", ["allow", "deny"]);
+    const next = transcript();
+    next.permission("new", "New decision?", ["allow", "deny"]);
+    const read = vi.spyOn(api, "threadBlocks")
+      .mockResolvedValueOnce({ items: first.blocks, nextCursor: 300, more: false })
+      .mockResolvedValue({ items: next.blocks, nextCursor: 301, more: false });
+    const respond = vi.spyOn(api, "respondThread").mockRejectedValue(new MeridianAPIError("Changed", "conflict", 409));
+    wrapper(<SubagentLanes lead={leadThread} fresh stale={false} links={[ui]} reviewSpawns={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: /Review request/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("New decision?")).toBeInTheDocument();
+    expect(respond).not.toHaveBeenCalled();
+    expect(fresh).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(respond).toHaveBeenCalledOnce();
+    expect(respond).toHaveBeenCalledWith(ui.childThreadId, {
+      expectedResourceVersion: 10, responseTo: "new", choice: "allow",
+    });
   });
 
   it("won't read a detached child's transcript or substitute a pending spawn decision", async () => {

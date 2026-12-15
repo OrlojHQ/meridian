@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api } from "../api/client";
+import { api, MeridianAPIError } from "../api/client";
 import type { RunState, Thread, ThreadBlock } from "../api/generated/types.gen";
 import { sessionPath } from "../shell/capsuleActivity";
 import { plainAgentText } from "./agentText";
@@ -38,7 +38,12 @@ export function openRequest(blocks: ThreadBlock[], runState?: RunState): ChatReq
 type PeekState =
   | { status: "loading" }
   | { status: "error"; error: unknown }
-  | { status: "ready"; thread: Thread; request?: ChatRequest };
+  | { status: "ready"; thread: Thread; request?: ChatRequest; signal?: AbortSignal };
+
+function waitingChild(fresh: Thread, threadId: string, capsuleId: string, parent: string, grant?: string, linkId?: string) {
+  return fresh.id === threadId && fresh.capsuleId === capsuleId && fresh.parentThreadId === parent &&
+    fresh.coordinationGrantId === grant && fresh.linkId === linkId && fresh.state === "active" && fresh.awaiting;
+}
 
 function focusNextBlocker(current: HTMLElement | null) {
   const scope = current?.closest(".fleet-view") ?? document;
@@ -56,12 +61,14 @@ export function BlockerPeek({
   kind,
   label,
   lead,
+  linkId,
   onAnswered,
 }: {
   thread: Pick<Thread, "id" | "capsuleId"> & Partial<Pick<Thread, "messageCount">>;
   kind?: "permission" | "input";
   label?: string;
   lead?: Pick<Thread, "id" | "coordinationGrantId">;
+  linkId?: string;
   onAnswered?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -105,12 +112,13 @@ export function BlockerPeek({
       }
       const fresh = await api.thread(threadId, controller.signal);
       if (controller.signal.aborted) return { status: "loading" };
-      if (parent && (fresh.id !== threadId || fresh.capsuleId !== capsuleId ||
-        fresh.parentThreadId !== parent || fresh.coordinationGrantId !== grant ||
-        fresh.state !== "active" || !fresh.awaiting)) return { status: "ready", thread: fresh };
+      if (parent && !waitingChild(fresh, threadId, capsuleId, parent, grant, linkId)) {
+        return { status: "ready", thread: fresh };
+      }
       const after = Math.max(fresh.messageCount - PEEK_WINDOW, 0);
       const blocks = await api.threadBlocks(threadId, after, controller.signal);
-      return { status: "ready", thread: fresh, request: openRequest(blocks.items, fresh.currentRunState) };
+      return { status: "ready", thread: fresh, signal: controller.signal,
+        request: openRequest(blocks.items, fresh.currentRunState) };
     };
     void read().then(
       (result) => { if (!controller.signal.aborted) setState(result); },
@@ -119,7 +127,21 @@ export function BlockerPeek({
       },
     );
     return () => controller.abort();
-  }, [open, attempt, threadId, capsuleId, parent, grant]);
+  }, [open, attempt, threadId, capsuleId, parent, grant, linkId]);
+
+  // The lead doesn't subscribe to the child's transcript. Before forwarding
+  // an answer, recheck its identity and version, never rebase an old choice
+  // onto a new request. The POST retains its own atomic version check.
+  const validateAnswer = async () => {
+    if (!parent || state.status !== "ready") return;
+    const fresh = await api.thread(threadId, state.signal);
+    state.signal?.throwIfAborted();
+    if (!waitingChild(fresh, threadId, capsuleId, parent, grant, linkId) ||
+      fresh.resourceVersion !== state.thread.resourceVersion || fresh.messageCount !== state.thread.messageCount ||
+      fresh.currentRunId !== state.thread.currentRunId || fresh.awaiting?.since !== state.thread.awaiting?.since) {
+      throw new MeridianAPIError("The request changed. Review the current request.", "conflict", 409);
+    }
+  };
 
   const answered = () => {
     setOpen(false);
@@ -181,6 +203,7 @@ export function BlockerPeek({
               thread={state.thread}
               request={state.request}
               actionable
+              validateAnswer={parent ? validateAnswer : undefined}
               onAnswered={answered}
               onConflict={async () => setAttempt((value) => value + 1)}
             />

@@ -618,6 +618,7 @@ export function RequestCard({
   thread,
   request,
   actionable,
+  validateAnswer,
   onOptimisticAnswer,
   onAnswered,
   onRevertAnswer,
@@ -626,6 +627,7 @@ export function RequestCard({
   thread: Thread;
   request: ChatRequest;
   actionable: boolean;
+  validateAnswer?: () => Promise<void>;
   onOptimisticAnswer?: (id: string, answer: string) => void;
   onAnswered: (id: string, answer: string, updatedThread?: Thread) => void;
   onRevertAnswer?: (id: string) => void;
@@ -634,12 +636,14 @@ export function RequestCard({
   const [input, setInput] = useState("");
   const inputId = useId();
   const mutation = useMutation({
-    mutationFn: (value: { choice?: string; input?: string }) =>
-      api.respondThread(thread.id, {
+    mutationFn: async (value: { choice?: string; input?: string }) => {
+      if (validateAnswer) await validateAnswer();
+      return api.respondThread(thread.id, {
         expectedResourceVersion: thread.resourceVersion,
         responseTo: request.id,
         ...value,
-      }),
+      });
+    },
     onMutate: (value) => {
       const prevInput = input;
       if (onOptimisticAnswer) {
