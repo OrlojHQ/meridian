@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +16,16 @@ import type {
   ThreadLink,
 } from "../api/generated/types.gen";
 import { SubagentReportGroup } from "../components/SubagentReports";
-import { advanceFlow, emptyFlow, flowSummary, laneStatus } from "../components/subagentFlow";
+import {
+  advanceFlow,
+  coordinationLinkIds,
+  emptyFlow,
+  findSubagentFlowAnchor,
+  flowSummary,
+  laneStatus,
+  type AgentLane,
+} from "../components/subagentFlow";
+import type { ChatItem } from "../components/threadChat";
 import { SubagentLanes } from "../components/SubagentLanes";
 import { transcript } from "./threadFixtures";
 import { ThreadConversation } from "../components/ThreadConversation";
@@ -317,6 +326,204 @@ describe("live subagent lanes", () => {
     await userEvent.click(review);
     expect(await screen.findByRole("button", { name: "Approve spawn" })).toBeEnabled();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  function lanesView(items: ThreadLink[]) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SubagentLanes lead={leadThread} fresh stale={false} links={items} reviewSpawns={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  it("renders one subagent as an inline bridge and a group as a tree", () => {
+    const { container, rerender } = render(lanesView([apiLane]));
+    const flow = container.querySelector(".agent-flow");
+    expect(flow).toHaveClass("is-inline");
+    expect(flow).not.toHaveClass("is-collapsed");
+    expect(container.querySelector(".agent-bridge")).not.toBeNull();
+    expect(container.querySelector(".agent-branch")).toBeNull();
+    expect(container.querySelector(".agent-detail")).toBeNull();
+    expect(screen.queryByText("mock")).toBeNull();
+    expect(screen.getByRole("button", { name: /Lead/ })).toHaveAttribute("aria-expanded", "true");
+
+    rerender(lanesView([
+      apiLane,
+      { ...apiLane, id: "link-UI", name: "UI", filesChanged: 2, insertions: 4, deletions: 1 },
+    ]));
+    expect(container.querySelector(".agent-flow")).not.toHaveClass("is-inline");
+    expect(container.querySelectorAll(".agent-branch")).toHaveLength(2);
+    expect(screen.getByText("+4 −1 · 2 files")).toBeInTheDocument();
+    expect(screen.queryByText("mock")).toBeNull();
+
+    rerender(lanesView([
+      apiLane,
+      { ...apiLane, id: "link-UI", name: "UI" },
+      { ...apiLane, id: "link-Tests", name: "Tests" },
+      { ...apiLane, id: "link-Docs", name: "Docs" },
+    ]));
+    expect(container.querySelector(".agent-lanes")).toHaveClass("is-list");
+    expect(container.querySelector(".agent-branch")).toBeNull();
+  });
+
+  it("restores focus to Lead after answering an inline blocker", async () => {
+    vi.spyOn(api, "thread").mockResolvedValue(child);
+    const tail = transcript(299);
+    tail.permission("choose", "Which rows?", ["filtered_rows", "all_rows"], "question");
+    vi.spyOn(api, "threadBlocks").mockResolvedValue({ items: tail.blocks, nextCursor: 300, more: false });
+    vi.spyOn(api, "respondThread").mockResolvedValue({ thread: { ...child, resourceVersion: 10 } });
+    wrapper(<SubagentLanes lead={leadThread} fresh stale={false} links={[ui]} reviewSpawns={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: /Review request/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Filtered rows" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Lead/ })).toHaveFocus());
+  });
+
+  // jsdom has no AnimationEvent, so React listens for the prefixed animation
+  // event. Dispatch both so the fold handler runs in this environment.
+  function endFold(node: Element, animationName: string) {
+    for (const type of ["animationend", "webkitAnimationEnd"]) {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "animationName", { value: animationName });
+      fireEvent(node, event);
+    }
+  }
+
+  it("folds a delivered inline lane into a resting lead pill", () => {
+    const delivered = { ...link("API", "idle", 1), reportDeliveredSeq: 1 };
+    const { container, rerender } = render(lanesView([apiLane]));
+    rerender(lanesView([delivered]));
+    const wrap = container.querySelector(".agent-bridge-wrap");
+    expect(wrap).not.toBeNull();
+    expect(container.querySelector(".agent-flow")).toHaveAttribute("data-folding", "true");
+    endFold(wrap!, "lane-close-left");
+    expect(container.querySelector(".agent-bridge-wrap")).not.toBeNull();
+    endFold(wrap!, "agent-fold-x");
+    const flow = container.querySelector(".agent-flow");
+    const liveRegion = container.querySelector(".agent-lead [aria-live='polite']");
+    expect(liveRegion).not.toBeNull();
+    expect(flow).toHaveClass("is-inline", "is-collapsed", "is-resting");
+    expect(container.querySelector(".agent-bridge-wrap")).toBeNull();
+    expect(screen.getByRole("button", { name: /1 subagent reported/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: /1 subagent reported/ }));
+    expect(container.querySelector(".agent-lead [aria-live='polite']")).toBe(liveRegion);
+  });
+});
+
+describe("subagent flow anchor", () => {
+  const laneFor = (id: string, extra: Partial<ThreadLink> = {}): AgentLane => ({
+    link: { ...link("parser", "working", 0), id, ...extra },
+    status: "Working",
+    entering: false,
+  });
+  const userItem = (key: string, text: string, createdAt?: string): ChatItem => ({
+    kind: "user", key, text, createdAt,
+  });
+  const assistantItem = (key: string, text: string, createdAt?: string): ChatItem => ({
+    kind: "assistant", key, text, streaming: false, createdAt,
+  });
+  const reportItem = (key: string, linkId: string): ChatItem => ({
+    kind: "subagent_reports",
+    key,
+    reports: [{ name: "parser", status: "done", summary: "ok", linkId }],
+    notices: [],
+    count: 1,
+    wakeText: "",
+  });
+  const toolItem = (key: string, output: string, startedAt?: string): ChatItem => ({
+    kind: "tools",
+    key,
+    calls: [{ key: "call", name: "execute", summary: "execute", output, state: "done", startedAt }],
+    steps: [],
+    active: false,
+  });
+
+  it("anchors after a matching report and before the lead reply", () => {
+    const items = [
+      userItem("u", "Check"),
+      reportItem("r", "link-parser"),
+      assistantItem("a", "Parser is green."),
+    ];
+    expect(findSubagentFlowAnchor(items, [laneFor("link-parser")])).toBe(2);
+    const grouped: ChatItem[] = [
+      {
+        kind: "coordination_activity",
+        key: "activity",
+        entries: [reportItem("r", "link-parser") as Extract<ChatItem, { kind: "subagent_reports" }>],
+      },
+      assistantItem("a", "Parser is green."),
+    ];
+    expect(findSubagentFlowAnchor(grouped, [laneFor("link-parser")])).toBe(1);
+  });
+
+  it("anchors before the post-report reply when the spawn tool is an opaque wrapper", () => {
+    const items = [
+      userItem("u", "Check", "2026-11-01T00:00:00Z"),
+      toolItem("t", "ran execute"),
+      assistantItem("spawned", "Started.", "2026-11-01T00:01:00Z"),
+      assistantItem("reply", "Parser is green.", "2026-11-01T00:05:00Z"),
+    ];
+    const lane = laneFor("link-parser", {
+      createdAt: "2026-11-01T00:00:30Z",
+      lastReportAt: "2026-11-01T00:04:00Z",
+    });
+    expect(findSubagentFlowAnchor(items, [lane])).toBe(3);
+  });
+
+  it("anchors before an operator follow-up while a subagent is still working", () => {
+    const items = [
+      userItem("u", "Check", "2026-11-01T00:00:00Z"),
+      toolItem("t", "opaque"),
+      assistantItem("spawned", "Started.", "2026-11-01T00:01:00Z"),
+      userItem("follow", "Status?", "2026-11-01T00:03:00Z"),
+    ];
+    expect(findSubagentFlowAnchor(items, [laneFor("link-parser", { createdAt: "2026-11-01T00:00:30Z" })])).toBe(3);
+  });
+
+  it("stays at the end of a live transcript and at 0 when the transcript is empty", () => {
+    const lane = laneFor("link-parser", { createdAt: "2026-11-01T00:00:30Z" });
+    const items = [
+      userItem("u", "Check", "2026-11-01T00:00:00Z"),
+      assistantItem("spawned", "Started.", "2026-11-01T00:01:00Z"),
+    ];
+    expect(findSubagentFlowAnchor(items, [lane])).toBe(items.length);
+    expect(findSubagentFlowAnchor([], [lane])).toBe(0);
+  });
+
+  it("reads link ids from a coord receipt and walks the spawn turn up to the report", () => {
+    const receipt = JSON.stringify({
+      protocol: "meridian.coord.v1",
+      ok: true,
+      link: { id: "link-parser", state: "active", phase: "working" },
+    });
+    const listed = JSON.stringify({
+      protocol: "meridian.coord.v1",
+      ok: true,
+      links: [{ id: "link-parser" }, { name: "skip" }, "bad"],
+    });
+    expect(coordinationLinkIds(receipt)).toEqual(["link-parser"]);
+    expect(coordinationLinkIds(JSON.stringify({ content: [{ type: "text", text: listed }] }))).toEqual(["link-parser"]);
+    const items = [
+      toolItem("t", JSON.stringify({ content: [{ type: "text", text: receipt }] })),
+      assistantItem("spawned", "Started.", "2026-11-01T00:01:00Z"),
+      toolItem("more", "{}", "2026-11-01T00:02:00Z"),
+      toolItem("post", "{}", "2026-11-01T00:04:30Z"),
+      assistantItem("reply", "Parser is green.", "2026-11-01T00:05:00Z"),
+    ];
+    expect(findSubagentFlowAnchor(items, [laneFor("link-parser", { lastReportAt: "2026-11-01T00:04:00Z" })])).toBe(3);
+  });
+
+  it("ignores malformed coord output", () => {
+    expect(coordinationLinkIds(undefined)).toEqual([]);
+    expect(coordinationLinkIds("meridian.coord.v1 {")).toEqual([]);
+    expect(coordinationLinkIds("{")).toEqual([]);
+    const items = [toolItem("t", "meridian.coord.v1 {")];
+    expect(() => findSubagentFlowAnchor(items, [laneFor("link-parser")])).not.toThrow();
+    expect(findSubagentFlowAnchor(items, [laneFor("link-parser")])).toBe(items.length);
   });
 });
 
@@ -1118,6 +1325,140 @@ describe("Coordination transcript origin", () => {
     expect(screen.queryByText(linkId)).not.toBeInTheDocument();
     expect(screen.queryByText(otherId)).not.toBeInTheDocument();
     expect(screen.queryByText(/from helpers/i)).not.toBeInTheDocument();
+  });
+
+  it("places subagent activity below the wake and above the lead reply", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [{ ...link("parser", "working", 0), id: linkId }],
+    });
+    wrapper(
+      <ThreadConversation
+        thread={leadThread}
+        blocks={[
+          prompt("ask", "Check the parser"),
+          wake("wake-1", 1, "Parser is green"),
+          reply("final", "Both checks passed."),
+        ]}
+        raw={false}
+        canCompose={false}
+        stopPending={false}
+        onRefresh={async () => undefined}
+      />,
+    );
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    const replyText = await screen.findByText("Both checks passed.");
+    const ask = screen.getByText("Check the parser");
+    expect(region.closest("ol.chat-transcript")).not.toBeNull();
+    expect(ask.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(region.compareDocumentPosition(replyText) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(screen.queryByText("No messages yet.")).toBeNull();
+  });
+
+  it("keeps a live lane in an empty transcript without remounting it for the first message", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({ items: [link("API", "working", 0)] });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (blocks: ThreadBlock[]) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/ui/"]}>
+          <ThreadConversation
+            thread={leadThread}
+            blocks={blocks}
+            raw={false}
+            canCompose={false}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view([]));
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    expect(region.closest(".agent-flow")).toHaveClass("is-inline");
+    expect(screen.queryByText("No messages yet.")).toBeNull();
+    rerender(view([prompt("ask", "Check the parser")]));
+    expect(screen.getByRole("region", { name: "Subagent activity" })).toBe(region);
+    expect(screen.getByText("Check the parser").compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it("keeps the flow mounted when a post-report reply lands below the anchor", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [{ ...link("parser", "working", 0), id: linkId }],
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (blocks: ThreadBlock[], raw = false) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/ui/"]}>
+          <ThreadConversation
+            thread={leadThread}
+            blocks={blocks}
+            raw={raw}
+            canCompose={false}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view([
+      prompt("ask", "Check the parser"),
+      wake("wake-1", 1, "Parser is green"),
+    ]));
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    rerender(view([
+      prompt("ask", "Check the parser"),
+      wake("wake-1", 1, "Parser is green"),
+      reply("final", "Both checks passed."),
+    ]));
+    expect(screen.getByRole("region", { name: "Subagent activity" })).toBe(region);
+    const replyText = screen.getByText("Both checks passed.");
+    expect(region.compareDocumentPosition(replyText) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it("clears an in-progress fold when toggling Raw view", async () => {
+    vi.spyOn(api, "harnessProfiles").mockResolvedValue({ items: [] });
+    const linksSpy = vi.spyOn(api, "threadLinks").mockResolvedValue({
+      items: [{ ...link("parser", "working", 0), id: linkId }],
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (raw: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/ui/"]}>
+          <ThreadConversation
+            thread={leadThread}
+            blocks={[prompt("ask", "Check the parser")]}
+            raw={raw}
+            canCompose={false}
+            stopPending={false}
+            onRefresh={async () => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(false));
+    const region = await screen.findByRole("region", { name: "Subagent activity" });
+    expect(region).toHaveAttribute("data-folding", "false");
+    linksSpy.mockResolvedValue({
+      items: [{ ...link("parser", "idle", 1), id: linkId, reportDeliveredSeq: 1 }],
+    });
+    await client.invalidateQueries({ queryKey: ["thread-links", leadThread.id] });
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Subagent activity" })).toHaveAttribute("data-folding", "true");
+    });
+    rerender(view(true));
+    expect(screen.queryByRole("region", { name: "Subagent activity" })).toBeNull();
+    rerender(view(false));
+    const settled = await screen.findByRole("region", { name: "Subagent activity" });
+    expect(settled).toHaveAttribute("data-folding", "false");
+    expect(settled).toHaveClass("is-collapsed", "is-resting");
   });
 });
 

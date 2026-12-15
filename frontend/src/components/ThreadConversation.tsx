@@ -44,6 +44,7 @@ import {
 } from "./composerDelivery";
 import { ReportDetails, SubagentNeedsYouTray, SubagentReportGroup } from "./SubagentReports";
 import { SubagentLanes } from "./SubagentLanes";
+import { findSubagentFlowAnchor, useSubagentFlow } from "./subagentFlow";
 import {
   boundedThreadText,
   buildThreadChat,
@@ -1837,6 +1838,13 @@ export function ThreadConversation({
     enabled: isLead,
   });
   const subagents = links.data?.items ?? EMPTY_LINKS;
+  const showFlow = isLead && !raw && thread.state === "active";
+  const flowController = useSubagentFlow(
+    thread,
+    subagents,
+    links.isFetchedAfterMount && links.isSuccess,
+    showFlow,
+  );
   const [answers, setAnswers] = useState<ReadonlyMap<string, string>>(new Map());
   const baseChat = useMemo(
     () => buildThreadChat(blocks, thread.currentRunState, answers),
@@ -1923,6 +1931,11 @@ export function ThreadConversation({
     setOptimistic((current) => current.filter((entry) => entry.tempId !== tempId));
   }, []);
   const label = activityLabels[chat.activity];
+  const showSubagentFlow = showFlow && flowController.flow.lanes.length > 0;
+  const flowAnchor = useMemo(
+    () => (showSubagentFlow ? findSubagentFlowAnchor(chat.items, flowController.flow.lanes) : chat.items.length),
+    [showSubagentFlow, chat.items, flowController.flow.lanes],
+  );
   const timerActive = chat.activity === "working" || chat.activity === "waiting";
   const lastItem = chat.items.at(-1);
   const thinkingBetweenSteps =
@@ -1949,6 +1962,23 @@ export function ThreadConversation({
     [mergedLiveKey, focusLabel, chat.turnStartedAt, timerActive],
   );
   const agentsButton = useRef<HTMLButtonElement>(null);
+  const subagentFlow = showSubagentFlow ? (
+    <li key="subagent-flow" className="chat-subagent-flow">
+      <SubagentLanes
+        key={thread.id}
+        lead={thread}
+        links={subagents}
+        fresh={links.isFetchedAfterMount && links.isSuccess}
+        stale={links.isError}
+        reviewSpawns={() => {
+          const button = agentsButton.current;
+          button?.focus();
+          if (button?.getAttribute("aria-expanded") === "false") button.click();
+        }}
+        flowController={flowController}
+      />
+    </li>
+  ) : null;
   const toolbar = isLead ? <SubagentsButton thread={thread} buttonRef={agentsButton} /> : undefined;
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [dropOver, setDropOver] = useState(false);
@@ -1987,24 +2017,30 @@ export function ThreadConversation({
             {!raw && earlier}
             {raw ? (
               <RawEvents blocks={effectiveBlocks} />
-            ) : chat.items.length === 0 && !label ? (
+            ) : chat.items.length === 0 && !label && !showSubagentFlow ? (
               emptyState ?? <p className="chat-empty">No messages yet.</p>
             ) : (
               <ol className="chat-transcript" aria-label="Thread transcript">
-                {chat.items.map((item) => (
-                  <ChatEntry
-                    key={item.key}
-                    item={item}
-                    thread={thread}
-                    projectId={projectId}
-                    links={subagents}
-                    liveToolStatus={mergedLiveKey === item.key ? liveToolStatus : undefined}
-                    onOptimisticAnswer={onOptimisticAnswer}
-                    onAnswered={onAnswered}
-                    onRevertAnswer={onRevertAnswer}
-                    onConflict={onRefresh}
-                  />
-                ))}
+                {(() => {
+                  const entries = chat.items.map((item) => (
+                    <ChatEntry
+                      key={item.key}
+                      item={item}
+                      thread={thread}
+                      projectId={projectId}
+                      links={subagents}
+                      liveToolStatus={mergedLiveKey === item.key ? liveToolStatus : undefined}
+                      onOptimisticAnswer={onOptimisticAnswer}
+                      onAnswered={onAnswered}
+                      onRevertAnswer={onRevertAnswer}
+                      onConflict={onRefresh}
+                    />
+                  ));
+                  if (subagentFlow) {
+                    entries.splice(Math.min(flowAnchor, entries.length), 0, subagentFlow);
+                  }
+                  return entries;
+                })()}
                 {chat.livePlan && (
                   <li className="chat-plan chat-plan-live">
                     <ThreadPlanCard plan={chat.livePlan} active />
@@ -2023,20 +2059,6 @@ export function ThreadConversation({
                   </li>
                 )}
               </ol>
-            )}
-            {isLead && !raw && thread.state === "active" && (
-              <SubagentLanes
-                key={thread.id}
-                lead={thread}
-                links={subagents}
-                fresh={links.isFetchedAfterMount && links.isSuccess}
-                stale={links.isError}
-                reviewSpawns={() => {
-                  const button = agentsButton.current;
-                  button?.focus();
-                  if (button?.getAttribute("aria-expanded") === "false") button.click();
-                }}
-              />
             )}
             {endedNotice && <div className="session-ended-frame">{endedNotice}</div>}
           </div>
