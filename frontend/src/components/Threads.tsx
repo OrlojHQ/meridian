@@ -398,10 +398,14 @@ export function ThreadCreate({
 // inside a Capsule workspace when embedded with an explicit threadId.
 export function ThreadDetail({
   threadId: embeddedThreadId,
+  initialThread,
+  loadingState,
   emptyState,
   unfold,
 }: {
   threadId?: string;
+  initialThread?: Thread;
+  loadingState?: ReactNode;
   emptyState?: ReactNode;
   // An earlier session of this Capsule to show unfolded above the transcript.
   unfold?: string;
@@ -411,7 +415,16 @@ export function ThreadDetail({
   const embedded = embeddedThreadId !== undefined;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const threadQuery = useQuery(queries.thread(threadId));
+  // A newly launched empty Thread already has a real send target and
+  // resource version. Keep its composer mounted through the first send,
+  // even if that updates the session list before replay arrives.
+  const [launchThread] = useState(() =>
+    initialThread?.id === threadId && initialThread.state === "active" &&
+    initialThread.messageCount === 0 && !initialThread.awaiting && initialThread.turn !== "working"
+      ? initialThread
+      : undefined,
+  );
+  const threadQuery = useQuery({ ...queries.thread(threadId), placeholderData: launchThread });
   const replay = useQuery(queries.threadBlocks(threadId));
   const profiles = useQuery(
     queries.harnessProfiles(threadQuery.data?.capsuleId ?? ""),
@@ -500,7 +513,10 @@ export function ThreadDetail({
       const targetThreadId = updatedThread?.id ?? threadId;
       const targetCapsuleId = updatedThread?.capsuleId ?? capsuleId;
       if (updatedThread) {
-        queryClient.setQueryData(queries.thread(updatedThread.id).queryKey, updatedThread);
+        const queryKey = queries.thread(updatedThread.id).queryKey;
+        // A late initial GET must not roll back the first send's version.
+        if (threadQuery.isPlaceholderData) void queryClient.cancelQueries({ queryKey, exact: true });
+        queryClient.setQueryData(queryKey, updatedThread);
       }
       await Promise.all([
         ...(updatedThread
@@ -515,7 +531,7 @@ export function ThreadDetail({
         queryClient.invalidateQueries({ queryKey: ["threads", targetCapsuleId] }),
       ]);
     },
-    [capsuleId, queryClient, threadId],
+    [capsuleId, queryClient, threadId, threadQuery.isPlaceholderData],
   );
 
   // Seed transcript blocks only when the Thread or its initial replay changes,
@@ -697,8 +713,8 @@ export function ThreadDetail({
     },
   });
 
-  if (threadQuery.isPending || replay.isPending) {
-    return emptyState ?? <ListSkeleton label="Loading Thread…" />;
+  if (threadQuery.isPending || (replay.isPending && !launchThread)) {
+    return loadingState ?? <ListSkeleton label="Loading Thread…" />;
   }
   if (threadQuery.isError) return <ThreadError error={threadQuery.error} />;
   if (replay.isError) return <ThreadError error={replay.error} />;
@@ -1058,7 +1074,7 @@ export function ThreadDetail({
         emptyState={thread.state === "active" && !ended && !thread.awaiting ? emptyState : undefined}
         projectId={home.data?.projectId ?? owner.data?.projectId}
         blocks={blocks}
-        replayCursor={replay.data.nextCursor}
+        replayCursor={replay.data?.nextCursor}
         raw={rawEvents}
         canCompose={canCompose}
         asleep={isAsleep}
@@ -1095,14 +1111,14 @@ export function ThreadDetail({
         }
         banners={
           <>
-            {(gap || replay.data.gap) && (
+            {(gap || replay.data?.gap) && (
               <p className="warning" role="alert">
                 Replay gap detected. Earlier blocks are unavailable; continue only
                 after reviewing the visible sequence.
                 {gap ? ` Expected ${gap.expected}, received ${gap.received}.` : ""}
               </p>
             )}
-            {replay.data.more && (
+            {replay.data?.more && (
               <p className="notice">Transcript rendering is bounded to {MAX_BLOCKS} blocks.</p>
             )}
           </>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -60,6 +60,7 @@ function mockMotion(matches: boolean) {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -108,6 +109,52 @@ describe("startup progress", () => {
     expect(screen.queryByRole("list")).toBeNull();
     rerender(renderView({ ...ready, id: "another" }));
     expect(screen.queryByRole("heading")).toBeNull();
+  });
+
+  it.each([false, true])("dismisses Ready once across refetch, late Thread and retry (reduced motion: %s)", (reduce) => {
+    mockMotion(reduce);
+    vi.useFakeTimers();
+    function View({ value, mount }: { value: Capsule; mount: string }) {
+      const launch = useCapsuleLaunch(value);
+      return value.state !== "Ready" || launch.ready
+        ? <StartupTracker key={mount} capsule={value} presentation={launch} />
+        : null;
+    }
+    const client = new QueryClient();
+    const view = (value: Capsule, mount = "workspace") => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter><View value={value} mount={mount} /></MemoryRouter>
+      </QueryClientProvider>
+    );
+    const failed = capsule(undefined, { state: "Failed", failureCode: "registry_unreachable" });
+    const connecting = capsule({ phase: "connecting", phases, updatedAt: timestamp });
+    const ready = capsule(undefined, { state: "Ready" });
+    const { rerender } = render(view(failed));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    rerender(view(connecting));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    rerender(view(ready));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(document.querySelector('[data-draw="true"], .load-dot')).toBeNull();
+    act(() => vi.advanceTimersByTime(1_450));
+    rerender(view({ ...ready, resourceVersion: 9 }, "thread"));
+    const hero = screen.getByRole("region", { name: "Capsule startup" });
+    expect(hero).toHaveTextContent("Capsule ready");
+    expect(parseFloat(hero.style.getPropertyValue("--ready-delay"))).toBeLessThan(0);
+    act(() => vi.advanceTimersByTime(400));
+    expect(screen.queryByRole("heading")).toBeNull();
+    rerender(view({ ...ready, resourceVersion: 10 }, "reopened"));
+    expect(screen.queryByRole("heading")).toBeNull();
+    rerender(view(failed));
+    rerender(view(connecting));
+    rerender(view(ready));
+    expect(screen.getByRole("heading")).toHaveTextContent("Capsule ready");
+    act(() => vi.advanceTimersByTime(500));
+    rerender(view(failed));
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("formats pull totals without inventing precision", () => {

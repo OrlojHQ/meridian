@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState, type RefCallback } from "react";
 import { useLocation, useNavigationType } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -42,6 +42,33 @@ function stepState(
   return "upcoming";
 }
 
+const READY_HOLD_MS = 1_200;
+const READY_FADE_MS = 600;
+
+// The graphic moves from the workspace to the empty conversation as the
+// Thread loads. Give both mounts one deadline, even mid-fade, and remove it
+// independently of animation events (reduced motion, hidden tabs, early send).
+function useReadyReceipt(id?: string) {
+  const [receipt, setReceipt] = useState<{ id: string; ref: RefCallback<HTMLElement> }>();
+  useLayoutEffect(() => {
+    if (!id) {
+      setReceipt(undefined);
+      return;
+    }
+    const fadeAt = performance.now() + READY_HOLD_MS;
+    setReceipt({
+      id,
+      ref(node) {
+        node?.style.setProperty("--ready-delay", `${fadeAt - performance.now()}ms`);
+        node?.style.setProperty("--ready-fade", `${READY_FADE_MS}ms`);
+      },
+    });
+    const timer = window.setTimeout(() => setReceipt(undefined), READY_HOLD_MS + READY_FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [id]);
+  return receipt?.id === id ? receipt?.ref : undefined;
+}
+
 // The daemon clears the startup plan once the Capsule is ready. Retain just
 // the plan we actually saw for this attempt, never the prior Capsule's plan
 // or a fabricated five-step default. POP includes reload and history replay.
@@ -53,7 +80,6 @@ export function useCapsuleLaunch(capsule?: Capsule) {
     id: string;
     state: Capsule["state"];
     phases?: CapsuleStartupPhase[];
-    draw: boolean;
     started: boolean;
   }>();
   const previous = seen?.id === capsule?.id ? seen : undefined;
@@ -61,22 +87,28 @@ export function useCapsuleLaunch(capsule?: Capsule) {
     const retry = previous?.state === "Failed" && isStarting(capsule);
     const phases = capsule.startup?.phases ?? (retry || capsule.state === "Failed" ? undefined : previous?.phases);
     if (previous?.state !== capsule.state || previous.phases !== phases) {
+      const localStart = previous
+        ? previous.state === "Failed" || (previous.started && (isStarting(previous) || capsule.state === "Ready"))
+        : Boolean(launch);
       setSeen({
         id: capsule.id,
         state: capsule.state,
         phases,
-        started: isStarting(capsule) || (capsule.state === "Ready" && Boolean(previous?.started || launch)),
-        draw: isStarting(capsule) && (retry || (!previous && Boolean(launch)) || !!previous?.draw),
+        started: localStart && (isStarting(capsule) || capsule.state === "Ready"),
       });
     }
   } else if (seen) {
     setSeen(undefined);
   }
+  const completed = previous?.started && capsule?.state === "Ready";
+  const readyRef = useReadyReceipt(completed ? capsule.id : undefined);
   return {
     harness: typeof launch?.harness === "string" ? launch.harness : undefined,
-    draw: previous?.draw,
+    draw: previous?.started && capsule && isStarting(capsule),
     phases: previous?.phases,
-    ready: previous?.started && capsule?.state === "Ready" && capsule.desiredState === "Ready",
+    completed: completed && capsule.desiredState === "Ready",
+    ready: Boolean(readyRef) && capsule?.desiredState === "Ready",
+    readyRef,
   };
 }
 
@@ -86,6 +118,7 @@ type StartupPresentation = {
   branch?: string;
   draw?: boolean;
   phases?: CapsuleStartupPhase[];
+  readyRef?: RefCallback<HTMLElement>;
 };
 
 export function CapsuleStartup({ capsule, presentation }: { capsule: Capsule; presentation?: StartupPresentation }) {
@@ -127,6 +160,7 @@ export function CapsuleStartup({ capsule, presentation }: { capsule: Capsule; pr
   const repository = [presentation?.project, presentation?.branch].filter(Boolean).join(" / ");
   return (
     <section
+      ref={ready ? presentation?.readyRef : undefined}
       className={`startup-tracker${presentation ? " startup-hero" : ""}${failed ? " is-failed" : ready ? " is-ready" : ""}`}
       data-launch={presentation?.draw}
       aria-busy={failed || ready ? undefined : true}

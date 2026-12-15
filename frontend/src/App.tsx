@@ -876,7 +876,23 @@ export function CapsuleDetail() {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const current = currentThread(threads.data?.items);
+  const requestedSession = searchParams.get("session") ?? "";
+  // A new Thread can appear in the sidebar before the session list. Reuse
+  // that exact server-confirmed Thread; never send to a reserved intent ID.
+  const launchThread = useQuery({
+    ...queries.board(),
+    enabled: false,
+    refetchInterval: false,
+    select: (board) => {
+      if (!launch.completed || !requestedSession || threads.isError || threads.data?.items.length) return;
+      return board.items.find(({ capsule, thread }) =>
+        capsule.id === capsuleId && capsule.state === "Ready" &&
+        thread?.id === requestedSession && thread.capsuleId === capsuleId && thread.state === "active",
+      )?.thread;
+    },
+  }).data;
+  const sessionThreads = launchThread ? [launchThread] : threads.data?.items;
+  const current = currentThread(sessionThreads);
   // The installation capability says structured sessions exist somewhere;
   // only the Capsule's own harness profiles say whether it can start one, and
   // they are only needed when no Thread exists yet.
@@ -943,7 +959,6 @@ export function CapsuleDetail() {
     refetchInterval: isCliCapsule && editing ? 15_000 : false,
     refetchOnWindowFocus: false,
   });
-  const requestedSession = searchParams.get("session") ?? "";
   // The Threads and Capsule snapshots can arrive in either order. Do not
   // swap a local launch for a Thread skeleton while the Capsule still starts.
   // Existing sessions (including ones with drafts) remain mounted.
@@ -1000,7 +1015,7 @@ export function CapsuleDetail() {
   if (capsule.isPending) return <WorkspaceSkeleton label="Loading Capsule…" />;
   if (capsule.isError) return <ErrorState error={capsule.error} />;
   const value = capsule.data;
-  const sessions = capsuleSessions(value, runs.data?.items, earlyThread ? [] : threads.data?.items);
+  const sessions = capsuleSessions(value, runs.data?.items, earlyThread ? [] : sessionThreads);
   // A Capsule is the kind chosen when it was made: a CLI Capsule (it has a
   // launcher harness) runs its terminal, and a Thread Capsule runs one Thread.
   // A CLI Capsule never offers a Thread. A Thread Capsule replaces its session
@@ -1069,6 +1084,14 @@ export function CapsuleDetail() {
     project: projectName,
     branch: inspection.data?.branch,
   };
+  const readyGraphic = launch.ready
+    ? <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
+    : undefined;
+  // Once Ready is acknowledged, a late Thread should not restart a loading
+  // animation or bring the graphic back into the empty conversation.
+  const pendingLaunch = launch.completed
+    ? readyGraphic ?? <p className="chat-empty" role="status">Loading Thread…</p>
+    : undefined;
   // Do not displace an existing terminal or Thread during preparation.
   const startupOnly = (!selected || (selected === TERMINAL_SESSION && !runs.data?.items.length))
     && (isStarting(value) || (value.state === "Failed" && !isRuntimeGoneFailure(value)));
@@ -1404,14 +1427,15 @@ export function CapsuleDetail() {
             <ThreadDetail
               key={selected}
               threadId={selected}
-              emptyState={launch.ready && selected === current?.id
-                ? <CapsuleStartup capsule={value} presentation={launchView} />
-                : undefined}
+              initialThread={launch.completed && selected === requestedSession && current?.id === selected &&
+                current.capsuleId === value.id ? current : undefined}
+              loadingState={selected === current?.id ? pendingLaunch : undefined}
+              emptyState={selected === current?.id ? readyGraphic : undefined}
               unfold={earlierLinked ? linked : undefined}
             />
           </SubagentTabsContext.Provider>
-        ) : awaitingThread && launch.ready && !threads.isError ? (
-          <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
+        ) : awaitingThread && pendingLaunch && !threads.isError ? (
+          pendingLaunch
         ) : awaitingSubagent ? (
           <WorkspaceSkeleton label="Loading subagent…" />
         ) : threads.isPending && structured ? (

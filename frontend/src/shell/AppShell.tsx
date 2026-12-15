@@ -38,6 +38,7 @@ import { UsageIndicator } from "./UsageIndicator";
 import { GatewayIndicator, useDesktopGateway } from "./GatewayIndicator";
 import { NewProjectDialog } from "../components/NewProjectDialog";
 import { NewSessionDialog } from "../components/NewSessionDialog";
+import { isStarting } from "../components/startup";
 import { ProjectTree } from "./ProjectTree";
 import { CapsuleOutline } from "../components/ui/CapsuleOutline";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
@@ -1154,10 +1155,11 @@ export function AppShell() {
     { showProject = true, subagents = [] }: { showProject?: boolean; subagents?: WorkingSetItem[] } = {},
   ) => {
     const selected = capsule.id === capsuleId;
-    const starting = capsule.state === "Creating" || capsule.state === "Preparing";
+    const starting = isStarting(capsule);
     const progress = starting && openCapsule?.id === capsule.id && openCapsule.resourceVersion >= capsule.resourceVersion
       ? openCapsule
       : undefined;
+    const rowActivity = progress ? describeCapsule(progress, [], threads) : activity;
     const pinTarget = pinnableThread({ capsule, threads });
     const live = sessions.filter((session) => !session.archived);
     const primaryThread = live.find((session) => session.kind === "thread");
@@ -1176,7 +1178,13 @@ export function AppShell() {
     const deletable =
       capsule.role !== "sub" && !["Sealed", "Deleting", "Deleted"].includes(capsule.state);
     return (
-      <li key={capsule.id} className="capsule-node" data-capsule={capsule.id} ref={enterRow}>
+      <li
+        key={capsule.id}
+        className="capsule-node"
+        data-capsule={capsule.id}
+        data-starting={isStarting(progress ?? capsule)}
+        ref={enterRow}
+      >
         <NavLink
           to={sessionPath(capsule.id)}
           className={selected ? "capsule-row selected" : "capsule-row"}
@@ -1186,7 +1194,7 @@ export function AppShell() {
           onFocus={() => schedulePrefetch(capsule.id, primaryThread?.id)}
           onBlur={cancelPrefetch}
         >
-          <ActivityDot group={activity.group} />
+          <ActivityDot group={rowActivity.group} />
           <span className="capsule-row-body">
             <span className="capsule-row-top">
               {selected || starting ? (
@@ -1210,8 +1218,7 @@ export function AppShell() {
               <span>
                 {project}
                 {project ? " · " : ""}
-                {progress?.state === "Ready" ? "Ready"
-                  : progress ? describeCapsule(progress, [], threads).label : activity.label}
+                {progress?.state === "Ready" ? "Ready" : rowActivity.label}
                 {showSidebarExpiry && (
                   <>
                     {" · "}

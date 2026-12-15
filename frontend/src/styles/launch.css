@@ -117,7 +117,6 @@
   transform: rotate(-16deg);
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
-  transition: color 350ms;
 }
 
 .startup-emblem .harness-mark,
@@ -320,7 +319,7 @@
     animation: capsule-appear 360ms var(--ease-out) 240ms backwards;
   }
 
-  [data-arriving] .capsule-outline path {
+  [data-arriving][data-starting="true"] .capsule-outline path {
     stroke-dasharray: 1;
     animation: capsule-enclose 950ms ease-in-out 300ms backwards;
   }
@@ -346,6 +345,15 @@
     transform-origin: left;
     animation: capsule-connect 300ms var(--ease-standard);
   }
+
+  .startup-hero.is-ready {
+    animation: capsule-dismiss var(--ready-fade) ease-in-out var(--ready-delay) forwards;
+  }
+}
+
+@keyframes capsule-dismiss {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 @keyframes capsule-mark {
