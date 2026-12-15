@@ -67,7 +67,10 @@ export function subagentHref(link: Pick<ThreadLink, "childCapsuleId" | "childThr
 }
 
 export function subagentsNeedingYou(links: readonly ThreadLink[]) {
-  return links.filter((link) => !link.archivedAt && link.phase === "awaiting_operator");
+  // Pending spawns also use awaiting_operator, but only the Agents panel
+  // can approve them: their reserved child Thread doesn't exist yet.
+  return links.filter((link) => link.state === "active" && !link.archivedAt &&
+    !link.capsuleRemoved && link.phase === "awaiting_operator");
 }
 
 export function boundedReportText(value = "") {

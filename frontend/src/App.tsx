@@ -42,7 +42,7 @@ import { queries } from "./api/queries";
 import { olderPackRelease } from "./api/harnessPacks";
 import { Home } from "./components/Home";
 import { CapsuleChecks } from "./components/CapsuleChecks";
-import { CapsuleStartup } from "./components/CapsuleStartup";
+import { CapsuleStartup, useCapsuleLaunch } from "./components/CapsuleStartup";
 import { CapsuleGitHubAccessNotice } from "./components/CapsuleGitHubAccessNotice";
 import { CapsuleProfilePanel, SetupChangedNote } from "./components/CapsuleProfilePanel";
 import { ShipPanel } from "./components/CreatePullRequest";
@@ -847,6 +847,7 @@ export function CapsuleDetail() {
   const [titleDraft, setTitleDraft] = useState("");
   const skipTitleCommit = useRef(false);
   const capsule = useQuery(queries.capsule(capsuleId));
+  const launch = useCapsuleLaunch(capsule.data);
   const capsuleState = capsule.data?.state;
   const capsuleIdleOrStopped =
     capsuleState === "Paused" ||
@@ -875,7 +876,23 @@ export function CapsuleDetail() {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const current = currentThread(threads.data?.items);
+  const requestedSession = searchParams.get("session") ?? "";
+  // A new Thread can appear in the sidebar before the session list. Reuse
+  // that exact server-confirmed Thread; never send to a reserved intent ID.
+  const launchThread = useQuery({
+    ...queries.board(),
+    enabled: false,
+    refetchInterval: false,
+    select: (board) => {
+      if (!launch.completed || !requestedSession || threads.isError || threads.data?.items.length) return;
+      return board.items.find(({ capsule, thread }) =>
+        capsule.id === capsuleId && capsule.state === "Ready" &&
+        thread?.id === requestedSession && thread.capsuleId === capsuleId && thread.state === "active",
+      )?.thread;
+    },
+  }).data;
+  const sessionThreads = launchThread ? [launchThread] : threads.data?.items;
+  const current = currentThread(sessionThreads);
   // The installation capability says structured sessions exist somewhere;
   // only the Capsule's own harness profiles say whether it can start one, and
   // they are only needed when no Thread exists yet.
@@ -942,7 +959,11 @@ export function CapsuleDetail() {
     refetchInterval: isCliCapsule && editing ? 15_000 : false,
     refetchOnWindowFocus: false,
   });
-  const requestedSession = searchParams.get("session") ?? "";
+  // The Threads and Capsule snapshots can arrive in either order. Do not
+  // swap a local launch for a Thread skeleton while the Capsule still starts.
+  // Existing sessions (including ones with drafts) remain mounted.
+  const earlyThread = launch.draw && threads.data?.items.length === 1 && current?.id === requestedSession &&
+    current.messageCount === 0 && !current.awaiting && current.turn !== "working";
   const requestedTabs = openSubagentIds(searchParams);
   const subagents = useLinkedSubagents(capsuleId, threads.data?.items, requestedTabs);
   const titleThread =
@@ -950,7 +971,7 @@ export function CapsuleDetail() {
     threads.data?.items.find((item) => item.state !== "deleted" && item.state !== "archived");
   const titleBlocks = useQuery({
     ...queries.threadBlocks(titleThread?.id ?? ""),
-    enabled: Boolean(titleThread?.id) && isGeneratedThreadName(capsule.data?.name ?? ""),
+    enabled: !earlyThread && Boolean(titleThread?.id) && isGeneratedThreadName(capsule.data?.name ?? ""),
   });
   const rename = useMutation({
     mutationFn: (name: string) => {
@@ -994,7 +1015,7 @@ export function CapsuleDetail() {
   if (capsule.isPending) return <WorkspaceSkeleton label="Loading Capsule…" />;
   if (capsule.isError) return <ErrorState error={capsule.error} />;
   const value = capsule.data;
-  const sessions = capsuleSessions(value, runs.data?.items, threads.data?.items);
+  const sessions = capsuleSessions(value, runs.data?.items, earlyThread ? [] : sessionThreads);
   // A Capsule is the kind chosen when it was made: a CLI Capsule (it has a
   // launcher harness) runs its terminal, and a Thread Capsule runs one Thread.
   // A CLI Capsule never offers a Thread. A Thread Capsule replaces its session
@@ -1057,6 +1078,26 @@ export function CapsuleDetail() {
     (project) => project.id === value.projectId,
   )?.name;
   const harness = value.harness || sessions[0]?.harness;
+  const launchView = {
+    ...launch,
+    harness: harness || launch.harness,
+    project: projectName,
+    branch: inspection.data?.branch,
+  };
+  const readyGraphic = launch.ready
+    ? <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
+    : undefined;
+  // Once Ready is acknowledged, a late Thread should not restart a loading
+  // animation or bring the graphic back into the empty conversation.
+  const pendingLaunch = launch.completed
+    ? readyGraphic ?? <p className="chat-empty" role="status">Loading Thread…</p>
+    : undefined;
+  // Do not displace an existing terminal or Thread during preparation.
+  const startupOnly = (!selected || (selected === TERMINAL_SESSION && !runs.data?.items.length))
+    && (isStarting(value) || (value.state === "Failed" && !isRuntimeGoneFailure(value)));
+  const showStartup = isStarting(value) || (value.state === "Failed" && Boolean(
+    value.startup || value.preparation || value.failureCode || isRepositoryAccessFailure(value),
+  ));
   // New Capsules follow the daemon's release (ADR 0041); this one keeps its image.
   const packRelease = olderPackRelease(
     value.harness,
@@ -1276,10 +1317,10 @@ export function CapsuleDetail() {
         <RuntimeGoneNotice capsule={value} />
       ) : (
         <>
-          {(isStarting(value) || value.startup || value.failureCode || isRepositoryAccessFailure(value)) && (
+          {!startupOnly && showStartup && (
             <CapsuleStartup capsule={value} />
           )}
-          {value.failure && !value.startup && !value.failureCode && !isRepositoryAccessFailure(value) && (
+          {value.failure && !showStartup && !startupOnly && (
             <p className="error-state" role="alert">{value.failure}</p>
           )}
         </>
@@ -1362,7 +1403,9 @@ export function CapsuleDetail() {
         role={selected ? "tabpanel" : undefined}
         aria-labelledby={selected ? `session-tab-${selected}` : undefined}
       >
-        {selected === TERMINAL_SESSION ? (
+        {startupOnly ? (
+          <CapsuleStartup key={value.id} capsule={value} presentation={launchView} />
+        ) : selected === TERMINAL_SESSION ? (
           <TerminalSession capsule={value} runs={runs} capabilities={capabilities} />
         ) : selected === NEW_SESSION ? (
           <div className="session-new">
@@ -1384,9 +1427,15 @@ export function CapsuleDetail() {
             <ThreadDetail
               key={selected}
               threadId={selected}
+              initialThread={launch.completed && selected === requestedSession && current?.id === selected &&
+                current.capsuleId === value.id ? current : undefined}
+              loadingState={selected === current?.id ? pendingLaunch : undefined}
+              emptyState={selected === current?.id ? readyGraphic : undefined}
               unfold={earlierLinked ? linked : undefined}
             />
           </SubagentTabsContext.Provider>
+        ) : awaitingThread && pendingLaunch && !threads.isError ? (
+          pendingLaunch
         ) : awaitingSubagent ? (
           <WorkspaceSkeleton label="Loading subagent…" />
         ) : threads.isPending && structured ? (

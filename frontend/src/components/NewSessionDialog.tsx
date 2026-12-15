@@ -319,10 +319,12 @@ function HarnessPicker({
 export function NewSessionDialog({
   projectId,
   onProjectChange,
+  onStarted,
   onClose,
 }: {
   projectId: string;
   onProjectChange: (id: string) => void;
+  onStarted?: (capsuleId: string) => void;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -485,7 +487,12 @@ export function NewSessionDialog({
               mcpServerIds,
               serviceNames,
             );
-        return { path: sessionPath(intent.capsuleId, intent.threadId), projectId: chosenProject.id };
+        return {
+          path: sessionPath(intent.capsuleId, intent.threadId),
+          projectId: chosenProject.id,
+          capsuleId: intent.capsuleId,
+          harness: intent.harness,
+        };
       }
       const mcpServerIds = disabledMcp.length === 0
         ? undefined
@@ -497,7 +504,13 @@ export function NewSessionDialog({
       const capsule = mcpServerIds === undefined && serviceNames === undefined
         ? await api.createCapsule(chosenProject.id, capsuleName, harnessId)
         : await api.createCapsule(chosenProject.id, capsuleName, harnessId, undefined, undefined, mcpServerIds, serviceNames);
-      return { path: sessionPath(capsule.id, TERMINAL_SESSION), projectId: chosenProject.id, capsule };
+      return {
+        path: sessionPath(capsule.id, TERMINAL_SESSION),
+        projectId: chosenProject.id,
+        capsuleId: capsule.id,
+        harness: harnessId,
+        capsule,
+      };
     },
     onSuccess: (created) => {
       setError("");
@@ -506,7 +519,10 @@ export function NewSessionDialog({
       }
       void queryClient.invalidateQueries({ queryKey: ["board"] });
       void queryClient.invalidateQueries({ queryKey: ["capsules", created.projectId] });
-      navigate(created.path);
+      onStarted?.(created.capsuleId);
+      navigate(created.path, {
+        state: { launch: { id: created.capsuleId, harness: created.harness } },
+      });
       onClose();
     },
     onError: (cause) => setError(normalizeAPIError(cause).message),

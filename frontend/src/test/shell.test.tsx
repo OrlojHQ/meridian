@@ -187,6 +187,10 @@ describe("application shell", () => {
       state: "Creating",
     };
     const create = vi.spyOn(api, "createCapsule").mockResolvedValue(launched);
+    vi.spyOn(api, "board").mockImplementation(async () => ({
+      items: create.mock.calls.length ? [boardItem(launched), boardItem(capsule)] : [boardItem(capsule)],
+      truncated: false,
+    }));
     vi.spyOn(api, "capsule").mockResolvedValue(launched);
     wrapper(
       <Routes>
@@ -199,6 +203,7 @@ describe("application shell", () => {
     await openMeridianLauncher();
     expect(screen.getByRole("dialog", { name: "New Capsule" })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("tab", { name: "CLI" }));
+    expect(document.querySelector("[data-capsule='capsule-1']")).not.toHaveAttribute("data-arriving");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Start" })).toBeEnabled(),
     );
@@ -212,6 +217,8 @@ describe("application shell", () => {
       ).not.toBeInTheDocument(),
     );
     expect(await screen.findByText("Capsule workspace")).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector("[data-capsule='capsule-native']")).toHaveAttribute("data-arriving"));
+    expect(document.querySelectorAll("[data-arriving] .capsule-outline path")).toHaveLength(2);
   });
 
   it("keeps the launcher open when starting a task fails", async () => {

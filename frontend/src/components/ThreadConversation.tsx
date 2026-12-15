@@ -43,6 +43,7 @@ import {
   profileAdapterKind,
 } from "./composerDelivery";
 import { ReportDetails, SubagentNeedsYouTray, SubagentReportGroup } from "./SubagentReports";
+import { SubagentLanes } from "./SubagentLanes";
 import {
   boundedThreadText,
   buildThreadChat,
@@ -617,6 +618,7 @@ export function RequestCard({
   thread,
   request,
   actionable,
+  validateAnswer,
   onOptimisticAnswer,
   onAnswered,
   onRevertAnswer,
@@ -625,6 +627,7 @@ export function RequestCard({
   thread: Thread;
   request: ChatRequest;
   actionable: boolean;
+  validateAnswer?: () => Promise<void>;
   onOptimisticAnswer?: (id: string, answer: string) => void;
   onAnswered: (id: string, answer: string, updatedThread?: Thread) => void;
   onRevertAnswer?: (id: string) => void;
@@ -633,12 +636,14 @@ export function RequestCard({
   const [input, setInput] = useState("");
   const inputId = useId();
   const mutation = useMutation({
-    mutationFn: (value: { choice?: string; input?: string }) =>
-      api.respondThread(thread.id, {
+    mutationFn: async (value: { choice?: string; input?: string }) => {
+      if (validateAnswer) await validateAnswer();
+      return api.respondThread(thread.id, {
         expectedResourceVersion: thread.resourceVersion,
         responseTo: request.id,
         ...value,
-      }),
+      });
+    },
     onMutate: (value) => {
       const prevInput = input;
       if (onOptimisticAnswer) {
@@ -1714,6 +1719,7 @@ type OptimisticMessage = {
 
 export function ThreadConversation({
   thread,
+  emptyState,
   projectId,
   blocks,
   replayCursor,
@@ -1738,6 +1744,7 @@ export function ThreadConversation({
   replayCursor?: number;
   raw: boolean;
   banners?: ReactNode;
+  emptyState?: ReactNode;
   // Earlier sessions of this Capsule, shown above this transcript.
   earlier?: ReactNode;
   // Present once the session has ended; it follows the transcript and the
@@ -1941,7 +1948,8 @@ export function ThreadConversation({
         : undefined,
     [mergedLiveKey, focusLabel, chat.turnStartedAt, timerActive],
   );
-  const toolbar = isLead ? <SubagentsButton thread={thread} /> : undefined;
+  const agentsButton = useRef<HTMLButtonElement>(null);
+  const toolbar = isLead ? <SubagentsButton thread={thread} buttonRef={agentsButton} /> : undefined;
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [dropOver, setDropOver] = useState(false);
   const onDragOver = (event: DragEvent) => {
@@ -1980,7 +1988,7 @@ export function ThreadConversation({
             {raw ? (
               <RawEvents blocks={effectiveBlocks} />
             ) : chat.items.length === 0 && !label ? (
-              <p className="chat-empty">No messages yet.</p>
+              emptyState ?? <p className="chat-empty">No messages yet.</p>
             ) : (
               <ol className="chat-transcript" aria-label="Thread transcript">
                 {chat.items.map((item) => (
@@ -2015,6 +2023,20 @@ export function ThreadConversation({
                   </li>
                 )}
               </ol>
+            )}
+            {isLead && !raw && thread.state === "active" && (
+              <SubagentLanes
+                key={thread.id}
+                lead={thread}
+                links={subagents}
+                fresh={links.isFetchedAfterMount && links.isSuccess}
+                stale={links.isError}
+                reviewSpawns={() => {
+                  const button = agentsButton.current;
+                  button?.focus();
+                  if (button?.getAttribute("aria-expanded") === "false") button.click();
+                }}
+              />
             )}
             {endedNotice && <div className="session-ended-frame">{endedNotice}</div>}
           </div>

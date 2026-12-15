@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { Link } from "react-router-dom";
 
 import { api, normalizeAPIError } from "../api/client";
@@ -317,7 +317,7 @@ function AgentQueryNotice({ query, subject }: { query: UseQueryResult; subject: 
 // The lead's Agents button: a count with an attention dot when a subagent or a
 // queued spawn waits on the operator. It opens the subagent list above the
 // composer; Escape or a click elsewhere closes it.
-export function SubagentsButton({ thread }: { thread: Thread }) {
+export function SubagentsButton({ thread, buttonRef }: { thread: Thread; buttonRef?: Ref<HTMLButtonElement> }) {
   const grantId = thread.coordinationGrantId ?? "";
   const lead = Boolean(thread.coordinationGrantId && !thread.parentThreadId);
   const [open, setOpen] = useState(false);
@@ -369,6 +369,7 @@ export function SubagentsButton({ thread }: { thread: Thread }) {
   return (
     <div className="composer-agents" ref={root}>
       <button
+        ref={buttonRef}
         type="button"
         className={`composer-chip${waiting > 0 ? " needs-you" : ""}`}
         aria-expanded={open}

@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { CapsuleDetail } from "../App";
 import { MeridianAPIError, api } from "../api/client";
 import type { Capsule, ProfileDiagnostic, Thread } from "../api/generated/types.gen";
+import * as threadEvents from "../api/threadEvents";
 
 const project = {
   id: "project-1",
@@ -227,10 +228,110 @@ function ready(options?: {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
+function showNewLaunch() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Routes>
+          <Route path="/" element={<Navigate to="/ui/capsules/capsule-1?session=thread-1"
+            state={{ launch: { id: capsule.id, harness: thread.harness } }} />} />
+          <Route path="/ui/capsules/:capsuleId" element={<CapsuleDetail />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
 describe("Capsule header", () => {
+  it("can send once from a confirmed launch before the session list, detail and replay catch up", async () => {
+    ready({ matches: true });
+    const owner = { ...capsule, harness: undefined };
+    const empty = { ...thread, messageCount: 0, turn: "idle" as const };
+    const sent = { ...thread, resourceVersion: thread.resourceVersion + 1 };
+    vi.mocked(api.capsule).mockResolvedValue(owner);
+    vi.mocked(api.threads).mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [sent] });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(api.threadBlocks).mockReturnValue(pending.then(() => ({ items: [], nextCursor: 0, more: false })));
+    vi.spyOn(api, "thread").mockReturnValue(pending.then(() => empty));
+    const board = vi.spyOn(api, "board");
+    const follow = vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue(undefined);
+    const send = vi.spyOn(api, "sendThreadMessage").mockResolvedValue({ thread: sent });
+    const client = showNewLaunch();
+    await screen.findByRole("heading", { name: "Capsule ready" });
+    const updateBoard = (value: Thread) => act(async () => {
+      client.setQueryData(["board", "attention"], { items: [{ capsule: owner, thread: value }] });
+    });
+    await updateBoard({ ...empty, capsuleId: "other" });
+    expect(api.thread).not.toHaveBeenCalled();
+    expect(api.threadBlocks).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+    await updateBoard(empty);
+    const field = await screen.findByRole("combobox", { name: "Message" });
+    await userEvent.type(field, "First message{Enter}");
+    await waitFor(() => expect(client.getQueryData(["thread", thread.id])).toEqual(sent));
+    expect(send).toHaveBeenCalledExactlyOnceWith(thread.id, empty.resourceVersion, "First message");
+    expect(board).not.toHaveBeenCalled();
+    expect(follow).not.toHaveBeenCalled();
+    expect(document.querySelector(".startup-hero")).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(follow).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(["thread", thread.id])).toEqual(sent);
+    expect(screen.getByLabelText("Message")).toBe(field);
+    expect(screen.getByText("First message")).toBeInTheDocument();
+  });
+
+  it.each([false, true])("dismisses Ready without moving the composer or restarting on Thread arrival (late: %s)", async (late) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    ready({ matches: true });
+    const empty = { ...thread, messageCount: 0, turn: "idle" as const };
+    vi.mocked(api.capsule).mockResolvedValue({ ...capsule, harness: undefined });
+    vi.mocked(api.threads).mockResolvedValue({ items: [empty] });
+    if (late) vi.mocked(api.threads).mockResolvedValueOnce({ items: [] });
+    vi.mocked(api.threadBlocks).mockResolvedValue({ items: [], nextCursor: 0, more: false });
+    vi.spyOn(api, "thread").mockResolvedValue(empty);
+    vi.spyOn(threadEvents, "followThreadBlocks").mockResolvedValue(undefined);
+    const client = showNewLaunch();
+    await screen.findByRole("heading", { name: "Capsule ready" });
+    if (late) {
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(screen.getByText("Loading Thread…")).toBeInTheDocument();
+      expect(document.querySelector(".startup-hero, .skeleton")).toBeNull();
+      client.setQueryData(["threads", capsule.id], { items: [empty] });
+    }
+    const field = await screen.findByRole("combobox", { name: "Message" });
+    expect(Boolean(document.querySelector(".startup-hero"))).toBe(!late);
+    field.focus();
+    fireEvent.change(field, { target: { value: "Unsent draft" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(screen.getByText("No messages yet.")).toBeInTheDocument();
+    expect(document.querySelector(".startup-hero")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Message" })).toBe(field);
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("Unsent draft");
+  });
+
+  it("keeps startup mounted when the empty new Thread arrives ahead of its Ready snapshot", async () => {
+    ready();
+    vi.mocked(api.capsule).mockResolvedValue({
+      ...capsule, harness: undefined, state: "Creating",
+      startup: { phase: "connecting", phases: ["connecting"], updatedAt: capsule.updatedAt },
+    });
+    vi.mocked(api.threads).mockResolvedValue({ items: [{ ...thread, messageCount: 0, turn: "idle" }] });
+    const client = showNewLaunch();
+    expect(await screen.findByRole("heading", { name: "Connecting" })).toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryData(["threads", capsule.id])).toBeDefined());
+    expect(document.querySelector(".session-panel > .startup-hero")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Sessions" })).toBeNull();
+    expect(api.threadBlocks).not.toHaveBeenCalled();
+  });
+
   it("identifies a failed Thread before its session is available", async () => {
     ready();
     vi.mocked(api.capsule).mockResolvedValue({
