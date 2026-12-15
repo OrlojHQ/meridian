@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { CapsuleDetail } from "../App";
 import { MeridianAPIError, api } from "../api/client";
@@ -231,6 +231,32 @@ afterEach(() => {
 });
 
 describe("Capsule header", () => {
+  it("keeps startup mounted when the empty new Thread arrives ahead of its Ready snapshot", async () => {
+    ready();
+    vi.mocked(api.capsule).mockResolvedValue({
+      ...capsule, harness: undefined, state: "Creating",
+      startup: { phase: "connecting", phases: ["connecting"], updatedAt: capsule.updatedAt },
+    });
+    vi.mocked(api.threads).mockResolvedValue({ items: [{ ...thread, messageCount: 0, turn: "idle" }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Routes>
+            <Route path="/" element={<Navigate to="/ui/capsules/capsule-1?session=thread-1"
+              state={{ launch: { id: capsule.id, harness: thread.harness } }} />} />
+            <Route path="/ui/capsules/:capsuleId" element={<CapsuleDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "Connecting" })).toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryData(["threads", capsule.id])).toBeDefined());
+    expect(document.querySelector(".session-panel > .startup-hero")).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Sessions" })).toBeNull();
+    expect(api.threadBlocks).not.toHaveBeenCalled();
+  });
+
   it("identifies a failed Thread before its session is available", async () => {
     ready();
     vi.mocked(api.capsule).mockResolvedValue({

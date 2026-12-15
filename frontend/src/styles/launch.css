@@ -70,6 +70,12 @@
   padding-top: 2.625rem;
 }
 
+@media (max-width: 720px) {
+  .session-panel > .startup-hero:not(.is-failed, .is-ready) {
+    padding-bottom: 3.75rem;
+  }
+}
+
 .startup-emblem {
   width: clamp(7rem, 30cqi, 11rem);
   margin: 1rem 0 1.5rem;

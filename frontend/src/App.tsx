@@ -944,6 +944,11 @@ export function CapsuleDetail() {
     refetchOnWindowFocus: false,
   });
   const requestedSession = searchParams.get("session") ?? "";
+  // The Threads and Capsule snapshots can arrive in either order. Do not
+  // swap a local launch for a Thread skeleton while the Capsule still starts.
+  // Existing sessions (including ones with drafts) remain mounted.
+  const earlyThread = launch.draw && threads.data?.items.length === 1 && current?.id === requestedSession &&
+    current.messageCount === 0 && !current.awaiting && current.turn !== "working";
   const requestedTabs = openSubagentIds(searchParams);
   const subagents = useLinkedSubagents(capsuleId, threads.data?.items, requestedTabs);
   const titleThread =
@@ -951,7 +956,7 @@ export function CapsuleDetail() {
     threads.data?.items.find((item) => item.state !== "deleted" && item.state !== "archived");
   const titleBlocks = useQuery({
     ...queries.threadBlocks(titleThread?.id ?? ""),
-    enabled: Boolean(titleThread?.id) && isGeneratedThreadName(capsule.data?.name ?? ""),
+    enabled: !earlyThread && Boolean(titleThread?.id) && isGeneratedThreadName(capsule.data?.name ?? ""),
   });
   const rename = useMutation({
     mutationFn: (name: string) => {
@@ -995,7 +1000,7 @@ export function CapsuleDetail() {
   if (capsule.isPending) return <WorkspaceSkeleton label="Loading Capsule…" />;
   if (capsule.isError) return <ErrorState error={capsule.error} />;
   const value = capsule.data;
-  const sessions = capsuleSessions(value, runs.data?.items, threads.data?.items);
+  const sessions = capsuleSessions(value, runs.data?.items, earlyThread ? [] : threads.data?.items);
   // A Capsule is the kind chosen when it was made: a CLI Capsule (it has a
   // launcher harness) runs its terminal, and a Thread Capsule runs one Thread.
   // A CLI Capsule never offers a Thread. A Thread Capsule replaces its session
