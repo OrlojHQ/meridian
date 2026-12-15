@@ -65,12 +65,9 @@
   background: none;
 }
 
-/* Keep the emblem in place as the session tabs and composer arrive. On a
-   small screen leave the space to the startup details and Retry instead. */
-@media (min-height: 700px) and (min-width: 721px) {
-  .session-panel > .startup-hero:not(.is-failed) {
-    padding-bottom: 10rem;
-  }
+/* Keep the emblem centered when the progress bar gives way to the composer. */
+.session-panel > .startup-hero:not(.is-failed, .is-ready) {
+  padding-top: 2.625rem;
 }
 
 .startup-emblem {
@@ -127,7 +124,7 @@
 }
 
 .startup-hero:not(.is-failed) .startup-heading {
-  min-height: 5.6rem;
+  min-height: 5.9rem;
   align-content: start;
 }
 
