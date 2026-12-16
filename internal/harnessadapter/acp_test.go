@@ -52,6 +52,39 @@ func runACPFixture(
 	return decoder, encoder, log, done
 }
 
+func TestACPOpenCodeReportUsesTheInnerToolName(t *testing.T) {
+	decoder, encoder, _, _ := runACPFixture(t, "new", ACPConfig{}, adapterproto.KindStart, "")
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+	sendTestMessage(t, encoder, "message-1", "opencode-report")
+	frames := readUntil(t, decoder, adapterproto.KindToolResult)
+	var starts []adapterproto.Frame
+	for _, frame := range frames {
+		if frame.Type == adapterproto.KindToolStart {
+			starts = append(starts, frame)
+		}
+	}
+	if len(starts) != 1 || starts[0].ToolName != "meridian-coord.meridian_report" ||
+		!strings.Contains(starts[0].Summary, `"summary":"shipped"`) || strings.Contains(starts[0].ToolName, "execute") {
+		t.Fatalf("report tool = %#v", starts)
+	}
+	if frames[len(frames)-1].Result != "ok" {
+		t.Fatalf("report result = %#v", frames[len(frames)-1])
+	}
+	_ = readStatus(t, decoder, adapterproto.StatusIdle)
+
+	sendTestMessage(t, encoder, "message-2", "opencode-execute")
+	frames = readUntil(t, decoder, adapterproto.KindToolResult)
+	starts = nil
+	for _, frame := range frames {
+		if frame.Type == adapterproto.KindToolStart {
+			starts = append(starts, frame)
+		}
+	}
+	if len(starts) != 1 || starts[0].ToolName != "execute" || !strings.Contains(starts[0].Summary, "tools.shell") {
+		t.Fatalf("other execute tool = %#v", starts)
+	}
+}
+
 func TestACPReportsContextUsage(t *testing.T) {
 	decoder, encoder, _, _ := runACPFixture(t, "usage", ACPConfig{Permissions: true}, adapterproto.KindStart, "")
 	_ = readStatus(t, decoder, adapterproto.StatusIdle)
@@ -1138,6 +1171,32 @@ func TestACPAgentHelper(t *testing.T) {
 				update(usage(1.5, 200000))
 				session("sess-other", usage(7, 10))
 				update(usage(52000, 200000))
+				end("end_turn")
+			case "opencode-report":
+				// OpenCode Code Mode runs meridian_report inside execute. The
+				// inner call is named only on the completed rawOutput.
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-r", "name": "execute",
+					"title": "execute", "kind": "other", "status": "pending", "rawInput": map[string]any{}})
+				update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-r", "status": "in_progress",
+					"rawInput": map[string]any{"code": "await tools[\"meridian-coord\"].meridian_report({})"}})
+				update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-r", "status": "completed",
+					"rawOutput": map[string]any{"metadata": map[string]any{"toolCalls": []any{
+						map[string]any{"tool": "meridian-coord.meridian_report", "status": "completed",
+							"input": map[string]any{"status": "done", "summary": "shipped"}},
+					}}},
+					"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "ok"}}},
+				})
+				end("end_turn")
+			case "opencode-execute":
+				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-e", "name": "execute",
+					"title": "Run meridian_report", "kind": "other", "status": "in_progress",
+					"rawInput": map[string]any{"code": "await tools.shell({command:\"ls\"})"}})
+				update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-e", "status": "completed",
+					"rawOutput": map[string]any{"metadata": map[string]any{"toolCalls": []any{
+						map[string]any{"tool": "shell", "status": "completed", "input": map[string]any{"command": "ls"}},
+					}}},
+					"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "src"}}},
+				})
 				end("end_turn")
 			case "hello":
 				update(text("m1", "hello "))

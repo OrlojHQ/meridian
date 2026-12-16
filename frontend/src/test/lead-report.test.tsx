@@ -19,6 +19,7 @@ describe("Lead report parsing", () => {
       "meridian-coord_meridian_report",
       "meridian-coord__meridian_report",
       "meridian-coord.meridian_report",
+      "meridian-coord/meridian_report",
     ]) {
       expect(leadReportCall(name, input)).toEqual({ status: "done", summary: "A Roman walks into a bar." });
     }
@@ -47,6 +48,8 @@ describe("Lead report parsing", () => {
       .toMatchObject({ summary: "A Roman walks into a bar." });
     expect(leadReportCall("other_meridian_report", input)).toBeUndefined();
     expect(leadReportCall("meridian_spawn", input)).toBeUndefined();
+    expect(leadReportCall("execute", input)).toBeUndefined();
+    expect(leadReportCall("meridian-coord/other_meridian_report", input)).toBeUndefined();
     // Truncated input still marks the report, without text.
     expect(leadReportCall("meridian_report", input.slice(0, 20))).toEqual({ status: undefined, summary: "" });
   });
@@ -126,6 +129,46 @@ describe("Lead report in the subagent thread", () => {
     t.final("a1", "Report submitted.");
     const items = buildThreadChat(t.blocks, "Running").items;
     expect(items[1]).toMatchObject({ kind: "lead_report", sent: true });
+  });
+
+  it("shows an OpenCode report as its own card and hides the stored summary beside it", () => {
+    const t = transcript();
+    t.user("go");
+    t.status("running");
+    t.tool("t1", "shell", "ls");
+    t.tool("r1", "meridian-coord.meridian_report", input);
+    t.result("r1", accepted);
+    t.blocks.push({
+      id: "block-echo",
+      messageId: "echo",
+      messageSequence: 50,
+      sequence: 1,
+      role: "assistant",
+      messageKind: "response",
+      kind: "text",
+      content: "A Roman walks into a bar.",
+      createdAt: "2026-11-07T00:00:00Z",
+    });
+    t.blocks.push({
+      id: "block-note",
+      messageId: "note",
+      messageSequence: 51,
+      sequence: 1,
+      role: "assistant",
+      messageKind: "response",
+      kind: "text",
+      content: "Leaving a note for the operator.",
+      createdAt: "2026-11-07T00:00:00Z",
+    });
+    t.final("a2", "Done.");
+    const items = buildThreadChat(t.blocks, "Running").items;
+    expect(items.map((item) => item.kind)).toEqual(["user", "tools", "lead_report", "assistant", "assistant"]);
+    expect(items[2]).toMatchObject({ status: "done", summary: "A Roman walks into a bar.", sent: true });
+    expect(items[3]).toMatchObject({ kind: "assistant", text: "Leaving a note for the operator." });
+    expect(items[4]).toMatchObject({ kind: "assistant", text: "Done." });
+    expect(items.some((item) => item.kind === "tools" && item.calls.some((call) => call.name.includes("meridian_report")))).toBe(
+      false,
+    );
   });
 
   it("keeps a report out of a collapsed tool group", () => {
