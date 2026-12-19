@@ -382,8 +382,8 @@ func (s *Service) RevokeCoordinationGrant(
 	return grant, nil
 }
 
-// endGrantTx moves an active grant to revoked or expired. Closing links
-// records a failed report so the lead learns why.
+// endGrantTx moves an active grant to revoked or expired. Closing unsettled
+// links records a failed report so the lead learns why.
 func (s *Service) endGrantTx(
 	ctx context.Context,
 	tx ports.Transaction,
@@ -428,7 +428,11 @@ func (s *Service) closeGrantLinksTx(
 		case link.State != domain.LinkActive || !all:
 			continue
 		}
-		if s.settledLinkReportTx(ctx, tx, link) {
+		settled, err := s.settledLinkReportTx(ctx, tx, link)
+		if err != nil {
+			return err
+		}
+		if settled {
 			if err := s.closeLinkQuietlyTx(ctx, tx, link, domain.LinkRevoked, now); err != nil {
 				return err
 			}
@@ -445,20 +449,22 @@ func (s *Service) closeGrantLinksTx(
 // settledLinkReportTx reports whether link already has a report for the
 // prompt it is on. A later follow-up, or a link that has never reported, is
 // not settled and still closes with a revoked failure.
-func (s *Service) settledLinkReportTx(ctx context.Context, tx ports.Transaction, link domain.ThreadLink) bool {
+func (s *Service) settledLinkReportTx(
+	ctx context.Context, tx ports.Transaction, link domain.ThreadLink,
+) (bool, error) {
 	if link.ReportSeq < 1 || link.ReportMessageSeq < 1 {
-		return false
+		return false, nil
 	}
 	switch link.LastReportStatus {
 	case domain.ReportDone, domain.ReportBlocked, domain.ReportFailed, domain.ReportTurnEnded:
 	default:
-		return false
+		return false, nil
 	}
 	prompt, err := tx.LatestThreadPromptSequence(ctx, link.ChildThreadID)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return prompt < int64(link.ReportMessageSeq)
+	return prompt < int64(link.ReportMessageSeq), nil
 }
 
 func (s *Service) closeLinkTx(
@@ -1035,7 +1041,9 @@ func (s *Service) coordReport(
 	}
 	if s.duplicateReport(ctx, link, request) {
 		response := s.reportResponse(ctx, link.ID)
-		response.Notice = coordproto.ReportDuplicateNotice
+		if response.OK {
+			response.Notice = coordproto.ReportDuplicateNotice
+		}
 		return response
 	}
 	status := domain.ReportStatus(request.Status)

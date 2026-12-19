@@ -1155,9 +1155,12 @@ func (s *acpSession) toolCall(fields acpToolFields, permission bool) error {
 		status = *fields.Status
 	}
 	// OpenCode's Code Mode tool is named execute. Its inner calls, including
-	// meridian_report, arrive only in the completed rawOutput, so the
-	// transcript waits for that result before choosing the tool name.
-	if !permission && !tool.started && tool.name == "execute" && status != "completed" && status != "failed" {
+	// meridian_report, arrive only in the completed rawOutput, so when the
+	// call may report, wait for completion before choosing the tool name.
+	// Other execute calls start immediately so long-running commands stay live.
+	if !permission && !tool.started && tool.name == "execute" &&
+		status != "completed" && status != "failed" &&
+		(tool.input == "" || strings.Contains(tool.input, "meridian_report")) {
 		return nil
 	}
 	if !tool.started {
@@ -1230,9 +1233,7 @@ func applyOpenCodeReport(tool *acpTool, rawOutput json.RawMessage) {
 	}
 	tool.name = name
 	tool.title = name
-	if encoded := acpJSON(input); encoded != "" {
-		tool.input = acpText(encoded, adapterproto.MaxToolSummaryBytes)
-	}
+	tool.input = acpText(acpJSON(input), adapterproto.MaxToolSummaryBytes)
 }
 
 func (s *acpSession) startTool(tool *acpTool) error {

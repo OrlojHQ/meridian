@@ -171,6 +171,31 @@ describe("Lead report in the subagent thread", () => {
     );
   });
 
+  it("hides the stored summary when it lands before a deferred OpenCode report card", () => {
+    const t = transcript();
+    t.user("go");
+    t.status("running");
+    t.tool("t1", "shell", "ls");
+    t.blocks.push({
+      id: "block-echo-before",
+      messageId: "echo-before",
+      messageSequence: 49,
+      sequence: 1,
+      role: "assistant",
+      messageKind: "response",
+      kind: "text",
+      content: "A Roman walks into a bar.",
+      createdAt: "2026-11-07T00:00:00Z",
+    });
+    t.tool("r1", "meridian-coord.meridian_report", input);
+    t.result("r1", accepted);
+    t.final("a2", "Done.");
+    const items = buildThreadChat(t.blocks, "Running").items;
+    expect(items.map((item) => item.kind)).toEqual(["user", "tools", "lead_report", "assistant"]);
+    expect(items[2]).toMatchObject({ status: "done", summary: "A Roman walks into a bar.", sent: true });
+    expect(items[3]).toMatchObject({ kind: "assistant", text: "Done." });
+  });
+
   it("keeps a report out of a collapsed tool group", () => {
     const t = transcript();
     t.user("go");
