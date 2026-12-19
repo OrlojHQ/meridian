@@ -16,9 +16,10 @@ export type LeadReportCall = {
 };
 
 // How each harness names the tool: Claude Code `mcp__meridian-coord__…`,
-// Antigravity `mcp_meridian-coord_…`, OpenCode `meridian-coord_…`, Codex
-// `meridian-coord.…`, Grok Build `meridian-coord__…` (or wrapped in `use_tool`).
-const MCP_REPORT_TOOL = /^(?:mcp__meridian-coord__|mcp_meridian-coord_|meridian-coord(?:__|[._]))?meridian_report$/;
+// Antigravity `mcp_meridian-coord_…`, OpenCode `meridian-coord_…` (and its
+// Code Mode path `meridian-coord.meridian_report` or `meridian-coord/meridian_report`),
+// Codex `meridian-coord.…`, Grok Build `meridian-coord__…` (or wrapped in `use_tool`).
+const MCP_REPORT_TOOL = /^(?:mcp__meridian-coord__|mcp_meridian-coord_|meridian-coord(?:__|[./_]))?meridian_report$/;
 const CLI_REPORT = /(?:^|[\s|;&(])meridian-coord\s+report\b/;
 const CLI_STATUS = /--status(?:=|\s+)['"]?(done|blocked|failed)\b/;
 // printf '%s' '…' | meridian-coord report, or echo '…' | meridian-coord report.

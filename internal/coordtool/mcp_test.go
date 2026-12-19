@@ -222,7 +222,11 @@ func TestMCPReportReceiptAndFullRetry(t *testing.T) {
 	)
 	for _, id := range []float64{1, 2} {
 		result := byID(responses, id)["result"].(map[string]any)
-		text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		content := result["content"].([]any)
+		if len(content) != 1 {
+			t.Fatalf("report content blocks = %d", len(content))
+		}
+		text := content[0].(map[string]any)["text"].(string)
 		var reply coordproto.Response
 		if err := json.Unmarshal([]byte(text), &reply); err != nil || result["isError"] != false || !reply.OK ||
 			reply.Link == nil || reply.Link.ReportSeq != 3 || reply.Link.LastReportStatus != "blocked" {
@@ -230,6 +234,14 @@ func TestMCPReportReceiptAndFullRetry(t *testing.T) {
 		}
 		if strings.Contains(text, "private finding") != (id == 2) {
 			t.Fatalf("unexpected report echo (id %v): %s", id, text)
+		}
+		if id == 1 {
+			if reply.Notice != coordproto.ReportRecordedNotice || len(reply.Reports) != 0 || strings.Contains(text, `"reports"`) {
+				t.Fatalf("short receipt = %s", text)
+			}
+		}
+		if id == 2 && (len(reply.Reports) != 1 || reply.Notice != "") {
+			t.Fatalf("full receipt = %s", text)
 		}
 	}
 	if byID(responses, 3)["result"].(map[string]any)["isError"] != true {

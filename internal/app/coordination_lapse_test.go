@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +112,140 @@ func TestGrantLapsesWithoutTheOperatorAndReopensOnTheirMessage(t *testing.T) {
 	if after := f.leadGrant(t, lead); after.State != domain.GrantRevoked ||
 		!after.LastOperatorAt.Equal(revoked.LastOperatorAt) {
 		t.Fatalf("revoked grant after message = %+v", after)
+	}
+}
+
+func TestLapseKeepsASettledReport(t *testing.T) {
+	f := newCoordFixture(t)
+	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{UnattendedLimit: 10 * time.Minute})
+	one := f.spawnSubagent(t, mailbox, "one")
+	child, err := f.service.GetCapsule(f.ctx, one.ChildCapsuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.CoordinationTick(asSystem(f.ctx))
+	childMail := f.runtime.mailbox(child.ProviderResourceID)
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "waiting")
+	if reported := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "done", Status: coordproto.ReportDone, Summary: "shipped",
+	}); !reported.OK {
+		t.Fatalf("report = %+v", reported)
+	}
+	link, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := link.ReportSeq
+	f.settleWakes()
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-2", "noted")
+	before := f.leadMessages(lead.Intent.RunID)
+	if len(before) < 2 || !strings.Contains(before[len(before)-1].Content, "shipped") {
+		t.Fatalf("lead did not receive the report: %#v", before)
+	}
+
+	f.advance(11 * time.Minute)
+	f.service.CoordinationTick(asSystem(f.ctx))
+	closed, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.State != domain.LinkClosed || closed.CloseReason != domain.LinkRevoked ||
+		closed.LastReportStatus != domain.ReportDone || closed.LastReportReason != "" || closed.ReportSeq != seq {
+		t.Fatalf("settled link after lapse = %+v", closed)
+	}
+
+	f.messageLead(t, lead, "back")
+	reopened := len(f.leadMessages(lead.Intent.RunID))
+	f.settleWakes()
+	after := f.leadMessages(lead.Intent.RunID)
+	if len(after) != reopened {
+		t.Fatalf("lead woken after reopen (%d -> %d): %#v", reopened, len(after), after[reopened:])
+	}
+	for _, frame := range after {
+		if strings.Contains(frame.Content, "revoked") {
+			t.Fatalf("revoked report reached the lead: %q", frame.Content)
+		}
+	}
+}
+
+func TestLapseDeliversAnUnreadSettledReportOnReopen(t *testing.T) {
+	f := newCoordFixture(t)
+	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{UnattendedLimit: 10 * time.Minute})
+	one := f.spawnSubagent(t, mailbox, "one")
+	child, err := f.service.GetCapsule(f.ctx, one.ChildCapsuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.CoordinationTick(asSystem(f.ctx))
+	childMail := f.runtime.mailbox(child.ProviderResourceID)
+	if reported := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "done", Status: coordproto.ReportDone, Summary: "shipped",
+	}); !reported.OK {
+		t.Fatalf("report = %+v", reported)
+	}
+	link, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lapse before the lead finishes its turn or receives the report wake.
+	f.advance(11 * time.Minute)
+	f.service.CoordinationTick(asSystem(f.ctx))
+	closed, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.State != domain.LinkClosed || closed.CloseReason != domain.LinkRevoked ||
+		closed.LastReportStatus != domain.ReportDone || closed.LastReportReason != "" ||
+		closed.ReportSeq != link.ReportSeq {
+		t.Fatalf("unread settled link after lapse = %+v", closed)
+	}
+
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "done")
+	f.messageLead(t, lead, "back")
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-2", "here")
+	f.settleWakes()
+	after := f.leadMessages(lead.Intent.RunID)
+	if len(after) == 0 || !strings.Contains(after[len(after)-1].Content, "shipped") ||
+		strings.Contains(after[len(after)-1].Content, "revoked") {
+		t.Fatalf("unread report after reopen = %#v", after)
+	}
+}
+
+func TestLapseRevokesAnUnreportedFollowUp(t *testing.T) {
+	f := newCoordFixture(t)
+	_, mailbox := f.spawnLead(t, domain.CoordinationPolicy{UnattendedLimit: 10 * time.Minute})
+	one := f.spawnSubagent(t, mailbox, "one")
+	child, err := f.service.GetCapsule(f.ctx, one.ChildCapsuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.CoordinationTick(asSystem(f.ctx))
+	childMail := f.runtime.mailbox(child.ProviderResourceID)
+	if reported := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "done", Status: coordproto.ReportDone, Summary: "shipped",
+	}); !reported.OK {
+		t.Fatalf("report = %+v", reported)
+	}
+	link, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := tool(t, mailbox, coordproto.Request{
+		Type: coordproto.KindSend, Key: "more", Link: string(one.ID), Prompt: "one more check",
+	}); !response.OK {
+		t.Fatalf("send = %+v", response)
+	}
+	f.advance(11 * time.Minute)
+	f.service.CoordinationTick(asSystem(f.ctx))
+	closed, err := f.service.GetThreadLink(f.ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.State != domain.LinkClosed || closed.CloseReason != domain.LinkRevoked ||
+		closed.LastReportStatus != domain.ReportFailed || closed.LastReportReason != domain.ReportRevoked ||
+		closed.ReportSeq != link.ReportSeq+1 {
+		t.Fatalf("follow-up after lapse = %+v", closed)
 	}
 }
 

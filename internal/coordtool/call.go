@@ -20,6 +20,9 @@ const callAttempts = 5
 func MarshalResponse(kind coordproto.Kind, response coordproto.Response, full bool) ([]byte, error) {
 	if kind == coordproto.KindReport && response.OK && !full {
 		response.Reports = nil
+		if response.Notice == "" {
+			response.Notice = coordproto.ReportRecordedNotice
+		}
 		return json.Marshal(response)
 	}
 	return json.MarshalIndent(response, "", "  ")
