@@ -1154,6 +1154,18 @@ func (s *acpSession) toolCall(fields acpToolFields, permission bool) error {
 	if fields.Status != nil {
 		status = *fields.Status
 	}
+	// OpenCode's Code Mode tool is named execute. Its inner calls, including
+	// meridian_report, arrive only in the completed rawOutput, so when the
+	// call may report, wait for completion before choosing the tool name.
+	// Other execute calls start immediately so long-running commands stay live.
+	if !permission && !tool.started && tool.name == "execute" &&
+		status != "completed" && status != "failed" &&
+		(tool.input == "" || strings.Contains(tool.input, "meridian_report")) {
+		return nil
+	}
+	if !tool.started {
+		applyOpenCodeReport(tool, fields.RawOutput)
+	}
 	if permission || status == "in_progress" || status == "completed" || status == "failed" {
 		if err := s.startTool(tool); err != nil {
 			return err
@@ -1172,6 +1184,56 @@ func (s *acpSession) toolCall(fields acpToolFields, permission bool) error {
 		Result:   acpText(result, adapterproto.MaxResultBytes),
 		Metadata: metadata(map[string]string{"status": status, "kind": tool.kind}),
 	})
+}
+
+// openCodeReportName reports whether name is a meridian_report id OpenCode
+// emits: the direct MCP name, the Code Mode path, or that path with a slash.
+// Matching is exact so a title or a lookalike name cannot opt in.
+func openCodeReportName(name string) bool {
+	switch name {
+	case "meridian_report",
+		"meridian-coord_meridian_report",
+		"meridian-coord.meridian_report",
+		"meridian-coord/meridian_report":
+		return true
+	default:
+		return false
+	}
+}
+
+// applyOpenCodeReport turns a Code Mode execute call that only reported into
+// that report, using the structured tool name and its input. Mixed calls stay
+// an execute tool. Titles are not consulted.
+func applyOpenCodeReport(tool *acpTool, rawOutput json.RawMessage) {
+	if tool == nil || tool.name != "execute" || len(rawOutput) == 0 {
+		return
+	}
+	var output struct {
+		Metadata struct {
+			ToolCalls []struct {
+				Tool  string          `json:"tool"`
+				Input json.RawMessage `json:"input"`
+			} `json:"toolCalls"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(rawOutput, &output) != nil || len(output.Metadata.ToolCalls) == 0 {
+		return
+	}
+	var input json.RawMessage
+	name := ""
+	for _, call := range output.Metadata.ToolCalls {
+		if !openCodeReportName(call.Tool) {
+			return
+		}
+		name = call.Tool
+		input = call.Input
+	}
+	if name == "" {
+		return
+	}
+	tool.name = name
+	tool.title = name
+	tool.input = acpText(acpJSON(input), adapterproto.MaxToolSummaryBytes)
 }
 
 func (s *acpSession) startTool(tool *acpTool) error {

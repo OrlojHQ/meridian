@@ -74,6 +74,90 @@ func TestExplicitReportSettlesItsTurn(t *testing.T) {
 	}
 }
 
+func TestDuplicateReportInTheSameTurnIsIgnored(t *testing.T) {
+	f := newCoordFixture(t)
+	lead, mailbox := f.spawnLead(t, domain.CoordinationPolicy{})
+	one := f.spawnSubagent(t, mailbox, "one")
+	child, err := f.service.GetCapsule(f.ctx, one.ChildCapsuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.CoordinationTick(asSystem(f.ctx))
+	childMail := f.runtime.mailbox(child.ProviderResourceID)
+	f.runtime.finishTurn(lead.Intent.RunID, "lead-1", "spawned")
+
+	summary := "parser is fixed"
+	first := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "r1", Status: coordproto.ReportDone, Summary: summary,
+	})
+	if !first.OK || first.Notice != coordproto.ReportRecordedNotice || first.Link == nil ||
+		first.Link.Phase != coordproto.PhaseIdle || first.Link.ReportSeq != 1 {
+		t.Fatalf("report = %+v", first)
+	}
+	blocks, err := f.service.ThreadBlocks(f.ctx, one.ChildThreadID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaries := 0
+	for _, block := range blocks.Items {
+		if block.Content == summary {
+			summaries++
+		}
+	}
+	if summaries != 1 {
+		t.Fatalf("summary blocks = %d", summaries)
+	}
+	f.settleWakes()
+	woken := len(f.leadMessages(lead.Intent.RunID))
+
+	again := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "r2", Status: coordproto.ReportDone, Summary: summary,
+	})
+	if !again.OK || again.Notice != coordproto.ReportDuplicateNotice || again.Link == nil || again.Link.ReportSeq != 1 {
+		t.Fatalf("duplicate = %+v", again)
+	}
+	link, _ := f.service.GetThreadLink(f.ctx, one.ID)
+	if link.ReportSeq != 1 || link.LastReportStatus != domain.ReportDone {
+		t.Fatalf("after duplicate = seq %d, status %s", link.ReportSeq, link.LastReportStatus)
+	}
+	blocks, err = f.service.ThreadBlocks(f.ctx, one.ChildThreadID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaries = 0
+	for _, block := range blocks.Items {
+		if block.Content == summary {
+			summaries++
+		}
+	}
+	if summaries != 1 {
+		t.Fatalf("summary blocks after duplicate = %d", summaries)
+	}
+	f.settleWakes()
+	if got := len(f.leadMessages(lead.Intent.RunID)); got != woken {
+		t.Fatalf("lead messages = %d after duplicate, want %d", got, woken)
+	}
+
+	updated := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "r3", Status: coordproto.ReportDone, Summary: "parser is fixed, tests too",
+	})
+	if !updated.OK || updated.Notice != coordproto.ReportRecordedNotice || updated.Link == nil || updated.Link.ReportSeq != 2 {
+		t.Fatalf("distinct update = %+v", updated)
+	}
+
+	if response := tool(t, mailbox, coordproto.Request{
+		Type: coordproto.KindSend, Key: "more", Link: string(one.ID), Prompt: "check the edge",
+	}); !response.OK {
+		t.Fatalf("send = %+v", response)
+	}
+	followed := tool(t, childMail, coordproto.Request{
+		Type: coordproto.KindReport, Key: "r4", Status: coordproto.ReportDone, Summary: summary,
+	})
+	if !followed.OK || followed.Link == nil || followed.Link.ReportSeq != 3 || followed.Notice != coordproto.ReportRecordedNotice {
+		t.Fatalf("report after follow-up = %+v", followed)
+	}
+}
+
 func (f *coordFixture) nudges(run domain.RunID) int {
 	count := 0
 	for _, frame := range f.sentTo(run) {

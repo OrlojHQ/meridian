@@ -567,7 +567,18 @@ type Response struct {
 	// QueueItem answers queue-add; Queue answers queue-list (ADR 0070).
 	QueueItem *QueueItem  `json:"queueItem,omitempty"`
 	Queue     *QueueState `json:"queue,omitempty"`
+	// Notice is a stop cue on a successful meridian_report receipt. It tells
+	// the worker the lead already has the report, so it should end the turn
+	// instead of calling meridian_report again.
+	Notice string `json:"notice,omitempty"`
 }
+
+// Stop cues on a meridian_report receipt. The duplicate cue is stronger
+// because the worker repeated a report the lead already has.
+const (
+	ReportRecordedNotice  = "Report recorded for the lead. Do not call meridian_report again unless you receive a new task; end your turn now."
+	ReportDuplicateNotice = "Duplicate report ignored; this report was already delivered to the lead. End your turn now without calling meridian_report again."
+)
 
 // QueueItem is one standing lead work queue item as returned to the lead.
 type QueueItem struct {

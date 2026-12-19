@@ -382,8 +382,8 @@ func (s *Service) RevokeCoordinationGrant(
 	return grant, nil
 }
 
-// endGrantTx moves an active grant to revoked or expired. Closing links
-// records a failed report so the lead learns why.
+// endGrantTx moves an active grant to revoked or expired. Closing unsettled
+// links records a failed report so the lead learns why.
 func (s *Service) endGrantTx(
 	ctx context.Context,
 	tx ports.Transaction,
@@ -409,7 +409,9 @@ func (s *Service) endGrantTx(
 
 // closeGrantLinksTx closes the grant's open links as revoked when all is
 // set. Pending spawns never started; leaving them queued would strand them,
-// so they close even when running children are kept.
+// so they close even when running children are kept. A link that already
+// reported for its latest prompt closes without replacing that report, so
+// reopening the grant does not wake the lead with a revoked failure.
 func (s *Service) closeGrantLinksTx(
 	ctx context.Context, tx ports.Transaction, grant domain.CoordinationGrant, all bool, now time.Time,
 ) error {
@@ -426,12 +428,43 @@ func (s *Service) closeGrantLinksTx(
 		case link.State != domain.LinkActive || !all:
 			continue
 		}
+		settled, err := s.settledLinkReportTx(ctx, tx, link)
+		if err != nil {
+			return err
+		}
+		if settled {
+			if err := s.closeLinkQuietlyTx(ctx, tx, link, domain.LinkRevoked, now); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := s.closeLinkTx(ctx, tx, link, domain.LinkRevoked,
 			domain.ReportFailed, domain.ReportRevoked, 0, now); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// settledLinkReportTx reports whether link already has a report for the
+// prompt it is on. A later follow-up, or a link that has never reported, is
+// not settled and still closes with a revoked failure.
+func (s *Service) settledLinkReportTx(
+	ctx context.Context, tx ports.Transaction, link domain.ThreadLink,
+) (bool, error) {
+	if link.ReportSeq < 1 || link.ReportMessageSeq < 1 {
+		return false, nil
+	}
+	switch link.LastReportStatus {
+	case domain.ReportDone, domain.ReportBlocked, domain.ReportFailed, domain.ReportTurnEnded:
+	default:
+		return false, nil
+	}
+	prompt, err := tx.LatestThreadPromptSequence(ctx, link.ChildThreadID)
+	if err != nil {
+		return false, err
+	}
+	return prompt < int64(link.ReportMessageSeq), nil
 }
 
 func (s *Service) closeLinkTx(
@@ -460,10 +493,11 @@ func (s *Service) closeLinkTx(
 		link.ResourceVersion, []byte(`{"reason":"`+string(reason)+`"}`))
 }
 
-// closeLinkQuietlyTx closes a link the lead itself closed. It records no
-// report, so the lead is not woken to hear about its own request; the
-// request's response already carries the closed link. A report the lead has
-// not read yet keeps its status and is still delivered.
+// closeLinkQuietlyTx closes a link without recording a report. The lead is
+// not woken for the close: either it closed the link itself, or the link
+// already has a report for its latest prompt and replacing that report would
+// be wrong. A report the lead has not read yet keeps its status and is still
+// delivered.
 func (s *Service) closeLinkQuietlyTx(
 	ctx context.Context,
 	tx ports.Transaction,
@@ -1005,6 +1039,13 @@ func (s *Service) coordReport(
 	} else if record.ID != "" {
 		return s.reportResponse(ctx, record.LinkID)
 	}
+	if s.duplicateReport(ctx, link, request) {
+		response := s.reportResponse(ctx, link.ID)
+		if response.OK {
+			response.Notice = coordproto.ReportDuplicateNotice
+		}
+		return response
+	}
 	status := domain.ReportStatus(request.Status)
 	payload := persistedThreadBlock{Content: request.Summary}
 	result, err := s.appendAndSendHook(ctx, thread.ID, 0, request.Key, "coord-report",
@@ -1071,11 +1112,28 @@ func (s *Service) reportResponse(ctx context.Context, id domain.ThreadLinkID) co
 	}
 	response := coordproto.OK()
 	view := s.linkView(ctx, link)
+	// The worker's own turn is still in flight, so the live phase is working.
+	// The receipt says idle: the report is delivered and the turn should end.
+	view.Phase = coordproto.PhaseIdle
 	response.Link = &view
+	response.Notice = coordproto.ReportRecordedNotice
 	if link.ReportSeq > 0 {
 		response.Reports = []coordproto.Report{s.report(ctx, link)}
 	}
 	return response
+}
+
+// duplicateReport reports whether request repeats the explicit report that
+// already covers this turn. A fresh key would otherwise append another
+// transcript block, bump ReportSeq, and wake the lead again.
+func (s *Service) duplicateReport(ctx context.Context, link domain.ThreadLink, request coordproto.Request) bool {
+	if !s.explicitReportCoversTurn(ctx, link) || link.LastReportStatus != domain.ReportStatus(request.Status) {
+		return false
+	}
+	// The bool is whether the stored summary was truncated, not whether it
+	// was found. An empty result means this link has no readable report.
+	summary, _ := s.reportSummary(ctx, link)
+	return summary != "" && summary == request.Summary
 }
 
 func (s *Service) childCoordinationAuthority(

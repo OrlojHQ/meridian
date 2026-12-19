@@ -333,6 +333,9 @@ export function buildThreadChat(
   const planToolCalls = new Set<string>();
   const retryNotices = new Set<string>();
   const wakePrompts = new Map<string, string>();
+  // Assistant text stored with the report itself, with no adapter event.
+  // It repeats the report summary and is hidden when the report card is next to it.
+  const bareAssistant = new Set<string>();
   // Coalesced plan checklist for the current turn.
   let turnPlan: Extract<ChatItem, { kind: "plan" }> | undefined;
   let turnStartedAt: string | undefined;
@@ -424,7 +427,7 @@ export function buildThreadChat(
       kind: "assistant" as const,
       key: `assistant-${key}`,
       text: boundedThreadText(known ?? text),
-      streaming: known === undefined,
+      streaming: !final && known === undefined,
       ...(at ? { createdAt: at } : {}),
     };
     assistants.set(key, item);
@@ -460,6 +463,7 @@ export function buildThreadChat(
         items.push({ kind: "error", key: block.id, text: boundedThreadText(block.content) });
       } else if (block.kind === "text" && block.content) {
         assistant(block.messageId, block.content, true);
+        bareAssistant.add(`assistant-${block.messageId}`);
       } else if (block.kind !== "json") {
         items.push({
           kind: "notice",
@@ -722,6 +726,17 @@ export function buildThreadChat(
       if (previous?.kind !== "subagent_reports" || item.kind !== "assistant" || item.streaming) return true;
       const prompt = wakePrompts.get(previous.key);
       return !prompt || (item.text !== prompt && item.text !== `mock:${prompt}`);
+    });
+  }
+  if (bareAssistant.size) {
+    visibleItems = visibleItems.filter((item, index, all) => {
+      if (item.kind !== "assistant" || item.streaming || !bareAssistant.has(item.key)) return true;
+      const summary = item.text.trim();
+      if (!summary) return true;
+      const neighbors = [all[index - 1], all[index + 1]];
+      return !neighbors.some(
+        (neighbor) => neighbor?.kind === "lead_report" && neighbor.summary.trim() === summary,
+      );
     });
   }
   const lastVisible = visibleItems.at(-1);
